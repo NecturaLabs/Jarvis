@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Saying the wake word over Jarvis's reply now pauses the reply while Jarvis listens, instead of ending
+  it. A false wake, a cough, or nothing said within 2 s lets the reply go on from the sentence it cut, and
+  a song goes on from where it stopped (#60). A real request stops the reply as before. Jarvis does
+  nothing more for the old request while it listens, and a confirmation question spoken over still
+  counts as no.
 - In T3 Code (`jarvis acp`), Jarvis keeps a todo list for work of several steps, and the client shows it as
   the session's plan, updated as each task starts and finishes (#74).
 - Asking what is scheduled now also says how each job last ran and when: done, stopped, declined,

@@ -33,7 +33,7 @@ from jarvis.schedule import Due, Job, Outcome
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
-from jarvis.voice import PcListener, State, VoiceLoop
+from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
@@ -222,6 +222,8 @@ class Speaker:
     busy: bool = False
     interruptible: bool = True
     hushed: int = 0
+    held: int = 0
+    resumed: int = 0
     _failed: bool = False
 
     def say(self, text: str) -> None:
@@ -254,6 +256,12 @@ class Speaker:
 
     def hush(self) -> None:
         self.hushed += 1
+
+    def hold(self) -> None:
+        self.held += 1
+
+    def resume(self) -> None:
+        self.resumed += 1
 
     def chime(self) -> None:
         self.chimes += 1
@@ -1791,6 +1799,96 @@ def test_speaking_over_a_confirmation_question_is_a_no_and_starts_a_new_request(
 
     assert answers == [Declined(NoReason.SPOKEN_OVER)]
     assert speaker.said == ["Should I buy it?", "Fine."]
+    assert speaker.held == 0  # a question spoken over ends at once, never to be resumed
+
+
+def test_a_wake_word_over_jarvis_with_no_request_after_it_resumes_the_reply() -> None:
+    went_on: list[bool] = []
+    speaker = Playing()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Here is a long answer.")
+        until(lambda: speaker.held == 1)()
+        went_on.append(not hooks.cancelled())  # waits until the owner was heard out
+        return ""
+
+    # Nothing said for RESUME_AFTER_S after the wake word, though the owner's own setting
+    # would wait longer for a request: the reply goes on.
+    cfg = CFG.model_copy(update={"no_speech_timeout_s": 4.0})
+    quiet = [SILENCE] * (round(RESUME_AFTER_S / FRAME_S) + 1)
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        WAKE,
+        *quiet,
+        until(lambda: speaker.resumed == 1),
+        speaker.release.set,
+        SILENCE,
+    )
+
+    _run(_loop(Agent(reply), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+    assert went_on == [True]
+    assert speaker.chimes == 2  # the wake word over the reply is greeted as any other
+
+
+def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_on() -> None:
+    went_on: list[bool] = []
+    requests = iter(("tell me a story", "never mind"))
+    speaker = Playing()
+    speaker.on_hush = speaker.release.set  # hushed before its wait began: no later one waits
+
+    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
+        if text == "never mind":
+            return "Okay."
+        assert hooks.speak is not None
+        hooks.speak("Once upon a time.")
+        until(lambda: speaker.held == 1)()
+        went_on.append(not hooks.cancelled())  # the request is being heard: wait for it
+        return ""
+
+    agent = Agent(reply)
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert went_on == [False]
+    assert [text for text, _origin in agent.calls] == ["tell me a story", "never mind"]
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
+    assert speaker.said == ["Once upon a time.", "Okay."]
+
+
+def test_a_request_too_short_to_keep_over_held_speech_resumes_the_reply() -> None:
+    speaker = Playing()
+    agent = Agent(lambda _t, _h, _o: "Here is a long answer.")
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        WAKE,
+        SPEECH,  # one frame: a click or a cough, not a request
+        *[SILENCE] * 5,
+        until(lambda: speaker.resumed == 1),
+        speaker.release.set,
+        SILENCE,
+    )
+
+    _run(_loop(agent, mic, speaker))
+
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+    assert len(agent.calls) == 1
+
+
+def test_dictation_started_over_held_speech_ends_the_reply_without_a_request() -> None:
+    speaker = Playing()
+    agent = Agent(lambda _t, _h, _o: "Here is a long answer.")
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, dictating=lambda: speaker.held > 0))
+
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
+    assert len(agent.calls) == 1  # what was said went into the dictation
 
 
 def test_streamed_parts_of_a_reply_are_queued_sentence_by_sentence() -> None:

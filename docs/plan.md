@@ -150,7 +150,8 @@ enforced in code before any tool runs.
   the wake word stays on while Jarvis speaks: saying it stops the speech and the request and starts a new one
   (`audio.barge_in`), at the lower score of `audio.barge_in_threshold` since Jarvis's own voice in the
   microphone lowers the owner's. A sentence that would trigger the wake word by itself is checked before it
-  plays, against that score, and cannot be spoken over while it plays. See [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
+  plays, against that score, and cannot be spoken over while it plays. A wake word over a reply with no
+  request after it (2 s) lets the reply go on from the sentence it cut (#60). See [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
 - Confirmation starts only after TTS playback has drained, accepts yes/no for 8 s, and is bound to one immutable
   action (hash of operation + arguments). Anything else, silence, or the wake word over the question, is no. The
   highest-risk class is confirmed by keybinding (`jarvis confirm`), never by voice, and the consent bypass

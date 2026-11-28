@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -282,6 +282,10 @@ PRE_ROLL_FRAMES = 5
 # then the request was said straight after the wake word and may start inside the tail.
 TAIL_GAP_FRAMES = 2
 WAKE_DEDUPE_S = 2.0
+# How long the owner has to start a request after the wake word said over Jarvis's speech, which
+# is held meanwhile: with no request by then, the reply goes on from the sentence it cut. LiveKit
+# Agents resumes after the same 2 s (`false_interruption_timeout`).
+RESUME_AFTER_S = 2.0
 PC_ECHO_WAIT_S = 2 * FRAME_S  # give the PC wake detector two frames to catch up to the mic
 SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speech or a line
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
@@ -437,6 +441,8 @@ class _Speaker(Protocol):
     ) -> None: ...
     def wait(self) -> None: ...
     def hush(self) -> None: ...
+    def hold(self) -> None: ...
+    def resume(self) -> None: ...
     def chime(self) -> None: ...
 
 
@@ -582,6 +588,8 @@ class VoiceLoop:
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
     _outcome: Outcome | None = None  # how the agent said the last request ended
+    # A request heard over Jarvis's held speech, and how long hearing it took.
+    _barged_request: tuple[NDArray[np.int16], float] | None = None
 
     def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - collaborators, each a test seam
         self,
@@ -688,7 +696,9 @@ class VoiceLoop:
         self._chiming: threading.Thread | None = None
         # Listens while Jarvis works or speaks, with the event that ends it (one per watcher).
         self._watcher: tuple[threading.Thread, threading.Event] | None = None
-        self._watch_lock = threading.Lock()
+        # `_hearing` is held while the wake watcher holds the speech to hear whether a request
+        # follows: the agent waits at its next step meanwhile, so nothing is done under a stop.
+        self._watch_lock, self._hearing = threading.Lock(), threading.Lock()
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
@@ -779,12 +789,84 @@ class VoiceLoop:
                 wake_at = self._clock()
                 if _same_wake(self._pc_capture_at, wake_at) or self._echo_over_owner_reply(wake_at):
                     continue
+                if speaking and not self._asking_confirmation:
+                    if self._hold_for_request(frames, wake_at):
+                        return
+                    self._wake.reset()
+                    continue
                 self._barged_at = wake_at
                 log.info(
                     "wake word while %s: stopping to listen", "speaking" if speaking else "working"
                 )
                 self._speaker.hush()
                 return
+
+    def _hold_for_request(self, frames: Iterator[NDArray[np.int16]], wake_at: float) -> bool:
+        """Hold the speech and hear the request said over it; True when there is one.
+
+        With a request, the request in flight ends and the one heard is answered next; without
+        one (nothing said within `RESUME_AFTER_S`, or too little), the speech goes on from the
+        sentence it cut, as it does when the microphone fails meanwhile. Meanwhile the agent
+        waits at its next step (`_cancelled_once_heard`). When the owner's dictation starts
+        meanwhile, it takes what was said, and Jarvis says nothing more of this request.
+        """
+        started = time.perf_counter()
+        heard: Utterance | Literal["failed"] | None = "failed"
+        try:
+            with self._hearing:
+                try:
+                    self._speaker.hold()
+                    log.info("wake word while speaking: holding the speech to listen")
+                    heard = self._hear_over_held(frames)
+                finally:
+                    self._take_held_request(heard, wake_at, time.perf_counter() - started)
+        finally:  # the agent goes on now, and sees the request to stop if there is one
+            if self._barged_request is not None or heard is None:
+                self._speaker.hush()
+            else:
+                why = _no_request(heard) if isinstance(heard, Utterance) else "microphone failed"
+                log.info("wake without a request (%s): resuming the speech", why)
+                self._speaker.resume()
+        return self._barged_request is not None
+
+    def _take_held_request(
+        self, heard: Utterance | Literal["failed"] | None, wake_at: float, capture_s: float
+    ) -> None:
+        """Keep a request heard over held speech to be answered next; mute after dictation."""
+        if isinstance(heard, Utterance) and heard.samples is not None:
+            if heard.speech_s >= MIN_REQUEST_SPEECH_S:
+                self._barged_request = (heard.samples, capture_s)
+                self._barged_at = wake_at
+        elif heard is None:
+            self._muted = True
+
+    def _hear_over_held(self, frames: Iterator[NDArray[np.int16]]) -> Utterance | None:
+        """Hear a request while the speech is held; None when the owner's dictation took it."""
+        threading.Thread(target=self._prewarm, daemon=True).start()
+        chiming = threading.Thread(target=self._chime, name="jarvis-chime", daemon=True)
+        chiming.start()
+        started = time.perf_counter()
+        lead_frames, lead = _with_lead(self._wake, frames)
+        dictated = [False]
+
+        def until_dictation() -> Iterator[NDArray[np.int16]]:
+            for frame in lead_frames:
+                if self._dictating() is True:
+                    dictated[0] = True
+                    return
+                yield frame
+
+        timeout_s = min(self._cfg.no_speech_timeout_s, RESUME_AFTER_S)
+        cfg = self._cfg.model_copy(update={"no_speech_timeout_s": timeout_s})
+        heard = capture_utterance(until_dictation(), self._vad, cfg, lead_frames=lead)
+        chiming.join()
+        if dictated[0]:
+            self._note_dictation_ignored(
+                "a request said over Jarvis", reason="dictation started mid-request"
+            )
+            return None
+        log.info("heard over the held speech in %.2f s", time.perf_counter() - started)
+        return heard
 
     def _echo_over_owner_reply(self, wake_at: float) -> bool:
         """Give the PC stream a chance to identify a mic wake as an echo before stopping speech."""
@@ -885,6 +967,16 @@ class VoiceLoop:
 
     def _cancelled(self) -> bool:
         return self._should_stop() or self._paused() or self._barged_at is not None
+
+    def _cancelled_once_heard(self) -> bool:
+        """Say whether the request must stop, once a request said over the speech is heard out.
+
+        It is the agent's `cancelled` hook: while the wake watcher holds the speech to hear
+        whether a request follows the wake word, the agent waits here, so it takes no step under
+        a request to stop. Only the agent's own thread calls it, never the wake watcher.
+        """
+        with self._hearing:
+            return self._cancelled()
 
     def hush(self) -> None:
         """Stop speaking now (`jarvis hush`, from another thread).
@@ -1087,6 +1179,7 @@ class VoiceLoop:
     def _next_request(self) -> Callable[[], None] | None:
         """Return the request that follows the last one: spoken over it, or in the follow-up."""
         barged_at, self._barged_at = self._barged_at, None
+        barged, self._barged_request = self._barged_request, None
         if self._should_stop() or self._paused():
             return None
         if barged_at is not None:
@@ -1094,7 +1187,7 @@ class VoiceLoop:
                 return None
             if self._ignored_while_dictating("a request spoken over Jarvis"):
                 return None
-            return functools.partial(self.handle_wake, barged_at)
+            return functools.partial(self.handle_wake, barged_at, barged)
         follow_up = self._follow_up()
         if follow_up is not None and self._ignored_while_locked("a follow-up request"):
             return None  # asked once one was heard, so a lock during the window counts too
@@ -1207,15 +1300,27 @@ class VoiceLoop:
             return False
         return True
 
-    def handle_wake(self, wake_at: float | None = None) -> None:
-        """Capture one request after the wake word (heard at `wake_at`) and answer it."""
+    def handle_wake(
+        self,
+        wake_at: float | None = None,
+        heard: tuple[NDArray[np.int16], float] | None = None,
+    ) -> None:
+        """Capture one request after the wake word (heard at `wake_at`) and answer it.
+
+        `heard` is a request already heard over Jarvis's held speech, and how long that took.
+        """
         wake_at = self._clock() if wake_at is None else wake_at
         wake = _MicWake(wake_at)
         self._mic_wake = wake
         if _same_wake(self._pc_wake_at, wake_at):
             wake.echoed = True
         try:
-            self._capture_mic(wake_at)
+            if heard is None:
+                self._capture_mic(wake_at)
+            else:
+                self._requests += 1
+                samples, capture_s = heard
+                self._answer(samples, Origin.OWNER_SPEECH, wake_at=wake_at, capture_s=capture_s)
         finally:
             self._mic_wake = None
 
@@ -1382,7 +1487,7 @@ class VoiceLoop:
                     confirm_key=None if self._keys is None else self._confirm_key,
                     waking=lambda: self._cue(WAKING),
                     still_waiting=lambda: self._cue(STILL_WAITING),
-                    cancelled=self._cancelled,
+                    cancelled=self._cancelled_once_heard,
                     speak=self._utter,
                     play=self._play,
                     hushed=self._silent,

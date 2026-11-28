@@ -699,3 +699,143 @@ def test_a_sound_with_nothing_in_it_is_checked_without_an_error(tmp_path: Path) 
         speaker.hush()
 
     assert spans == []
+
+
+class _Clock:
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _stuck_then_recorded(
+    pid_file: Path, folder: Path
+) -> tuple[Callable[[int], list[str]], list[Path]]:
+    """A player that takes nothing the first time it starts, then records what it is given."""
+    record, files = _recorder(folder)
+    started = [0]
+
+    def player(rate: int) -> list[str]:
+        started[0] += 1
+        return _stuck(pid_file)(rate) if started[0] == 1 else record(rate)
+
+    return player, files
+
+
+def _held(
+    seconds: float, *, at: float, tmp_path: Path, second_s: float = 0.2
+) -> tuple[Speaker, list[Path], Path]:
+    """A speaker held `at` seconds into sentences of `seconds` and `second_s`."""
+    pid_file = tmp_path / "pid"
+    player, files = _stuck_then_recorded(pid_file, tmp_path)
+    clock = _Clock()
+    lengths = {"first": seconds, "second": second_s, "third": 0.3}
+    speaker = Speaker(
+        lambda text: (_sound(1000 + len(text), lengths[text]), RATE), player=player, clock=clock
+    )
+    speaker.queue("first")
+    speaker.queue("second")
+    _until(pid_file.exists)
+    clock.now = at
+    speaker.hold()
+    return speaker, files, pid_file
+
+
+def test_a_hold_stops_the_playing_and_resume_says_the_cut_sentence_again(tmp_path: Path) -> None:
+    speaker, files, pid_file = _held(2.0, at=0.5, tmp_path=tmp_path)
+    try:
+        speaker.queue("third")  # written on while the owner was heard
+        speaker.resume()
+        speaker.wait()
+
+        assert files[0].read_bytes() == b"".join(
+            _sound(1000 + len(text), seconds)
+            for text, seconds in (("first", 2.0), ("second", 0.2), ("third", 0.3))
+        )
+        assert not speaker.busy
+    finally:
+        _end(pid_file)
+
+
+def test_a_held_speaker_is_busy_and_plays_nothing_until_it_resumes(tmp_path: Path) -> None:
+    speaker, files, pid_file = _held(2.0, at=0.5, tmp_path=tmp_path)
+    try:
+        waited = threading.Thread(target=speaker.wait, daemon=True)
+        waited.start()
+        waited.join(0.2)
+
+        assert speaker.busy
+        assert waited.is_alive()
+        assert files == []  # no player was started for what was kept
+        speaker.resume()
+        waited.join(WAIT_S)
+        assert not waited.is_alive()
+    finally:
+        _end(pid_file)
+
+
+def test_a_sentence_heard_before_the_hold_is_not_said_again(tmp_path: Path) -> None:
+    speaker, files, pid_file = _held(0.1, at=0.5, tmp_path=tmp_path, second_s=2.0)
+    try:
+        speaker.resume()
+        speaker.wait()
+
+        assert files[0].read_bytes() == _sound(1000 + len("second"), 2.0)
+    finally:
+        _end(pid_file)
+
+
+def test_a_hush_ends_a_hold_and_drops_what_it_kept(tmp_path: Path) -> None:
+    speaker, files, pid_file = _held(2.0, at=0.5, tmp_path=tmp_path)
+    try:
+        speaker.hush()
+        speaker.wait()
+        speaker.resume()  # nothing is held any more
+
+        assert not speaker.busy
+        assert files == []
+    finally:
+        _end(pid_file)
+
+
+def test_a_held_song_goes_on_from_where_it_stopped(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    player, files = _stuck_then_recorded(pid_file, tmp_path)
+    clock = _Clock()
+    song = np.arange(3 * RATE, dtype=np.int16).tobytes()  # every sample tells its place
+    speaker = Speaker(_voice, player=player, clock=clock)
+    try:
+        speaker.queue_sound(song, RATE, times=2)
+        _until(pid_file.exists)
+        clock.now = 4.0  # a second into the second pass
+        speaker.hold()
+        speaker.resume()
+        speaker.wait()
+
+        assert files[0].read_bytes() == song[2 * RATE :]
+    finally:
+        _end(pid_file)
+
+
+def test_a_song_not_yet_begun_when_held_plays_whole_after_the_resume(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    player, files = _stuck_then_recorded(pid_file, tmp_path)
+    clock = _Clock()
+    song = np.arange(3 * RATE, dtype=np.int16).tobytes()
+    speaker = Speaker(lambda _text: (_sound(1000, 0.1), RATE), player=player, clock=clock)
+    try:
+        speaker.queue("first")  # fits the pipe: the song is handed to the player behind it
+        speaker.queue_sound(song, RATE, times=2)
+        _until(pid_file.exists)
+        clock.now = 0.05  # still in the first sentence
+        speaker.hold()
+        speaker.resume()
+        speaker.wait()
+
+        played = files[0].read_bytes()
+        assert len(played) == len(_sound(1000, 0.1) + song + song)
+        assert played == _sound(1000, 0.1) + song + song
+    finally:
+        _end(pid_file)

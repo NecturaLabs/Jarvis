@@ -209,7 +209,12 @@ changes as one request moves through.
 Notes. There is no separate wake state: wake detection runs on the mic frames in `IDLE`. With
 `audio.barge_in`, the `jarvis-barge-in` thread reads the mic while Jarvis works or speaks.
 It uses the ordinary wake score during work and `audio.barge_in_threshold` during playback.
-Hearing the wake word hushes the speaker, cancels the request and makes `_serve` take a new one.
+Hearing the wake word while Jarvis works hushes the speaker, cancels the request and makes `_serve`
+take a new one. Over speech that is not a confirmation question, the watcher holds the speaker
+(`Speaker.hold`) and hears the request itself, holding `_hearing` so the agent waits at its next step
+(`_cancelled_once_heard`). A request is kept for `_serve` (`_barged_request`) and the speech is hushed.
+Without one within `RESUME_AFTER_S` (2 s), the speech resumes from the cut sentence (`Speaker.resume`).
+The loop's state stays as it was while the watcher listens.
 The loop joins the watcher before it reads a spoken answer or waits for the confirm key.
 A stretch of speech that ends without an interruption logs the closest score heard from
 `NEAR_MISS` (0.2) up. A request the agent answers with no words, or one where the owner asked for quiet

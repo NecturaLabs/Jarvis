@@ -97,6 +97,12 @@ class Speaker:
     def hush(self) -> None:
         pass
 
+    def hold(self) -> None:
+        pass
+
+    def resume(self) -> None:
+        pass
+
     chimes: int = 0
 
     def chime(self) -> None:

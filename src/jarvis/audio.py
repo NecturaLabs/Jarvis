@@ -1980,6 +1980,46 @@ class _Sound:
     lyrics: tuple[tuple[float, float, str], ...]
     times: int = 1
 
+    def rest(self, heard_s: float) -> list[_Sound]:
+        """Return what is left to play of this sound once its first `heard_s` seconds played.
+
+        The pass that was cut goes on from where it was cut, its words timed from there; the
+        passes after it follow whole. A sound not begun yet (`heard_s` below 0) is left whole.
+        """
+        seconds = len(self.pcm) / (2 * self.rate)
+        if seconds <= 0:
+            return []
+        heard_s = max(0.0, heard_s)
+        passes = min(self.times, int(heard_s // seconds))
+        left = self.times - passes
+        into = heard_s - passes * seconds
+        cut = 2 * int(into * self.rate)
+        rest: list[_Sound] = []
+        if left and 0 < cut < len(self.pcm):
+            lyrics = tuple(
+                (max(0.0, start - into), end - into, text)
+                for start, end, text in self.lyrics
+                if end > into
+            )
+            rest.append(_Sound(self.pcm[cut:], self.rate, lyrics))
+            left -= 1
+        if left:
+            rest.append(_Sound(self.pcm, self.rate, self.lyrics, left))
+        return rest
+
+
+@dataclass(frozen=True, slots=True)
+class _Played:
+    """A sentence or sound handed to the open player, and when it plays on the speaker's clock."""
+
+    start: float
+    end: float
+    text: str
+    sound: _Sound | None
+
+
+type _Item = tuple[int, str, _Sound | None]  # the run it was queued in, its words, its sound
+
 
 def trim_silence(pcm: bytes, rate: int, *, lead_s: float | None, tail_s: float) -> bytes:
     """Return int16 `pcm` with its leading and trailing silence cut to `lead_s` and `tail_s`.
@@ -2105,7 +2145,9 @@ class Speaker:
     Sentences are queued and spoken in order by one worker thread, each synthesized while the
     one before it plays, through one player for as long as sentences keep coming. A sound made
     elsewhere (a song) takes its place in the same queue (`queue_sound`) and plays the same way.
-    `hush` drops what has not been heard yet, so the owner can speak over Jarvis.
+    `hush` drops what has not been heard yet, so the owner can speak over Jarvis. `hold` stops
+    the playing at once but keeps what was not heard, from the start of the sentence it cut;
+    `resume` plays that on, or a `hush` drops it.
     """
 
     def __init__(  # ruff: ignore[too-many-arguments] - the player's settings, keyword-only
@@ -2133,7 +2175,11 @@ class Speaker:
         self._clock = clock
         self._record_output = record_output
         self._lock = threading.Condition()
-        self._items: queue.Queue[tuple[int, str, _Sound | None]] = queue.Queue()
+        self._items: collections.deque[_Item] = collections.deque()  # waiting for the worker
+        self._doing: _Item | None = None  # taken by the worker, not yet handed to the player
+        self._played: list[_Played] = []  # handed to the open player in this run
+        self._held = False  # `hold` stopped the playing: nothing plays until `resume` or `hush`
+        self._kept: list[tuple[str, _Sound | None]] = []  # what `hold` cut, played on by `resume`
         self._pending = 0  # sentences queued, being synthesized or being handed to the player
         self._run = 0  # raised by `hush`: sentences queued before it are dropped
         self._error: AudioError | None = None
@@ -2151,13 +2197,13 @@ class Speaker:
 
     @property
     def busy(self) -> bool:
-        """True while sentences are waiting, being synthesized or playing (a hushed one is not)."""
+        """True while sentences are waiting, being synthesized, playing or held (not hushed)."""
         with self._lock:
             return self._busy()
 
     def _busy(self) -> bool:
         playing = self._proc is not None and self._player_run == self._run
-        return self._pending > 0 or playing
+        return self._pending > 0 or playing or self._held
 
     @property
     def interruptible(self) -> bool:
@@ -2213,7 +2259,8 @@ class Speaker:
                     target=self._work, name="jarvis-speech", daemon=True
                 )
                 self._worker.start()
-            self._items.put((self._run, text, sound))
+            self._items.append((self._run, text, sound))
+            self._lock.notify_all()
 
     def wait(self) -> None:
         """Return once everything queued has played or was hushed.
@@ -2229,31 +2276,78 @@ class Speaker:
             raise error
 
     def hush(self) -> None:
-        """Drop every sentence not yet heard and end the one playing, at once."""
+        """Drop every sentence not yet heard and end the one playing, at once; ends a hold."""
         with self._lock:
-            self._run += 1
-            self._guards.clear()  # what held the wake phrase is no longer playing
-            while True:
-                try:
-                    self._items.get_nowait()
-                except queue.Empty:
-                    break
-                self._pending -= 1
-            proc = self._proc
-            self._lock.notify_all()
+            self._held = False
+            self._kept.clear()
+            self._pending -= len(self._items)
+            self._items.clear()
+            proc = self._end_run()
         if proc is not None:
             with contextlib.suppress(OSError):
                 proc.terminate()
 
+    def hold(self) -> None:
+        """Stop playing at once, keeping what was not heard yet for `resume`.
+
+        The sentence that was playing is kept whole, to be said again from its start; a sound
+        (a song) goes on from where it stopped. Sentences queued meanwhile wait behind them.
+        Until `resume` or `hush` the speaker is busy, so `wait` waits.
+        """
+        with self._lock:
+            if self._held or self._stopped.is_set():
+                return
+            now = self._clock()
+            kept: list[tuple[str, _Sound | None]] = []
+            for played in self._played:
+                if played.end <= now:
+                    continue
+                if played.sound is None:
+                    kept.append((played.text, None))
+                else:
+                    kept.extend(("", rest) for rest in played.sound.rest(now - played.start))
+            if self._doing is not None:  # synthesized meanwhile; dropped by the run's end
+                kept.append(self._doing[1:])
+            self._held = True
+            self._kept = kept
+            proc = self._end_run()
+            self._items = collections.deque(
+                (self._run, text, sound) for _, text, sound in self._items
+            )
+        if proc is not None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+
+    def resume(self) -> None:
+        """Play on what `hold` kept, then what was queued meanwhile; nothing without a hold."""
+        with self._lock:
+            if not self._held:
+                return
+            self._held = False
+            kept, self._kept = self._kept, []
+            if self._stopped.is_set():
+                return
+            self._items.extendleft((self._run, text, sound) for text, sound in reversed(kept))
+            self._pending += len(kept)
+            self._lock.notify_all()
+
+    def _end_run(self) -> subprocess.Popen[bytes] | None:
+        """End the run that is playing (under the lock); return the player to end."""
+        self._run += 1
+        self._guards.clear()  # what held the wake phrase is no longer playing
+        self._played.clear()
+        self._doing = None
+        self._lock.notify_all()
+        return self._proc
+
     def _work(self) -> None:
         while True:
-            try:
-                run, text, sound = self._items.get(timeout=self._linger_s if self._proc else None)
-            except queue.Empty:
+            item = self._next()
+            if item is None:
                 self._close()
                 continue
             try:
-                self._speak(run, text, sound)
+                self._speak(*item)
             except AudioError as exc:
                 self._failed(exc)
             except Exception as exc:
@@ -2262,7 +2356,30 @@ class Speaker:
             finally:
                 with self._lock:  # taken off the queue, so a hush did not count it
                     self._pending -= 1
+                    if self._doing is item:
+                        self._doing = None
                     self._lock.notify_all()
+
+    def _next(self) -> _Item | None:
+        """Take the next item to play; None once the open player has lingered with nothing.
+
+        Nothing is taken while the speaker is held.
+        """
+        with self._lock:
+            deadline: float | None = None
+            while self._held or not self._items:
+                if self._proc is None:
+                    self._lock.wait()
+                    continue
+                if deadline is None:
+                    deadline = time.monotonic() + self._linger_s
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self._lock.wait(left)
+            item = self._items.popleft()
+            self._doing = item
+            return item
 
     def _failed(self, error: AudioError) -> None:
         self._end_player()
@@ -2299,9 +2416,14 @@ class Speaker:
                 return
             # It plays once what the open player already holds has played; a new player starts
             # it now. Kept before the player opens, so the guard is never late.
-            start = max(self._clock(), self._ends if self._proc is not None else 0.0)
+            now = self._clock()
+            start = max(now, self._ends if self._proc is not None else 0.0)
             self._ends = start + times * len(pcm) / (2 * rate)
             self._guards.extend((start + a, start + b + GUARD_TAIL_S) for a, b in spans)
+            # From here a hold finds it among what was handed to the player, not as being made.
+            self._played = [p for p in self._played if p.end > now]
+            self._played.append(_Played(start, self._ends, text, sound))
+            self._doing = None
         if spans:
             log.info("a sentence sounds like the wake word; it cannot be spoken over")
         proc = self._proc or self._open(rate, run)

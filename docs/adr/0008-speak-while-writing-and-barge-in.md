@@ -93,6 +93,18 @@ while the model or a tool is working. The loop joins the watcher before reading 
 confirmation and starts it again when work resumes. A wake that cancels an in-flight model call is
 audited as stopped even when the model returns its answer in one piece.
 
+Issue #60 (2026-11-28) changed what the wake word does over Jarvis's speech. The speech is held rather
+than dropped (`Speaker.hold`), the chime plays, and the watcher hears the request on its own thread.
+Meanwhile the agent waits at its next step: its `cancelled` hook blocks until the capture is decided,
+so no tool runs under what may be a request to stop. A request (0.15 s of speech, as after any wake word)
+stops the speech and the request as before, and is answered from the audio already heard. With no
+request within `RESUME_AFTER_S` (2 s, LiveKit Agents' `false_interruption_timeout`; the owner's
+`no_speech_timeout_s` when shorter), or speech too short to keep, the speech goes on
+(`Speaker.resume`): the sentence that was cut is said again from its start, and a song goes on from where
+it stopped. A confirmation question spoken over still ends at once and counts as no. Dictation that
+starts during the hold takes what was said, and Jarvis says nothing more of that request. A wake word
+while Jarvis works without speaking still cancels the request at once.
+
 Measured: the check costs 6 to 33 ms per sentence. In direct playback, Jarvis's ordinary replies scored 0.001
 to 0.035 on the wake model (the threshold is 0.5), and only lines like "Hey, Jarvis here" scored above 0.9.
 
