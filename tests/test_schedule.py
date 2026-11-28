@@ -15,7 +15,9 @@ from jarvis.schedule import (
     LATE_REMINDER_S,
     LATE_S,
     MAX_JOBS,
+    MAX_RESULTS,
     POLL_S,
+    RESULT_KEEP_S,
     Due,
     Job,
     JobStore,
@@ -29,6 +31,8 @@ from jarvis.schedule import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from jarvis.schedule import Outcome
 
 LONDON = ZoneInfo("Europe/London")
 pytestmark = pytest.mark.usefixtures("london")
@@ -401,6 +405,104 @@ def test_the_list_numbers_each_job_and_cancel_takes_a_number_or_all(tmp_path: Pa
     _run(ops, "schedule_add", text="milk", in_minutes=30)
     assert _run(ops, "schedule_cancel", id="all").spoken == "Cancelled all 2."
     assert _run(ops, "schedule_list").spoken == "You have no reminders or scheduled requests."
+
+
+def _ops_and_clock(tmp_path: Path) -> tuple[ScheduleOps, JobStore, _Clock]:
+    store, clock = _store(tmp_path)
+    return ScheduleOps(store, clock=clock), store, clock
+
+
+@pytest.mark.parametrize(
+    ("outcome", "said"),
+    [
+        ("completed", "done"),
+        ("failed", "failed"),
+        ("stopped", "stopped part way"),
+        ("missed", "missed: it came too late to do"),
+        ("declined", "not done: the owner said no"),
+    ],
+)
+def test_the_list_says_how_a_repeating_request_last_ran(
+    tmp_path: Path, outcome: Outcome, said: str
+) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="pause the music", at="23:00", action="do", repeat="daily")
+    clock.now = _at(2026, 11, 20, 23, 0)
+    (due,) = store.take_due()
+    store.note(due.job, "started")
+    store.note(due.job, outcome)
+    clock.now += 60
+
+    assert _run(ops, "schedule_list").text.splitlines() == [
+        f"1. request 'pause the music', every day at 11:00 PM; last run today at 11:00 PM: {said}"
+    ]
+
+
+def test_a_run_jarvis_never_finished_says_started_and_is_not_run_again(tmp_path: Path) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="pause the music", in_minutes=5, action="do")
+    clock.now += 5 * 60
+    (due,) = store.take_due()
+    store.note(due.job, "started")  # and then Jarvis was ended before it could say more
+    reloaded = JobStore(tmp_path / "state" / "schedule.json", clock)
+    clock.now += 60
+
+    assert reloaded.take_due() == []
+    lines = ScheduleOps(reloaded, clock=clock).list_jobs({}).text.splitlines()
+    assert lines[0] == "None is scheduled. Recently:"
+    assert lines[1].startswith("1. request 'pause the music', last run today at 10:05 AM: started")
+    assert "not known" in lines[1]
+
+
+def test_a_reminder_said_is_listed_as_said_for_a_day_then_forgotten(tmp_path: Path) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="tea", in_minutes=20)
+    _run(ops, "schedule_add", text="milk", in_minutes=90)
+    clock.now += 20 * 60
+    (due,) = store.take_due()
+    store.note(due.job, "completed")
+
+    assert _run(ops, "schedule_list").text.splitlines() == [
+        "2. reminder 'milk', today at 11:30 AM",
+        "No longer scheduled:",
+        "1. reminder 'tea', last run today at 10:20 AM: said",
+    ]
+    clock.now += RESULT_KEEP_S
+    (only,) = _run(ops, "schedule_list").text.splitlines()
+    assert only.startswith("2. reminder 'milk'")
+
+
+def test_a_cancelled_job_takes_its_result_with_it(tmp_path: Path) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="stretch", every_minutes=30, repeat="every")
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+    store.note(due.job, "completed")
+
+    _run(ops, "schedule_cancel", id="1")
+
+    assert _run(ops, "schedule_list").spoken == "You have no reminders or scheduled requests."
+    saved = json.loads((tmp_path / "state" / "schedule.json").read_text(encoding="utf-8"))
+    assert saved["results"] == []
+
+
+def test_results_are_bounded_and_a_damaged_one_is_skipped(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    job = store.add({"text": "stretch", "in_minutes": 30})
+    for n in range(MAX_RESULTS + 5):
+        store.note(Job(n + 100, "remind", "x", "none", "", (), 0, clock.now), "completed")
+        clock.now += 1
+    path = tmp_path / "state" / "schedule.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["results"].append({"job": {"id": 9}, "outcome": "completed", "at": 1.0})
+    saved["results"].append({"job": saved["jobs"][0], "outcome": "exploded", "at": 1.0})
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    _jobs, results = store.listing()
+
+    assert len(results) == MAX_RESULTS
+    assert results[0].job.id == MAX_RESULTS + 104  # the newest first
+    assert [j.id for j in store.jobs()] == [job.id]
 
 
 @pytest.mark.parametrize(("foreign", "outside"), [(True, ()), (False, ("web",))])

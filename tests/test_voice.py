@@ -29,7 +29,7 @@ from jarvis.model import Delta, StrataModel
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import OpClass, Origin
-from jarvis.schedule import Due, Job
+from jarvis.schedule import Due, Job, Outcome
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
@@ -332,6 +332,7 @@ def _loop(
     asleep_s: Callable[[], float] = lambda: 0.0,
     after_sleep: Callable[[], None] = lambda: None,
     due: Callable[[], Sequence[Due]] = tuple,
+    ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
 ) -> VoiceLoop:
@@ -358,6 +359,7 @@ def _loop(
         asleep_s=asleep_s,
         after_sleep=after_sleep,
         due=due,
+        ran=ran,
         watching=watching,
     )
 
@@ -4098,6 +4100,64 @@ def test_a_due_request_goes_to_the_agent_as_the_owners_and_its_reply_is_spoken()
     assert origin is Origin.OWNER_SPEECH
     assert speaker.said == ["Paused."]
     assert speaker.chimes == 0
+
+
+@dataclass
+class Runs:
+    """What the loop kept of how each job ran, in order: (job id, outcome)."""
+
+    kept: list[tuple[int, str]] = field(default_factory=list[tuple[int, str]])
+    broken: bool = False
+
+    def __call__(self, job: Job, outcome: Outcome) -> None:
+        if self.broken:
+            msg = "the jobs file is gone"
+            raise OSError(msg)
+        self.kept.append((job.id, outcome))
+
+
+def test_a_due_request_keeps_started_then_how_the_agent_said_it_ended() -> None:
+    def declined(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        hooks.finished("declined")
+        return "Okay, I won't."
+
+    runs = Runs()
+    due = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    _run(_loop(Agent(declined), Mic(SILENCE), Speaker(), due=due, ran=runs))
+
+    assert runs.kept == [(2, "started"), (2, "declined")]
+
+
+def test_a_due_reminder_said_keeps_completed_and_a_missed_job_keeps_missed() -> None:
+    runs = Runs()
+    due = DueJobs([Due(_job(3, "remind", "stretch"), 1.0), Due(_job(4, "do", "x"), 3600.0)])
+
+    _run(_loop(Agent(), Mic(SILENCE), Speaker(), due=due, ran=runs))
+
+    assert runs.kept == [(3, "started"), (3, "completed"), (4, "missed")]
+
+
+def test_a_due_request_that_fails_keeps_failed() -> None:
+    def broken(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = "the agent broke"
+        raise RuntimeError(msg)
+
+    runs = Runs()
+    due = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    _run(_loop(Agent(broken), Mic(SILENCE), Speaker(), due=due, ran=runs))
+
+    assert runs.kept == [(2, "started"), (2, "failed")]
+
+
+def test_a_result_that_cannot_be_kept_does_not_stop_the_reminder() -> None:
+    speaker = Speaker()
+    due = DueJobs([Due(_job(3, "remind", "stretch"), 1.0)])
+
+    _run(_loop(Agent(), Mic(SILENCE), speaker, due=due, ran=Runs(broken=True)))
+
+    assert any("stretch" in line for line in speaker.said)
 
 
 def test_a_due_request_added_beside_outside_text_runs_with_that_text_counted() -> None:

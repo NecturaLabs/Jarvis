@@ -73,6 +73,13 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   hours late, and says how late it is. A scheduled request or a repeating reminder more than ten minutes
   late is not done but audited as missed, and a repeating job moves on to its next time: a request run hours
   late ("pause the music at midnight", at breakfast) does the wrong thing.
+- **How a run went.** Beside the jobs, the file keeps each job's latest result and when: missed,
+  started, completed, stopped, declined (the owner said no and nothing was done) or failed (the model did
+  not answer, or time ran out before any action succeeded). "started" is written before the job runs, so
+  a run Jarvis never finished stays "started", shown as not known, and is never retried: the job was
+  already moved on or removed when it was taken. A result is kept while its job is listed and for a day
+  after, at most 100; cancelling a job drops its result. `schedule_list` reads them, so the owner can ask
+  whether a job happened.
 
 ### Consequences
 
@@ -80,7 +87,7 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   says so when the service is not running.
 - Nothing is said while the owner dictates or a meeting runs; due jobs wait for it to end, and the late
   rules apply to the wait.
-- The words of each job are kept in the jobs file until it is said or cancelled, and in the audit log with
-  the `schedule_add` call that set it ([privacy](../privacy.md)).
+- The words of each job are kept in the jobs file until it is said or cancelled (and for a day after it ran,
+  with its result), and in the audit log with the `schedule_add` call that set it ([privacy](../privacy.md)).
 - A reminder is said even at the lock screen and over other audio, like an alarm. A scheduled request then
   asks its questions aloud like any other.

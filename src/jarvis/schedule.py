@@ -13,6 +13,12 @@ paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, a
 was due; anything else later than `LATE_S` is not done, but audited as missed, and a repeating job
 moves on to its next time. A request is never run hours late: "pause the music at midnight" is
 wrong at breakfast.
+
+The file also keeps how each job's latest run went (`Ran`): missed, started, completed, stopped,
+declined or failed, and when, so `schedule_list` can say whether it happened. "started" is written
+before a job runs, so a job whose run Jarvis never finished (it was stopped or crashed) says so; it
+is never run again for that time. A result is kept while its job is listed, and for
+`RESULT_KEEP_S` after that.
 """
 
 import contextlib
@@ -50,11 +56,23 @@ MAX_EVERY_MINUTES = 24 * 60
 LATE_S = 10 * 60.0  # later than this, a request or a repeating reminder is not done
 LATE_REMINDER_S = 6 * 3600.0  # a one-off reminder is still said this late
 POLL_S = 1.0  # how often the voice service looks at the jobs file
+RESULT_KEEP_S = 24 * 3600.0  # a run's result is listed this long after its job is gone
+MAX_RESULTS = 100
 
 type Action = Literal["remind", "do"]
 type Repeat = Literal["none", "daily", "weekdays", "weekends", "weekly", "every"]
+type Outcome = Literal["missed", "started", "completed", "stopped", "declined", "failed"]
 ACTIONS: tuple[Action, ...] = ("remind", "do")
 REPEATS: tuple[Repeat, ...] = ("none", "daily", "weekdays", "weekends", "weekly", "every")
+OUTCOMES: tuple[Outcome, ...] = ("missed", "started", "completed", "stopped", "declined", "failed")
+_OUTCOME_WORDS: dict[Outcome, str] = {
+    "missed": "missed: it came too late to do",
+    "started": "started, but Jarvis stopped before it ended, so whether it finished is not known",
+    "completed": "done",
+    "stopped": "stopped part way",
+    "declined": "not done: the owner said no",
+    "failed": "failed",
+}
 DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _DAYS_OF: dict[str, tuple[int, ...]] = {"weekdays": (0, 1, 2, 3, 4), "weekends": (5, 6)}
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
@@ -99,6 +117,15 @@ class Due:
             LATE_REMINDER_S if self.job.action == "remind" and self.job.repeat == "none" else LATE_S
         )
         return self.late_s > limit
+
+
+@dataclass(frozen=True, slots=True)
+class Ran:
+    """How a job's latest run went, and when it was recorded, in seconds since the epoch."""
+
+    job: Job
+    outcome: Outcome
+    at: float
 
 
 _SAYS_LATE_S = 120.0  # a reminder later than this says how late it is
@@ -326,6 +353,7 @@ class JobStore:
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._foreign = False  # the file was written by another version of Jarvis: never overwrite
+        self._results: list[Ran] = []  # as the file held them at the last read
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[tuple[int, list[Job]]]:
@@ -344,6 +372,7 @@ class JobStore:
         A file of another version holds none either, and is kept as it is (see `_write`).
         """
         self._foreign = False
+        self._results = []
         try:
             text = read_private(self._path)
             data = obj(json.loads(text or "{}"))
@@ -357,6 +386,9 @@ class JobStore:
         for item in objs(data.get("jobs")):
             with contextlib.suppress(KeyError, TypeError, ValueError):
                 jobs.append(_job(item))
+        for item in objs(data.get("results")):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                self._results.append(_ran(item))
         free = data.get("next_id")
         start = free if isinstance(free, int) else 1
         return max([start, *(job.id + 1 for job in jobs)]), jobs
@@ -373,14 +405,43 @@ class JobStore:
                 "leaves it alone; update Jarvis to change reminders"
             )
             raise OperationError(msg)
-        data = {"version": FILE_VERSION, "next_id": free, "jobs": [asdict(job) for job in jobs]}
+        data = {
+            "version": FILE_VERSION,
+            "next_id": free,
+            "jobs": [asdict(job) for job in jobs],
+            "results": [_ran_entry(ran) for ran in self._kept_results(jobs)],
+        }
         write_atomic(self._path, json.dumps(data, ensure_ascii=False, indent=1), mode=0o600)
         self._seen = None  # look again at once
+
+    def _kept_results(self, jobs: list[Job]) -> list[Ran]:
+        """Return each job's latest result still worth keeping, the newest first."""
+        listed = {job.id for job in jobs}
+        now = self._clock()
+        latest: dict[int, Ran] = {}
+        for ran in sorted(self._results, key=lambda ran: ran.at, reverse=True):
+            if ran.job.id not in latest and (ran.job.id in listed or now - ran.at < RESULT_KEEP_S):
+                latest[ran.job.id] = ran
+        return list(latest.values())[:MAX_RESULTS]
 
     def jobs(self) -> list[Job]:
         """Return every job, the soonest first."""
         with self._locked() as (_free, jobs):
             return sorted(jobs, key=lambda job: job.next)
+
+    def listing(self) -> tuple[list[Job], list[Ran]]:
+        """Return every job, the soonest first, and the latest result kept for each job run."""
+        with self._locked() as (_free, jobs):
+            return sorted(jobs, key=lambda job: job.next), self._kept_results(jobs)
+
+    def note(self, job: Job, outcome: Outcome) -> None:
+        """Keep `outcome` as how `job`'s latest run went, as of now.
+
+        A file written by a newer version of Jarvis is left alone, as `_write` says.
+        """
+        with self._locked() as (free, jobs):
+            self._results = [Ran(job, outcome, self._clock()), *self._results]
+            self._write(free, jobs)
 
     def add(
         self, args: dict[str, Any], *, foreign: bool = False, outside: Iterable[str] = ()
@@ -410,6 +471,8 @@ class JobStore:
         with self._locked() as (free, jobs):
             gone = [job for job in jobs if ident is None or job.id == ident]
             if gone:
+                cancelled = {job.id for job in gone}
+                self._results = [ran for ran in self._results if ran.job.id not in cancelled]
                 self._write(free, [job for job in jobs if job not in gone])
             return gone
 
@@ -496,12 +559,32 @@ def _job(item: dict[str, Any]) -> Job:
     )
 
 
+def _ran(item: dict[str, Any]) -> Ran:
+    """Return a run's result read back from the file; one that is not raises as `_job` does.
+
+    Raises:
+        ValueError: an unknown outcome.
+    """
+    outcome = str(item["outcome"])
+    if outcome not in OUTCOMES:
+        raise ValueError(outcome)
+    return Ran(_job(obj(item["job"])), outcome, float(item["at"]))
+
+
+def _ran_entry(ran: Ran) -> dict[str, object]:
+    return {"job": asdict(ran.job), "outcome": ran.outcome, "at": ran.at}
+
+
 def _origins(value: object) -> tuple[str, ...]:
     """Return the outside origins a job's entry holds: short texts, each once, sorted."""
     if not isinstance(value, list):
         return ()
     texts = cast("list[object]", value)
     return tuple(sorted({o for o in texts if isinstance(o, str) and 0 < len(o) <= MAX_ORIGIN}))
+
+
+def _kind(job: Job) -> str:
+    return "reminder" if job.action == "remind" else "request"
 
 
 def _words_of(jobs: Iterable[Job]) -> Origin:
@@ -563,18 +646,38 @@ class ScheduleOps:
         text = f"Added job {job.id} ({job.action}): {job.text!r}, {self._when(job)}."
         return Result(text, Origin.TOOL_STATUS, spoken=sentence)
 
+    def _last_run(self, ran: Ran) -> str:
+        words = _OUTCOME_WORDS[ran.outcome]
+        if ran.job.action == "remind" and ran.outcome == "completed":
+            words = "said"
+        moment = _local(ran.at)
+        clock = spoken_time(moment, twelve_hour=self._twelve_hour)
+        return f"last run {_on_day(moment, self._clock(), clock)}: {words}"
+
     def list_jobs(self, _args: dict[str, Any]) -> Result:
-        """List the reminders and scheduled requests, the soonest first."""
-        jobs = self._store.jobs()
-        if not jobs:
+        """List the reminders and scheduled requests, the soonest first, with how each last ran.
+
+        A job that is no longer listed (a one-off that ran) is still told for a while after it ran.
+        """
+        jobs, results = self._store.listing()
+        if not jobs and not results:
             sentence = "You have no reminders or scheduled requests."
             return Result(sentence, Origin.TOOL_STATUS, spoken=sentence)
+        last = {ran.job.id: ran for ran in results}
         lines = [
-            f"{job.id}. {'reminder' if job.action == 'remind' else 'request'} "
-            f"{job.text!r}, {self._when(job)}"
+            f"{job.id}. {_kind(job)} {job.text!r}, {self._when(job)}"
+            + (f"; {self._last_run(last[job.id])}" if job.id in last else "")
             for job in jobs
         ]
-        return Result("\n".join(lines), _words_of(jobs))
+        listed = {job.id for job in jobs}
+        gone = [ran for ran in results if ran.job.id not in listed]
+        if gone:
+            lines.append("No longer scheduled:" if jobs else "None is scheduled. Recently:")
+            lines.extend(
+                f"{ran.job.id}. {_kind(ran.job)} {ran.job.text!r}, {self._last_run(ran)}"
+                for ran in gone
+            )
+        return Result("\n".join(lines), _words_of([*jobs, *(ran.job for ran in gone)]))
 
     def cancel(self, args: dict[str, Any]) -> Result:
         """Cancel one job by its number, or every job.
@@ -637,7 +740,7 @@ class ScheduleOps:
             ),
             Operation(
                 "schedule_list",
-                "List reminders and scheduled requests by number.",
+                "List reminders and scheduled requests by number, and how each last ran.",
                 {"type": "object", "properties": {}, "additionalProperties": False},
                 self.list_jobs,
                 side_effect=False,

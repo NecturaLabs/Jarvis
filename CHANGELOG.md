@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Asking what is scheduled now also says how each job last ran and when: done, stopped, declined,
+  failed, missed, or started with the end not known, so "did the 11 pm pause happen?" gets an answer (#67).
+  A one-off job that ran is still listed for a day.
 - The audit log masks token-shaped secrets (private keys, GitHub, OpenAI-style, Slack and AWS keys, bearer
   tokens, JWTs, a URL's password) in everything it records, so a token in a file Jarvis read no longer
   reaches the log, the chat archive or `jarvis archive` (#69). The model still reads the file as it is.
