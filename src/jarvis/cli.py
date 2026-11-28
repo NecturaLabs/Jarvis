@@ -3396,12 +3396,12 @@ def cmd_logs(_args: argparse.Namespace) -> int:
 
 
 def _follow_journal(cmd: list[str]) -> int:
-    colour = cliout.colour()
+    view = logview.LogView(colour=cliout.colour())
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding="utf-8") as journal:
         stream = cast("TextIO", journal.stdout)
         try:
             for entry in stream:
-                line = logview.format_entry(entry, colour=colour)
+                line = view.format(entry)
                 if line is not None:
                     print(line, flush=True)
             return journal.wait()

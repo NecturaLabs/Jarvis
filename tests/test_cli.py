@@ -35,7 +35,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import main
 from jarvis.cliout import strip
 from jarvis.confirmkey import ConfirmKey
-from jarvis.logview import format_entry
+from jarvis.logview import LogView, format_entry
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis.pc.hearing import Listening
@@ -162,6 +162,30 @@ def test_live_log_formats_both_services_and_hides_successful_probes(
     assert called[:2] == ["journalctl", "--user"]
     assert "-f" in called
     assert not output.err
+
+
+def test_a_traceback_split_over_journal_lines_shows_as_an_error_to_its_end() -> None:
+    def entry(message: str) -> str:
+        unit = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
+        return json.dumps(unit | {"MESSAGE": message})
+
+    view = LogView(colour=False)
+    lines = [
+        view.format(entry(message))
+        for message in (
+            "INFO jarvis.voice: listening for the wake word",
+            "Traceback (most recent call last):",
+            '  File "jarvis", line 10, in <module>',
+            "RuntimeError: the microphone is gone",
+            "ERROR jarvis.agent: the model call failed",
+            "  detail of that error",
+            "INFO jarvis.voice: resumed: listening for the wake word",
+            "a line of its own",
+        )
+    ]
+
+    levels = [line.split()[1] if line else None for line in lines]
+    assert levels == ["INFO", "ERROR", "ERROR", "ERROR", "ERROR", "ERROR", "INFO", "INFO"]
 
 
 def test_live_log_uses_the_local_offset_at_the_time_of_each_entry(

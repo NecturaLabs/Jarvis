@@ -17,6 +17,7 @@ _MODEL_PROBE = re.compile(r'HTTP Request: GET https?://[^\s?"#]+/v1/models "HTTP
 _TERMINAL_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 _MAX_OCTET = 255
+_TRACEBACK = "Traceback (most recent call last):"
 _SOURCE_COLOURS = {"Jarvis": "1;36", "Strata": "1;35"}
 _LEVEL_COLOURS = {
     "CRIT": "1;31",
@@ -65,44 +66,79 @@ def _priority(value: object) -> str:
     return "LOG"
 
 
-def format_entry(line: str, *, colour: bool) -> str | None:
-    """Format journal JSON as local time, service, level, and message."""
+class LogView:
+    """Format a stream of journal JSON lines, one entry at a time.
+
+    journald keeps each line Jarvis writes as an entry of its own, so the lines after a log
+    record's first (a traceback under `log.exception`, or an uncaught one) carry no level.
+    Such a line takes the level of the record it follows, and a traceback is an error.
+    """
+
+    def __init__(self, *, colour: bool) -> None:
+        """Format with terminal colours or without."""
+        super().__init__()
+        self._colour = colour
+        self._carried = ""  # the level of the Jarvis record the next bare line belongs to
+
+    def format(self, line: str) -> str | None:
+        """Return the entry as local time, service, level and message; None to leave it out."""
+        fields = _fields(line)
+        message = _clean(fields.get("MESSAGE")) if fields is not None else ""
+        if fields is None or not message.strip():
+            return None
+
+        source, component = _source(fields)
+        level = _priority(fields.get("PRIORITY"))
+        if source == "Jarvis" and not component:
+            if match := _PYTHON_LOG.match(message):
+                if level in {"INFO", "LOG"}:
+                    level = _PYTHON_LEVELS.get(match[1], match[1])
+                self._carried = level
+                component = match[2].removeprefix("jarvis.")
+                message = message[match.end() :]
+                if level == "INFO" and component == "httpx" and _MODEL_PROBE.fullmatch(message):
+                    return None
+            elif level in {"INFO", "LOG"}:
+                if message.startswith(_TRACEBACK):
+                    self._carried = "ERROR"
+                level = self._carried or level
+        elif source == "Strata" and not component:
+            message = message.removeprefix("[strata] ")
+        return self._line(fields, source, component, level, message)
+
+    def _line(
+        self, fields: dict[str, object], source: str, component: str, level: str, message: str
+    ) -> str:
+        stamp = _timestamp(fields.get("__REALTIME_TIMESTAMP"))
+        tag = f"{source:<6}"
+        severity = f"{level:<5}"
+        label = f"[{component}] " if component else ""
+        indent = " " * (len(stamp) + len(tag) + len(severity) + len(label) + 6)
+        if self._colour:
+            stamp = _paint(stamp, "2")
+            tag = _paint(tag, _SOURCE_COLOURS.get(source, "1"))
+            if style := _LEVEL_COLOURS.get(level):
+                severity = _paint(severity, style)
+            label = _paint(label, "2") if label else ""
+        return f"{stamp}  {tag}  {severity}  {label}" + message.replace("\n", "\n" + indent)
+
+
+def _fields(line: str) -> dict[str, object] | None:
     try:
         entry: object = json.loads(line)
     except json.JSONDecodeError:
         return None
-    if not isinstance(entry, dict):
-        return None
-    fields = cast("dict[str, object]", entry)
-    message = _TERMINAL_ESCAPE.sub("", _message(fields.get("MESSAGE"))).replace("\r\n", "\n")
-    message = _CONTROLS.sub("�", message).expandtabs(4).rstrip()
-    if not message.strip():
-        return None
+    return cast("dict[str, object]", entry) if isinstance(entry, dict) else None
 
-    source, component = _source(fields)
-    level = _priority(fields.get("PRIORITY"))
-    if source == "Jarvis" and not component and (match := _PYTHON_LOG.match(message)):
-        if level in {"INFO", "LOG"}:
-            level = _PYTHON_LEVELS.get(match[1], match[1])
-        component = match[2].removeprefix("jarvis.")
-        message = message[match.end() :]
-        if level == "INFO" and component == "httpx" and _MODEL_PROBE.fullmatch(message):
-            return None
-    elif source == "Strata" and not component:
-        message = message.removeprefix("[strata] ")
 
-    stamp = _timestamp(fields.get("__REALTIME_TIMESTAMP"))
-    tag = f"{source:<6}"
-    severity = f"{level:<5}"
-    label = f"[{component}] " if component else ""
-    indent = " " * (len(stamp) + len(tag) + len(severity) + len(label) + 6)
-    if colour:
-        stamp = _paint(stamp, "2")
-        tag = _paint(tag, _SOURCE_COLOURS.get(source, "1"))
-        if style := _LEVEL_COLOURS.get(level):
-            severity = _paint(severity, style)
-        label = _paint(label, "2") if label else ""
-    return f"{stamp}  {tag}  {severity}  {label}" + message.replace("\n", "\n" + indent)
+def _clean(value: object) -> str:
+    message = _TERMINAL_ESCAPE.sub("", _message(value)).replace("\r\n", "\n")
+    return _CONTROLS.sub("\N{REPLACEMENT CHARACTER}", message).expandtabs(4).rstrip()
+
+
+def format_entry(line: str, *, colour: bool) -> str | None:
+    """Format one journal JSON line on its own, with no record before it."""
+    return LogView(colour=colour).format(line)
 
 
 def _paint(text: str, style: str) -> str:

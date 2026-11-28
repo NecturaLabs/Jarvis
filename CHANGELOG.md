@@ -627,7 +627,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - `jarvis` and `jarvis logs` show local timestamps, colour-coded service and severity tags, and
-  indented multiline messages in the live log. Successful model checks are hidden from the view.
+  indented multiline messages in the live log. Successful model checks are hidden from the view, and
+  every line of a traceback shows at the error's level.
 - With barge-in on, say the wake word while Jarvis is still looking something up or waiting for the
   model to cancel the old request and start a new one.
 - Spoken replies are shorter: an action you notice at once (music, volume, an app) that went as asked
