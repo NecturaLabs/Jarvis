@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `strata.resident_experts` runs Strata in its resident mode: RAM holds only the experts the card
+  does not, as many as fit with `strata.min_free_ram_mib` left free, and the rest are read from the
+  model file. The memory check then lets the model start beside a game that leaves too little room for
+  a full copy, and refuses only when the margin itself is not free.
 - `jarvis doctor` warns when the Strata on this PC is out of date, and `jarvis update --apply`
   updates it with Strata's own updater, test-starting the new engine with Jarvis's VRAM reserve and
   then removing the engines and Control versions nothing uses (ADR 0032). The doctor warning about

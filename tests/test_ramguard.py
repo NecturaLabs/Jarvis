@@ -1279,3 +1279,38 @@ def test_an_update_restarts_the_server_when_it_fits(
     meminfo(tmp_path, monkeypatch, available=64 * GIB)
 
     assert update.no_room_for_the_model() is False
+
+
+def test_in_resident_mode_strata_fits_the_experts_to_the_free_memory_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The heaviest load measured beside Jarvis left 17 GiB for a 36.5 GiB model: refused in full.
+    cfg = local(tmp_path, resident_experts=True)
+    meminfo(tmp_path, monkeypatch, available=17 * GIB)
+
+    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata)
+
+    assert not verdict.short
+    assert "only what fits" in verdict.summary
+    assert "17.0 GiB available" in verdict.summary
+
+
+def test_in_resident_mode_too_little_for_the_margin_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = local(tmp_path, resident_experts=True)
+    meminfo(tmp_path, monkeypatch, available=3 * GIB)
+
+    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata)
+
+    assert verdict.short
+    assert "strata.min_free_ram_mib" in verdict.text
+
+
+def test_the_units_check_lets_a_resident_profile_start_beside_a_game(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    services.write_strata_profile(local(tmp_path, resident_experts=True))
+    meminfo(tmp_path, monkeypatch, available=15 * GIB)
+
+    assert _run_guard(capsys) == (0, "")
