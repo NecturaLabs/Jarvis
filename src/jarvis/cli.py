@@ -32,6 +32,7 @@ from jarvis import (
     config,
     control,
     handoff,
+    logview,
     models,
     modes,
     paths,
@@ -225,7 +226,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("start", "start Jarvis: the voice service and its model server"),
             ("stop", "stop Jarvis and free the model"),
             ("restart", "restart Jarvis after a config change"),
-            ("logs", "follow Jarvis's live log (Ctrl+C to leave)"),
+            ("logs", "follow the live service log"),
             ("archive", "export saved transcripts and recordings to a private ZIP"),
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
@@ -264,6 +265,10 @@ _NAME_WIDTH = 15
 HELP_WIDTH = 80
 # What a command's own help adds to its one-line summary.
 _DETAILS = {
+    "logs": (
+        "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
+        "Routine successful model checks are hidden."
+    ),
     "acp": (
         "A coding app starts this and talks to it on standard input and output, one JSON "
         "message a line; never run it by hand. Each session is a chat conversation of its own "
@@ -3370,12 +3375,39 @@ def cmd_logs(_args: argparse.Namespace) -> int:
         "-n",
         "30",
         "-o",
-        "cat",
+        "json",
+        f"--output-fields={logview.FIELDS}",
+        "--all",
+        "--no-pager",
+        "--quiet",
     ]
     try:
-        return subprocess.run(cmd, check=False).returncode
+        return _follow_journal(cmd)
     except KeyboardInterrupt:
         return 0
+    except BrokenPipeError:
+        # Python would try to flush the closed pipe again on exit.
+        with Path(os.devnull).open("wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
+    except OSError as exc:
+        print(f"jarvis: could not read the journal: {exc}", file=sys.stderr)
+        return 1
+
+
+def _follow_journal(cmd: list[str]) -> int:
+    colour = cliout.colour()
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding="utf-8") as journal:
+        stream = cast("TextIO", journal.stdout)
+        try:
+            for entry in stream:
+                line = logview.format_entry(entry, colour=colour)
+                if line is not None:
+                    print(line, flush=True)
+            return journal.wait()
+        finally:
+            if journal.poll() is None:
+                journal.terminate()
 
 
 def _pc_audio_summary(audio: config.AudioConfig) -> str:
