@@ -1002,8 +1002,8 @@ def shared_turns(config: Config, via: str | None, session: str) -> SharedTurns |
 
 # Tools that show the owner a picture in the chat window, which `jarvis acp` has no place for.
 SHOWS_PICTURES = frozenset({"image_search", "show_image"})
-# Tools that draw in the chat window itself (the todo panel, the picker), which no other caller has.
-CHAT_WINDOW_ONLY = frozenset({TODO_NAME, askowner.NAME})
+# Front ends that show the todo list: the chat's panel, and an ACP client's plan (`jarvis acp`).
+SHOWS_TODOS = frozenset({"chat", "acp"})
 # How Jarvis answers, not tools: never switched off.
 ALWAYS_OFFERED = frozenset({"no_action", "think_harder", "stay_quiet", USE_TOOLS})
 
@@ -1129,7 +1129,8 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     `config` is the mode's own (`modes.effective`). A tool switched off is not offered at all:
     by `boundaries.classes`, by coding mode's `tools_off`, `sing` and `chat_hand_off` where the
     caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvis acp`),
-    the todo list and the picker (`todo_write`, `ask_owner`) anywhere but in the chat window,
+    the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`)
+    anywhere but there and in `jarvis acp` (`SHOWS_TODOS`),
     and `switch_model` where there is no model server to switch (`can_switch`).
     """
     off: set[str] = {
@@ -1137,7 +1138,8 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         *(config.coding.tools_off if coding else ()),
         *(MAKES_SOUND | {handoff.NAME} if via in SOUNDLESS else ()),
         *(SHOWS_PICTURES if via == "acp" else ()),
-        *(CHAT_WINDOW_ONLY if via != "chat" else ()),
+        *(() if via == "chat" else {askowner.NAME}),  # the picker draws in the chat window
+        *(() if via in SHOWS_TODOS else {TODO_NAME}),
     }
     if not can_switch:
         off.add(SWITCH_MODEL)
@@ -1278,7 +1280,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     watch = _screen_watch(audit) if via is None else None  # only the voice service runs watches
     elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
     shared_profile = mode is not None and not modes.own_model(config)
-    todos = TodoList() if via == "chat" else None  # both modes share them: one conversation
+    todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
     forgetter = Forgetter()  # the agent is made below, after the operations
     persona = PersonaStore(paths.persona_file())  # one style for every front end

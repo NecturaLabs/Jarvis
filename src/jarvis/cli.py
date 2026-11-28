@@ -100,6 +100,7 @@ if TYPE_CHECKING:
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
+    from jarvis.todos import Todo
     from jarvis.voice import VoiceLoop
 
 log = logging.getLogger(__name__)
@@ -1470,7 +1471,13 @@ class _NormalSession:
     def __init__(self, cfg: config.Config, session_id: str) -> None:
         super().__init__()
         self._section = cfg.chat
-        self._agent = build(cfg, via="acp", session=session_id, units=StrataUnits()).agent
+        jarvis = build(cfg, via="acp", session=session_id, units=StrataUnits())
+        self._agent, self._todos = jarvis.agent, jarvis.todos
+
+    def follow_plan(self, listener: Callable[[tuple[Todo, ...]], None]) -> None:
+        """Call `listener` with the todo list after every change."""
+        if self._todos is not None:
+            self._todos.subscribe(listener)
 
     def handle(self, text: str, hooks: Hooks, *, pictures: Sequence[Picture] = ()) -> str:
         """Answer `text`."""
@@ -1508,10 +1515,18 @@ class _CodingSession:
         super().__init__()
         self._config: config.Config = cfg
         self._session_id = session_id
-        self._agent = build(cfg, via="acp", session=session_id, mode="coding").agent
+        jarvis = build(cfg, via="acp", session=session_id, mode="coding")
+        self._agent, self._todos = jarvis.agent, jarvis.todos
+        self._plan_listeners: list[Callable[[tuple[Todo, ...]], None]] = []
         self._first = first
         self._effort = ""  # the effort the session chose, kept across a new agent
         self._folder = ""  # the session's project folder, kept across a new agent the same way
+
+    def follow_plan(self, listener: Callable[[tuple[Todo, ...]], None]) -> None:
+        """Call `listener` with the todo list after every change, a new agent's list too."""
+        self._plan_listeners.append(listener)
+        if self._todos is not None:
+            self._todos.subscribe(listener)
 
     def set_effort(self, level: str) -> None:
         """Think at `level` from the next request on."""
@@ -1546,11 +1561,16 @@ class _CodingSession:
             return line
         if cfg != self._config:
             try:
-                agent = build(cfg, via="acp", session=self._session_id, mode="coding").agent
+                jarvis = build(cfg, via="acp", session=self._session_id, mode="coding")
             except SetupError as exc:
                 return str(exc)
+            agent = jarvis.agent
             agent.memory.adopt(self._agent.memory)  # a reopened session's talk is kept
             self._agent, self._config = agent, cfg
+            self._todos = jarvis.todos
+            if self._todos is not None:
+                for listener in self._plan_listeners:
+                    self._todos.subscribe(listener)
             if self._effort:
                 self.set_effort(self._effort)
             if self._folder:

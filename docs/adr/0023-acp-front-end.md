@@ -22,7 +22,9 @@ Add `jarvis acp`, a front end to the agent `jarvis chat` already has.
   and limits, its own conversation in memory (none kept on disk, and the chat's conversation file is left
   alone), and the one model Strata serves, reached over HTTP as the chat reaches it. Nothing loads a
   second model. No sound is made, and the tools that show a picture in the chat window are not offered,
-  because the client has no place for them. Jarvis loads no MCP servers, so a session's `mcpServers` and
+  because the client has no place for them. The todo list (`todo_write`) is offered, and each change goes
+  to the client whole as the session's plan (a `plan` session update, every task at medium priority); the
+  chat's picker (`ask_owner`) is not. Jarvis loads no MCP servers, so a session's `mcpServers` and
   `cwd` are ignored. Requests have the chat's provenance: the owner's own typed words. A picture block is
   decoded under a size limit and checked like any picture, and what it shows counts as outside data.
 - **A small hand-written JSON-RPC 2.0 loop** (`acp.py`), one message a line, for `initialize`,

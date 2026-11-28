@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In T3 Code (`jarvis acp`), Jarvis keeps a todo list for work of several steps, and the client shows it as
+  the session's plan, updated as each task starts and finishes (#74).
 - The audit log masks token-shaped secrets (private keys, GitHub, OpenAI-style, Slack and AWS keys, bearer
   tokens, JWTs, a URL's password) in everything it records, so a token in a file Jarvis read no longer
   reaches the log, the chat archive or `jarvis archive` (#69). The model still reads the file as it is.

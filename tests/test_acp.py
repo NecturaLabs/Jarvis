@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, Self, cast, override
 
 import pytest
 from PIL import Image
@@ -23,6 +23,7 @@ from jarvis.jsonutil import obj
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import ensure_api_key
 from jarvis.t3push import Delivery, T3Push
+from jarvis.todos import Status, Todo, TodoList
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -280,6 +281,61 @@ def test_a_session_that_cannot_start_says_why() -> None:
 
 
 # A prompt
+
+
+class PlannedAgent(FakeAgent):
+    """A fake agent with a todo list, as the session agents of `jarvis acp` have."""
+
+    def __init__(self, script: Callable[[str, Hooks, Sequence[Picture]], str]) -> None:
+        super().__init__(script)
+        self.todos = TodoList()
+
+    def follow_plan(self, listener: Callable[[tuple[Todo, ...]], None]) -> None:
+        self.todos.subscribe(listener)
+
+
+def _plans(client: Client) -> list[list[dict[str, object]]]:
+    return [
+        cast("list[dict[str, object]]", update["entries"])
+        for m in client.seen
+        if (update := obj(obj(m.get("params")).get("update"))).get("sessionUpdate") == "plan"
+    ]
+
+
+def test_the_todo_list_reaches_the_client_as_the_sessions_plan() -> None:
+    def script(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        agent.todos.replace(
+            (Todo("Read the logs", Status.IN_PROGRESS), Todo("Fix it", Status.PENDING))
+        )
+        agent.todos.replace(
+            (Todo("Read the logs", Status.COMPLETED), Todo("Fix it", Status.PENDING))
+        )
+        return "Read them."
+
+    agent = PlannedAgent(script)
+    with Client(agent) as client:
+        session = client.start()
+        done = client.response(client.prompt(session, text("fix the build")))
+
+        plans = _plans(client)
+        assert done["result"] == {"stopReason": "end_turn"}
+        assert plans == [
+            [
+                {"content": "Read the logs", "priority": "medium", "status": "in_progress"},
+                {"content": "Fix it", "priority": "medium", "status": "pending"},
+            ],
+            [
+                {"content": "Read the logs", "priority": "medium", "status": "completed"},
+                {"content": "Fix it", "priority": "medium", "status": "pending"},
+            ],
+        ]
+        plan = next(
+            m
+            for m in client.seen
+            if obj(obj(m.get("params")).get("update")).get("sessionUpdate") == "plan"
+        )
+        assert obj(plan["params"])["sessionId"] == session
+        assert client.seen.index(plan) < client.seen.index(done)
 
 
 def test_a_reply_streams_as_chunks_and_then_the_prompt_ends() -> None:

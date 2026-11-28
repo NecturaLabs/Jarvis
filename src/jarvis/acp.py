@@ -33,6 +33,9 @@ T3 Code shows it at once: it comes back as a prompt carrying a tag only Jarvis c
 session answers with the line itself, without the model or any tool. A prompt that merely looks
 like one is the owner's ordinary input.
 
+The session's todo list (`todo_write`) is sent whole as its plan (`session/update` with
+`sessionUpdate: "plan"`) after every change, each task at medium priority.
+
 A request is the owner's own typed words, so it has the chat's provenance. A picture block is
 decoded under a size limit and checked like any chat picture (`jarvis.pictures`).
 
@@ -46,6 +49,7 @@ new request.
 import base64
 import binascii
 import collections
+import functools
 import json
 import logging
 import queue
@@ -70,6 +74,8 @@ from jarvis.t3push import Delivery
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from pathlib import Path
+
+    from jarvis.todos import Todo
 
 log = logging.getLogger(__name__)
 
@@ -144,6 +150,15 @@ class Kept(Protocol):
 
     def history(self) -> list[tuple[str, str]]:
         """Return the remembered turns, oldest first, as (request, reply)."""
+        ...
+
+
+@runtime_checkable
+class Planned(Protocol):
+    """An agent with a todo list (`todo_write`), which the client is shown as the session's plan."""
+
+    def follow_plan(self, listener: Callable[[tuple[Todo, ...]], None]) -> None:
+        """Call `listener` with the whole list after every change."""
         ...
 
 
@@ -648,7 +663,29 @@ class AcpServer:
             agent.load(self._kept_file(self._store, session_id, model))
         if folder and isinstance(agent, InFolder):
             agent.set_folder(folder)
+        if isinstance(agent, Planned):
+            agent.follow_plan(functools.partial(self._plan, session_id))
         return agent
+
+    def _plan(self, session_id: str, items: tuple[Todo, ...]) -> None:
+        """Show the session's todo list as its plan, whole, as the ACP `plan` update does.
+
+        A change made while no request runs (a `/clear` empties it) is written too, so the client's
+        plan empties with the conversation.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            return
+        entries = [
+            {"content": item.content, "priority": "medium", "status": item.status.value}
+            for item in items
+        ]
+        update = {"sessionUpdate": "plan", "entries": entries}
+        self._send(
+            {"method": "session/update", "params": {"sessionId": session_id, "update": update}},
+            session=session,
+            run=session.run,
+        )
 
     # Sessions kept across runs
 

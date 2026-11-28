@@ -2,7 +2,8 @@
 
 The list belongs to the conversation: `/compact` leaves it, `/clear` and a resumed conversation
 start it empty (the registry's resets). The operation changes nothing outside the chat, so it is
-`safe`; it is offered only to the chat window (`jarvis chat`), never by voice.
+`safe`; it is offered only where the list is shown: the chat window (`jarvis chat`) and an ACP
+client (`jarvis acp`, as the session's plan), never by voice.
 """
 
 import threading

@@ -36,7 +36,7 @@ from jarvis.confirmkey import ConfirmKey
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis.pc.hearing import Listening
-from jarvis.secretfile import write_private, write_private_json
+from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
 from jarvis.todos import TodoList
 from jarvis.voice import PcListener
@@ -512,7 +512,7 @@ class _Acp:
         def build(cfg: config.Config, **kwargs: object) -> SimpleNamespace:
             self.configs.append(cfg)
             self.built.append(kwargs)
-            return SimpleNamespace(agent=self.agent)
+            return SimpleNamespace(agent=self.agent, todos=None)  # as `app.build` returns them
 
         def switch(
             cfg: config.Config, to: str, _say: object, source: str, *, only_if: Callable[[], bool]
@@ -1506,6 +1506,20 @@ def test_a_chat_that_keeps_no_archive_deletes_the_one_kept_before(
     (app,) = opened
     assert app._services.archive is None  # pyright: ignore[reportPrivateUsage] - what the chat app was given
     assert not list(folder.iterdir())
+
+
+def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
+    ensure_api_key(paths.strata_key_file())
+    session = cli._NormalSession(config.Config(), "s1")  # pyright: ignore[reportPrivateUsage] - what jarvis acp makes
+    seen: list[tuple[str, ...]] = []
+    session.follow_plan(lambda items: seen.append(tuple(item.content for item in items)))
+    todo = session._agent._registry.get("todo_write")  # pyright: ignore[reportPrivateUsage] - the tool the model calls
+    assert todo is not None
+
+    todo.run({"todos": [{"content": "Read the logs", "status": "in_progress"}]})
+    session.forget()
+
+    assert seen == [("Read the logs",), ()]
 
 
 def test_t3_code_sessions_are_not_kept_when_the_chat_keeps_no_archive() -> None:
