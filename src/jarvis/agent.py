@@ -52,6 +52,7 @@ from jarvis.persona import style_note
 from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
+from jarvis.redact import redact
 from jarvis.sentences import looped_at, sentence_end
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
@@ -2924,7 +2925,7 @@ class Agent:
         if result.acted:
             shown["acted"] = True
         kept = (
-            {"text": result.text[:MAX_AUDIT_TEXT]}
+            {"text": redact(result.text)[:MAX_AUDIT_TEXT]}
             if op.audit_text
             else {
                 "text_sha256": hashlib.sha256(result.text.encode()).hexdigest(),

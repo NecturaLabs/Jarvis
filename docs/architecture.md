@@ -177,6 +177,7 @@ All paths are under `src/jarvis/`. The tables say what a module owns and what it
 | `paths.py` | XDG config, state and data folders, and the fixed file names inside them. |
 | `files.py` | `write_atomic`: write through a temp file and a rename. |
 | `pictures.py` | `Picture` and `prepare`: Pillow's PNG, JPEG, WebP, GIF and BMP decoders only, the pixel count checked before decoding (40 million at most), the first frame turned upright and shrunk to 1,568 pixels on its longest side, then encoded again as PNG (JPEG for a large photo); `read_file` (a regular file of at most 20 MB), `pasted_path` (a dropped file's path or `file://` address) and `newest` (the latest screenshot); `PictureCache`, the pictures the chat shows, 0600 in `chat-pictures` under the state folder, named by their content, the newest 50 kept. |
+| `redact.py` | `redact` and `redact_value`: mask token-shaped secrets (private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's password) in what the audit log keeps; a long token keeps its first 6 and last 4 characters, each mask says `[redacted]`. | Mask what the model reads. |
 | `secretfile.py` | `write_private` and `read_private`: mode 0600 files, symlinks and foreign owners refused; the Strata API key reader. |
 | `jsonutil.py` | `obj` and `objs`: typed access to JSON from outside. |
 
@@ -381,7 +382,7 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
 - the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent.py`;
 - confirmation: `agent.py` and `voice.py`, with `is_yes` in `policy.py`;
-- the audit log: `audit.py`, and its local session transcript and WAV export, `transcripts.py`;
+- the audit log: `audit.py` with its secret masking, `redact.py`, and its local session transcript and WAV export, `transcripts.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;

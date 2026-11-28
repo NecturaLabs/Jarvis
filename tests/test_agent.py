@@ -309,6 +309,21 @@ def test_an_action_that_ran_with_a_caveat_may_be_reported() -> None:
     assert logged["acted"] is True
 
 
+def test_a_token_in_a_result_is_masked_in_the_audit_but_not_for_the_model() -> None:
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    text = "x" * 280 + f" token = {token}"  # the token crosses the audit's 300-character cut
+    read = Counter().op("read_file", side_effect=False, text=text)
+    model = ScriptedModel([_call("read_file"), _say("It holds a token.")])
+    agent, audit = _agent(model, [read])
+
+    agent.handle("what is in that config file", NO_CONFIRM)
+
+    assert token in json.dumps(model.seen[1])
+    (logged,) = [e for e in audit.events if e["event"] == "tool_result"]
+    assert "ghp_a1" in str(logged["text"])
+    assert "a1B2c3D4" not in json.dumps(audit.events)
+
+
 def test_a_claim_after_only_a_look_up_is_challenged() -> None:
     counter = Counter()
     replies = [_call("now_playing"), _say("Paused it for you."), _say("Jazz is playing.")]

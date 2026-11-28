@@ -4,8 +4,9 @@ The log holds what was said (the owner's requests and, with PC audio on, other p
 file is private (mode 0600 in a 0700 folder) and bounded: when it passes `max_bytes` it is moved to
 `<name>.1` (the older ones to `.2` and on, up to `generations`, the oldest dropped) and started
 again. What a write puts in a file is not in it: the agent records such arguments as a SHA-256 and
-a length (`Operation.hashed`). Recording never fails the caller: an event that cannot be written
-goes to the service log instead.
+a length (`Operation.hashed`). Token-shaped secrets in any field (a key in a file Jarvis read) are
+masked before the event is written or handed to a watcher (`jarvis.redact`). Recording never fails
+the caller: an event that cannot be written goes to the service log instead.
 """
 
 import contextlib
@@ -20,6 +21,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from jarvis.jsonutil import obj
+from jarvis.redact import redact_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -112,7 +114,7 @@ class AuditLog:
         entry: dict[str, object] = {
             "ts": datetime.now(UTC).isoformat(),
             "event": event,
-            **fields,
+            **{name: redact_value(value) for name, value in fields.items()},
             **self._tags,
         }
         with self._lock:

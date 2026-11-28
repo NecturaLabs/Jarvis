@@ -136,6 +136,28 @@ def test_archive_keeps_chat_and_voice_transcripts_and_both_speakers_recordings(
         assert all("unrelated" not in name for name in saved.namelist())
 
 
+def test_archive_holds_no_token_from_a_request_reply_or_chat_log(home: Path) -> None:
+    token = "xoxb-1234567890-0987654321-AbCdEfGhIjKl"
+    state = paths.state_dir()
+    audit = AuditLog(paths.audit_file(), tags={"via": "voice"})
+    audit.record("request", origin="owner_speech", text=f"my token is {token}")
+    audit.record("reply", text=f"Your token is {token}.")
+    chat = AuditLog(None)  # the chat window archives the events it reads back from the log
+    chat.record("request", text=f"is {token} still valid?")
+    archive = ChatArchive(state / "chat-archive", keep=2)
+    for entry in chat.events:
+        archive.record(entry)
+    archive.save(Conversation(1000))
+    destination = home / "archive.zip"
+
+    assert main(["archive", str(destination)]) == 0
+
+    with ZipFile(destination) as saved:
+        everything = b"".join(saved.read(name) for name in saved.namelist())
+    assert b"Your token is xoxb-1[redacted]" in everything
+    assert token.encode() not in everything
+
+
 def test_archive_preserves_an_existing_destination(home: Path) -> None:
     destination = home / "archive.zip"
     destination.write_text("existing file", encoding="utf-8")

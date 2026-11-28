@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The audit log masks token-shaped secrets (private keys, GitHub, OpenAI-style, Slack and AWS keys, bearer
+  tokens, JWTs, a URL's password) in everything it records, so a token in a file Jarvis read no longer
+  reaches the log, the chat archive or `jarvis archive` (#69). The model still reads the file as it is.
 - Model-call audit events record prompt, completion and reused token counts when the server supplies
   them, alongside the time each call took.
 - Called through the PC's audio (a call, a video) rather than your microphone, Jarvis no longer chimes: a

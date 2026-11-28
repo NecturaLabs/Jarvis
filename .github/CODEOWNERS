@@ -23,6 +23,7 @@
 /src/jarvis/shortcuts.py         @Nectura
 /src/jarvis/ratelimit.py         @Nectura
 /src/jarvis/audit.py             @Nectura
+/src/jarvis/redact.py            @Nectura
 /src/jarvis/secretfile.py        @Nectura
 /src/jarvis/services.py          @Nectura
 /src/jarvis/config.py            @Nectura

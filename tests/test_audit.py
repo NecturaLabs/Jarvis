@@ -248,3 +248,19 @@ def test_a_watcher_gets_the_events_recorded_while_it_watches_and_no_others() -> 
 
     assert seen == ["during", "bad", "after_bad"]
     assert [e["event"] for e in log.events] == ["before", "during", "bad", "after_bad", "after"]
+
+
+def test_a_token_is_masked_in_the_file_and_for_a_watcher(tmp_path: Path) -> None:
+    token = "sk-proj-" + "Zx9" * 12
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path)
+    seen: list[dict[str, object]] = []
+
+    with log.watching(seen.append):
+        log.record("tool_result", text=f"key={token}", args={"lines": [token]}, ok=True)
+
+    assert token not in path.read_text(encoding="ascii")
+    assert token not in json.dumps(seen)
+    (entry,) = _lines(path)
+    assert entry["ok"] is True
+    assert "[redacted]" in str(entry["text"])
