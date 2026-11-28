@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import logging
 import shutil
 import signal
 import subprocess
@@ -12,7 +13,7 @@ import time
 import tomllib
 import types
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -71,6 +72,48 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 pytestmark = pytest.mark.usefixtures("home", "voxtype_lists_no_models")
+
+
+@pytest.fixture
+def logger_levels() -> Iterator[None]:
+    """Put back the levels `cli.setup_logging` sets, for the tests after this one."""
+    names = ("", *cli.QUIET_LIBRARIES)
+    before = {name: logging.getLogger(name).level for name in names}
+    yield
+    for name, level in before.items():
+        logging.getLogger(name).setLevel(level)
+
+
+@pytest.mark.usefixtures("logger_levels")
+def test_the_service_logs_at_info_and_hides_library_request_traces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
+
+    cli.setup_logging()
+
+    assert logging.getLogger().level == logging.INFO
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("livekit.wakeword.model").isEnabledFor(logging.INFO)
+    assert logging.getLogger("httpx").isEnabledFor(logging.WARNING)
+    assert logging.getLogger("jarvis.voice").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("jarvis.voice").isEnabledFor(logging.DEBUG)
+
+
+@pytest.mark.usefixtures("logger_levels")
+@pytest.mark.parametrize(
+    ("value", "level"),
+    [("debug", logging.DEBUG), ("WARNING", logging.WARNING), ("loud", logging.INFO)],
+)
+def test_jarvis_log_level_sets_the_service_s_level_and_a_wrong_one_keeps_info(
+    monkeypatch: pytest.MonkeyPatch, value: str, level: int
+) -> None:
+    monkeypatch.setenv("JARVIS_LOG_LEVEL", value)
+
+    cli.setup_logging()
+
+    assert logging.getLogger().level == level
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
 
 
 def test_version_prints_package_version(capsys: pytest.CaptureFixture[str]) -> None:

@@ -630,6 +630,26 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     )
 
 
+# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
+# readiness check) and for every wake-word model load. Their warnings and errors still show.
+QUIET_LIBRARIES = ("httpx", "livekit")
+
+
+def setup_logging() -> None:
+    """Log to standard error, the journal for the services: INFO, or `JARVIS_LOG_LEVEL`.
+
+    Measurements and timings are DEBUG; `JARVIS_LOG_LEVEL=DEBUG` shows them.
+    """
+    logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+    name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
+    level = logging.getLevelNamesMapping().get(name, logging.INFO)
+    logging.getLogger().setLevel(level)
+    if name and name not in logging.getLevelNamesMapping():
+        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at INFO", name)
+    for library in QUIET_LIBRARIES:
+        logging.getLogger(library).setLevel(logging.WARNING)
+
+
 def _load() -> config.Config:
     try:
         return config.load()
@@ -1585,7 +1605,7 @@ class _CodingSession:
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, for a coding app."""
     cfg = _load()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    setup_logging()
     first = _CodingFirst()
     default: modes.Mode = "coding" if args.coding else "normal"
 
@@ -1904,7 +1924,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    setup_logging()
     cfg = _load_for_run()
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.

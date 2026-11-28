@@ -626,6 +626,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
+  and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
+  model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).
 - With barge-in on, say the wake word while Jarvis is still looking something up or waiting for the
   model to cancel the old request and start a new one.
 - Spoken replies are shorter: an action you notice at once (music, volume, an app) that went as asked

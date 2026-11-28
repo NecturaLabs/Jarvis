@@ -22,6 +22,13 @@ means all defaults. An unknown key, an out-of-range value, a malformed file or a
 `schema_version` other than `1` is an error that names the file and key; `jarvis` exits with status 2.
 Paths and names may not contain control characters, because they are written into systemd units.
 
+The service log (`jarvis logs`) is at INFO: what Jarvis heard, each wake word's score, what it decided
+and why, and any warnings. The environment variable `JARVIS_LOG_LEVEL` sets another level. `DEBUG`
+adds each request's sound levels and timings. Set it for the service with
+`systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvis restart`.
+An unknown level logs a warning and keeps INFO. HTTP request lines and wake model loads from the libraries
+Jarvis uses are left out at every level; their warnings and errors still show.
+
 ## Which changes need a restart
 
 Jarvis reads the file when a command starts, so `jarvis ask`, `status`, `unload` and `doctor` always see the
