@@ -870,7 +870,7 @@ class VoiceLoop:
                 "a request said over Jarvis", reason="dictation started mid-request"
             )
             return None
-        log.info("heard over the held speech in %.2f s", time.perf_counter() - started)
+        log.debug("heard over the held speech in %.2f s", time.perf_counter() - started)
         return heard
 
     def _echo_over_owner_reply(self, wake_at: float) -> bool:
@@ -1419,7 +1419,7 @@ class VoiceLoop:
         follow_up: bool = False,
     ) -> None:
         self.state = State.TRANSCRIBE
-        log.info("levels: %s", levels(samples).summary())
+        log.debug("levels: %s", levels(samples).summary())
         started = time.perf_counter()
         try:
             text = self._transcribe(samples)
@@ -1456,7 +1456,7 @@ class VoiceLoop:
             from_owner and not self._cancelled() and not self._muted and not self._said_nothing
         )
         first = self._first_words
-        log.info(
+        log.debug(
             "timing: capture %.2f s, transcription %.2f s, first words after %s, agent %.2f s, "
             "done speaking after %.2f s",
             capture_s,

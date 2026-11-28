@@ -32,6 +32,7 @@ from jarvis import (
     config,
     control,
     handoff,
+    logview,
     models,
     modes,
     paths,
@@ -225,7 +226,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("start", "start Jarvis: the voice service and its model server"),
             ("stop", "stop Jarvis and free the model"),
             ("restart", "restart Jarvis after a config change"),
-            ("logs", "follow Jarvis's live log (Ctrl+C to leave)"),
+            ("logs", "follow the live service log"),
             ("archive", "export saved transcripts and recordings to a private ZIP"),
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
@@ -264,6 +265,10 @@ _NAME_WIDTH = 15
 HELP_WIDTH = 80
 # What a command's own help adds to its one-line summary.
 _DETAILS = {
+    "logs": (
+        "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
+        "Routine successful model checks are hidden."
+    ),
     "acp": (
         "A coding app starts this and talks to it on standard input and output, one JSON "
         "message a line; never run it by hand. Each session is a chat conversation of its own "
@@ -628,6 +633,26 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     update_args.add_argument(
         "--quiet", action="store_true", help="print only failures and updates applied"
     )
+
+
+# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
+# readiness check) and for every wake-word model load. Their warnings and errors still show.
+QUIET_LIBRARIES = ("httpx", "livekit")
+
+
+def setup_logging() -> None:
+    """Log to standard error, the journal for the services: INFO, or `JARVIS_LOG_LEVEL`.
+
+    Measurements and timings are DEBUG; `JARVIS_LOG_LEVEL=DEBUG` shows them.
+    """
+    logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+    name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
+    level = logging.getLevelNamesMapping().get(name, logging.INFO)
+    logging.getLogger().setLevel(level)
+    if name and name not in logging.getLevelNamesMapping():
+        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at INFO", name)
+    for library in QUIET_LIBRARIES:
+        logging.getLogger(library).setLevel(logging.WARNING)
 
 
 def _load() -> config.Config:
@@ -1585,7 +1610,7 @@ class _CodingSession:
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, for a coding app."""
     cfg = _load()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    setup_logging()
     first = _CodingFirst()
     default: modes.Mode = "coding" if args.coding else "normal"
 
@@ -1904,7 +1929,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    setup_logging()
     cfg = _load_for_run()
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.
@@ -3370,12 +3395,39 @@ def cmd_logs(_args: argparse.Namespace) -> int:
         "-n",
         "30",
         "-o",
-        "cat",
+        "json",
+        f"--output-fields={logview.FIELDS}",
+        "--all",
+        "--no-pager",
+        "--quiet",
     ]
     try:
-        return subprocess.run(cmd, check=False).returncode
+        return _follow_journal(cmd)
     except KeyboardInterrupt:
         return 0
+    except BrokenPipeError:
+        # Python would try to flush the closed pipe again on exit.
+        with Path(os.devnull).open("wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
+    except OSError as exc:
+        print(f"jarvis: could not read the journal: {exc}", file=sys.stderr)
+        return 1
+
+
+def _follow_journal(cmd: list[str]) -> int:
+    view = logview.LogView(colour=cliout.colour())
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding="utf-8") as journal:
+        stream = cast("TextIO", journal.stdout)
+        try:
+            for entry in stream:
+                line = view.format(entry)
+                if line is not None:
+                    print(line, flush=True)
+            return journal.wait()
+        finally:
+            if journal.poll() is None:
+                journal.terminate()
 
 
 def _pc_audio_summary(audio: config.AudioConfig) -> str:

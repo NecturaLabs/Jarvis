@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import logging
 import shutil
 import signal
 import subprocess
@@ -12,8 +13,9 @@ import time
 import tomllib
 import types
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
@@ -32,7 +34,9 @@ from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
 from jarvis.chat.archive import ChatArchive
 from jarvis.cli import main
+from jarvis.cliout import strip
 from jarvis.confirmkey import ConfirmKey
+from jarvis.logview import LogView, format_entry
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis.pc.hearing import Listening
@@ -73,6 +77,48 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 pytestmark = pytest.mark.usefixtures("home", "voxtype_lists_no_models")
 
 
+@pytest.fixture
+def logger_levels() -> Iterator[None]:
+    """Put back the levels `cli.setup_logging` sets, for the tests after this one."""
+    names = ("", *cli.QUIET_LIBRARIES)
+    before = {name: logging.getLogger(name).level for name in names}
+    yield
+    for name, level in before.items():
+        logging.getLogger(name).setLevel(level)
+
+
+@pytest.mark.usefixtures("logger_levels")
+def test_the_service_logs_at_info_and_hides_library_request_traces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
+
+    cli.setup_logging()
+
+    assert logging.getLogger().level == logging.INFO
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("livekit.wakeword.model").isEnabledFor(logging.INFO)
+    assert logging.getLogger("httpx").isEnabledFor(logging.WARNING)
+    assert logging.getLogger("jarvis.voice").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("jarvis.voice").isEnabledFor(logging.DEBUG)
+
+
+@pytest.mark.usefixtures("logger_levels")
+@pytest.mark.parametrize(
+    ("value", "level"),
+    [("debug", logging.DEBUG), ("WARNING", logging.WARNING), ("loud", logging.INFO)],
+)
+def test_jarvis_log_level_sets_the_service_s_level_and_a_wrong_one_keeps_info(
+    monkeypatch: pytest.MonkeyPatch, value: str, level: int
+) -> None:
+    monkeypatch.setenv("JARVIS_LOG_LEVEL", value)
+
+    cli.setup_logging()
+
+    assert logging.getLogger().level == level
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
 def test_version_prints_package_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
@@ -84,6 +130,128 @@ def test_version_prints_package_version(capsys: pytest.CaptureFixture[str]) -> N
 def test_no_arguments_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 0
     assert "Jarvis is not running" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("args", "terminal", "no_colour"),
+    [(["logs"], False, False), ([], True, False), (["logs"], True, True)],
+)
+def test_live_log_formats_both_services_and_hides_successful_probes(
+    args: list[str],
+    terminal: bool,
+    no_colour: bool,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timestamp = 1_760_000_000
+    jarvis = {"__REALTIME_TIMESTAMP": str(timestamp * 1_000_000), "PRIORITY": "6"}
+    jarvis["_SYSTEMD_USER_UNIT"] = services.JARVIS_UNIT
+    probe = 'INFO httpx: HTTP Request: GET http://localhost/v1/models "HTTP/1.1 '
+    warning = b"WARNING jarvis.voice: \x1b[31mCapture ended\x1b[0m\n  Detail\x00"
+    entries = [
+        jarvis | {"MESSAGE": probe + '200 OK"'},
+        jarvis | {"MESSAGE": probe + '503 Service Unavailable"'},
+        jarvis | {"MESSAGE": list(warning)},
+        jarvis | {"_SYSTEMD_USER_UNIT": services.STRATA_UNIT, "MESSAGE": "[strata] Model ready"},
+        jarvis
+        | {
+            "_SYSTEMD_USER_UNIT": "init.scope",
+            "USER_UNIT": services.JARVIS_UNIT,
+            "MESSAGE": "Started",
+        },
+    ]
+    payload = "\n".join(json.dumps(entry) for entry in entries)
+    popen = subprocess.Popen
+    called: list[str] = []
+
+    def fake_journal(
+        command: list[str], *, stdout: int | None, encoding: str
+    ) -> subprocess.Popen[str]:
+        called.extend(command)
+        return popen(
+            [sys.executable, "-c", "import sys; print(sys.argv[1])", payload],
+            stdout=stdout,
+            encoding=encoding,
+        )
+
+    def active(_unit: str) -> str:
+        return "active"
+
+    def fake_strata(_cfg: config.Config) -> SimpleNamespace:
+        return SimpleNamespace(status=lambda: None)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_journal)
+    monkeypatch.setattr(cli, "_unit_state", active)
+    monkeypatch.setattr(cli, "_strata", fake_strata)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if no_colour:
+        monkeypatch.setenv("NO_COLOR", "1")
+
+    assert main(args) == 0
+    output = capfd.readouterr()
+    plain = strip(output.out)
+    local_time = datetime.fromtimestamp(timestamp, UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    assert plain.count(local_time) == 4
+    assert "200 OK" not in plain
+    assert "503 Service Unavailable" in plain
+    assert "Jarvis  WARN   [voice] Capture ended" in plain
+    warning_line = next(line for line in plain.splitlines() if "Capture ended" in line)
+    assert "\n" + " " * (warning_line.index("Capture ended") + 2) + "Detail�" in plain
+    assert "Strata  INFO   Model ready" in plain
+    assert "Jarvis  INFO   [systemd] Started" in plain
+    assert ("\x1b[" in output.out) is (terminal and not no_colour)
+    assert called[:2] == ["journalctl", "--user"]
+    assert "-f" in called
+    assert not output.err
+
+
+def test_a_traceback_split_over_journal_lines_shows_as_an_error_to_its_end() -> None:
+    def entry(message: str) -> str:
+        unit = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
+        return json.dumps(unit | {"MESSAGE": message})
+
+    view = LogView(colour=False)
+    lines = [
+        view.format(entry(message))
+        for message in (
+            "INFO jarvis.voice: listening for the wake word",
+            "Traceback (most recent call last):",
+            '  File "jarvis", line 10, in <module>',
+            "RuntimeError: the microphone is gone",
+            "ERROR jarvis.agent: the model call failed",
+            "  detail of that error",
+            "INFO jarvis.voice: resumed: listening for the wake word",
+            "a line of its own",
+        )
+    ]
+
+    levels = [line.split()[1] if line else None for line in lines]
+    assert levels == ["INFO", "ERROR", "ERROR", "ERROR", "ERROR", "ERROR", "INFO", "INFO"]
+
+
+def test_live_log_uses_the_local_offset_at_the_time_of_each_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    try:
+        with monkeypatch.context() as environment:
+            environment.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+            time.tzset()
+            winter = int(datetime(2025, 1, 1, 12, tzinfo=UTC).timestamp())
+            summer = int(datetime(2025, 7, 1, 12, tzinfo=UTC).timestamp())
+            for instant, local in [
+                (winter, "2025-01-01 13:00:00"),
+                (summer, "2025-07-01 14:00:00"),
+            ]:
+                entry = json.dumps(
+                    {"__REALTIME_TIMESTAMP": str(instant * 1_000_000), "MESSAGE": "Model ready"}
+                )
+                line = format_entry(entry, colour=False)
+                assert line is not None
+                assert line.startswith(local)
+    finally:
+        time.tzset()
 
 
 def _archive_wav(path: Path) -> None:

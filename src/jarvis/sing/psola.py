@@ -478,7 +478,7 @@ class PsolaSinger:
         said = [w.audio for words in spoken for w in words]
         shift = octave_shift(score, speaking_pitch(np.concatenate(said)) if said else None)
         if shift:
-            log.info("singing %+d semitones from the score, to suit the voice", shift)
+            log.debug("singing %+d semitones from the score, to suit the voice", shift)
             score = score.transposed(shift)
             phrases = _phrases(score)
         parts: list[NDArray[np.float32]] = []

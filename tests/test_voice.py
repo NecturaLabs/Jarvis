@@ -1145,7 +1145,7 @@ def test_no_reply_is_spoken_once_jarvis_is_stopping() -> None:
 def test_the_sound_levels_of_each_request_are_logged_as_numbers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="jarvis.voice")
+    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
     agent = Agent()
 
     _run(_loop(agent, Mic(*REQUEST), Speaker()))
@@ -1154,6 +1154,23 @@ def test_the_sound_levels_of_each_request_are_logged_as_numbers(
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("levels: ")]
     assert len(lines) == 1
     assert "dBFS" in lines[0]
+    assert all(
+        record.levelno == logging.DEBUG
+        for record in caplog.records
+        if record.getMessage().startswith("levels: ")
+    )
+
+
+def test_the_timing_of_each_request_is_logged_for_debugging_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
+
+    _run(_loop(Agent(), Mic(*REQUEST), Speaker()))
+
+    timings = [r for r in caplog.records if r.getMessage().startswith("timing: ")]
+    assert len(timings) == 1
+    assert timings[0].levelno == logging.DEBUG
 
 
 def test_owner_utterances_are_kept_privately_when_debugging(
@@ -1876,6 +1893,31 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
     assert [e["text"] for e in audit.events if e["event"] == "reply"] == [cut, "Okay."]
     assert any(cut in str(message.get("content")) for message in model.seen[1])
     assert not any("Second point." in str(message) for message in model.seen[1])
+
+
+def test_how_long_hearing_over_held_speech_took_is_logged_for_debugging_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="jarvis.voice")
+    requests = iter(("tell me a story", "never mind"))
+    speaker = Playing()
+    speaker.on_hush = speaker.release.set
+
+    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
+        if text == "never mind":
+            return "Okay."
+        assert hooks.speak is not None
+        hooks.speak("Once upon a time.")
+        until(lambda: speaker.held == 1)()
+        return ""
+
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(Agent(reply), mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    held = [r for r in caplog.records if r.getMessage().startswith("heard over the held speech")]
+    assert len(held) == 1
+    assert held[0].levelno == logging.DEBUG
 
 
 def test_a_request_too_short_to_keep_over_held_speech_resumes_the_reply() -> None:

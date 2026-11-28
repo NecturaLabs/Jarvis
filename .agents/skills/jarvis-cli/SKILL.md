@@ -61,6 +61,10 @@ note Spotify login lacks playlist-read-private: run `jarvis spotify-login` once 
 Colour marks the status word only, and only on a terminal: never in a pipe, with `NO_COLOR` set,
 with `TERM=dumb`, or in the agent format.
 
+The live log in `jarvis` and `jarvis logs` shows local timestamps, service and severity tags, and
+indented multiline messages. It follows the same terminal colour rules. Routine successful model
+checks are hidden from the view and can still be read with `journalctl`.
+
 ## Changing what a command prints
 
 - Write check, note and closing lines with `jarvis.cliout` (`check`, `note`, `summary`), never with
