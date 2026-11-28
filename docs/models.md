@@ -253,6 +253,30 @@ best documented one invents answers more often (25% on its authors' own check, a
 none came as a Strata pack then. That holds for the everyday model; coding mode's own model is such a
 build, used for programming only ([the coding model](#the-coding-model)).
 
+### Memory budget beside other programs
+
+Sized on 2026-11-29 from a snapshot of the reference machine with Jarvis stopped and its heaviest
+everyday load open (a game, a browser, chat programs, terminals), taken as the most other programs use:
+
+| Resource | Other programs | Of | Left for Jarvis |
+|---|---|---|---|
+| RAM | 21.2 GiB (12 GiB more already in swap) | 60.4 GiB | 39.3 GiB |
+| VRAM | 3.1 GiB | 20 GiB | 16.9 GiB |
+
+Jarvis then needed about 41 GiB: the model server's peak of 38.2 GiB (above) and 3.4 GiB for the voice
+service. The memory check refused normal mode (36.5 GiB file plus the 4 GiB margin). The settings chosen
+from it, none measured under load yet:
+
+| Setting | Before | Now | Why |
+|---|---|---|---|
+| `strata.vram_reserve_mib` | 7000 | 4096 | Covers the 3.1 GiB other programs use with room to spare; the rest of the card goes to experts, so fewer are read from RAM. |
+| `strata.resident_experts` | off | on | RAM holds only the experts the card does not, as many as fit with `min_free_ram_mib` free; the check refuses only when that margin is not free ([configuration](configuration.md#refusing-a-load-that-does-not-fit)). |
+| `strata.speed_projection` | on | off | An experimental vector that makes the model decline less; it costs 0.2 to 0.4% per token. |
+| `coding.kv_resident` | 65536 | 32768 | 65536 kept all of coding mode's context on the card; 32768 streams the rest from pinned RAM and frees VRAM for experts. |
+| `coding.temperature` | 1.0 | `"model"` | Strata 0.2.22 samples a request without a temperature as the card says, also when drafting with MTP. |
+| `coding.vram_reserve_mib` | 1536 | 1536 | Coding mode runs only while nothing else needs the card. |
+| `strata.memory_max`, `coding.memory_max` | 44G, 48G | unchanged | A hard cap: lowering it below what Strata's RAM copy reaches ends the server, so it waits for a measured peak in resident mode. |
+
 ### Pictures
 
 - Strata's run config names the model's picture reader, and `jarvis doctor` hashes it. For Qwen3.6 it is
