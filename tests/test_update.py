@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 import pytest
 from strata_fixture import engine_run_config
 
-from jarvis import cli, config, modes, paths, ramguard, update
+from jarvis import cli, config, modes, paths, ramguard, services, update
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 
@@ -339,3 +340,110 @@ def test_apply_does_not_restart_a_stale_strata_into_too_little_memory(
     assert _git(local, "rev-parse", "HEAD") == target
     assert ("systemctl", "--user", "restart", "jarvis-strata.service") not in called
     assert "was not restarted" in capsys.readouterr().err
+
+
+def _strata_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """Install a Strata whose feed offers a newer engine; route `strata` to a scripted one."""
+    cfg = config.Config(
+        strata=config.StrataConfig(
+            home=tmp_path / "strata",
+            components_parent=tmp_path,
+            run_config=engine_run_config(tmp_path),
+            vram_reserve_mib=4096,
+        )
+    )
+    root = services.strata_components(cfg)
+    (root / "control" / "0.1.70").mkdir(parents=True)
+    (root / "control" / "active.json").write_text('{"folder": "0.1.70"}', encoding="utf-8")
+    (root / "engine" / "0.1.69-x").mkdir(parents=True)
+    (root / "engine" / "0.1.69-x" / services.READER).touch()
+    config.save(cfg)
+    services.write_strata_profile(cfg)  # what `jarvis setup` left
+    answers: dict[str, object] = {
+        "update --check": {
+            "ok": True,
+            "engine": {"installed": {"version": "0.1.66"}, "offered": {"version": "0.1.69"},
+                       "status": "available"},
+            "control": {"installed": "0.1.70", "offered": "0.1.70", "status": "current"},
+        },
+        "update --yes": {"ok": True, "results": [
+            {"component": "engine", "status": "updated", "test_start": {"mode": "full"},
+             "installed_after": {"version": "0.1.69", "folder": "0.1.69-x"}},
+        ]},
+        "components engines": {"ok": True, "families": []},
+    }  # fmt: skip
+    strata_calls: list[tuple[str, ...]] = []
+    real = cli.launch_for_update
+
+    def launch(
+        args: tuple[str, ...],
+        *,
+        cwd: Path,
+        timeout: float,
+        env: Mapping[str, str],
+        show: bool,
+        abort_when: Callable[[], bool] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if not args[0].endswith("strata"):
+            return real(args, cwd=cwd, timeout=timeout, env=env, show=show, abort_when=abort_when)
+        strata_calls.append(args[1:])
+        answer = answers.get(" ".join(args[1:3]), {"ok": True})
+        return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
+
+    monkeypatch.setattr(cli, "launch_for_update", launch)
+    return strata_calls
+
+
+@pytest.mark.usefixtures("checkout")
+def test_apply_updates_strata_with_its_services_stopped_then_starts_them_again(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert strata_calls[1][:4] == ("update", "--yes", "--json", "--model-config")
+    stops = [args for args in called if args[2] == "stop"]
+    starts = [args for args in called if args[2] == "start"]
+    assert [a[3] for a in stops] == ["jarvis.service", "jarvis-strata.service"]
+    assert {a[3] for a in starts} == {"jarvis.service", "jarvis-strata.service"}
+    profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
+    assert "4096" in profile["args"]
+    assert "Strata updated (engine 0.1.66 → 0.1.69" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("checkout")
+def test_preview_says_strata_is_behind_and_changes_nothing(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+
+    assert cli.main(["update"]) == 0
+
+    assert strata_calls == [("update", "--check", "--json")]
+    assert "Strata engine 0.1.66 → 0.1.69" in capsys.readouterr().out
+    assert not called
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_request_in_flight_holds_off_the_strata_update(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    with modes.Answering():
+        assert cli.main(["update", "--apply"]) == 75
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert not called

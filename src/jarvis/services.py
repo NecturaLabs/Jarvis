@@ -229,6 +229,77 @@ class StrataSetupError(ConfigError):
     """Something the Strata profile needs is missing from the Strata install."""
 
 
+def strata_components(config: Config) -> Path:
+    """Return Strata's component folder: its engines, its Control and other models' engines."""
+    return config.strata.components_parent / "strata" / "components"
+
+
+def version_key(name: str) -> tuple[int, ...]:
+    """Order Strata versions and version folders (`0.1.69-linux-x86_64-hip-rx7900`) by number."""
+    return tuple(int(n) if n.isdigit() else -1 for n in name.split("-", 1)[0].split("."))
+
+
+def control_folder(config: Config) -> str:
+    """Return the folder of the Strata Control in use (`control/active.json`), "" when unknown."""
+    try:
+        loaded: object = json.loads(
+            (strata_components(config) / "control" / "active.json").read_text(encoding="utf-8")
+        )
+    except OSError, ValueError:
+        return ""
+    folder = cast("dict[str, object]", loaded).get("folder") if isinstance(loaded, dict) else None
+    return folder if isinstance(folder, str) and "/" not in folder else ""
+
+
+_SHAPE_ENGINE_PARTS = 3  # shapes/<shape>/engine, then the version folder
+
+
+def _current_path(config: Config, value: str) -> str:
+    """Return `value` moved to the version in use when it names a Strata version that is gone.
+
+    A run config `strata launch` wrote names files inside the Control and engine of its day
+    (`control/0.1.66/data/...`); once an update has removed that version, the same file of the
+    Control in use, or of the newest engine of the same build, stands in for it. A path whose
+    version is still installed, or whose file the newer version lacks, is left as it is.
+    """
+    root = strata_components(config)
+    prefix = f"{root}/"
+    if not value.startswith(prefix):
+        return value
+    parts = value[len(prefix) :].split("/")
+    if parts[0] in {"control", "engine"}:
+        at = 1
+    elif parts[0] == "shapes" and parts[2:3] == ["engine"]:
+        at = _SHAPE_ENGINE_PARTS
+    else:
+        return value
+    if len(parts) <= at:
+        return value
+    parent = root.joinpath(*parts[:at])
+    if (parent / parts[at]).exists():
+        return value
+    if parts[0] == "control":
+        current = control_folder(config)
+    else:
+        build = parts[at].partition("-")[2]
+        same = [d.name for d in parent.glob(f"*-{build}") if d.is_dir()] if build else []
+        current = max(same, key=version_key, default="")
+    moved = parent.joinpath(current, *parts[at + 1 :]) if current else None
+    return str(moved) if moved is not None and moved.exists() else value
+
+
+def _current_paths(config: Config, value: object) -> object:
+    """Return `value` (a run config, or part of one) with `_current_path` applied to each text."""
+    if isinstance(value, str):
+        return _current_path(config, value)
+    if isinstance(value, list):
+        return [_current_paths(config, item) for item in cast("list[object]", value)]
+    if isinstance(value, dict):
+        items = cast("dict[str, object]", value).items()
+        return {key: _current_paths(config, item) for key, item in items}
+    return value
+
+
 def _reader(config: Config) -> Path:
     """Return the picture reader of the newest Strata engine folder.
 
@@ -237,8 +308,12 @@ def _reader(config: Config) -> Path:
     Raises:
         StrataSetupError: no engine folder carries the reader.
     """
-    engines = config.strata.components_parent / "strata" / "components" / "engine"
-    found = sorted(engines.glob(f"*/{READER}")) if engines.is_dir() else []
+    engines = strata_components(config) / "engine"
+    found = (
+        sorted(engines.glob(f"*/{READER}"), key=lambda f: version_key(f.parent.name))
+        if engines.is_dir()
+        else []
+    )
     if not found:
         msg = f"no picture reader ({READER}) in {engines}; install the Strata engine first"
         raise StrataSetupError(msg)
@@ -333,7 +408,8 @@ def read_run_config(config: Config) -> RunConfig:
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
         msg = f"cannot read the Strata run config {path}: {exc}"
         raise StrataSetupError(msg) from exc
-    data = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+    written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+    data = cast("dict[str, object]", _current_paths(config, written))
     exe, raw = data.get("exe"), data.get("args")
     if not (isinstance(exe, str) and exe.startswith("component:strata-") and isinstance(raw, list)):
         msg = f"{path} is not a Strata run config (no Strata engine and arguments in it)"
@@ -647,7 +723,8 @@ def write_strata_profile(config: Config) -> Path:
     return path
 
 
-def _strata_bin(config: Config) -> str:
+def strata_bin(config: Config) -> str:
+    """Return Jarvis's `strata` command: its Strata terminal's, else the one on PATH."""
     candidate = config.strata.home / "terminal" / "current" / "bin" / "strata"
     return str(candidate) if candidate.exists() else (shutil.which("strata") or str(candidate))
 
@@ -668,7 +745,7 @@ def strata_unit(config: Config, key_file: Path) -> str:
     condition = f"ConditionPathExists={_path(model, 'model file')}\n" if model != Path() else ""
     start = " ".join(
         [
-            exec_program(_strata_bin(config), "strata executable"),
+            exec_program(strata_bin(config), "strata executable"),
             "serve --profile",
             exec_word(str(strata_profile_file()), "profile file"),
             "\\\n  --ready-file",

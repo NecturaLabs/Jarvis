@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis doctor` warns when the Strata on this PC is out of date, and `jarvis update --apply`
+  updates it with Strata's own updater, test-starting the new engine with Jarvis's VRAM reserve and
+  then removing the engines and Control versions nothing uses (ADR 0032). The doctor warning about
+  greedy decoding with MTP is gone on Strata 0.2.22 and later, which fixed it.
 - Saying the wake word over Jarvis's reply now pauses the reply while Jarvis listens, instead of ending
   it. A false wake, a cough, or nothing said within 2 s lets the reply go on from the sentence it cut, and
   a song goes on from where it stopped (#60). A real request stops the reply as before. Jarvis does
@@ -385,6 +389,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The picture reader now comes from the newest Strata engine by version, so engine 0.1.100 counts as
+  newer than 0.1.69.
 - The first write to an older shared conversation file preserves each channel's read position, so
   a chat window keeps only one copy of a voice turn it has already read.
 - A wake word from PC audio leaves your reply playing, including when Jarvis also detects its echo

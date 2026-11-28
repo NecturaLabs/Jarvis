@@ -1,0 +1,349 @@
+"""Keep the local Strata install current, through Strata's own update commands (ADR 0032).
+
+`jarvis doctor` asks Strata's signed update feed whether its engine or Control is behind
+(`strata update --check --json`). `jarvis update --apply` installs what is newer
+(`strata update --yes --json`), lets Strata test-start the new engine with Jarvis's own limits, and
+then removes the versions it replaced: old engines with `strata components remove`, which never
+deletes the one in use, and old Control folders nothing runs from. Nothing here runs for a model
+server on another machine, or when this PC has no Strata install.
+"""
+
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, cast
+
+from jarvis import paths, services
+from jarvis.secretfile import write_private_json
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from jarvis.config import Config
+
+CHECK_S = 30  # reads the feed only
+UPDATE_S = 1800  # downloads the packages and test-starts the model
+REMOVE_S = 120
+# A test start that loaded the model and answered: Strata's own proof that the new engine works.
+# Without it (no model fitted in memory, say) Strata keeps the previous engine to fall back to.
+_PROVEN = "full"
+_SILENT = {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent"}
+
+
+class StrataUpdateError(Exception):
+    """A Strata command that did not give an answer Jarvis can use."""
+
+
+class _Finished(Protocol):
+    @property
+    def returncode(self) -> int: ...
+    @property
+    def stdout(self) -> str: ...
+    @property
+    def stderr(self) -> str: ...
+
+
+class Launch(Protocol):
+    """Starts one program and waits for it: `jarvis.update.Launch`, which `jarvis.cli` gives.
+
+    It raises `jarvis.update.UpdateError` when the program runs past `timeout`.
+    """
+
+    def __call__(
+        self,
+        args: tuple[str, ...],
+        *,
+        cwd: Path,
+        timeout: float,
+        env: Mapping[str, str],
+        show: bool,
+    ) -> _Finished:
+        """Run `args` in `cwd` with exactly `env`."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Versions:
+    """What is installed and what the feed offers that is newer ("" when nothing is)."""
+
+    engine: str
+    engine_offered: str
+    control: str
+    control_offered: str
+
+    @property
+    def behind(self) -> bool:
+        """Whether the feed offers a newer engine or Control."""
+        return bool(self.engine_offered or self.control_offered)
+
+    def describe(self) -> str:
+        """Each part as `engine 0.1.66 → 0.1.69` when behind, else `engine 0.1.69`."""
+
+        def part(name: str, have: str, offered: str) -> str:
+            have = have or "not installed"
+            return f"{name} {have} → {offered}" if offered else f"{name} {have}"
+
+        return ", ".join(
+            (
+                part("engine", self.engine, self.engine_offered),
+                part("Control", self.control, self.control_offered),
+            )
+        )
+
+
+def installed(cfg: Config) -> bool:
+    """Whether this PC runs its own Strata and has one installed to keep current."""
+    if cfg.strata.mode == "remote":
+        return False
+    return (services.strata_components(cfg) / "control" / "active.json").is_file()
+
+
+def _strata(
+    cfg: Config, launch: Launch, *args: str, timeout: float, show: bool = False
+) -> tuple[int, str, str]:
+    """Run one `strata` command against Jarvis's Strata, silently; return its exit and output."""
+    env = {
+        **os.environ,
+        "STRATA_DATA_DIR": str(cfg.strata.home),
+        "XDG_DATA_HOME": str(cfg.strata.components_parent),
+        **_SILENT,
+    }
+    cwd = cfg.strata.home if cfg.strata.home.is_dir() else Path.home()
+    done = launch((services.strata_bin(cfg), *args), cwd=cwd, timeout=timeout, env=env, show=show)
+    return done.returncode, done.stdout or "", done.stderr or ""
+
+
+def _answer(code: int, out: str, err: str, what: str) -> dict[str, object]:
+    """Return the JSON object a `--json` command printed, or raise saying what went wrong.
+
+    Raises:
+        StrataUpdateError: it printed no JSON object, or one that says it failed.
+    """
+    try:
+        loaded: object = json.loads(out.strip().splitlines()[-1]) if out.strip() else None
+    except ValueError:
+        loaded = None
+    if not isinstance(loaded, dict):
+        last = (err.strip().splitlines() or [f"exit {code}"])[-1]
+        msg = f"strata {what} gave no answer ({last})"
+        raise StrataUpdateError(msg)
+    data = cast("dict[str, object]", loaded)
+    if code or data.get("ok") is False:
+        reason = data.get("error") or data.get("message") or f"exit {code}"
+        msg = f"strata {what} failed: {reason}"
+        raise StrataUpdateError(msg)
+    return data
+
+
+def _section(data: dict[str, object], key: str) -> dict[str, object]:
+    value = data.get(key)
+    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def parse_check(data: dict[str, object]) -> Versions:
+    """Read `strata update --check --json`: engine `available` or `install`, Control `available`."""
+    engine, control = _section(data, "engine"), _section(data, "control")
+    have = _text(_section(engine, "installed").get("version"))
+    offered = _text(_section(engine, "offered").get("version"))
+    newer_engine = offered if engine.get("status") in {"available", "install"} else ""
+    newer_control = _text(control.get("offered")) if control.get("status") == "available" else ""
+    return Versions(have, newer_engine, _text(control.get("installed")), newer_control)
+
+
+def check(cfg: Config, launch: Launch) -> Versions:
+    """Ask Strata's update feed what is newer (downloads nothing but the feed).
+
+    A `StrataUpdateError` says Strata could not read its feed or gave no answer.
+    """
+    code, out, err = _strata(cfg, launch, "update", "--check", "--json", timeout=CHECK_S)
+    return parse_check(_answer(code, out, err, "update --check"))
+
+
+def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
+    """Say whether Strata is current, for `jarvis doctor`; a check that fails is a note.
+
+    The launcher's timeout (`jarvis.update.UpdateError`) is the caller's to turn into one.
+    """
+    if not installed(cfg):
+        return []
+    try:
+        versions = check(cfg, launch)
+    except (StrataUpdateError, OSError) as exc:
+        return [f"note Strata update check failed: {exc}"]
+    if versions.behind:
+        return [
+            (
+                f"warning: Strata is out of date ({versions.describe()}); "
+                "jarvis update --apply updates it and removes the old versions"
+            )
+        ]
+    return [f"note Strata: up to date ({versions.describe()})"]
+
+
+def _test_config(profile: Path) -> Path | None:
+    """Write the run config Strata test-starts a new engine with: Jarvis's served profile.
+
+    It carries Jarvis's own limits (the VRAM left free for games above all), so the test start
+    does not take what a running game holds. The learned expert profile is left unwritten: a
+    one-token test is no use to learn from. None when Jarvis has written no profile yet.
+    """
+    try:
+        loaded: object = json.loads(profile.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    data = cast("dict[str, object]", loaded)
+    raw = data.get("args")
+    args = [str(a) for a in cast("list[object]", raw)] if isinstance(raw, list) else []
+    if "--expert-profile-save" in args:
+        at = args.index("--expert-profile-save")
+        del args[at : at + 2]
+    path = paths.state_dir() / "strata-update-test.json"
+    test = {
+        **data,
+        "args": args,
+        "args_written": args,
+        "log": str(paths.state_dir() / "strata-update-test.log"),
+    }
+    write_private_json(path, test)
+    return path
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What `strata update` changed; `unproven` names engines it installed without a full test."""
+
+    engine: str
+    control: str
+    unproven: frozenset[str]
+
+    @property
+    def changed(self) -> bool:
+        """Whether the engine or Control moved to a new version."""
+        return bool(self.engine or self.control)
+
+
+def parse_update(data: dict[str, object]) -> Result:
+    """Read `strata update --yes --json`: each part `updated`, and the engine's test start."""
+    engine = control = ""
+    unproven: set[str] = set()
+    raw = data.get("results")
+    for item in cast("list[object]", raw) if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        result = cast("dict[str, object]", item)
+        if result.get("status") != "updated":
+            continue
+        after = _text(_section(result, "installed_after").get("version"))
+        if result.get("component") == "engine":
+            engine = after or "a new version"
+            if _section(result, "test_start").get("mode") != _PROVEN:
+                unproven.add(_text(_section(result, "installed_after").get("folder")))
+        elif result.get("component") == "control":
+            control = after or _text(result.get("installed_after")) or "a new version"
+    return Result(engine, control, frozenset(unproven - {""}))
+
+
+def update(cfg: Config, launch: Launch) -> Result:
+    """Install the newer engine and Control; Strata test-starts the engine before switching.
+
+    A `StrataUpdateError` says Strata refused or failed; it then keeps what it had.
+    """
+    args = ["update", "--yes", "--json"]
+    test = _test_config(services.strata_profile_file())
+    if test is not None:
+        args += ["--model-config", str(test)]
+    try:
+        code, out, err = _strata(cfg, launch, *args, timeout=UPDATE_S)
+    finally:
+        if test is not None:
+            test.unlink(missing_ok=True)
+    return parse_update(_answer(code, out, err, "update"))
+
+
+def _engines(cfg: Config, launch: Launch) -> list[dict[str, object]]:
+    code, out, err = _strata(cfg, launch, "components", "engines", "--json", timeout=REMOVE_S)
+    found: list[dict[str, object]] = []
+    raw = _answer(code, out, err, "components engines").get("families")
+    for family in cast("list[object]", raw) if isinstance(raw, list) else []:
+        row = cast("dict[str, object]", family) if isinstance(family, dict) else {}
+        engines = row.get("engines")
+        found.extend(
+            cast("dict[str, object]", e)
+            for e in (cast("list[object]", engines) if isinstance(engines, list) else [])
+            if isinstance(e, dict)
+        )
+    return found
+
+
+def _in_use(folder: Path) -> bool:
+    """Whether a running program was started from `folder` or works in it (`/proc`)."""
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        for link in ("exe", "cwd"):
+            try:
+                target = (proc / link).readlink()
+            except OSError:
+                continue
+            if target == folder or folder in target.parents:
+                return True
+    return False
+
+
+def _old_controls(cfg: Config) -> list[Path]:
+    """Return the Control folders other than the one in use that no program runs from."""
+    root = services.strata_components(cfg) / "control"
+    active = services.control_folder(cfg)
+    if not active:
+        return []
+    return [
+        folder
+        for folder in sorted(root.iterdir(), key=lambda p: services.version_key(p.name))
+        if folder.is_dir()
+        and folder.name != active
+        and folder.name[:1].isdigit()
+        and not _in_use(folder)
+    ]
+
+
+def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) -> list[str]:
+    """Remove the engines and Control versions that are not in use; return what went.
+
+    Engines go through `strata components remove`, which refuses the one in use, a running one and
+    a pinned choice. An engine `keep` names (installed without a full test start) stays, and so
+    does the engine before it, which Strata falls back to if the new one fails its first start.
+    A `StrataUpdateError` says Strata could not list its engines.
+    """
+    removed: list[str] = []
+    engines = _engines(cfg, launch)
+    cautious = {str(e.get("family")) for e in engines if e.get("folder") in keep}
+    for engine in engines:
+        folder = _text(engine.get("folder"))
+        if not folder or not engine.get("can_delete") or engine.get("newest"):
+            continue
+        if engine.get("active") or engine.get("running") or engine.get("pinned"):
+            continue
+        if str(engine.get("family")) in cautious:
+            continue
+        code, out, err = _strata(
+            cfg, launch, "components", "remove", folder, "--json", timeout=REMOVE_S
+        )
+        try:
+            _answer(code, out, err, f"components remove {folder}")
+        except StrataUpdateError as exc:
+            print(f"jarvis: {exc}", file=sys.stderr)
+            continue
+        removed.append(f"engine {folder}")
+    for folder in _old_controls(cfg):
+        shutil.rmtree(folder)
+        removed.append(f"Control {folder.name}")
+    return removed

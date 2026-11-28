@@ -65,8 +65,8 @@ changed default in a later version reaches you.
 | `auto` | `false` | Allows the automatic update timer to apply updates. Use `jarvis update --auto on` to create and enable it, or `jarvis update --auto off` to disable and remove it. |
 
 Run `jarvis update` to fetch and preview the release commits and file changes.
-`jarvis update --apply` first updates the enabled plugins ([`[plugins]`](#plugins-skills-from-plugin-marketplaces)),
-then fast-forwards a clean checkout, syncs the checkout's `.venv` from the lockfile,
+`jarvis update --apply` first updates the enabled plugins ([`[plugins]`](#plugins-skills-from-plugin-marketplaces))
+and a local Strata (below), then fast-forwards a clean checkout, syncs the checkout's `.venv` from the lockfile,
 and regenerates its Strata profile and user units when needed. It restarts a running voice service
 only when idle, leaves stopped services stopped and keeps a running Strata if its settings are unchanged.
 If validation or service startup fails, it restores the previous commit, environment and generated
@@ -76,6 +76,16 @@ previous commit for manual recovery.
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvis doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
+
+A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
+`jarvis doctor` warns when Strata's signed update feed offers a newer engine or Control, and
+`jarvis update` says so in its preview. `jarvis update --apply` installs them with `strata update`:
+it waits until no request is being answered, stops the voice and Strata services while Strata
+installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
+were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
+uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
+reported and audited and does not stop Jarvis's own update. None of this runs with
+`strata.mode = "remote"`.
 `jarvis doctor --no-service` checks the installation before the services are enabled.
 Use `--essential` to report any Spotify login problems as notes.
 See [ADR 0019](adr/0019-install-and-update.md) for the release trust and rollback boundaries.
@@ -606,7 +616,7 @@ the served model on the backend.
 |---|---|---|
 | `back_after_s` | `1800.0` | Back to normal after this long without a request in coding mode; `0` never |
 | `context` | `65536` | The model server's context in coding mode (`strata.context` in normal mode) |
-| `temperature` | `"model"` | The sampling temperature in coding mode. `"model"` sends none, so Strata samples as the model's card says, except on a run config that drafts with MTP (`--mtp`) and has no `sampling` block: Strata 0.1.66 keeps such a request greedy, and `jarvis doctor` warns. A number sets one, and Strata adds the card's other values (Qwen3.8-Flash-Next while it thinks: top_p 0.95, top_k 20, with the card's temperature 1.0). Greedy and low temperatures make long agent runs loop |
+| `temperature` | `"model"` | The sampling temperature in coding mode. `"model"` sends none, so Strata samples as the model's card says, except on a run config that drafts with MTP (`--mtp`) and has no `sampling` block: Strata before 0.2.22 keeps such a request greedy, and `jarvis doctor` warns. A number sets one, and Strata adds the card's other values (Qwen3.8-Flash-Next while it thinks: top_p 0.95, top_k 20, with the card's temperature 1.0). Greedy and low temperatures make long agent runs loop |
 | `request_timeout_s` | `600.0` | How long one model call may take in coding mode (`model.request_timeout_s` in normal mode). One call can write a whole file or think at length, which takes minutes at the coding model's speed |
 | `vram_reserve_mib`, `expert_vram_gib`, `memory_max` | unset | The same keys of `[strata]`, for coding mode only; unset (`0`, absent, `""`): `[strata]`'s |
 | `kv_resident`, `keep_in_ram`, `pictures`, `effort_position` | unset | The same keys of `[strata]`, for coding mode only; unset (absent): `[strata]`'s. Here `0` and `""` count as set: `kv_resident = 0` leaves the run config's own, whatever `[strata]` sets. A switch that changes one restarts the model server. Pinned RAM from a larger `kv_resident` counts against `memory_max`, so raise that too |

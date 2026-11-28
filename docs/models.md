@@ -80,7 +80,7 @@ any of these models.
 - **Sampling and effort:** Qwen's card recommends temperature 1.0, top-p 0.95 and top-k 20 with thinking
   on, warns that greedy decoding repeats itself endlessly, and says lower thinking effort can cost more
   failed steps in long tool-using work. Coding mode sends no temperature by default (`coding.temperature =
-  "model"`), and Strata 0.1.66 keeps such a request greedy on a run config that drafts with MTP, as both
+  "model"`), and Strata before 0.2.22 keeps such a request greedy on a run config that drafts with MTP, as both
   of the reference machine's do ([configuration](configuration.md#coding-coding-mode); `jarvis doctor`
   warns), which fits the coder's runs that went on for 8,000 tokens. The reference machine sets
   `coding.temperature = 1.0`; whether 1.0 or a lower value suits this quantisation is not measured.
