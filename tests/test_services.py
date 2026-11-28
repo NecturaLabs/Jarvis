@@ -683,6 +683,39 @@ def test_pictures_stay_on_while_the_models_drive_is_not_mounted(tmp_path: Path) 
     assert services.model_name(cfg) == "flash-q4"
 
 
+def test_resident_experts_are_off_unless_set(tmp_path: Path) -> None:
+    args = _args(services.strata_profile(_config(tmp_path)))
+
+    assert "--resident-experts" not in args
+    assert "--ram-keep-gib" not in args
+
+
+@pytest.mark.parametrize(("keep_mib", "gib"), [(4096, "4"), (6144, "6"), (5000, "4.88")])
+def test_resident_experts_leave_jarvis_margin_free(tmp_path: Path, keep_mib: int, gib: str) -> None:
+    cfg = _config(tmp_path, resident_experts=True, min_free_ram_mib=keep_mib)
+
+    args = _args(services.strata_profile(cfg))
+
+    assert "--resident-experts" in args
+    assert args[args.index("--ram-keep-gib") + 1] == gib
+
+
+def test_resident_experts_without_a_margin_leave_strata_its_own_headroom(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, resident_experts=True, min_free_ram_mib=0)
+
+    args = _args(services.strata_profile(cfg))
+
+    assert "--resident-experts" in args
+    assert "--ram-keep-gib" not in args
+
+
+def test_resident_experts_need_an_engine_with_an_expert_cache(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path), resident_experts=True)
+
+    with pytest.raises(services.StrataSetupError, match="resident_experts"):
+        services.strata_profile(cfg)
+
+
 def test_an_engine_whose_cache_fills_the_card_needs_a_vram_reserve(tmp_path: Path) -> None:
     with pytest.raises(services.StrataSetupError, match="vram_reserve_mib"):
         services.strata_profile(_config(tmp_path, vram_reserve_mib=0))

@@ -110,3 +110,7 @@ Chosen option 3.
   new version), and restarts the server to read the old files: a model the server held before the update, so
   it is not checked again.
 - Strata's own load is not touched: a load started outside Jarvis (`strata` run by hand) is not guarded.
+- Amended 2026-11-29: with `strata.resident_experts` Strata runs in its resident mode and keeps in RAM only the
+  experts that fit with `min_free_ram_mib` left free (`--ram-keep-gib`), reading the rest from the file. The
+  file size is then not the need: the check refuses only when the margin itself is not free, and the game
+  case above loads, slower, instead of waiting.

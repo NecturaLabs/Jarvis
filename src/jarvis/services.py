@@ -23,7 +23,7 @@ from jarvis.jsonutil import obj
 from jarvis.secretfile import read_api_key, read_private, remote_key, write_private_json
 
 if TYPE_CHECKING:
-    from jarvis.config import Config
+    from jarvis.config import Config, StrataConfig
 
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
@@ -537,6 +537,25 @@ def _without_projection(args: list[str] | tuple[str, ...]) -> list[str]:
     return kept
 
 
+def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
+    """Return `args` in Strata's resident mode, leaving Jarvis's RAM margin free.
+
+    Raises:
+        StrataSetupError: the engine has no expert cache to keep the other experts beside.
+    """
+    if not fills_the_card(run):
+        msg = (
+            "strata.resident_experts needs an engine whose expert cache fills the card "
+            f"(--expert-cache auto), which {run.path} does not use: turn it off for this model"
+        )
+        raise StrataSetupError(msg)
+    if "--resident-experts" not in args:
+        args = [*args, "--resident-experts"]
+    if s.min_free_ram_mib:
+        args = _with(args, "--ram-keep-gib", f"{s.min_free_ram_mib / 1024:.3g}")
+    return args
+
+
 def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     """Return the run config's arguments with Jarvis's context and VRAM limits.
 
@@ -567,6 +586,8 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
         args = _with(args, "--vram-reserve-mib", str(s.vram_reserve_mib))
     if s.kv_resident:
         args = _with(args, "--kv-resident", str(s.kv_resident))
+    if s.resident_experts:
+        args = _resident(s, run, args)
     if learns_experts(config, run):
         learned = str(expert_profile_file(config))  # `write_strata_profile` starts it from Strata's
         args = _with(_with(args, "--expert-profile", learned), "--expert-profile-save", learned)

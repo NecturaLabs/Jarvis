@@ -351,6 +351,10 @@ class StrataConfig(_Section):
     # Context cells kept in VRAM (`--kv-resident`); the whole context then lives in pinned RAM, so
     # `context` can grow past them without more VRAM. 0: all of the context in VRAM.
     kv_resident: KvResident = 0
+    # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
+    # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
+    # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
+    resident_experts: bool = False
     # Let an engine that keeps a routing profile (`--expert-profile`) learn which experts Jarvis's
     # requests use, and start from them: those experts are on the card from the first request.
     learn_experts: bool = True
