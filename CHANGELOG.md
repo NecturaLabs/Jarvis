@@ -626,6 +626,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
+  and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
+  model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).
 - `jarvis` and `jarvis logs` show local timestamps, colour-coded service and severity tags, and
   indented multiline messages in the live log. Successful model checks are hidden from the view, and
   every line of a traceback shows at the error's level.
