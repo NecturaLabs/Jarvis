@@ -393,6 +393,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Memory: a request the model never answered is no longer remembered or shared as a turn; a
+  request too long for the model's window (Strata's 400) now makes room by forgetting the oldest
+  talk and says to ask again; the server's own token count corrects the 3-characters-a-token
+  estimate; one turn too big alone is cut to fit instead of wiping the conversation; an unreadable
+  saved conversation is set aside instead of overwritten; "forget" clears what every mode's tools
+  kept; a restarted voice service takes back its own recent shared turns.
 - The picture reader now comes from the newest Strata engine by version, so engine 0.1.100 counts as
   newer than 0.1.69.
 - The first write to an older shared conversation file preserves each channel's read position, so

@@ -1095,3 +1095,36 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
 
     assert coding.registry.get("browser_open") is not None
     assert len(made) == before  # coding mode made none of its own
+
+
+def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> None:
+    # A search made in coding mode must not be reachable after "forget" in normal mode.
+    cleared: list[str] = []
+    normal = Setup(
+        "normal prompt",
+        Registry([no_action_operation()], resets=(lambda: cleared.append("normal"),)),
+        Limits(reply_tokens=400),
+    )
+    coding = Setup(
+        "coding prompt",
+        Registry([no_action_operation()], resets=(lambda: cleared.append("coding"),)),
+        Limits(reply_tokens=400),
+    )
+    kept = _Modes({"normal": normal, "coding": coding}, "coding")
+    agent = Agent(
+        _Model([_reply("Searched."), _reply("Hi.")]),
+        normal.registry,
+        normal.system_prompt,
+        AuditLog(None),
+        {},
+        limits=normal.limits,
+        modes=kept,
+        bypass_consent=True,
+    )
+    agent.handle("look something up", HOOKS)
+    kept.mode = "normal"
+    agent.handle("hello", HOOKS)
+
+    agent.forget()
+
+    assert sorted(cleared) == ["coding", "normal"]

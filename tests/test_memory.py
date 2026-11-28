@@ -86,8 +86,8 @@ def test_a_summary_too_big_for_the_room_is_dropped_with_its_marks() -> None:
 
     dropped = conversation.drop_to_fit()
 
-    assert dropped == 2
-    assert conversation.turns == []
+    assert dropped == 1  # the latest turn is never dropped, only cut to fit
+    assert [turn.request for turn in conversation.turns] == ["request 2"]
     assert not conversation.summary
     assert not conversation.summary_outside
     assert not conversation.holds_outside_text
@@ -421,3 +421,34 @@ def test_work_left_out_keeps_a_note_of_an_answer_apart_from_the_owners_words() -
     assert conversation.turns[0].work == []
     assert conversation.turns[0].request == f"find it\n{NOTED} the owner picked: Alpha."
     assert not conversation.turns[0].request.count(STEERED)
+
+
+def test_one_turn_too_big_for_the_budget_is_cut_to_fit_not_forgotten() -> None:
+    # Regression: a short turn, then a 2,000-character paste, with a budget of 300: both dropped.
+    memory = Conversation(budget=300)
+    memory.add(Turn("hi", "Hello."))
+    memory.add(Turn("x" * 2000, "That is a lot of x."))
+
+    memory.drop_to_fit()
+
+    assert len(memory.turns) == 1
+    assert memory.turns[0].reply == "That is a lot of x."
+    assert memory.turns[0].request.startswith("xxx")
+    assert not memory.over_budget()
+
+
+def test_a_saved_conversation_that_cannot_be_read_is_kept_aside_not_overwritten(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "conversation.json"
+    Conversation(budget=1000, turns=[Turn("hi", "Hello.")]).save(path)
+    path.chmod(0o644)  # readable by others: `read_private` refuses it
+
+    memory = Conversation(budget=1000)
+    assert not memory.load(path)
+
+    memory.add(Turn("new", "New."))
+    memory.save(path)
+    kept = list(tmp_path.glob("conversation.json.unreadable*"))
+    assert len(kept) == 1
+    assert "Hello." in kept[0].read_text(encoding="utf-8")

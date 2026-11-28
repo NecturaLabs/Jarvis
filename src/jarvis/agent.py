@@ -34,7 +34,13 @@ from jarvis.memory import (
     message_tokens,
     tokens,
 )
-from jarvis.model import ModelMemoryError, ModelMissingError, RemoteModelError, Thinking
+from jarvis.model import (
+    ModelContextError,
+    ModelMemoryError,
+    ModelMissingError,
+    RemoteModelError,
+    Thinking,
+)
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
@@ -108,6 +114,12 @@ _THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "hig
 MODEL_DOWN = "My model isn't answering right now."
 REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
 MODEL_MISSING = "My model's file is missing, so I can't answer. Is its drive mounted?"
+CONTEXT_FULL = (
+    "That didn't fit in what my model can read at once, so I made room by forgetting the oldest "
+    "part of our conversation. Please ask again."
+)
+MAX_TOKEN_RATIO = 4.0  # the most the server's token count may exceed the estimate by
+RATIO_STEP = 0.01  # a smaller change of that ratio is not worth re-budgeting for
 MODEL_NO_ROOM = (
     "I can't load my model: there isn't enough free memory. Close something heavy, a game "
     "maybe, then ask again, or run jarvis start if the model server is stopped."
@@ -1165,6 +1177,7 @@ class _Turn:
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
     failed: bool = False  # the model did not answer, or time ran out before any action succeeded
+    estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer
     declined: bool = False
     played: bool = False  # a sound an operation made (a song) was queued to be heard
@@ -1299,6 +1312,9 @@ class Agent:
         self._styled = ""  # the style note the prompt holds now
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
+        # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
+        self._ratio = 1.0
+        self._used: list[Registry] = [registry]  # every mode's operations this agent worked with
         self._memory = Conversation(self._memory_budget(), self._limits.memory_idle_s)
         self._memory_file = memory_file
         if memory_file is not None:
@@ -1345,6 +1361,8 @@ class Agent:
         self._fixed = tokens(self._instructions()) + self._schemas
         self._memory.budget = self._memory_budget()
         self._last_used = 0
+        if all(used is not setup.registry for used in self._used):
+            self._used.append(setup.registry)
 
     def _memory_budget(self) -> int:
         """Return the room for the conversation: the setting, within what the window leaves.
@@ -1356,8 +1374,9 @@ class Agent:
         """
         limits = self._limits
         work = 2 * tokens("x" * limits.tool_text_chars)
-        room = limits.context_tokens - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
-        wanted = room if limits.memory_tokens is None else limits.memory_tokens
+        window = int(limits.context_tokens / self._ratio)  # in estimated tokens
+        room = window - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
+        wanted = room if limits.memory_tokens is None else int(limits.memory_tokens / self._ratio)
         return max(0, min(wanted, room))
 
     def set_system(self, prompt: str) -> None:
@@ -1432,7 +1451,7 @@ class Agent:
         The operations forget what they kept from it too, such as the addresses searches found.
         """
         self._memory.clear()
-        self._registry.reset()
+        self._reset_operations()
         self._last_used = 0
         if self._shared is not None:  # one conversation: the other channel forgets it too
             try:
@@ -1441,6 +1460,11 @@ class Agent:
                 log.warning("the shared turns could not be cleared: %s", exc)
         self._audit.record("memory_cleared")
         self._save_memory()
+
+    def _reset_operations(self) -> None:
+        """Make the operations of every mode used forget what they kept from the conversation."""
+        for registry in self._used:
+            registry.reset()
 
     def forget_after_request(self) -> None:
         """Forget the conversation, this request with it, once the request in flight ends."""
@@ -1460,7 +1484,7 @@ class Agent:
         self._memory.last = self._clock()
         if self._shared is not None:
             self._shared.resume(restored.shared_mark)
-        self._registry.reset()
+        self._reset_operations()
         self._last_used = 0
         self._audit.record("memory_resumed", turns=len(restored.turns))
         self._save_memory()
@@ -1545,7 +1569,7 @@ class Agent:
         reach search results an expired conversation left behind.
         """
         if self._memory.expire(now):
-            self._registry.reset()
+            self._reset_operations()
             self._audit.record("memory_expired")
 
     def _take_shared(self, *, foreign: bool, scheduled: bool) -> None:
@@ -1922,8 +1946,8 @@ class Agent:
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
         asked = "\n".join([asked, *steered, *noted])
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
-        if not turn.foreign:
-            self._remember(asked, said, turn, work)
+        if not turn.foreign and (turn.answered or not turn.failed):
+            self._remember(asked, said, turn, work)  # never an apology for a model that failed
             self._groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record(
@@ -2133,10 +2157,7 @@ class Agent:
         except _Stopped:
             message = None
         except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
-            self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
-            log.warning("the model did not answer: %s", exc)
-            turn.failed = True
-            return _model_failure(exc)
+            return self._failed(turn, exc)
         finally:
             turn.cues.settle()
             turn.cold = False  # the first call waited for the load; the model is in after it
@@ -2147,6 +2168,7 @@ class Agent:
             return spoken
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
+        self._calibrate(counts.get("prompt_tokens"), turn.estimate)
         self._audit.record(
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )
@@ -2295,6 +2317,53 @@ class Agent:
             self._written[1] += float(spent)
         return counts
 
+    def _failed(self, turn: _Turn, exc: Exception) -> str:
+        """Audit a model call that failed and return what the owner hears.
+
+        A request too long for the window first makes room (`_overflowed`).
+        """
+        self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
+        turn.failed = True
+        if isinstance(exc, ModelContextError):
+            log.warning("the request did not fit the model's context: %s", exc)
+            self._overflowed(turn, exc.prompt_tokens)
+            return CONTEXT_FULL
+        log.warning("the model did not answer: %s", exc)
+        return _model_failure(exc)
+
+    def _calibrate(self, counted: int | None, estimated: int) -> None:
+        """Take the server's count of a call's prompt as how dense the text is against the estimate.
+
+        Text the tokenizer reads at fewer characters a token than `CHARS_PER_TOKEN` (another
+        script, code) costs more than estimated; from then on the window is taken as that much
+        smaller, so the conversation is condensed before a request overflows it.
+        """
+        if counted is None or estimated <= 0:
+            return
+        ratio = min(MAX_TOKEN_RATIO, max(1.0, counted / estimated))
+        if abs(ratio - self._ratio) < RATIO_STEP:
+            return
+        self._ratio = ratio
+        self._memory.budget = self._memory_budget()
+
+    def _overflowed(self, turn: _Turn, counted: int | None) -> None:
+        """Make room after the server refused a request too long for its window.
+
+        The server's count corrects the estimate, then the oldest of the conversation goes until
+        it fits; the refused request is not remembered (`_close`).
+        """
+        self._calibrate(counted, turn.estimate)
+        memory = self._memory
+        memory.budget = min(memory.budget, self._memory_budget())
+        if counted is not None and turn.estimate:
+            window = int(self._limits.context_tokens / self._ratio) - self._limits.answer_tokens
+            over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
+            memory.budget = max(0, min(memory.budget, memory.cost() - over))
+        dropped = memory.drop_to_fit()
+        memory.budget = self._memory_budget()
+        self._audit.record("memory_trimmed", turns=dropped)
+        self._save_memory()
+
     def last_rate(self) -> float | None:
         """Return how fast the model wrote in the last request, in tokens per second."""
         made, spent = self._written
@@ -2383,11 +2452,14 @@ class Agent:
         definitions of this call take: routed, only those it is offered now (the remembered
         conversation's own budget still counts them all, for the request that loads every group).
         """
-        limit = self._limits.context_tokens - CONTEXT_MARGIN - self._limits.answer_tokens
+        limit = int(self._limits.context_tokens / self._ratio)
+        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
         messages = turn.messages
         used = schemas + sum(_cost(m) for m in messages)  # the messages hold the prompt
+        turn.estimate = used
         for message in messages[turn.first :]:
             if used <= limit:
+                turn.estimate = used
                 return
             text = _text(message)
             if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
