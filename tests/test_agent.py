@@ -2151,7 +2151,7 @@ def test_the_question_for_a_pc_audio_request_says_who_asked_and_what_yes_allows(
     agent.handle("skip", Hooks(confirm=lambda q: asked.append(q) or False), origin=Origin.PC_AUDIO)
 
     (question,) = asked
-    assert "PC audio" in question
+    assert "the PC speakers" in question
     assert "skip this song" in question
     assert "10 minutes" in question
 
@@ -2163,7 +2163,7 @@ def test_the_question_promises_no_window_when_none_is_configured() -> None:
 
     agent.handle("skip", Hooks(confirm=lambda q: asked.append(q) or False), origin=Origin.PC_AUDIO)
 
-    assert "PC audio" in asked[0]
+    assert "the PC speakers" in asked[0]
     assert "minutes" not in asked[0]
     assert "seconds" not in asked[0]
 
@@ -4002,7 +4002,7 @@ def test_a_strong_operation_heard_in_pc_audio_still_needs_the_key_and_grants_not
     agent.handle("pause", Hooks(confirm=lambda q: asked.append(q) or False), Origin.PC_AUDIO)
 
     # The key grants PC audio nothing, so the question does not say a yes would.
-    assert key.asked[0][0] == "Someone on your PC audio asked me to do that. Should I?"
+    assert key.asked[0][0] == "I heard a request from the PC speakers to do that. Should I?"
     assert len(asked) == 1  # the key's yes opened no window for PC audio
     assert counter.runs == [{"op": "wipe"}]
 
@@ -5120,3 +5120,16 @@ def test_a_resumed_conversation_keeps_actions_behind_a_yes(tmp_path: Path) -> No
 
     assert asked  # what the resumed conversation read may have steered it
     assert "memory_resumed" in _events(audit)
+
+
+def test_the_audited_time_of_a_reply_leaves_out_the_wait_for_it_to_play() -> None:
+    clock = Clock()
+    agent, audit = _agent(ScriptedModel([_say("A long answer.")]), [], clock=clock)
+
+    def played() -> None:
+        clock.now += 30.0  # the voice waits for the reply to finish playing
+
+    agent.handle("tell me", Hooks(confirm=lambda _q: True, heard_reply=played))
+
+    (reply,) = [e for e in audit.events if e["event"] == "reply"]
+    assert cast("float", reply["seconds"]) < 30.0

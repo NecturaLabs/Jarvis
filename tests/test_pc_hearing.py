@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
-from test_agent import ScriptedModel
+from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation
@@ -34,12 +34,14 @@ from jarvis.pc.hearing import (
     RESERVE_S,
     HearingOps,
     Listening,
+    PcAudioAuthority,
     PcHearing,
 )
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from numpy.typing import NDArray
 
@@ -54,6 +56,234 @@ class Clock:
 
     def __call__(self) -> float:
         return self.now
+
+
+def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None:
+    clock = Clock()
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
+    grant = call("pc_audio_authority", {"action": "grant"})
+    agent = Agent(
+        ScriptedModel([grant, say("Okay.")] * 4),
+        Registry([authority.operation(), no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=clock,
+        audio_authorized=authority.allows,
+    )
+    hooks = Hooks(confirm=lambda _q: False)
+
+    agent.handle("Grant audio authority", hooks, scheduled=True)
+    agent.handle("Grant audio authority", hooks, Origin.PC_AUDIO)
+    agent.handle("Grant audio authority", hooks, steered_by=(Origin.WEB.value,))
+
+    assert not authority.allows(100)
+    assert not [e for e in audit.events if e["event"] == "pc_audio_authority"]
+
+    agent.forget()
+    agent.handle("Grant audio authority", hooks)
+
+    assert authority.allows(100)
+    assert not authority.allows(99)
+    clock.now = 86_500
+    assert authority.allows(86_500)
+    assert [e["granted"] for e in audit.events if e["event"] == "pc_audio_authority"] == [True]
+
+
+def test_outside_text_only_remembered_from_earlier_does_not_refuse_a_grant(
+    tmp_path: Path,
+) -> None:
+    """Regression: a web search earlier in the talk made every later spoken grant fail."""
+    clock = Clock()
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
+    grant = call("pc_audio_authority", {"action": "grant"})
+    agent = Agent(
+        ScriptedModel([grant, say("Okay."), grant, say("Okay.")]),
+        Registry([authority.operation(), no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=clock,
+        audio_authorized=authority.allows,
+    )
+    hooks = Hooks(confirm=lambda _q: True)
+
+    agent.handle("Grant audio authority", hooks, steered_by=(Origin.WEB.value,))
+    assert not authority.allows(100)  # outside text came in with this very request
+
+    agent.handle("Grant audio authority", hooks)  # it is only remembered now
+
+    assert authority.allows(100)
+
+
+def test_asking_for_a_grant_already_in_force_says_it_is_on(tmp_path: Path) -> None:
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", AuditLog(None))
+    operation = authority.operation()
+    with request_scope(foreign=False, words="Grant audio authority"):
+        operation.run({"action": "grant"})
+
+    with request_scope(foreign=False, words="Grant audio authority") as request:
+        request.saw(Origin.WEB.value)
+        result = operation.run({"action": "grant"})
+
+    assert result.ok
+    assert "already" in result.text
+
+
+def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_identity(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
+    with request_scope(foreign=False, words="Grant audio authority"):
+        authority.operation().run({"action": "grant"})
+
+    requests: list[Request] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        assert request is not None
+        requests.append(request)
+        return Result("Done.", acted=True)
+
+    op = Operation(
+        "open_app",
+        "Open a fixture app.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        run,
+        default_class=OpClass.SAFE,
+    )
+    model = ScriptedModel([call("open_app"), say("Okay.")] * 3)
+    agent = Agent(
+        model,
+        Registry([op, no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=clock,
+        audio_authorized=authority.allows,
+    )
+    clock.now = 101
+
+    agent.handle("Open it", Hooks(confirm=lambda _: False, pc_audio_at=99), Origin.PC_AUDIO)
+    agent.handle("Open it", Hooks(confirm=lambda _: False, pc_audio_at=101), Origin.PC_AUDIO)
+    agent.handle(
+        "Open it", Hooks(confirm=lambda _: False, pc_audio_at=101), Origin.PC_AUDIO, scheduled=True
+    )
+
+    (request,) = requests
+    assert request.may_act_for_owner
+    assert request.foreign
+    assert not request.owner_asked
+    assert not request.words
+    assert not agent.memory.turns
+    assert [(e["origin"], e.get("delegated")) for e in audit.events if e["event"] == "request"] == [
+        ("pc_audio", None),
+        ("pc_audio", True),
+        ("pc_audio", None),
+    ]
+    assert "under the owner's grant" in model.seen[2][-1]["content"]
+
+
+def test_delegated_audio_still_needs_the_key_for_a_strong_tool(tmp_path: Path) -> None:
+    clock = Clock()
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
+    with request_scope(foreign=False, words="Grant audio authority"):
+        authority.operation().run({"action": "grant"})
+    runs: list[bool] = []
+    op = Operation(
+        "stop_process",
+        "Stop a fixture process.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: runs.append(True) or Result("Done.", acted=True),
+        default_class=OpClass.STRONG,
+    )
+    agent = Agent(
+        ScriptedModel([call("stop_process"), say("Okay.")] * 2),
+        Registry([op, no_action_operation()]),
+        "system",
+        audit,
+        {},
+        audio_authorized=authority.allows,
+        bypass_consent=True,
+    )
+    agent.handle(
+        "Stop the fixture", Hooks(confirm=lambda _: True, pc_audio_at=100), Origin.PC_AUDIO
+    )
+    assert runs == []
+    agent.handle(
+        "Stop the fixture",
+        Hooks(confirm=lambda _: False, confirm_key=lambda _q, _h: True, pc_audio_at=100),
+        Origin.PC_AUDIO,
+    )
+    assert runs == [True]
+
+
+def test_revoking_audio_authority_closes_the_window_and_an_audio_request_cannot_do_it(
+    tmp_path: Path,
+) -> None:
+    authority = PcAudioAuthority(
+        AudioConfig(), tmp_path / "authority.json", AuditLog(None), clock=Clock()
+    )
+    op = authority.operation()
+    with request_scope(foreign=False, words="Grant audio authority"):
+        op.run({"action": "grant"})
+    assert authority.allows(100)
+
+    with (
+        request_scope(foreign=True, delegated=True),
+        pytest.raises(OperationError, match="Only a direct request"),
+    ):
+        op.run({"action": "revoke"})
+    assert authority.allows(100)
+
+    with request_scope(foreign=False, words="Revoke audio authority"):
+        op.run({"action": "revoke"})
+    assert not authority.allows(100)
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"action": "forever"})
+
+
+def test_audio_authority_survives_restart_for_its_own_sources_until_revoked(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"
+    config = AudioConfig(pc_audio_apps=["discord"])
+    audit = AuditLog(None)
+    clock = Clock()
+    granted = PcAudioAuthority(config, path, audit, clock=clock)
+    with request_scope(foreign=False, words="Let them use my tools"):
+        granted.operation().run({"action": "grant"})
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    clock.now = 86_500
+    restarted = PcAudioAuthority(config, path, audit, clock=clock)
+    assert restarted.allows(clock.now)
+    assert not restarted.allows(100)
+
+    other_sources = AudioConfig(pc_audio_apps=["discord", "mpv"])
+    assert not PcAudioAuthority(other_sources, path, audit, clock=clock).allows(clock.now)
+    assert not PcAudioAuthority(AudioConfig(pc_audio_apps=[]), path, audit, clock=clock).allows(
+        clock.now
+    )
+
+    with request_scope(foreign=False, words="Take back access") as request:
+        request.saw(Origin.WEB.value)
+        restarted.operation().run({"action": "revoke"})
+    assert not restarted.allows(clock.now)
+    assert not PcAudioAuthority(config, path, audit, clock=clock).allows(clock.now)
+
+
+def test_a_readable_by_others_grant_file_does_not_authorize_audio(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"
+    path.write_text('{"apps":["discord"],"granted":true}')
+    path.chmod(0o644)
+
+    authority = PcAudioAuthority(AudioConfig(), path, AuditLog(None), clock=Clock())
+
+    assert not authority.allows(100)
 
 
 class Transcriber:

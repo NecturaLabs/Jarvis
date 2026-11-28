@@ -208,7 +208,6 @@ listen_to_pc = false
 pc_audio_apps = ["discord"]
 pc_audio_grant_s = 600.0
 confirm_blocks_on_pc_speech = true
-pc_audio_cooldown_s = 5.0
 
 # A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
 [audio.wake_thresholds]

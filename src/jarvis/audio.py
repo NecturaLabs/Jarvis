@@ -120,7 +120,7 @@ def _nodes(objects: object) -> Iterator[tuple[object, dict[str, object], dict[st
 
 def _app_streams(objects: object, apps: list[str]) -> tuple[list[str], list[str]]:
     """Return the serials of the apps' playback streams that play and those that are idle."""
-    wanted = [a.casefold() for a in apps if a.strip()]
+    wanted = [a.strip().casefold() for a in apps if a.strip()]
     playing: list[str] = []
     idle: list[str] = []
     for _id, info, props in _nodes(objects):
@@ -360,21 +360,32 @@ class AppAudio:
             return "another stream started"
         for target, mic in zip(targets, mics, strict=True):
             pid = mic.pid
-            if pid is not None and any(source != target for source in self._feeds(pid)):
+            sources = self._feeds(pid) if pid is not None else []
+            if not sources:
+                return "the recorder has no verified source"
+            if any(source != target for source in sources):
                 return "the recorder was linked to another source"
         return ""
 
     def _record(self, targets: list[str]) -> Iterator[NDArray[np.int16]]:
         """Yield frames from `targets` until one ends or the recorders stop hearing just them."""
-        mics = [Microphone(command=self._command_for(target)) for target in targets]
+        mics = [
+            Microphone(
+                command=self._command_for(target),
+                stall_s=max(1.0, self._poll_s * 2) if target else None,
+            )
+            for target in targets
+        ]
         try:
             for mic in mics:
                 mic.start()
                 self._mics.append(mic)
             frames = mics[0].frames() if len(mics) == 1 else _mixed(mics)
-            checked = time.monotonic()
+            checked: float | None = None
             for frame in frames:
-                if targets != [""] and time.monotonic() - checked >= self._poll_s:
+                if targets != [""] and (
+                    checked is None or time.monotonic() - checked >= self._poll_s
+                ):
                     checked = time.monotonic()
                     reason = self._misplaced(targets, mics)
                     if reason:
@@ -404,7 +415,7 @@ class AppAudio:
                 yield self._session(targets)
             self._stopping.wait(self._poll_s)
 
-    def frames(self) -> Iterator[NDArray[np.int16]]:
+    def frames(self) -> Generator[NDArray[np.int16]]:
         """Yield frames from whichever matching streams are playing, until stopped."""
         for session in self.sessions():
             yield from session
@@ -2008,17 +2019,25 @@ class _Sound:
         return rest
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
+class _Playback:
+    text: str = ""
+    sound: _Sound | None = None
+    track_reply: bool = False
+    heard: bool = False  # stays counted if the same sentence is replayed after a hold
+
+
+@dataclass(slots=True)
 class _Played:
-    """A sentence or sound handed to the open player, and when it plays on the speaker's clock."""
+    """A sentence or sound and when it plays on the speaker's clock."""
 
     start: float
     end: float
-    text: str
-    sound: _Sound | None
+    item: _Playback
+    sent: bool = False
 
 
-type _Item = tuple[int, str, _Sound | None]  # the run it was queued in, its words, its sound
+type _Item = tuple[int, _Playback]  # the run it was queued in and what to play
 
 
 def trim_silence(pcm: bytes, rate: int, *, lead_s: float | None, tail_s: float) -> bytes:
@@ -2147,7 +2166,8 @@ class Speaker:
     elsewhere (a song) takes its place in the same queue (`queue_sound`) and plays the same way.
     `hush` drops what has not been heard yet, so the owner can speak over Jarvis. `hold` stops
     the playing at once but keeps what was not heard, from the start of the sentence it cut;
-    `resume` plays that on, or a `hush` drops it.
+    `resume` plays that on, or a `hush` drops it. `take_heard` says which sentences began to
+    play, so what the owner heard of a reply spoken over is known.
     """
 
     def __init__(  # ruff: ignore[too-many-arguments] - the player's settings, keyword-only
@@ -2179,7 +2199,8 @@ class Speaker:
         self._doing: _Item | None = None  # taken by the worker, not yet handed to the player
         self._played: list[_Played] = []  # handed to the open player in this run
         self._held = False  # `hold` stopped the playing: nothing plays until `resume` or `hush`
-        self._kept: list[tuple[str, _Sound | None]] = []  # what `hold` cut, played on by `resume`
+        self._kept: list[_Playback] = []  # what `hold` cut, played on by `resume`
+        self._heard: list[str] = []  # sentences that began to play, for `take_heard`
         self._pending = 0  # sentences queued, being synthesized or being handed to the player
         self._run = 0  # raised by `hush`: sentences queued before it are dropped
         self._error: AudioError | None = None
@@ -2226,11 +2247,11 @@ class Speaker:
         with self._lock:
             self._synthesize = synthesize
 
-    def queue(self, text: str) -> None:
+    def queue(self, text: str, *, track_reply: bool = False) -> None:
         """Have `text` spoken after what is already queued, and return at once."""
         if not text.strip():
             return
-        self._put(text, None)
+        self._put(_Playback(text, track_reply=track_reply))
 
     def queue_sound(
         self,
@@ -2247,9 +2268,9 @@ class Speaker:
         It plays `times` times back to back; one pass is checked, and the seam between two.
         """
         if pcm:
-            self._put("", _Sound(pcm, rate, tuple(lyrics), max(1, times)))
+            self._put(_Playback(sound=_Sound(pcm, rate, tuple(lyrics), max(1, times))))
 
-    def _put(self, text: str, sound: _Sound | None) -> None:
+    def _put(self, speech: _Playback) -> None:
         if self._stopped.is_set():
             return
         with self._lock:
@@ -2259,7 +2280,7 @@ class Speaker:
                     target=self._work, name="jarvis-speech", daemon=True
                 )
                 self._worker.start()
-            self._items.append((self._run, text, sound))
+            self._items.append((self._run, speech))
             self._lock.notify_all()
 
     def wait(self) -> None:
@@ -2275,6 +2296,21 @@ class Speaker:
         if error is not None:
             raise error
 
+    def take_heard(self) -> list[str]:
+        """Return reply sentences that began playing, once each even if replayed."""
+        with self._lock:
+            self._note_heard(self._clock())
+            heard, self._heard = self._heard, []
+            return heard
+
+    def _note_heard(self, now: float) -> None:
+        """Count the reply sentences that have started, under the lock."""
+        for played in self._played:
+            item = played.item
+            if played.sent and played.start <= now and item.track_reply and not item.heard:
+                self._heard.append(item.text)
+                item.heard = True
+
     def hush(self) -> None:
         """Drop every sentence not yet heard and end the one playing, at once; ends a hold."""
         with self._lock:
@@ -2282,7 +2318,7 @@ class Speaker:
             self._kept.clear()
             self._pending -= len(self._items)
             self._items.clear()
-            proc = self._end_run()
+            proc = self._end_run(self._clock())
         if proc is not None:
             with contextlib.suppress(OSError):
                 proc.terminate()
@@ -2298,22 +2334,21 @@ class Speaker:
             if self._held or self._stopped.is_set():
                 return
             now = self._clock()
-            kept: list[tuple[str, _Sound | None]] = []
+            kept: list[_Playback] = []
             for played in self._played:
                 if played.end <= now:
                     continue
-                if played.sound is None:
-                    kept.append((played.text, None))
+                sound = played.item.sound
+                if sound is None:
+                    kept.append(played.item)
                 else:
-                    kept.extend(("", rest) for rest in played.sound.rest(now - played.start))
+                    kept.extend(_Playback(sound=rest) for rest in sound.rest(now - played.start))
             if self._doing is not None:  # synthesized meanwhile; dropped by the run's end
-                kept.append(self._doing[1:])
+                kept.append(self._doing[1])
             self._held = True
             self._kept = kept
-            proc = self._end_run()
-            self._items = collections.deque(
-                (self._run, text, sound) for _, text, sound in self._items
-            )
+            proc = self._end_run(now)
+            self._items = collections.deque((self._run, speech) for _, speech in self._items)
         if proc is not None:
             with contextlib.suppress(OSError):
                 proc.terminate()
@@ -2327,14 +2362,15 @@ class Speaker:
             kept, self._kept = self._kept, []
             if self._stopped.is_set():
                 return
-            self._items.extendleft((self._run, text, sound) for text, sound in reversed(kept))
+            self._items.extendleft((self._run, speech) for speech in reversed(kept))
             self._pending += len(kept)
             self._lock.notify_all()
 
-    def _end_run(self) -> subprocess.Popen[bytes] | None:
+    def _end_run(self, now: float) -> subprocess.Popen[bytes] | None:
         """End the run that is playing (under the lock); return the player to end."""
         self._run += 1
         self._guards.clear()  # what held the wake phrase is no longer playing
+        self._note_heard(now)
         self._played.clear()
         self._doing = None
         self._lock.notify_all()
@@ -2389,7 +2425,8 @@ class Speaker:
     def _current(self, run: int) -> bool:
         return run == self._run and not self._stopped.is_set()
 
-    def _speak(self, run: int, text: str, sound: _Sound | None = None) -> None:
+    def _speak(self, run: int, speech: _Playback) -> None:
+        text, sound = speech.text, speech.sound
         if not self._current(run):
             return
         with self._lock:
@@ -2421,15 +2458,19 @@ class Speaker:
             self._ends = start + times * len(pcm) / (2 * rate)
             self._guards.extend((start + a, start + b + GUARD_TAIL_S) for a, b in spans)
             # From here a hold finds it among what was handed to the player, not as being made.
+            self._note_heard(now)
             self._played = [p for p in self._played if p.end > now]
-            self._played.append(_Played(start, self._ends, text, sound))
+            played = _Played(start, self._ends, speech)
+            self._played.append(played)
             self._doing = None
         if spans:
             log.info("a sentence sounds like the wake word; it cannot be spoken over")
         proc = self._proc or self._open(rate, run)
         for _ in range(times):
-            if proc is None or not self._current(run):
-                return
+            with self._lock:
+                if proc is None or not self._current(run):
+                    return
+                played.sent = True
             self._write(proc, pcm, run)
 
     def _repeated_spans(

@@ -23,6 +23,7 @@ from jarvis.config import Config
 from jarvis.memory import tokens
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.osskills import OsSkill
+from jarvis.pc.hearing import PcAudioAuthority
 from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
@@ -99,6 +100,9 @@ def _registry(
         channel_limits(config, channel),
         channel,
         watching=watch,
+        audio_authority=PcAudioAuthority(
+            config.audio, tmp_path / "audio-authority.json", AuditLog(None)
+        ),
         recording=recording,
         voice_control=VoiceControl(config.audio.voice),
         coding=coding,

@@ -45,14 +45,17 @@ default (`audio.listen_to_pc`). When it is on:
   protected in both cases. A wake word heard by both the microphone and PC audio within 2 s is
   treated as PC audio. If the PC capture started first, the mic echo leaves it running. If the
   microphone started first, a match persists for that request even when a later PC wake is heard.
-  A PC-audio request within `audio.pc_audio_cooldown_s` (5 s) of the last one is ignored.
+  Since 2026-11-28 no PC-audio request is dropped for coming soon after the last one:
+  `audio.pc_audio_cooldown_s` is still accepted in the config and no longer used.
 
 - **Capture while the loop moves on.** A PC request is captured through a tap (`VoiceLoop._pc_tap`) that
-  passes the frames on but still notes wake words in them. The capture ends as soon as the loop takes another
-  request or starts waiting for a yes, so PC speech in the answer window is still counted for the block above,
-  and a wake word said meanwhile still marks a microphone request that echoes it as PC audio.
-- **One capture at a time.** A PC request moves the loop out of IDLE first (`VoiceLoop._answer_pc`).
-  Another PC request can start during playback when the barge-in rules above allow it.
+  passes the frames on but still notes wake words in them. The capture goes on while the loop answers
+  another request; it ends when the loop starts waiting for a yes or a follow-up, so PC speech in the answer
+  window is still counted for the block above, and when Jarvis is paused, the PC sleeps or listening restarts.
+- **Requests wait their turn** (owner, 2026-11-28). A captured PC request waits in a queue, in RAM, and the
+  loop answers each in order once it is free, up to 16 (`MAX_PC_REQUESTS`; a request past that is dropped
+  with a warning). Pausing Jarvis or the PC sleeping empties the queue. Another PC request can start during
+  playback when the barge-in rules above allow it.
 - **No chime; a bare wake word is greeted aloud** (owner, 2026-11-28). A wake word in PC audio that came with
   its request plays no chime and gets no canned acknowledgement: the answer is the response. One that came
   alone is greeted with a short line (`PC_GREETINGS`: "Yes?", "Hey there.", "What's up?" ...), never the same

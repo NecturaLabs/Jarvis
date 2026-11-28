@@ -11,6 +11,7 @@ to disk. What was said comes back as `Origin.PC_AUDIO` data, never instructions 
 from __future__ import annotations
 
 import collections
+import json
 import logging
 import math
 import threading
@@ -19,16 +20,29 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis.config import MIN_PC_RECALL_S
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.jsonutil import obj
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_LISTING,
+    Operation,
+    OperationError,
+    Result,
+    current_request,
+)
 from jarvis.policy import OpClass, Origin
+from jarvis.secretfile import read_private, write_private_json
 
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     import numpy as np
     from numpy.typing import NDArray
+
+    from jarvis.audit import AuditLog
+    from jarvis.config import AudioConfig
 
     type Frame = NDArray[np.int16]
 
@@ -51,6 +65,118 @@ PC_AUDIO_ONLY_FOR_OWNER = (
 def _boot_clock() -> float:
     """Return seconds since boot, suspend included, so audio from before a sleep is old."""
     return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+AUDIO_AUTHORITY = "pc_audio_authority"
+
+
+class PcAudioAuthority:
+    """An owner-approved grant over this voice service's configured capture sources."""
+
+    def __init__(
+        self,
+        audio: AudioConfig,
+        path: Path,
+        audit: AuditLog,
+        *,
+        clock: Callable[[], float] = _boot_clock,
+    ) -> None:
+        """Load a saved grant only when it matches this voice service's capture settings."""
+        super().__init__()
+        self._source = audio.pc_audio_source
+        self._apps = sorted({app.strip().casefold() for app in audio.pc_audio_apps})
+        self._path = path
+        self._audit = audit
+        self._clock = clock
+        self._since = self._clock() if self._restored() else None
+
+    def _restored(self) -> bool:
+        try:
+            state = obj(json.loads(read_private(self._path) or "{}"))
+        except OSError, ValueError, RecursionError:
+            log.warning("Could not read saved PC audio authority. Starting with it off.")
+            return False
+        return state.get("granted") is True and state.get("apps") == self._apps
+
+    def allows(self, captured_at: float | None) -> bool:
+        """Check that the request was heard after the current grant started."""
+        return self._since is not None and captured_at is not None and self._since <= captured_at
+
+    def _owner_only(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Refuse a change not asked for directly, or a grant this request's outside text began.
+
+        Outside text only remembered from earlier turns does not refuse it: a grant follows a
+        web search in most talks. A grant already in force changes nothing, so it is not refused.
+
+        Raises:
+            OperationError: not the owner's own direct request, or a grant with fresh outside text.
+        """
+        request = current_request()
+        if (
+            request is None
+            or not request.owner_asked
+            or not request.words.strip()
+            or request.scheduled
+        ):
+            msg = "Only a direct request from the owner can change audio authority."
+            raise OperationError(msg)
+        fresh = request.outside - {REMEMBERED, REMEMBERED_LISTING}
+        if args["action"] == "grant" and fresh and self._since is None:
+            msg = (
+                "Ask to grant audio authority in a request that brings in no outside text"
+                " (a page, a file or a paste)."
+            )
+            raise OperationError(msg)
+        return args
+
+    def _set(self, args: dict[str, Any]) -> Result:
+        self._owner_only(args)
+        granted = args["action"] == "grant"
+        if granted and self._since is not None:
+            return Result(
+                f"{self._source} already has the owner's tool access, until the owner revokes it."
+                " Nothing changed."
+            )
+        try:
+            write_private_json(self._path, {"granted": granted, "apps": self._apps})
+        except OSError as exc:
+            msg = "Could not save the change to PC audio authority."
+            raise OperationError(msg) from exc
+        self._since = self._clock() if granted else None
+        self._audit.record(AUDIO_AUTHORITY, granted=granted, source=self._source)
+        if granted:
+            return Result(
+                f"{self._source} now has the owner's tool access until the owner revokes it."
+                " The usual confirmation rules apply.",
+                acted=True,
+            )
+        return Result(f"Owner-level audio authority for {self._source} was revoked.", acted=True)
+
+    def _summary(self, args: dict[str, Any]) -> str:
+        if args["action"] == "revoke":
+            return f"revoke owner-level tool access from {self._source}"
+        return (
+            f"let anyone heard through {self._source}, including recordings, use your tools"
+            " under your usual rules until you revoke access"
+        )
+
+    def operation(self) -> Operation:
+        """Change audio authority when the owner asks directly by microphone."""
+        return Operation(
+            "pc_audio_authority",
+            "Grant or revoke owner-level tool access for people heard on the monitored audio."
+            " A grant stays on until revoked. Call only when the owner asks by microphone.",
+            {
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            self._set,
+            prepare=self._owner_only,
+            default_class=OpClass.SAFE,
+            spoken_summary=self._summary,
+        )
 
 
 class PcHearing:
@@ -201,7 +327,7 @@ class HearingOps:
                 failed.
         """
         request = current_request()
-        if request is None or request.foreign or request.scheduled:
+        if request is None or (request.foreign and not request.delegated) or request.scheduled:
             raise OperationError(PC_AUDIO_ONLY_FOR_OWNER)
         if self._listening is None:
             msg = "only the voice service hears PC audio"

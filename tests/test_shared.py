@@ -14,7 +14,7 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis import activity, shared
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation, shared_turns
+from jarvis.app import no_action_operation, quiet_operation, shared_turns
 from jarvis.audit import AuditLog
 from jarvis.config import ChannelsConfig, Config
 from jarvis.memory import Turn
@@ -387,3 +387,28 @@ def test_the_activity_view_says_turns_of_the_other_channel_were_read() -> None:
 
     assert shown is not None
     assert "2 turns" in shown.text
+
+
+def test_a_silent_owner_turn_is_available_to_the_next_voice_and_chat_requests(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "shared.jsonl"
+    fact = "The sample label is indigo."
+    voice_model = ScriptedModel([call("stay_quiet"), say("Indigo.")])
+    voice = Agent(
+        voice_model,
+        Registry([quiet_operation(), no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        shared=SharedTurns(path, "voice"),
+    )
+    chat_model = ScriptedModel([say("Indigo.")])
+    chat = _agent(chat_model, SharedTurns(path, "chat"))
+
+    assert not voice.handle(fact, NO_CONFIRM)
+    chat.handle("What is the sample label?", NO_CONFIRM)
+    voice.handle("What is the sample label?", NO_CONFIRM)
+
+    assert any(fact in text for text in _texts(voice_model.seen[1]))
+    assert any(fact in text for text in _texts(chat_model.seen[0]))

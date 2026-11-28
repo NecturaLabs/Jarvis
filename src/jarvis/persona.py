@@ -65,7 +65,7 @@ class PersonaStore:
 
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
+        if request is None or not request.may_act_for_owner or request.scheduled:
             msg = "Only the owner's own request can change how Jarvis talks."
             raise OperationError(msg)
         style = str(args["style"]).strip()

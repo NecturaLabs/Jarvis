@@ -48,8 +48,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   where a new file never waits on a question. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one once you press the confirm key. It
-  never stops the desktop, the sound server, dictation or itself, and nothing heard from PC audio can stop a
-  program ([Stopping a program](docs/configuration.md#stopping-a-program)).
+  protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
+  audio needs an explicit authority grant and your confirm key to stop a program
+  ([Stopping a program](docs/configuration.md#stopping-a-program)).
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default) and only after
   your confirm key, with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
   It can read, set, turn up or down and mute the PC's own volume, and play, pause or skip a video or
@@ -111,11 +112,12 @@ Jarvis is pre-1.0 software; see [Status](#status).
   A page Jarvis built opens in a preview of its own that reaches only that page's folder, so it can check
   its work.
 - **Listening to PC audio (off by default):** Jarvis can also take requests heard in what the PC plays, such as
-  a Discord call. That speech is treated as someone else's, so you are asked to confirm before it changes
-  anything. See [the ADR](docs/adr/0003-pc-audio-is-not-the-owner.md). Ask it what is being said there and it
+  a Discord call. Jarvis keeps its source and applies your PC-audio consent settings. Ask it what is being said there and it
   listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set it can also tell you what was
   just said. The audio is kept in memory and on disk only for the moment Voxtype transcribes it
   ([ADR 0015](docs/adr/0015-listen-to-pc-audio.md)).
+  Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
+  Your normal tool and confirmation rules still apply to their requests.
 - **Talking:** Jarvis starts speaking as soon as the first sentence of its reply is written. Say "Hey Jarvis"
   while it talks and it stops and listens to your new request. See
   [the ADR](docs/adr/0008-speak-while-writing-and-barge-in.md).

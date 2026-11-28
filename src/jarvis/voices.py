@@ -99,7 +99,12 @@ def with_voice(config: Config, setting: str) -> Config:
 
 def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
     request = current_request()
-    if request is None or not request.owner_asked or not request.words.strip() or request.scheduled:
+    if (
+        request is None
+        or not request.may_act_for_owner
+        or not (request.delegated or request.words.strip())
+        or request.scheduled
+    ):
         msg = "Only the owner's own request can change the speaking voice."
         raise OperationError(msg)
     return args

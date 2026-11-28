@@ -28,6 +28,7 @@ SCHEMA_VERSION = 1
 
 MIN_SPEECH_SPEED = 0.5  # how slow Jarvis may speak: half the voice's own pace
 MAX_SPEECH_SPEED = 3.0  # how fast: three times it
+PC_SPEAKERS = "the PC speakers"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "confirm", "strong", "deny"]
 
@@ -494,6 +495,7 @@ class AudioConfig(_Section):
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
     pc_audio_grant_s: float = Field(default=600.0, ge=0, le=86400)
     confirm_blocks_on_pc_speech: bool = True
+    # Legacy setting accepted so existing config files still load.
     pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)
     pc_audio_recall_s: float = Field(default=0.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
@@ -517,6 +519,21 @@ class AudioConfig(_Section):
             msg = "vad_neg_threshold must not exceed vad_threshold"
             raise ValueError(msg)
         return self
+
+    @property
+    def pc_audio_app_names(self) -> tuple[str, ...]:
+        """The configured app names as they are displayed."""
+        return tuple(name for app in self.pc_audio_apps if (name := app.strip()))
+
+    @property
+    def pc_audio_source(self) -> str:
+        """Describe the capture source without guessing which app spoke in a mix."""
+        apps = self.pc_audio_app_names
+        if not apps:
+            return PC_SPEAKERS
+        if len(apps) == 1:
+            return apps[0]
+        return f"one of the monitored apps ({', '.join(apps)})"
 
     @property
     def vad_exit_threshold(self) -> float:

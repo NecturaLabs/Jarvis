@@ -330,7 +330,7 @@ class ShellOps:
             OperationError: not the owner's request, or outside text came into it.
         """
         request = current_request()
-        if request is None or not request.owner_asked:
+        if request is None or not request.may_act_for_owner:
             msg = "a shell command runs only on the owner's own request, never from PC audio"
             raise OperationError(msg)
         if request.outside:

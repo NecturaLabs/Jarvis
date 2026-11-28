@@ -111,7 +111,9 @@ class Request:
     so an operation can tell a result the model has read (an earlier message) from one written
     beside the call in the same message (`pc_window` acts only on a listing the model has seen).
     `noted` says which note began the request ("answer", "timed_out", "closed"), none otherwise:
-    `owner_asked` is what the operations that act only on the owner's own request check.
+    `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
+    audio source during an explicit owner grant, without changing who spoke. Tools that can
+    act for the owner check `may_act_for_owner`.
     """
 
     foreign: bool
@@ -124,6 +126,7 @@ class Request:
     making_sound: Callable[[], AbstractContextManager[None]] = field(default=nullcontext)
     scheduled: bool = False
     noted: str = ""
+    delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
     _waited: list[float] = field(default_factory=lambda: [0.0])
@@ -137,6 +140,11 @@ class Request:
         pick (`noted` "answer") is their choice, so it counts.
         """
         return not self.foreign and self.noted not in {"timed_out", "closed"}
+
+    @property
+    def may_act_for_owner(self) -> bool:
+        """Whether tools can act for the owner, even on explicitly delegated audio."""
+        return self.owner_asked or self.delegated
 
     @property
     def message(self) -> int:
@@ -221,6 +229,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     hushed: Callable[[], bool] = lambda: False,
     making_sound: Callable[[], AbstractContextManager[None]] = nullcontext,
     noted: str = "",
+    delegated: bool = False,
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
     request = Request(
@@ -232,6 +241,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
         hushed=hushed,
         making_sound=making_sound,
         noted=noted,
+        delegated=delegated,
     )
     token = _CURRENT.set(request)
     try:

@@ -35,3 +35,4 @@ edited once accepted; a later decision supersedes it with a new record that link
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | accepted, amended by 0030 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | accepted |
+| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted |

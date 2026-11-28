@@ -31,7 +31,7 @@ CORE = ToolGroup(
     CORE_NAME,
     "How you answer and go on: answer without a tool, stay quiet, change how you talk, forget "
     "the conversation, hand off to the chat, keep todos, ask the owner, think harder, switch "
-    "modes, read one of the skills the prompt lists, load more tools.",
+    "modes, read a skill, grant authority to an audio source, load more tools.",
     (
         "no_action",
         "stay_quiet",
@@ -43,6 +43,7 @@ CORE = ToolGroup(
         "think_harder",
         "switch_model",
         "read_skill",
+        "pc_audio_authority",
         USE_TOOLS,
     ),
 )

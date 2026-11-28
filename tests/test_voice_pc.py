@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pytest
 
 from jarvis import voice
 from jarvis.audio import FRAME
@@ -82,7 +83,8 @@ class Speaker:
     def say(self, text: str) -> None:
         self.said.append(text)
 
-    def queue(self, text: str) -> None:
+    def queue(self, text: str, *, track_reply: bool = False) -> None:
+        del track_reply
         self.said.append(text)
 
     def queue_sound(
@@ -103,6 +105,10 @@ class Speaker:
     def resume(self) -> None:
         pass
 
+    @staticmethod
+    def take_heard() -> list[str]:
+        return []
+
     chimes: int = 0
 
     def chime(self) -> None:
@@ -113,6 +119,7 @@ class Speaker:
 class Agent:
     calls: list[tuple[str, Origin]] = field(default_factory=list[tuple[str, Origin]])
     done: threading.Event = field(default_factory=threading.Event)
+    captured_at: float | None = None
 
     def handle(
         self,
@@ -126,6 +133,7 @@ class Agent:
         assert not steered_by  # a request heard now carries nothing from before
         assert not scheduled
         self.calls.append((text, origin))
+        self.captured_at = hooks.pc_audio_at
         self.done.set()
         if hooks.speak is not None:
             hooks.speak("Skipped it.")
@@ -145,6 +153,7 @@ def test_wake_word_in_pc_audio_hands_the_request_over_as_pc_audio() -> None:
         AudioConfig(end_silence_s=0.3),
         lambda _samples: "skip this song",
         pc=PcListener(pc_frames, WakeOnFirstSpeech(), Vad()),
+        clock=lambda: 100.0,
     )
     stop = threading.Event()
     runner = threading.Thread(target=loop.run, args=(stop.is_set,), daemon=True)
@@ -155,6 +164,7 @@ def test_wake_word_in_pc_audio_hands_the_request_over_as_pc_audio() -> None:
     runner.join(5)
 
     assert agent.calls == [("skip this song", Origin.PC_AUDIO)]
+    assert agent.captured_at == pytest.approx(100.0)
     # The owner's choice (2026-11-28): a wake word with its request is simply answered, with
     # no chime and no canned acknowledgement.
     assert speaker.said == ["Skipped it."]

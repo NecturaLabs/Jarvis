@@ -749,7 +749,7 @@ class ProcessOps:
         if request is None:
             msg = "a process can be stopped only while handling the owner's request"
             raise OperationError(msg)
-        if not request.owner_asked:
+        if not request.may_act_for_owner:
             msg = (
                 "only the owner's own request can stop a process, not PC audio or Jarvis's own note"
             )
@@ -817,7 +817,7 @@ class ProcessOps:
                 was not listed in it or not read yet, or it is no longer the process listed.
         """
         request = current_request()
-        if request is None or request.foreign or request.scheduled:
+        if request is None or (request.foreign and not request.delegated) or request.scheduled:
             msg = (
                 "a process is watched only on the owner's own request, never from PC audio or a job"
             )

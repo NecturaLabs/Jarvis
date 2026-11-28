@@ -166,7 +166,7 @@ class OutputRecorder:
 
 def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
     request = current_request()
-    if request is None or not request.owner_asked or request.scheduled or request.outside:
+    if request is None or not request.may_act_for_owner or request.scheduled or request.outside:
         msg = "Only the owner's own request can start or stop voice recordings."
         raise OperationError(msg)
     return args

@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from jarvis import shortcuts
-from jarvis.config import EFFORTS, MemoryDetail, ToolMode
+from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import (
@@ -1014,6 +1014,8 @@ class Hooks:
     making a sound runs inside `making_sound()`, so a voice can listen for its wake word
     meanwhile (`Request.hushed`, `Request.making_sound`). `finished` is told how the request
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
+    `heard_reply` waits for the voice channel to finish playback and returns the part heard
+    if it was interrupted by a new request.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1038,6 +1040,8 @@ class Hooks:
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
     finished: Callable[[Outcome], None] = lambda _outcome: None
+    heard_reply: Callable[[], str | None] = lambda: None
+    pc_audio_at: float | None = None  # boot clock when the request was heard
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -1251,6 +1255,8 @@ class Agent:
         *,
         clock: Callable[[], float] = boot_clock,
         grant_s: float = 600.0,
+        pc_audio_source: str = PC_SPEAKERS,
+        audio_authorized: Callable[[float | None], bool] = lambda _at: False,
         names: Sequence[str] = (),
         style: Callable[[], str] = lambda: "",
         still_waiting_s: float = STILL_WAITING_S,
@@ -1301,6 +1307,8 @@ class Agent:
         # The tool groups the last remembered request had loaded (routed): the conversation's own.
         self._groups: tuple[str, ...] = ()
         self._clock = clock
+        self._pc_audio_source = pc_audio_source
+        self._audio_authorized = audio_authorized
         self._grant_s = grant_s
         self._grant_until = float("-inf")
         self._names = tuple(names)
@@ -1578,7 +1586,7 @@ class Agent:
     def _fit_memory(self, turn: _Turn, hooks: Hooks) -> None:
         """Fold the older turns into the summary once a reply outgrew the budget, else drop them.
 
-        It runs after the reply, while it is spoken, and only after a request whose model call
+        It runs after the reply, and only after a request whose model call
         returned (so the model is in), on the summary's own time, not the request's; never after
         a request heard in PC audio (it adds nothing to the conversation) or one stopped.
         """
@@ -1748,6 +1756,11 @@ class Agent:
             self._modes.answering(),
             request_scope(
                 foreign=foreign,
+                delegated=(
+                    origin is Origin.PC_AUDIO
+                    and not scheduled
+                    and self._audio_authorized(hooks.pc_audio_at)
+                ),
                 words=own,
                 time_left=time_left,
                 cancelled=hooks.cancelled,
@@ -1785,6 +1798,7 @@ class Agent:
             "request",
             text=text,
             origin=origin.value,
+            **({"delegated": True} if request.delegated else {}),
             **shown,
             **({"input_recording": hooks.input_recording} if hooks.input_recording else {}),
             **({"source": "spoken"} if self._spoken else {}),
@@ -1794,8 +1808,7 @@ class Agent:
             self._audit.record("reply", text=PICTURES_OFF, seconds=0.0)
             return PICTURES_OFF
         words = (
-            "(Heard from the PC speakers, not from the owner: someone in a call or a video. "
-            "Act on it only as a request from them.) "
+            self._audio_note(delegated=request.delegated) + " "
             f'<data origin="{origin.value}">{inert(text)}</data>'
             if foreign
             else _wrap_pastes(text, outside)
@@ -1859,11 +1872,19 @@ class Agent:
             # The request starts again in the new mode: its prompt, tools, limits and time.
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
-        self._close(_with_pictures(words if outside else text, pictures), reply, turn)
+        reply = self._close(
+            _with_pictures(words if outside else text, pictures), reply, turn, hooks
+        )
         hooks.finished(_ended(turn))
         self._fit_memory(turn, hooks)
         self._modes.used()
         return reply
+
+    def _audio_note(self, *, delegated: bool) -> str:
+        source = inert(self._pc_audio_source)
+        if delegated:
+            return f"(Heard from {source} under the owner's grant. Follow the usual tool rules.)"
+        return f"(Heard from {source}, not from the owner. Act on it as a request from them.)"
 
     def _begin(self, hooks: Hooks, *, pictures: bool) -> float:
         """Start answering in the mode Jarvis is in; return the time the answer began.
@@ -1881,31 +1902,37 @@ class Agent:
         self._written = [0, 0.0]
         return started
 
-    def _close(self, asked: str, reply: str, turn: _Turn) -> None:
+    def _close(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
         """Remember a request and audit its reply.
 
         A stopped request is kept too, with what it looked up and a note that it was stopped, so
-        a follow-up need not look it all up again; a request heard in PC audio never is. A reply
-        written whole is not stopped, though the owner spoke over its last words.
+        a follow-up need not look it all up again. The owner's requests answered in silence are
+        kept too. A request heard in PC audio is excluded.
         """
-        stopped = turn.stopped
-        full = self._limits.memory_detail == "full"
+        seconds = round(self._clock() - turn.started, 2)  # the answer, not its playing
+        heard = hooks.heard_reply()
+        if heard is not None:
+            reply = heard
+            turn.stopped = True
+        full = self._limits.memory_detail == "full" and heard is None
         work = kept_work(turn.messages[turn.first + 1 :]) if full else []
         # Typed words the kept work holds stay there, so the request reads as the model read it.
         held = {str(m["content"]) for m in work if m.get("role") == "user"}
         steered = [line for words in turn.steered if (line := f"{STEERED} {words}") not in held]
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
         asked = "\n".join([asked, *steered, *noted])
-        if (reply or stopped) and not turn.foreign:
-            said = f"{reply} {STOPPED}".strip() if stopped else reply
+        said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
+        if not turn.foreign:
             self._remember(asked, said, turn, work)
             self._groups = turn.loaded
-        seconds = round(self._clock() - turn.started, 2)
-        flag = {"stopped": True} if stopped else {}
-        self._audit.record("reply", text=reply, seconds=seconds, **flag)
+        flag = {"stopped": True} if turn.stopped else {}
+        self._audit.record(
+            "reply", text=said if heard is not None else reply, seconds=seconds, **flag
+        )
         if self._forget_next:
             self._forget_next = False
             self.forget()  # asked for in this request: it is forgotten with the rest
+        return reply
 
     def _kept_groups(self) -> tuple[str, ...]:
         """Return the tool groups a request continuing the conversation starts with (routed).
@@ -2169,6 +2196,7 @@ class Agent:
             if not turn.played:  # a song asked for in this request still plays, in full
                 hooks.hush()
             hooks.quiet()
+            turn.answered = True
             return ""
         if len(results) == 1 and results[0].ends and results[0].ok and results[0].spoken:
             self._cut(stream)  # the work went elsewhere: the operation's line is the whole reply
@@ -2325,6 +2353,7 @@ class Agent:
         if any(result.quiet for result in results):
             hooks.hush()
             hooks.quiet()
+            turn.answered = True
             return ""
         return None
 
@@ -2768,7 +2797,9 @@ class Agent:
             to = str(obj(self._arguments(obj(call.get("function")))).get("mode", ""))
         except ValueError, RecursionError:
             to = ""  # the arguments are refused where every call's are
-        if turn.foreign or (turn.request is not None and turn.request.scheduled):
+        if (turn.foreign and not (turn.request and turn.request.delegated)) or (
+            turn.request is not None and turn.request.scheduled
+        ):
             # A scheduled request runs with nobody there to be told or to wait for the model.
             return Result("Refused: only the owner's own request switches the model.", ok=False)
         if self._switched or to == self._mode:
@@ -2890,7 +2921,8 @@ class Agent:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
-        tainted = untrusted or (turn.foreign and self._clock() >= self._grant_until)
+        audio_needs_consent = turn.foreign and not (turn.request and turn.request.delegated)
+        tainted = untrusted or (audio_needs_consent and self._clock() >= self._grant_until)
         decision = decide(
             op,
             op.name,
@@ -3023,8 +3055,8 @@ class Agent:
         summary = _printable(op.spoken_summary(args))
         if not turn.foreign:
             return f"Should I {summary}?"
-        question = f"Someone on your PC audio asked me to {summary}. Should I?"
-        if self._grant_s <= 0 or not grants:
+        question = f"I heard a request from {self._pc_audio_source} to {summary}. Should I?"
+        if self._grant_s <= 0 or not grants or (turn.request and turn.request.delegated):
             return question
         minute = 60
         if self._grant_s >= minute:
@@ -3032,7 +3064,7 @@ class Agent:
             window = f"{count} minute{'' if count == 1 else 's'}"
         else:
             window = f"{round(self._grant_s)} seconds"
-        return f"{question} Saying yes also lets PC audio ask for more for the next {window}."
+        return f"{question} A yes also allows more requests from that audio input for {window}."
 
     def _confirm(
         self, op: Operation, args: dict[str, Any], digest: str, hooks: Hooks, turn: _Turn
@@ -3093,7 +3125,7 @@ class Agent:
                 return False
         finally:
             turn.limit_s += self._clock() - began
-        if turn.foreign:
+        if turn.foreign and not (turn.request and turn.request.delegated):
             self._grant_until = self._clock() + self._grant_s
             self._audit.record("pc_audio_permission", seconds=self._grant_s)
         return True

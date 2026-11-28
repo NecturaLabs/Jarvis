@@ -1,6 +1,7 @@
 """Microphone stream handling and transcript parsing, without real audio devices."""
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -294,7 +295,9 @@ def test_app_audio_waits_for_the_app_then_records_it() -> None:
         targets.append(target)
         return ["head", "-c", str(FRAME * 2 * 3), "/dev/zero"]
 
-    audio = AppAudio(["discord"], find=find, poll_s=0.01, command_for=command_for)
+    audio = AppAudio(
+        ["discord"], find=find, poll_s=0.01, command_for=command_for, feeds=lambda _pid: ["42"]
+    )
     try:
         frames = audio.frames()
         for _ in range(3):
@@ -485,6 +488,27 @@ def _frames_until(frames: Iterator[NDArray[np.int16]], value: int, limit_s: floa
     return found.wait(limit_s)
 
 
+def test_app_audio_withholds_initial_frames_until_linked_to_the_named_app() -> None:
+    feeds = iter([[], ["7"], ["42"]])
+    sources = iter([1, 2, 3])
+
+    def command_for(_target: str) -> list[str]:
+        return _tone(next(sources))
+
+    audio = AppAudio(
+        ["discord"],
+        find=lambda _apps: ["42"],
+        poll_s=0.01,
+        command_for=command_for,
+        feeds=lambda _pid: next(feeds, ["42"]),
+    )
+    try:
+        with contextlib.closing(audio.frames()) as frames:
+            assert int(next(frames)[0]) == _value(3)
+    finally:
+        audio.stop()
+
+
 def test_app_audio_drops_a_recorder_that_another_source_feeds() -> None:
     """Regression: PipeWire re-linked the recorder to the microphone; it must never be heard."""
     targets: list[str] = []
@@ -523,7 +547,7 @@ def test_app_audio_drops_a_recorder_whose_stream_is_gone() -> None:
         find=lambda _apps: next(finds, ["43"]),
         poll_s=0.01,
         command_for=command_for,
-        feeds=lambda _pid: [],
+        feeds=lambda _pid: targets[-1:],
     )
     frames = audio.frames()
     assert _frames_until(frames, _value(1))
@@ -541,12 +565,13 @@ def test_app_audio_hears_every_stream_the_app_plays_mixed() -> None:
         targets.append(target)
         return _tone({"42": 1, "43": 2}[target])
 
+    feeds = itertools.cycle([["42"], ["43"]])
     audio = AppAudio(
         ["discord"],
         find=lambda _apps: ["42", "43"],
         poll_s=0.01,
         command_for=command_for,
-        feeds=lambda _pid: [],
+        feeds=lambda _pid: next(feeds),
     )
     heard = _frames_until(audio.frames(), _value(1) + _value(2))
     audio.stop()
@@ -563,12 +588,13 @@ def test_app_audio_takes_in_a_stream_the_app_starts_while_it_records() -> None:
         targets.append(target)
         return _tone({"42": 1, "43": 2}[target])
 
+    feeds = itertools.cycle([["42"], ["43"]])
     audio = AppAudio(
         ["discord"],
         find=lambda _apps: next(finds, ["42", "43"]),
         poll_s=0.01,
         command_for=command_for,
-        feeds=lambda _pid: [],
+        feeds=lambda _pid: next(feeds) if "43" in targets else ["42"],
     )
     heard = _frames_until(audio.frames(), _value(1) + _value(2))
     audio.stop()

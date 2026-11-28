@@ -27,7 +27,8 @@ shared conversation.
   lock file beside it) holds the newest 40 turns of the two: the request, the reply (4,000 characters each at
   most), what was done, what was looked up, where its outside text came from (`Turn.outside`) and whether it
   read the owner's files (`Turn.private`). Not the tool calls and results a turn kept, and never a request heard
-  in PC audio or run by a schedule.
+  in PC audio or run by a schedule. A spoken reply cut off by a new request is written as far as it played
+  ([ADR 0008](0008-speak-while-writing-and-barge-in.md)), and a request answered in silence is written too.
 - **Before each request** (not one heard in PC audio, which reads no history, nor a scheduled one, which runs
   with the talk it was asked in; the turns wait for the owner's next request), an agent adds the other channel's
   turns since its last request to its own conversation, marked "(said aloud)" or "(typed in the chat)", with

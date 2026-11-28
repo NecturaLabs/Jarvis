@@ -19,6 +19,7 @@ import secrets
 import tempfile
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -38,6 +39,7 @@ from jarvis.audio import (
     keyword_tail,
     write_wav,
 )
+from jarvis.confirmkey import boot_clock
 from jarvis.levels import levels
 from jarvis.policy import Origin, is_yes
 from jarvis.schedule import reminder_words, scheduled_request
@@ -291,7 +293,6 @@ SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speec
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
 SORRY_INTERNAL = "Sorry, something went wrong on my side."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
-PC_SPEECH_BLOCKED = "I heard voices from the PC over that, so I didn't count it."
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still waking up, nearly there."
 PRESS_KEY = "Press the confirm key to allow it."
@@ -313,8 +314,6 @@ class State(StrEnum):
     NO_MIC = "no-mic"  # the microphone's capture ended on its own; waiting to reopen it
 
 
-# While the loop is in these states, a wake word in PC audio is still noted (it may be the same
-# request heard twice); a PC request is only captured while the loop is idle.
 # Heard in PC audio (the owner's choice, 2026-11-28): a wake word with its request plays no chime
 # and is simply answered; a wake word alone is greeted aloud, never the same way twice running,
 # and the request after it is taken without another wake word. The microphone keeps the chime.
@@ -330,9 +329,8 @@ PC_GREETINGS = (
     "Here. What do you need?",
     "Hi, I'm listening.",
 )
-PC_PROMPT_WAIT_S = 10.0  # the longest the watcher waits for that question to be said
-
-_NOTING_WAKES = frozenset({State.IDLE, State.CAPTURE, State.TRANSCRIBE, State.FOLLOW_UP})
+PC_PROMPT_WAIT_S = 10.0
+MAX_PC_REQUESTS = 16  # bound the RAM held by requests from outside the microphone
 
 
 class _Mic(Protocol):
@@ -431,7 +429,7 @@ class _Speaker(Protocol):
     @property
     def interruptible(self) -> bool: ...
     def say(self, text: str) -> None: ...
-    def queue(self, text: str) -> None: ...
+    def queue(self, text: str, *, track_reply: bool = False) -> None: ...
     def queue_sound(
         self,
         pcm: bytes,
@@ -443,6 +441,7 @@ class _Speaker(Protocol):
     def hush(self) -> None: ...
     def hold(self) -> None: ...
     def resume(self) -> None: ...
+    def take_heard(self) -> list[str]: ...
     def chime(self) -> None: ...
 
 
@@ -478,8 +477,14 @@ class _Window:
 class _PcRequest:
     samples: NDArray[np.int16] | None  # None: the wake word came alone, so Jarvis asks
     wake_at: float
-    prompted: bool = False  # taken after Jarvis answered a bare wake word aloud
+    generation: int  # the listening period that heard this request
     answered: threading.Event | None = None  # set once that answer has been said
+
+
+@dataclass(slots=True)
+class _PcCapture:
+    generation: int
+    blocked: bool = False
 
 
 @dataclass(slots=True)
@@ -605,7 +610,7 @@ class VoiceLoop:
         *,
         transcribe_answer: Callable[[NDArray[np.int16]], str] | None = None,
         names: Sequence[str] = (),
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = boot_clock,
         pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
         meeting: Callable[[], bool] = lambda: False,
@@ -686,13 +691,13 @@ class VoiceLoop:
         self._answered = False  # the last request was the owner's and was answered by voice
         self._said_nothing = False  # the last reply had no words, or the owner asked for quiet
         self._should_stop: Callable[[], bool] = lambda: False
-        self._pc_heard: queue.Queue[_PcRequest] = queue.Queue(maxsize=1)
+        self._pc_heard: queue.Queue[_PcRequest] = queue.Queue(maxsize=MAX_PC_REQUESTS)
+        self._pc_queued_at: float | None = None
+        self._pc_generation = 0  # advanced when a pause or suspend invalidates captures
         self._pc_woke = threading.Event()
         self._pc_capture_at: float | None = None  # wake already being captured directly
         self._mic_wake: _MicWake | None = None
-        self._pc_done_at: float | None = None  # when the last PC-audio request ended
         self._pc_speech = 0  # PC speech frames heard while waiting for an answer
-        self._requests = 0  # requests the loop has taken
         self._chiming: threading.Thread | None = None
         # Listens while Jarvis works or speaks, with the event that ends it (one per watcher).
         self._watcher: tuple[threading.Thread, threading.Event] | None = None
@@ -787,7 +792,7 @@ class VoiceLoop:
                 continue
             if self._heard_over_speech(frame) if speaking else self._wake.heard(frame):
                 wake_at = self._clock()
-                if _same_wake(self._pc_capture_at, wake_at) or self._echo_over_owner_reply(wake_at):
+                if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
                     continue
                 if speaking and not self._asking_confirmation:
                     if self._hold_for_request(frames, wake_at):
@@ -911,7 +916,7 @@ class VoiceLoop:
                 # owner's request follows the wake word, so nothing is dropped then.
                 self._mic.drain()
                 self._wake.reset()
-                if self._pc is not None and self._pc_capture_at is None:
+                if self._pc is not None and not self._cfg.pc_audio_apps:
                     self._pc.audio.drain()
 
     def _silent(self) -> bool:
@@ -936,7 +941,7 @@ class VoiceLoop:
             self._first_words = time.perf_counter()
         self._begin_speaking()
         for sentence in split_sentences(words):
-            self._speaker.queue(sentence)
+            self._speaker.queue(sentence, track_reply=True)
         if self._silent():  # spoken over or hushed while these were being queued
             self._speaker.hush()
 
@@ -1070,7 +1075,10 @@ class VoiceLoop:
         blocks = self._pc is not None and self._cfg.confirm_blocks_on_pc_speech
         if blocks and self._pc_speech != pc_speech:
             log.info("PC audio held speech while waiting for the answer; not counting it")
-            self._try_say(PC_SPEECH_BLOCKED)
+            self._try_say(
+                f"I heard speech from {self._cfg.pc_audio_source} over your answer,"
+                " so I didn't count it."
+            )
             return Declined(NoReason.PC_SPEECH)
         return True
 
@@ -1231,7 +1239,6 @@ class VoiceLoop:
         if samples is None or not self._keeps_follow_up(pc_speech):
             return None
         log.info("follow-up request without the wake word")
-        self._requests += 1
         return functools.partial(
             self._answer,
             samples,
@@ -1318,14 +1325,12 @@ class VoiceLoop:
             if heard is None:
                 self._capture_mic(wake_at)
             else:
-                self._requests += 1
                 samples, capture_s = heard
                 self._answer(samples, Origin.OWNER_SPEECH, wake_at=wake_at, capture_s=capture_s)
         finally:
             self._mic_wake = None
 
     def _capture_mic(self, wake_at: float) -> None:
-        self._requests += 1
         threading.Thread(target=self._prewarm, daemon=True).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
@@ -1403,8 +1408,6 @@ class VoiceLoop:
             self._reply(samples, origin, wake_at=wake_at, capture_s=capture_s, follow_up=follow_up)
         finally:
             self._reply_origin = None
-            if origin is Origin.PC_AUDIO or (wake_at is not None and self._heard_on_pc(wake_at)):
-                self._pc_done_at = self._clock()
 
     def _reply(
         self,
@@ -1443,7 +1446,10 @@ class VoiceLoop:
         log.info("heard (%s): %r", origin.value, text)
         started = time.perf_counter()
         agent_s = self._think(
-            text, origin, input_recording="" if recording is None else recording.name
+            text,
+            origin,
+            input_recording="" if recording is None else recording.name,
+            pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
         )
         # A reply that said nothing (the owner asked for quiet) opens no follow-up window.
         self._answered = (
@@ -1460,7 +1466,7 @@ class VoiceLoop:
             time.perf_counter() - started,
         )
 
-    def _think(
+    def _think(  # ruff: ignore[too-many-arguments] - request text, provenance and recording
         self,
         text: str,
         origin: Origin,
@@ -1468,6 +1474,7 @@ class VoiceLoop:
         *,
         scheduled: bool = False,
         input_recording: str = "",
+        pc_audio_at: float | None = None,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
@@ -1478,6 +1485,21 @@ class VoiceLoop:
         started = time.perf_counter()
         self._first_words = None
         self._said_nothing = False
+        self._speaker.take_heard()
+        playback_errors: list[AudioError] = []
+        playback_s = 0.0
+
+        def heard_reply() -> str | None:
+            nonlocal playback_s
+            began = time.perf_counter()
+            try:
+                self._speaker.wait()
+            except AudioError as exc:
+                playback_errors.append(exc)
+            playback_s += time.perf_counter() - began
+            heard = self._speaker.take_heard()
+            return " ".join(heard) if self._barged_request is not None else None
+
         self._watch_work()
         try:
             reply = self._agent.handle(
@@ -1496,16 +1518,20 @@ class VoiceLoop:
                     quiet=self._asked_quiet,
                     input_recording=input_recording,
                     finished=self._finished,
+                    heard_reply=heard_reply,
+                    pc_audio_at=pc_audio_at,
                 ),
                 origin,
                 steered_by=steered_by,
                 scheduled=scheduled,
             )
+            if playback_errors:
+                raise playback_errors[0]
             if scheduled:
                 announce.publish(reply, announce.SCHEDULE)  # the request ran on its own: say so
             if not reply.strip() and self._first_words is None:
                 self._said_nothing = True
-            return time.perf_counter() - started
+            return time.perf_counter() - started - playback_s
         finally:
             self._work_wake_at = 0.0
             self._end_speaking()
@@ -1540,7 +1566,6 @@ class VoiceLoop:
                 return False
             due = self._take_due()
             for item in due:
-                self._requests += 1
                 self._serve(functools.partial(self._run_due, item))
         if not due:
             return False
@@ -1632,7 +1657,6 @@ class VoiceLoop:
                     screens.lines[:0] = lines
                 return False
             for line in lines:
-                self._requests += 1
                 self._serve(functools.partial(self._announce, line))
         self._mic.drain()
         self._wake.reset()
@@ -1747,44 +1771,40 @@ class VoiceLoop:
     def _watch_session(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], should_stop: Callable[[], bool]
     ) -> bool:
-        """Hand each request heard in one PC audio stream to the loop; True once stopping.
-
-        Jarvis's own voice also plays through the PC, so no request is captured while it is busy;
-        while it speaks or waits for a yes, `_pc_busy` notes what the frames mean.
-        """
-        busy = False
+        """Capture PC-audio requests independently of the loop that answers them."""
+        pc.wake.reset()
+        blocked = False
         for frame in frames:
             if should_stop():
                 return True
             if self._paused():
-                busy = True
+                blocked = True
                 continue
             state = self.state
-            barge = self._pc_can_interrupt(state)
-            if not barge and self._pc_busy(pc, frame, state):
-                busy = True
+            if self._pc_answer_window(pc, frame, state):
+                blocked = True
                 continue
-            if (state not in _NOTING_WAKES and not barge) or not self._pc_heard.empty():
-                busy = True
-                continue
-            if busy:
+            if blocked:
                 pc.wake.reset()
-                busy = False
+                blocked = False
             if not pc.wake.heard(frame):
                 continue
             wake_at = self._clock()
             self._note_pc_wake(wake_at)
             log.info("wake word in PC audio")
-            if state is not State.IDLE and not barge:
-                log.info("ignored a wake word in PC audio: the loop was busy (%s)", state.value)
-                pc.wake.reset()
+            mic = self._mic_wake
+            if (
+                state in {State.CAPTURE, State.TRANSCRIBE}
+                and mic is not None
+                and _same_wake(mic.at, wake_at)
+            ):
+                log.info("PC audio matched the wake word already captured by the microphone")
                 continue
-            if self._too_soon(wake_at):
-                pc.wake.reset()
+            if self._pc_capture_blocked(state):
                 continue
             self._pc_capture_at = wake_at
             try:
-                self._capture_pc(pc, frames, wake_at, barge=barge)
+                self._capture_pc(pc, frames, wake_at, barge=self._pc_can_interrupt(state))
             finally:
                 self._pc_capture_at = None
         return False
@@ -1793,39 +1813,30 @@ class VoiceLoop:
         """Allow named app streams to interrupt a PC reply or announcement."""
         return (
             state is State.SPEAK
-            and self._reply_origin is not Origin.OWNER_SPEECH
             and self._cfg.barge_in
             and bool(self._cfg.pc_audio_apps)
-            and not self._asking_confirmation
             and self._speaker.busy
             and self._speaker.interruptible
+            and self.state is State.SPEAK
+            and self._reply_origin is not Origin.OWNER_SPEECH
+            and not self._asking_confirmation
         )
 
-    def _pc_busy(self, pc: PcListener, frame: NDArray[np.int16], state: State) -> bool:
-        """Note what a PC frame means while Jarvis speaks or waits for a yes; True if it did.
+    def _pc_capture_blocked(self, state: State) -> bool:
+        """Keep confirmation separate and exclude Jarvis's own playback in all-output mode."""
+        return (
+            self._asking_confirmation
+            or state is State.CONFIRM
+            or (not self._cfg.pc_audio_apps and state is not State.IDLE)
+        )
 
-        A wake word said over Jarvis may come from the call: it is noted, so a barge-in that
-        echoes it is the call's request, not the owner's (see `_reply`). While Jarvis waits for
-        a yes or a follow-up, speech in PC audio is counted, so a voice there cannot answer or
-        make a request without the wake word.
-        """
-        if state in {State.THINK, State.SPEAK}:
-            if pc.wake.heard(frame):
-                self._note_pc_wake(self._clock())
-                log.info("wake word in PC audio while Jarvis is %s", state.value)
-            return True
-        if state in {State.CONFIRM, State.FOLLOW_UP}:
-            if pc.vad.speech_probability(frame) >= self._cfg.vad_threshold:
-                self._pc_speech += 1
-            return True
-        return False
-
-    def _too_soon(self, wake_at: float) -> bool:
-        done_at = self._pc_done_at
-        if done_at is not None and wake_at - done_at < self._cfg.pc_audio_cooldown_s:
-            log.info("a PC audio request came too soon after the last one; ignored")
-            return True
-        return False
+    def _pc_answer_window(self, pc: PcListener, frame: NDArray[np.int16], state: State) -> bool:
+        """Count PC speech that could be mistaken for the owner's answer or follow-up."""
+        if state not in {State.CONFIRM, State.FOLLOW_UP}:
+            return False
+        if pc.vad.speech_probability(frame) >= self._cfg.vad_threshold:
+            self._pc_speech += 1
+        return True
 
     def _capture_pc(
         self,
@@ -1836,79 +1847,107 @@ class VoiceLoop:
         barge: bool = False,
         prompted: bool = False,
     ) -> None:
-        requests = self._requests
         threading.Thread(target=self._prewarm, daemon=True).start()
-        tapped = self._pc_tap(pc, frames, requests)
-        # After the question there is no wake word to carry a lead: listen from now.
+        capture = _PcCapture(self._pc_generation)
+        tapped = self._pc_tap(pc, frames, capture)
         tap, lead = (tapped, 0) if prompted else _with_lead(pc.wake, tapped)
         wake_window_s = 0.0 if lead else self._cfg.no_speech_timeout_s
         heard = capture_utterance(
             tap, pc.vad, self._cfg, lead_frames=lead, wake_window_s=wake_window_s
         )
-        if self._requests == requests and self.state is not State.CONFIRM:
-            # Ended by itself. A capture the tap cut short keeps the wake model as it is, so a
-            # wake word still being heard on the PC is not lost (it marks the mic's request).
+        if not capture.blocked:
             pc.wake.reset()
-        if self._requests != requests:
-            log.info("dropped a PC audio request: the loop took another one meanwhile")
-            return
         if self._paused():
             log.info("dropped a PC audio request: Jarvis was paused meanwhile")
             return
-        if heard.samples is None and not prompted:
+        if capture.generation != self._pc_generation:
+            log.info("dropped a PC audio request: listening restarted meanwhile")
+            return
+        if capture.blocked:
+            return
+        if (
+            heard.reason == NO_SPEECH
+            and not prompted
+            and self.state is State.IDLE
+            and self._pc_heard.empty()
+        ):
             log.info("a wake word in PC audio came alone: asking")
-            self._prompt_pc(pc, frames, wake_at)
+            self._prompt_pc(pc, frames, wake_at, capture.generation)
             return
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", _no_request(heard))
             return
-        if self._asking_confirmation or self.state is State.CONFIRM:
-            return
-        if barge and self._pc_can_interrupt(self.state):
+        if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")
             self.hush()
+        self._queue_pc(_PcRequest(heard.samples, wake_at, capture.generation))
+
+    def _pc_tap(
+        self, pc: PcListener, frames: Iterator[NDArray[np.int16]], capture: _PcCapture
+    ) -> Iterator[NDArray[np.int16]]:
+        """Feed a capture without missing PC speech in an answer window."""
+        for frame in frames:
+            state = self.state
+            if (
+                self._pc_answer_window(pc, frame, state)
+                or self._pc_capture_blocked(state)
+                or self._paused()
+                or self._should_stop()
+                or capture.generation != self._pc_generation
+            ):
+                capture.blocked = True
+                return
+            if pc.wake.heard(frame):
+                self._note_pc_wake(self._clock())
+            yield frame
+
+    def _queue_pc(self, request: _PcRequest) -> bool:
+        if request.generation != self._pc_generation:
+            return False
         try:
-            self._pc_heard.put_nowait(_PcRequest(heard.samples, wake_at, prompted=prompted))
+            self._pc_heard.put_nowait(request)
+            self._pc_queued_at = request.wake_at
         except queue.Full:
-            log.info("dropped a PC audio request: another one is still waiting")
+            log.warning("dropped a PC audio request: the request queue is full")
+            return False
+        return True
 
     def _prompt_pc(
-        self, pc: PcListener, frames: Iterator[NDArray[np.int16]], wake_at: float
+        self, pc: PcListener, frames: Iterator[NDArray[np.int16]], wake_at: float, generation: int
     ) -> None:
         """Have the loop answer a bare wake word aloud, then take the request said after it."""
         answered = threading.Event()
-        try:
-            self._pc_heard.put_nowait(_PcRequest(None, wake_at, answered=answered))
-        except queue.Full:
+        if not self._queue_pc(_PcRequest(None, wake_at, generation, answered=answered)):
             return
-        if not answered.wait(PC_PROMPT_WAIT_S):
-            log.info("dropped a PC audio wake word: the loop did not answer it")
-            return
-        self._capture_pc(pc, frames, self._clock(), prompted=True)
-
-    def _pc_tap(
-        self, pc: PcListener, frames: Iterator[NDArray[np.int16]], requests: int
-    ) -> Iterator[NDArray[np.int16]]:
-        """Pass on a PC capture's frames while still noting wake words in them.
-
-        The capture ends once the loop takes another request or waits for a yes, so the watcher
-        counts PC speech in the answer window again, and a wake word said meanwhile still marks a
-        mic request that echoes it as PC audio. A plain loop, so closing this leaves `frames` open.
-        """
-        for frame in frames:
-            if pc.wake.heard(frame):
-                self._note_pc_wake(self._clock())
-            if (
-                self._requests != requests
-                or self._asking_confirmation
-                or self.state is State.CONFIRM
-                or self._paused()
-            ):
+        # Keep monitoring the stream while the greeting waits its turn, in case the owner
+        # starts a request that needs confirmation before the loop can greet the caller.
+        until = time.monotonic() + PC_PROMPT_WAIT_S
+        early: deque[NDArray[np.int16]] = deque(maxlen=math.ceil(PC_PROMPT_WAIT_S / FRAME_S))
+        while not answered.is_set():
+            if self._paused() or self._should_stop() or generation != self._pc_generation:
+                answered.set()
                 return
-            yield frame
+            if time.monotonic() >= until:
+                answered.set()
+                log.info("the PC audio greeting timed out while waiting for the loop")
+                return
+            frame = next(frames, None)
+            if frame is None:
+                answered.set()
+                return
+            if answered.is_set():
+                early.append(frame)
+                break
+            if not self._pc_answer_window(pc, frame, self.state) and self._cfg.pc_audio_apps:
+                early.append(frame)
+        if not self._locked() and generation == self._pc_generation:
+            self._capture_pc(pc, itertools.chain(early, frames), wake_at, prompted=True)
 
     def _answer_pc(self, request: _PcRequest) -> None:
+        answered = request.answered
         if request.samples is None:  # a bare wake word: ask, and the watcher takes what follows
+            if answered is not None and answered.is_set():
+                return
             self.state = State.SPEAK
             fresh = [line for line in PC_GREETINGS if line != self._greeted]
             self._greeted = secrets.choice(fresh)
@@ -1917,10 +1956,9 @@ class VoiceLoop:
                 self._speaker.wait()
             finally:
                 self.state = State.IDLE
-                if request.answered is not None:
-                    request.answered.set()
+                if answered is not None:
+                    answered.set()
             return
-        self.state = State.TRANSCRIBE  # out of IDLE first: no PC capture starts now
         self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at)
 
     def run(self, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -1947,10 +1985,7 @@ class VoiceLoop:
                 self.state = State.IDLE
                 self._wake.reset()
                 self._until_resumed()
-                # A PC request heard before the pause, or queued as it came, is dropped.
-                with contextlib.suppress(queue.Empty):
-                    self._pc_heard.get_nowait()
-                    log.info("dropped a PC audio request: Jarvis was paused meanwhile")
+                self._discard_pc_requests("Jarvis was paused meanwhile")
                 if should_stop():
                     return
                 log.info("resumed: listening for the wake word")
@@ -1979,6 +2014,7 @@ class VoiceLoop:
         log.info("back from sleep after %.0f s: listening afresh", slept)
         self._wake.reset()
         self._mic.drain()  # frames from before the sleep
+        self._discard_pc_requests("the PC slept meanwhile")
         self._after_sleep()
         return True
 
@@ -2019,22 +2055,43 @@ class VoiceLoop:
                 return
             if self._slept():
                 continue
-            try:
-                pc_request = self._pc_heard.get_nowait()
-            except queue.Empty:
-                pass
-            else:
-                self._note_activity()
-                if self._ignored_while_locked("a PC-audio request"):
-                    continue
-                self._requests += 1
-                self._serve_if_admitted(functools.partial(self._answer_pc, pc_request))
-                self._mic.drain()
-                continue
-            if self._served_due() or self._served_watch():
-                continue
             if self._wake.heard(frame):
                 self._microphone_woke()
+                continue
+            if self._serve_queued_pc() or self._served_due() or self._served_watch():
+                continue
+
+    def _discard_pc_requests(self, reason: str) -> None:
+        self._pc_generation += 1
+        self._pc_wake_at = self._pc_queued_at = None
+        while True:
+            try:
+                self._pc_heard.get_nowait()
+            except queue.Empty:
+                return
+            log.info("dropped a PC audio request: %s", reason)
+
+    def _serve_queued_pc(self) -> bool:
+        if self._pc_heard.empty():
+            return False
+        with modes.voice_request() as admitted:
+            if not admitted:
+                return False
+            request = self._pc_heard.get_nowait()
+            if request.generation != self._pc_generation:
+                return True
+            if self._ignored_while_locked("a PC-audio request"):
+                if request.answered is not None:
+                    request.answered.set()
+                return True
+            self._serve(functools.partial(self._answer_pc, request))
+        self._mic.drain()
+        return True
+
+    def _direct_pc_wake(self, wake_at: float) -> bool:
+        return _same_wake(self._pc_capture_at, wake_at) or (
+            not self._pc_heard.empty() and _same_wake(self._pc_queued_at, wake_at)
+        )
 
     def _microphone_woke(self) -> None:
         self._note_activity()  # a screen check under way gives way
@@ -2044,7 +2101,7 @@ class VoiceLoop:
             self._wake.reset()
             return
         wake_at = self._clock()
-        if _same_wake(self._pc_capture_at, wake_at) or not self._pc_heard.empty():
+        if self._direct_pc_wake(wake_at):
             log.info("ignored a microphone wake while the PC-audio request was captured")
             self._wake.reset()
             return

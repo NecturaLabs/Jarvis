@@ -81,6 +81,11 @@ def restart_pending_file() -> Path:
     return state_dir() / "voice-restart-pending"
 
 
+def audio_authority_file() -> Path:
+    """Return the private grant tied to the voice service's monitored audio sources."""
+    return state_dir() / "pc-audio-authority.json"
+
+
 def actions_file() -> Path:
     """Return the file that counts recent side-effecting actions across Jarvis's processes."""
     return state_dir() / "actions.json"

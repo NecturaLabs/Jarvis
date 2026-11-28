@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, override
 
 import pytest
+from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
 
 from jarvis import __version__, control, modes, osskills, paths
@@ -56,6 +57,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis.pc.hearing import Listening, PcHearing
 from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
@@ -989,6 +991,82 @@ def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_t
     assert "not from the owner" in prompt
     assert "pc_audio_listen" in prompt
     assert "asks the owner before" not in prompt  # consent is bypassed by default
+
+
+@pytest.mark.parametrize(
+    ("apps", "source"),
+    [
+        ([" discord "], "discord"),
+        (["discord", "mpv"], "one of the monitored apps (discord, mpv)"),
+        ([], "the PC speakers"),
+    ],
+)
+def test_the_built_voice_agent_names_its_pc_audio_source(
+    apps: list[str], source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedModel([call("spotify_pause"), say("Okay.")])
+
+    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
+        return cfg, "", model
+
+    monkeypatch.setattr(app_module, "_agent_model", test_model)
+    cfg = Config(
+        spotify=SpotifyConfig(client_id="id"),
+        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
+        boundaries=BoundariesConfig(bypass_consent=False),
+    )
+    asked: list[str] = []
+    agent = build(cfg).agent
+
+    agent.handle(
+        "Could you stop the music for us?",
+        Hooks(confirm=lambda q: asked.append(q) or False),
+        Origin.PC_AUDIO,
+    )
+
+    prompt, request = model.seen[0][0]["content"], model.seen[0][-1]["content"]
+    assert f"heard from {source}" in prompt
+    assert request.startswith(f"(Heard from {source},")
+    assert '<data origin="pc_audio">' in request
+    (question,) = asked
+    assert f"from {source}" in question
+    assert ("PC speakers" in question) is (not apps)
+
+
+def test_a_voice_owner_can_grant_and_revoke_audio_authority_without_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = ScriptedModel(
+        [
+            call("pc_audio_authority", {"action": "grant"}),
+            say("Granted."),
+            call("pc_audio_authority", {"action": "revoke"}),
+            say("Revoked."),
+        ]
+    )
+
+    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
+        return cfg, "", model
+
+    monkeypatch.setattr(app_module, "_agent_model", test_model)
+    cfg = Config(
+        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
+        boundaries=BoundariesConfig(bypass_consent=False),
+    )
+    listening = Listening(PcHearing(0), lambda _frames: "")
+    jarvis = build(cfg, listening=listening)
+    hooks = Hooks(confirm=lambda _q: False)
+
+    jarvis.agent.handle("Let Discord make requests for me.", hooks)
+    jarvis.agent.handle("Take back Discord's tool access.", hooks)
+
+    events = [json.loads(line) for line in app_module.audit_file().read_text().splitlines()]
+    grants = [e for e in events if e["event"] == "pc_audio_authority"]
+    assert [(e["source"], e["granted"]) for e in grants] == [
+        ("discord", True),
+        ("discord", False),
+    ]
+    assert not [e for e in events if e["event"] == "confirmation"]
 
 
 def test_the_voice_prompt_says_pc_audio_requests_wait_for_a_yes_only_when_jarvis_asks() -> None:

@@ -735,8 +735,8 @@ def _held(
     speaker = Speaker(
         lambda text: (_sound(1000 + len(text), lengths[text]), RATE), player=player, clock=clock
     )
-    speaker.queue("first")
-    speaker.queue("second")
+    speaker.queue("first", track_reply=True)
+    speaker.queue("second", track_reply=True)
     _until(pid_file.exists)
     clock.now = at
     speaker.hold()
@@ -839,3 +839,51 @@ def test_a_song_not_yet_begun_when_held_plays_whole_after_the_resume(tmp_path: P
         assert played == _sound(1000, 0.1) + song + song
     finally:
         _end(pid_file)
+
+
+def test_the_sentences_heard_are_those_that_began_before_a_hush(tmp_path: Path) -> None:
+    speaker, _files, pid_file = _held(0.1, at=0.5, tmp_path=tmp_path, second_s=2.0)
+    try:
+        speaker.queue("third")
+        speaker.hush()  # the owner's request came: the second sentence was cut
+
+        assert speaker.take_heard() == ["first", "second"]
+        assert speaker.take_heard() == []  # each is given out once
+    finally:
+        _end(pid_file)
+
+
+def test_a_sentence_said_again_after_a_resume_is_heard_once(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    player, _files = _stuck_then_recorded(pid_file, tmp_path)
+    clock = _Clock()
+    speaker = Speaker(
+        lambda text: (_sound(1000 + len(text), 2.0 if text == "first" else 0.2), RATE),
+        player=player,
+        clock=clock,
+    )
+    try:
+        speaker.queue("first", track_reply=True)
+        speaker.queue("second", track_reply=True)
+        _until(pid_file.exists)
+        clock.now = 0.5
+        speaker.hold()
+        speaker.resume()
+        speaker.wait()
+        clock.now = 100.0  # all of it has played
+
+        assert speaker.take_heard() == ["first", "second"]
+    finally:
+        _end(pid_file)
+
+
+def test_a_sentence_handed_to_the_player_but_not_begun_is_not_heard(tmp_path: Path) -> None:
+    player, _files = _recorder(tmp_path)
+    clock = _Clock()
+    speaker = Speaker(_voice, player=player, clock=clock)
+
+    speaker.queue("a", track_reply=True)
+    speaker.queue("bb", track_reply=True)
+    speaker.wait()
+
+    assert speaker.take_heard() == ["a"]  # on this clock the second has yet to begin

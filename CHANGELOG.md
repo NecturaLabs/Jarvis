@@ -13,6 +13,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   a song goes on from where it stopped (#60). A real request stops the reply as before. Jarvis does
   nothing more for the old request while it listens, and a confirmation question spoken over still
   counts as no.
+- When you interrupt a spoken reply with a new request, Jarvis records the part that had started playing
+  in its memory and in the open chat (#60).
+- Requests you make by voice or in chat stay in the conversation even when Jarvis answers in silence.
+- PC-audio requests wait in order when Jarvis is busy. The five-second cooldown no longer drops
+  requests, and a request from a named app can wait while Jarvis finishes replying to you.
+- Named-app capture verifies which playback stream feeds the recorder before accepting its audio.
+  Jarvis names the monitored apps when explaining where a request came from.
+- The owner can grant or revoke tool access for the monitored audio sources with a direct
+  microphone request. The grant survives restart and stays on until revoked. Requests keep
+  their origin and follow the usual tool and confirmation rules.
 - In T3 Code (`jarvis acp`), Jarvis keeps a todo list for work of several steps, and the client shows it as
   the session's plan, updated as each task starts and finishes (#74).
 - Asking what is scheduled now also says how each job last ran and when: done, stopped, declined,

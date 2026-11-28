@@ -244,7 +244,7 @@ def _owner_only() -> None:
         OperationError: it is not.
     """
     request = current_request()
-    if request is None or request.foreign or request.scheduled:
+    if request is None or (request.foreign and not request.delegated) or request.scheduled:
         msg = "a watch is set only on the owner's own request, never from PC audio or a job"
         raise OperationError(msg)
 
