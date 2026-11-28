@@ -15,6 +15,7 @@ from jarvis.model import (
     LOAD_TIMEOUT_S,
     WARM_RETRY_S,
     Delta,
+    ModelContextError,
     ModelError,
     ModelMissingError,
     StrataModel,
@@ -1010,3 +1011,18 @@ def test_a_broken_character_in_the_conversation_is_sent_as_a_replacement_not_a_c
 
     sent = json.loads(seen[0].content)
     assert sent["messages"][0]["content"] == "Folder: caf�.txt"
+
+
+def test_a_request_too_long_for_the_context_is_its_own_error_with_the_prompt_size() -> None:
+    # Strata answers 400 with OpenAI's wording and never truncates (its test_context_overflow).
+    text = (
+        "request exceeds the context window: prompt (52113 tokens) + max tokens (400) > "
+        "the context (49152); requests are never truncated"
+    )
+    error = {"error": {"type": "invalid_request_error", "message": text}}
+    model = _model(httpx.MockTransport(lambda _request: httpx.Response(400, json=error)))
+
+    with pytest.raises(ModelContextError) as raised:
+        model.chat(MESSAGES, TOOLS)
+
+    assert raised.value.prompt_tokens == 52113

@@ -16,6 +16,7 @@ from jarvis import agent as agent_module
 from jarvis.agent import (
     CALL_TOO_LONG,
     CANT_SEE,
+    CONTEXT_FULL,
     FAILED_REMINDER,
     LOOKED_REMINDER,
     MAX_CALLS_PER_TURN,
@@ -46,7 +47,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig
 from jarvis.jsonutil import objs
 from jarvis.memory import tokens
-from jarvis.model import Delta, ModelError, ModelMissingError, Thinking
+from jarvis.model import Delta, ModelContextError, ModelError, ModelMissingError, Thinking
 from jarvis.operations import (
     REMEMBERED_LISTING,
     Lyric,
@@ -927,6 +928,47 @@ def test_model_failure_becomes_spoken_apology() -> None:
 
     assert agent.handle("hi", NO_CONFIRM) == MODEL_DOWN
     assert "model_error" in _events(audit)
+
+
+def test_a_request_the_model_never_answered_is_not_remembered() -> None:
+    # The apology is no reply of the model's: kept, it would be shared and summarized as one.
+    agent, _ = _agent(ScriptedModel([], error=RuntimeError("down")), [])
+
+    assert agent.handle("hi", NO_CONFIRM) == MODEL_DOWN
+
+    assert agent.context_use().turns == 0
+
+
+def test_a_conversation_too_long_for_the_window_is_cut_so_the_next_request_fits() -> None:
+    model = ScriptedModel([_say(f"Answer {n}.") for n in range(6)])
+    agent, audit = _agent(model, [], limits=Limits(context_tokens=16384))
+    for n in range(6):
+        agent.handle(f"question {n} " + "about this " * 40, NO_CONFIRM)
+    before = agent.context_use().memory
+    model.error = ModelContextError("request exceeds the context window", prompt_tokens=20000)
+
+    assert agent.handle("one more", NO_CONFIRM) == CONTEXT_FULL
+
+    after = agent.context_use()
+    assert after.memory < before
+    assert after.turns < 6
+    assert "memory_trimmed" in _events(audit)
+
+
+def test_the_servers_own_count_corrects_the_estimate_of_what_fits() -> None:
+    # Text the tokenizer reads at fewer characters a token than 3 (non-Latin, say) is denser
+    # than the estimate; the prompt tokens the server counted say by how much.
+    agent, _ = _agent(ScriptedModel([]), [], limits=Limits(context_tokens=16384))
+    estimated = agent.context_use().used + 20
+    budget = agent.context_use().memory_budget
+    model = ScriptedModel(
+        [{**_say("Hi."), "usage": {"prompt_tokens": 2 * estimated, "completion_tokens": 5}}]
+    )
+    agent, _ = _agent(model, [], limits=Limits(context_tokens=16384))
+
+    agent.handle("hi", NO_CONFIRM)
+
+    assert agent.context_use().memory_budget < budget * 0.6
 
 
 def test_a_missing_model_file_is_named_in_the_apology() -> None:
