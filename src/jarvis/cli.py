@@ -2401,15 +2401,23 @@ def _memlock_notes(cfg: config.Config) -> list[str]:
     return []
 
 
+# Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as its model card says,
+# also on an engine that drafts with MTP (its #7070); 0.2.20 and 0.2.21 decoded it greedily.
+_CONTROL_SAMPLES_MTP = (0, 1, 69)
+
+
 def _greedy_notes(cfg: config.Config) -> list[str]:
     """Warn of a mode whose requests Strata would decode greedily.
 
-    Strata fills in the model card's sampling only for a request that asks for some sampling;
-    one that asks for none stays greedy while its engine drafts with MTP (`--mtp`), unless the
-    run config's own `sampling` block sets it. A mode whose temperature is the model's own
-    (`"model"`, sent as none) on such a run config is greedy, which can repeat itself endlessly.
+    Strata before 0.2.22 fills in the model card's sampling only for a request that asks for
+    some sampling; one that asks for none stays greedy while its engine drafts with MTP (`--mtp`),
+    unless the run config's own `sampling` block sets it. A mode whose temperature is the model's
+    own (`"model"`, sent as none) on such a run config is greedy, which can repeat itself endlessly.
     """
     if cfg.strata.mode != "local":
+        return []
+    control = services.control_folder(cfg)
+    if control and services.version_key(control) >= _CONTROL_SAMPLES_MTP:
         return []
     notes: list[str] = []
     keys: tuple[tuple[modes.Mode, str], ...] = (

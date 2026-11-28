@@ -74,6 +74,10 @@ update may download locked packages. The daily timer does this after you opt in.
 send their normal download requests and do not upload your Jarvis settings, audit log, audio or
 requests.
 
+With a Strata on this PC, `jarvis doctor` and `jarvis update` read Strata's signed update feed on
+GitHub releases (`strata update --check`), and `jarvis update --apply` downloads the newer engine or
+Control Strata offers. These requests carry nothing of Jarvis's.
+
 Plugins: while `plugins.enabled` is empty (the default) Jarvis contacts nothing for them. Once you enable
 one, `jarvis plugins install`, `jarvis plugins update` and `jarvis update --apply` (so the daily timer, when
 `plugins.auto_update` is on) run `git clone` and `git fetch` over https against the marketplace repositories

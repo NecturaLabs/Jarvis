@@ -136,7 +136,7 @@ class ModelConfig(_Section):
     request_timeout_s: float = Field(default=120.0, gt=0, le=600)  # one model call's longest wait
     # None (coding mode's default, `coding.temperature = "model"`): none is sent. Strata samples as
     # the model card says, except on a run config that drafts with MTP and has no `sampling` block:
-    # there it decodes greedily (`jarvis doctor` warns).
+    # Strata before 0.2.22 decodes it greedily there (`jarvis doctor` warns).
     temperature: float | None = Field(default=0.2, ge=0, le=2)
 
 
@@ -877,10 +877,10 @@ class CodingConfig(_Section):
     on programming work, and the model server runs `strata.coding_run_config` when one is set,
     with `context` tokens of context. Its model calls may each take `request_timeout_s`, since
     one call can write a whole file, and send no temperature (`temperature = "model"`, Strata's
-    card sampling, but greedy on a run config that drafts with MTP) unless a number is set. A
-    value left unset here (`expert_vram_gib`, `vram_reserve_mib` 0, an empty `memory_max`,
-    `kv_resident`, `keep_in_ram`, `pictures`, `effort_position`) stays as `[model]` and
-    `[strata]` have it.
+    card sampling; before Strata 0.2.22 greedy on a run config that drafts with MTP) unless a
+    number is set. A value left unset here (`expert_vram_gib`, `vram_reserve_mib` 0, an empty
+    `memory_max`, `kv_resident`, `keep_in_ram`, `pictures`, `effort_position`) stays as `[model]`
+    and `[strata]` have it.
     """
 
     chat: CodingChatConfig = Field(default_factory=CodingChatConfig)

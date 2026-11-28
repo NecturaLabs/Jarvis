@@ -1,0 +1,53 @@
+# 0032. Jarvis keeps the local Strata current
+
+Status: accepted (2026-11-29)  
+Date: 2026-11-29  
+Amends: [ADR 0019](0019-install-and-update.md)
+
+## Context
+
+ADR 0019 left Strata to its own setup procedure, so a local Strata stayed on whatever version was
+installed. Fixes Jarvis relies on then never arrived: Strata before 0.2.22 decoded a request that
+names no sampling greedily when its engine drafts with MTP. Strata keeps every engine it has
+installed and the Control before the one in use, so old versions also pile up on disk, several
+gigabytes each.
+
+## Decision
+
+`jarvis doctor` asks Strata whether its engine or Control is behind (`strata update --check
+--json`, which reads only Strata's signed update feed) and warns with the versions when it is.
+
+`jarvis update --apply`, and so the daily timer once the owner turns it on, runs `strata update --yes
+--json` before Jarvis's own update, then removes the old versions. `jarvis update` without `--apply`
+only says whether Strata is behind. The update:
+
+- runs only while no request is being answered (the mode and request locks, as for Jarvis's own
+  update); a busy Jarvis defers it;
+- stops the voice and Strata services while Strata installs, and starts again only those that
+  were running;
+- lets Strata test-start the new engine with a copy of Jarvis's served profile, so the test keeps
+  Jarvis's VRAM reserve beside a running game; the copy writes no learned expert profile;
+- rewrites the served profile afterwards, because Strata's run configs name versioned folders.
+  Jarvis maps a path into a version that is gone to the version in use, and never edits Strata's
+  own run configs.
+
+Removal goes through `strata components remove`, which refuses the engine in use, a running engine
+and a pinned choice; Jarvis also keeps the newest engine of each family. An engine Strata installed
+without a full test start keeps the engine before it, which Strata falls back to if the new one
+fails. Old Control folders are deleted when no process runs from them. A failed Strata update is
+reported and audited (`strata-update`) and leaves Jarvis's own update in place.
+
+Nothing runs for a Strata on another machine (`strata.mode = "remote"`) or a PC without a Strata
+install.
+
+## Trust
+
+Jarvis trusts Strata's own update channel: its feed is signed and Strata verifies the packages it
+downloads. `jarvis doctor` and `jarvis update` contact that feed on GitHub releases; they send
+nothing of Jarvis's.
+
+## Alternatives
+
+Leaving updates to the owner kept known bugs in place. A separate Strata timer would download and
+restart on a schedule the owner did not choose; `jarvis update --auto` already is that choice.
+Deleting old engines by hand-written rules would bypass Strata's own check of what is still in use.

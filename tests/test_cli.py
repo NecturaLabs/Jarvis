@@ -3435,6 +3435,26 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
     assert "model.temperature" in notes[0]
 
 
+def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
+    home: Path,
+) -> None:
+    # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as the card says.
+    cfg = config.Config(
+        strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
+        model=config.ModelConfig(temperature=None),
+        coding=config.CodingConfig(temperature=0.6),
+    )
+    control = services.strata_components(cfg) / "control"
+    control.mkdir(parents=True)
+    active = control / "active.json"
+    greedy = cli._greedy_notes  # pyright: ignore[reportPrivateUsage] - the note itself
+
+    active.write_text('{"version": "0.1.70", "folder": "0.1.70"}', encoding="utf-8")
+    assert greedy(cfg) == []
+    active.write_text('{"version": "0.1.66", "folder": "0.1.66"}', encoding="utf-8")
+    assert len(greedy(cfg)) == 1
+
+
 def test_doctor_says_nothing_of_sampling_without_mtp_drafting(home: Path) -> None:
     cfg = config.Config(
         strata=config.StrataConfig(run_config=engine_run_config(home)),
