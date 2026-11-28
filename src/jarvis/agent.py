@@ -398,6 +398,15 @@ def _streamed_words(words: str) -> str | None:
     return (_without_closings(rest, wrappers) if wrappers else rest).lstrip()
 
 
+def _ended(turn: _Turn) -> Outcome:
+    """Say how a request ended: stopped, failed, declined (a no and nothing done) or completed."""
+    if turn.stopped:
+        return "stopped"
+    if turn.failed:
+        return "failed"
+    return "declined" if turn.declined and not turn.succeeded else "completed"
+
+
 def _model_failure(error: Exception) -> str:
     if isinstance(error, RemoteModelError):
         return REMOTE_MODEL_DOWN
@@ -969,6 +978,9 @@ class Declined:
         return False
 
 
+type Outcome = Literal["completed", "stopped", "declined", "failed"]  # how a request ended
+
+
 @dataclass(frozen=True, slots=True)
 class Hooks:
     """How the agent reaches the owner during a request.
@@ -1000,7 +1012,8 @@ class Hooks:
     operation's result is a failure, since nothing could be heard. `hushed` turns true once
     nothing more of the request can be heard (hushed, spoken over, paused), and an operation
     making a sound runs inside `making_sound()`, so a voice can listen for its wake word
-    meanwhile (`Request.hushed`, `Request.making_sound`).
+    meanwhile (`Request.hushed`, `Request.making_sound`). `finished` is told how the request
+    ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1024,6 +1037,7 @@ class Hooks:
     # Each audit event of the request as it is recorded: a front end that shows no audit log of
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
+    finished: Callable[[Outcome], None] = lambda _outcome: None
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -1146,6 +1160,7 @@ class _Turn:
     answered: bool = False  # a model call returned: the model is in and working
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
+    failed: bool = False  # the model did not answer, or time ran out before any action succeeded
     last: bool = False  # the request's last step: the model may only answer
     declined: bool = False
     played: bool = False  # a sound an operation made (a song) was queued to be heard
@@ -1845,6 +1860,7 @@ class Agent:
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
         self._close(_with_pictures(words if outside else text, pictures), reply, turn)
+        hooks.finished(_ended(turn))
         self._fit_memory(turn, hooks)
         self._modes.used()
         return reply
@@ -1996,6 +2012,7 @@ class Agent:
                     turn.stopped = True
                     return ""
                 if self._clock() - turn.started > turn.limit_s:
+                    turn.failed = not turn.succeeded
                     return _out_of_time(turn)
                 self._take_steering(turn, hooks)
                 if (
@@ -2091,6 +2108,7 @@ class Agent:
         except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
             self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
             log.warning("the model did not answer: %s", exc)
+            turn.failed = True
             return _model_failure(exc)
         finally:
             turn.cues.settle()

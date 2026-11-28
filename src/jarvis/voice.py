@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from jarvis.config import AudioConfig
     from jarvis.confirmkey import ConfirmKey, Waiting
     from jarvis.operations import Sound
-    from jarvis.schedule import Due
+    from jarvis.schedule import Due, Job, Outcome
 
 log = logging.getLogger(__name__)
 
@@ -581,6 +581,7 @@ class VoiceLoop:
     _greeted = ""  # the last greeting a bare wake word in PC audio got
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
+    _outcome: Outcome | None = None  # how the agent said the last request ended
 
     def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - collaborators, each a test seam
         self,
@@ -610,6 +611,7 @@ class VoiceLoop:
         after_sleep: Callable[[], None] = lambda: None,
         keys: ConfirmKey | None = None,
         due: Callable[[], Sequence[Due]] = tuple,
+        ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
     ) -> None:
@@ -636,9 +638,10 @@ class VoiceLoop:
         `strong` action waits for (`jarvis confirm`); without it such an action is refused.
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
-        owner dictates or a meeting runs. `watching` makes the screen watches' checks, one at a
-        time on a thread of their own, only while the loop is idle (nothing said or heard, not
-        dictating or paused); the lines they make are said between requests.
+        owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`).
+        `watching` makes the screen watches' checks, one at a time on a thread of their own, only
+        while the loop is idle (nothing said or heard, not dictating or paused); the lines they
+        make are said between requests.
         """
         super().__init__()
         self._agent = agent
@@ -663,7 +666,7 @@ class VoiceLoop:
         self._reopen = reopen
         self._locked = locked
         self._keys = keys
-        self._due = due
+        self._due, self._ran = due, ran
         self._schedule_ready = schedule_ready
         self._screens = None if watching is None else _Screens(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
@@ -1387,6 +1390,7 @@ class VoiceLoop:
                     hush=self._hush,
                     quiet=self._asked_quiet,
                     input_recording=input_recording,
+                    finished=self._finished,
                 ),
                 origin,
                 steered_by=steered_by,
@@ -1536,6 +1540,16 @@ class VoiceLoop:
         self._chime()
         self._say(line)
 
+    def _finished(self, outcome: Outcome) -> None:
+        self._outcome = outcome
+
+    def _note_run(self, job: Job, outcome: Outcome) -> None:
+        """Keep how a job's run went; a store that cannot be written never stops the loop."""
+        try:
+            self._ran(job, outcome)
+        except Exception:
+            log.exception("could not keep how job %d ran", job.id)
+
     def _run_due(self, due: Due) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.
 
@@ -1556,19 +1570,28 @@ class VoiceLoop:
             log.info("job %d is %.0f s late: not done", job.id, due.late_s)
             if self._audit is not None:
                 self._audit.record("schedule_missed", **fields)
+            self._note_run(job, "missed")
             return
         log.info("job %d is due (%s)", job.id, job.action)
         if self._audit is not None:
             self._audit.record("schedule_due", **fields)
-        if job.action == "remind":
-            self.state = State.SPEAK
-            words = reminder_words(due)
-            announce.publish(words, announce.REMINDER)  # a text front end shows it too
-            self._chime()
-            self._say(words)
-            return
-        origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
-        self._think(scheduled_request(job), origin, job.outside, scheduled=True)
+        self._note_run(job, "started")  # kept first: a run Jarvis never finishes says so
+        outcome: Outcome = "failed"
+        try:
+            if job.action == "remind":
+                self.state = State.SPEAK
+                words = reminder_words(due)
+                announce.publish(words, announce.REMINDER)  # a text front end shows it too
+                self._chime()
+                self._say(words)
+                outcome = "stopped" if self._silent() else "completed"
+                return
+            origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
+            self._outcome = None
+            self._think(scheduled_request(job), origin, job.outside, scheduled=True)
+            outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
+        finally:
+            self._note_run(job, outcome)
 
     def _watch_pc(self, should_stop: Callable[[], bool]) -> None:
         """Listen to PC audio for the wake word, restarting after a failure, until stopped."""

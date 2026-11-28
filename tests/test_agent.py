@@ -542,6 +542,27 @@ def test_declined_confirmation_runs_nothing() -> None:
     assert any(e["event"] == "confirmation" and e["approved"] is False for e in audit.events)
 
 
+def _ended(agent: Agent, text: str, cancelled: Callable[[], bool] = lambda: False) -> list[str]:
+    outcomes: list[str] = []
+    agent.handle(
+        text, Hooks(confirm=lambda _q: False, finished=outcomes.append, cancelled=cancelled)
+    )
+    return outcomes
+
+
+def test_the_agent_says_how_each_request_ended() -> None:
+    play = Counter().op("play", cls=OpClass.CONFIRM)
+    declined, _ = _agent(ScriptedModel([_call("play", {"q": "x"}), _say("Okay, I won't.")]), [play])
+    done, _ = _agent(ScriptedModel([_call("pause"), _say("Paused.")]), [Counter().op("pause")])
+    down, _ = _agent(ScriptedModel([], error=RuntimeError("down")), [])
+    stopped, _ = _agent(ScriptedModel([_say("Never heard.")]), [])
+
+    assert _ended(declined, "play x") == ["declined"]
+    assert _ended(done, "pause") == ["completed"]
+    assert _ended(down, "hi") == ["failed"]
+    assert _ended(stopped, "hi", cancelled=lambda: True) == ["stopped"]
+
+
 def _confirmed_with(answer: Callable[[str], object]) -> tuple[list[dict[str, Any]], AuditLog]:
     """Ask about one `confirm` action with `answer` as the hook; return what ran and the audit."""
     counter = Counter()

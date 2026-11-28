@@ -1134,6 +1134,10 @@ midnight") is carried out then as if you had just asked, with every question ask
 answering counted as a no. A time is minutes from now (up to a week) or a time of day today, tomorrow or on a
 weekday; a job is once, daily, on weekdays, at weekends, weekly, or every 5 to 1,440 minutes. Ask what is set
 to hear the list by number, and cancel one by its number or all of them. Times are said as `[clock]` sets.
+The list also says how each job last ran and when: done (or said), stopped part way, declined, failed,
+missed, or started with the end not known (Jarvis stopped while it ran; it is never run again for that
+time). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
+for a day.
 
 Only the voice service (`jarvis run`) says them, between requests; the chat and `jarvis ask` say so when it
 is not running. Due jobs wait while your Voxtype dictation or a meeting runs. A one-off reminder is still
