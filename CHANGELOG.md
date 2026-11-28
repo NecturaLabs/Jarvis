@@ -14,11 +14,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   nothing more for the old request while it listens, and a confirmation question spoken over still
   counts as no.
 - When you interrupt a spoken reply with a new request, Jarvis records the part that had started playing
-  in its memory and in the open chat (#60).
+  in its memory and in the open chat (#60); the audit log keeps the reply as written and what was heard
+  (`reply_cut`). The conversation is condensed while the reply plays, not after it.
 - Requests you make by voice or in chat stay in the conversation even when Jarvis answers in silence.
 - PC-audio requests wait in order when Jarvis is busy. The five-second cooldown no longer drops
   requests, and a request from a named app can wait while Jarvis finishes replying to you.
-- Named-app capture verifies which playback stream feeds the recorder before accepting its audio.
+- Named-app capture verifies which playback stream feeds the recorder before accepting its audio,
+  holding a new recorder's audio back for up to a second while PipeWire does not yet list its link.
   Jarvis names the monitored apps when explaining where a request came from.
 - The owner can grant or revoke tool access for the monitored audio sources with a direct
   microphone request. The grant survives restart and stays on until revoked. Requests keep

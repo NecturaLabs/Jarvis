@@ -1242,6 +1242,14 @@ _DECLINED = Result(
 _REPEATED = Result("Error: this exact call was already made.", ok=False)
 
 
+@dataclass(frozen=True, slots=True)
+class _Closed:
+    """A request remembered as answered, until `Agent._settle` knows what was heard of it."""
+
+    reply: str
+    kept: Turn | None  # the remembered turn; None for a request heard in PC audio
+
+
 class Agent:
     """Turns one owner request into tool calls and a short spoken reply."""
 
@@ -1586,9 +1594,9 @@ class Agent:
     def _fit_memory(self, turn: _Turn, hooks: Hooks) -> None:
         """Fold the older turns into the summary once a reply outgrew the budget, else drop them.
 
-        It runs after the reply, and only after a request whose model call
-        returned (so the model is in), on the summary's own time, not the request's; never after
-        a request heard in PC audio (it adds nothing to the conversation) or one stopped.
+        It runs after the reply is written, while it plays, and only after a request whose model
+        call returned (so the model is in), on the summary's own time, not the request's; never
+        after a request heard in PC audio (it adds nothing to the conversation) or one stopped.
         """
         if not turn.answered or turn.foreign or hooks.cancelled():
             return
@@ -1637,7 +1645,7 @@ class Agent:
         except OSError as exc:
             log.warning("the conversation could not be saved: %s", exc)
 
-    def _remember(self, text: str, reply: str, turn: _Turn, work: list[dict[str, Any]]) -> None:
+    def _remember(self, text: str, reply: str, turn: _Turn, work: list[dict[str, Any]]) -> Turn:
         """Keep a finished or stopped request, its reply and its kept `work` in the conversation.
 
         A reply drawn on outside text is kept as data, with what was looked up (an address
@@ -1667,6 +1675,10 @@ class Agent:
             )
         )
         self._save_memory()
+        return self._memory.turns[-1]
+
+    def _publish(self, kept: Turn, turn: _Turn) -> None:
+        """Share a remembered turn with the other channel, unless the chat already has its words."""
         handed = f"{HAND_OFF} -> ok" in turn.actions  # the chat shares the words it was handed
         if (
             self._shared is not None
@@ -1674,7 +1686,7 @@ class Agent:
             and not (turn.request and turn.request.scheduled)
         ):
             try:
-                self._shared.publish(self._memory.turns[-1], said="voice" if self._spoken else None)
+                self._shared.publish(kept, said="voice" if self._spoken else None)
             except OSError as exc:
                 log.warning("the turn could not be shared with the other channel: %s", exc)
 
@@ -1872,11 +1884,16 @@ class Agent:
             # The request starts again in the new mode: its prompt, tools, limits and time.
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
-        reply = self._close(
+        return self._finish(
             _with_pictures(words if outside else text, pictures), reply, turn, hooks
         )
+
+    def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
+        """Remember the request, condense the conversation while the reply plays, then settle it."""
+        closed = self._close(asked, reply, turn)
+        self._fit_memory(turn, hooks)  # a summary is a model call: it overlaps the playing
+        reply = self._settle(closed, turn, hooks)
         hooks.finished(_ended(turn))
-        self._fit_memory(turn, hooks)
         self._modes.used()
         return reply
 
@@ -1902,19 +1919,15 @@ class Agent:
         self._written = [0, 0.0]
         return started
 
-    def _close(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
-        """Remember a request and audit its reply.
+    def _close(self, asked: str, reply: str, turn: _Turn) -> _Closed:
+        """Remember a request as answered; `_settle` cuts it to what was heard and shares it.
 
         A stopped request is kept too, with what it looked up and a note that it was stopped, so
         a follow-up need not look it all up again. The owner's requests answered in silence are
         kept too. A request heard in PC audio is excluded.
         """
         seconds = round(self._clock() - turn.started, 2)  # the answer, not its playing
-        heard = hooks.heard_reply()
-        if heard is not None:
-            reply = heard
-            turn.stopped = True
-        full = self._limits.memory_detail == "full" and heard is None
+        full = self._limits.memory_detail == "full"
         work = kept_work(turn.messages[turn.first + 1 :]) if full else []
         # Typed words the kept work holds stay there, so the request reads as the model read it.
         held = {str(m["content"]) for m in work if m.get("role") == "user"}
@@ -1922,13 +1935,35 @@ class Agent:
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
         asked = "\n".join([asked, *steered, *noted])
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
+        kept = None
         if not turn.foreign:
-            self._remember(asked, said, turn, work)
+            kept = self._remember(asked, said, turn, work)
             self._groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
-        self._audit.record(
-            "reply", text=said if heard is not None else reply, seconds=seconds, **flag
-        )
+        self._audit.record("reply", text=reply, seconds=seconds, **flag)
+        return _Closed(reply, kept)
+
+    def _settle(self, closed: _Closed, turn: _Turn, hooks: Hooks) -> str:
+        """Wait for the reply to play, keep only what was heard of it, then share it.
+
+        A reply a new request cut off is remembered as the sentences that began to play and a
+        note that the owner stopped it there, without the work behind the rest, unless the
+        conversation was condensed past it meanwhile; the audit's `reply_cut` says what was
+        heard. Return the reply as it stands.
+        """
+        reply, kept = closed.reply, closed.kept
+        heard = hooks.heard_reply()
+        if heard is not None:
+            reply = heard
+            turn.stopped = True
+        said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
+        if heard is not None:
+            self._audit.record("reply_cut", heard=heard[:MAX_AUDIT_TEXT])
+            if kept is not None and any(t is kept for t in self._memory.turns):
+                kept.reply, kept.work = said, []
+                self._save_memory()
+        if kept is not None:
+            self._publish(kept, turn)
         if self._forget_next:
             self._forget_next = False
             self.forget()  # asked for in this request: it is forgotten with the rest

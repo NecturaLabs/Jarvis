@@ -504,9 +504,36 @@ def test_app_audio_withholds_initial_frames_until_linked_to_the_named_app() -> N
     )
     try:
         with contextlib.closing(audio.frames()) as frames:
-            assert int(next(frames)[0]) == _value(3)
+            # The first recorder is held back unverified, then dropped once it shows another
+            # source; the second is verified from its first check.
+            assert int(next(frames)[0]) == _value(2)
     finally:
         audio.stop()
+
+
+def test_app_audio_keeps_a_recorder_whose_link_shows_only_after_its_first_frame() -> None:
+    """Regression: a link PipeWire listed late made the recorder restart, losing what was said."""
+    feeds = iter([[], ["42"]])
+    sources = iter([1, 2])
+    started: list[int] = []
+
+    def command_for(_target: str) -> list[str]:
+        started.append(1)
+        return _tone(next(sources))
+
+    audio = AppAudio(
+        ["discord"],
+        find=lambda _apps: ["42"],
+        poll_s=0.01,
+        command_for=command_for,
+        feeds=lambda _pid: next(feeds, ["42"]),
+    )
+    try:
+        with contextlib.closing(audio.frames()) as frames:
+            assert int(next(frames)[0]) == _value(1)
+    finally:
+        audio.stop()
+    assert len(started) == 1
 
 
 def test_app_audio_drops_a_recorder_that_another_source_feeds() -> None:

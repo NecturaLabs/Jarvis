@@ -5133,3 +5133,24 @@ def test_the_audited_time_of_a_reply_leaves_out_the_wait_for_it_to_play() -> Non
 
     (reply,) = [e for e in audit.events if e["event"] == "reply"]
     assert cast("float", reply["seconds"]) < 30.0
+
+
+def test_the_conversation_is_condensed_while_the_reply_still_plays() -> None:
+    """Regression: condensing (a model call when it summarizes) waited for the reply to end."""
+    notes: list[str] = []
+    at_playback_end: list[int] = []
+    page = "x" * 900
+    model = ScriptedModel(
+        [_call("search"), _say("One."), _call("search", {"q": "more"}, "c2"), _say("Two.")]
+    )
+    search = Counter().op("search", origin=Origin.WEB, side_effect=False, text=page)
+    agent, _ = _agent(model, [search], limits=replace(FULL, memory_tokens=600))
+
+    def played() -> None:
+        at_playback_end.append(len(notes))
+
+    hooks = Hooks(confirm=lambda _q: False, condensed=notes.append, heard_reply=played)
+    agent.handle("look it up", hooks)
+    agent.handle("look up more", hooks)
+
+    assert at_playback_end == [0, 1]  # the second reply's condensing came before its end

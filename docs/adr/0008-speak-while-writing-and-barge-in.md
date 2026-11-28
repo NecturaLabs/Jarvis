@@ -106,10 +106,13 @@ starts during the hold takes what was said, and Jarvis says nothing more of that
 while Jarvis works without speaking still cancels the request at once.
 
 When a request said over the reply stops it, Jarvis remembers only the reply's sentences that began to
-play, with the note that the owner stopped it there: in its conversation, in the shared file and in the
-audit's `reply`. The agent waits for playback to end before it keeps the turn (the `heard_reply` hook),
-so the next request reads what the owner actually heard, never the words they cut off. A sentence that
-was cut and said again after a resume counts once; a waiting line or a question is not the reply's.
+play, with the note that the owner stopped it there, in its conversation and in the shared file. The
+audit keeps the reply as written (`reply`) and what was heard of it (`reply_cut`). The agent keeps the
+turn as soon as the reply is written and condenses the conversation while it plays (a summary is a
+model call), then waits for playback to end (the `heard_reply` hook) before it cuts the turn and shares
+it, so the next request and the chat read what the owner actually heard, never the words they cut off.
+A sentence that was cut and said again after a resume counts once; a waiting line or a question is not
+the reply's.
 
 Measured: the check costs 6 to 33 ms per sentence. In direct playback, Jarvis's ordinary replies scored 0.001
 to 0.035 on the wake model (the threshold is 0.5), and only lines like "Hey, Jarvis here" scored above 0.9.

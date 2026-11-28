@@ -1890,7 +1890,8 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
     cut = f"First point. {STOPPED}"
     assert while_playing == []
     assert [turn.reply for turn in chat.take()] == [cut, "Okay."]
-    assert [e["text"] for e in audit.events if e["event"] == "reply"] == [cut, "Okay."]
+    assert [e["text"] for e in audit.events if e["event"] == "reply"] == [whole, "Okay."]
+    assert [e["heard"] for e in audit.events if e["event"] == "reply_cut"] == ["First point."]
     assert any(cut in str(message.get("content")) for message in model.seen[1])
     assert not any("Second point." in str(message) for message in model.seen[1])
 

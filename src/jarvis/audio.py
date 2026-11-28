@@ -309,6 +309,11 @@ def push_frame(buffer: queue.Queue[NDArray[np.int16]], frame: NDArray[np.int16])
             return
 
 
+_UNVERIFIED = "the recorder has no verified source"
+# How long a new recorder's frames are held back while PipeWire does not yet list what feeds it.
+VERIFY_S = 1.0
+
+
 class AppAudio:
     """Streams frames of what some apps play (Discord by default), or of all PC output.
 
@@ -362,7 +367,7 @@ class AppAudio:
             pid = mic.pid
             sources = self._feeds(pid) if pid is not None else []
             if not sources:
-                return "the recorder has no verified source"
+                return _UNVERIFIED
             if any(source != target for source in sources):
                 return "the recorder was linked to another source"
         return ""
@@ -381,16 +386,19 @@ class AppAudio:
                 mic.start()
                 self._mics.append(mic)
             frames = mics[0].frames() if len(mics) == 1 else _mixed(mics)
-            checked: float | None = None
+            started = checked = time.monotonic()
+            verified = False
             for frame in frames:
-                if targets != [""] and (
-                    checked is None or time.monotonic() - checked >= self._poll_s
-                ):
-                    checked = time.monotonic()
+                now = time.monotonic()
+                if targets != [""] and (not verified or now - checked >= self._poll_s):
+                    checked = now
                     reason = self._misplaced(targets, mics)
+                    if reason == _UNVERIFIED and now - started < max(VERIFY_S, self._poll_s):
+                        continue  # held back until PipeWire lists the recorder's link
                     if reason:
                         log.info("PC audio recorder dropped: %s", reason)
                         return
+                    verified = True
                 yield frame
         finally:
             self._mics = []
