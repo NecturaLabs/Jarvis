@@ -703,8 +703,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   longer ask, and a `pc_shell` command that is not serious runs without the confirm key.
 - A yes-or-no question in the chat now closes as a no after `chat.ask_timeout_s` (5 minutes),
   so an unanswered action no longer holds the request; the model goes on without it.
-- `strata.speed_projection` is off by default: the experimental vector makes the model decline
-  less and costs 0.2 to 0.4% per token. Set it to `true` to keep a vector the run config loads.
 - The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
   and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
   model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).

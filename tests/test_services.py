@@ -916,8 +916,8 @@ def _with_projection(tmp_path: Path, *, user_args: bool = False, on: bool = True
     return cfg
 
 
-def test_the_speed_projection_is_off_by_default() -> None:
-    assert StrataConfig().speed_projection is False
+def test_the_speed_projection_is_on_by_default() -> None:
+    assert StrataConfig().speed_projection is True
 
 
 @pytest.mark.parametrize("user_args", [False, True])

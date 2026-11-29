@@ -345,7 +345,7 @@ class StrataConfig(_Section):
     allow_low_ram: bool = False
     # Keep a control vector the run config loads (Strata's experimental speed projection, which
     # lowers how often the model declines). Off: Jarvis's profile leaves those options out.
-    speed_projection: bool = False
+    speed_projection: bool = True
     # VRAM in MiB the engine leaves free for other programs (`--vram-reserve-mib`); 0 passes
     # nothing, so Strata's own default (700) applies.
     vram_reserve_mib: VramReserve = 0
