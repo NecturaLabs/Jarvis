@@ -79,15 +79,31 @@ def sentence_end(text: str, start: int = 0) -> int | None:
     return None
 
 
+def _opened(text: str) -> bool:
+    """Whether `text` ends inside brackets or quotes that are not closed yet."""
+    return (
+        text.count("(") > text.count(")")
+        or text.count("[") > text.count("]")
+        or text.count("\u201c") > text.count("\u201d")
+        or text.count('"') % 2 == 1
+    )
+
+
 def first_clause_end(text: str, start: int = 0) -> int | None:
     """Return the index just past the first clause break at or after `start`, or None.
 
     A clause break is a comma, semicolon or colon followed by white space, once at least
-    `MIN_FIRST_CLAUSE_CHARS` of text precede it. A reply's first sentence can be long; spoken
-    from its first clause, the first words start sooner. `text[start:end]` ends with the break.
+    `MIN_FIRST_CLAUSE_CHARS` of text precede it. Not right after a digit (a list of figures),
+    and not inside brackets or quotes. A reply's first sentence can be long; spoken from its
+    first clause, the first words start sooner. `text[start:end]` ends with the break.
     """
     for match in _CLAUSE_END.finditer(text, start):
-        if len(text[start : match.end()].strip()) >= MIN_FIRST_CLAUSE_CHARS:
+        before = text[start : match.start()]
+        if (
+            len(before.strip()) + 1 >= MIN_FIRST_CLAUSE_CHARS
+            and not before[-1:].isdigit()
+            and not _opened(before)
+        ):
             return match.end()
     return None
 

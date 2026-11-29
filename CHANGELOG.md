@@ -11,9 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A voice request that takes long no longer goes quiet: after `audio.working_line_s` (6 s, 0 turns it
   off) with nothing said yet, Jarvis says once what it is doing ("Searching the web.", "Reading a
   page.", "Still thinking."). It stays silent when words are already on their way, after the line about
-  the model waking up, and for a scheduled request.
+  the model waking up, and for a scheduled request or one heard in PC audio.
 - A long first sentence of a reply is spoken from its first clause (a comma, semicolon or colon at
-  least 24 characters in), so the first words come a clause sooner; the chat and T3 Code get that
+  least 24 characters in, not after a digit or inside brackets or quotes), so the first words come a clause sooner; the chat and T3 Code get that
   text the same way. A clause that says something was done still waits for its whole sentence.
 - `jarvis ask` on a terminal shows the same progress lines T3 Code gets (what the model is writing, how
   many tokens) on standard error while it works; the reply on standard output is unchanged.

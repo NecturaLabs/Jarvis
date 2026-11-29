@@ -3311,6 +3311,7 @@ def _key_loop(  # ruff: ignore[too-many-positional-arguments] - the parts of a l
     key: ConfirmKey,
     clock: Clock,
     wake: Wake | None = None,
+    cfg: AudioConfig = CFG,
 ) -> VoiceLoop:
     return VoiceLoop(
         agent,
@@ -3318,7 +3319,7 @@ def _key_loop(  # ruff: ignore[too-many-positional-arguments] - the parts of a l
         wake or Wake(),
         Vad(),
         speaker,
-        CFG,
+        cfg,
         lambda _samples: "stop process 42",
         names=("Jarvis",),
         clock=clock,
@@ -4750,6 +4751,7 @@ def test_a_check_is_dropped_when_the_wake_word_is_heard() -> None:
 
 # A long wait is said once (`audio.working_line_s`): what Jarvis is doing, never over the answer.
 LONG_WAIT = CFG.model_copy(update={"working_line_s": 0.05})
+LATE_LINE = CFG.model_copy(update={"working_line_s": 0.3})  # due after a scripted answer or key
 BEYOND_THE_LINE_S = 0.25  # the request keeps on this long after the line is due
 
 
@@ -4852,3 +4854,142 @@ def test_the_working_line_timer_ends_with_the_request() -> None:
     _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=patient))
 
     assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]
+
+
+def test_the_working_line_is_not_said_while_a_confirmation_answer_is_awaited() -> None:
+    answers: list[bool | Declined] = []
+    answer_samples: list[int] = []
+    # The answer comes well after the line is due, with the question long since spoken.
+    mic = CheckingMic(
+        *REQUEST,
+        Idle(lambda: loop.state is State.CONFIRM),
+        lambda: threading.Event().wait(0.6),  # the line is due while the answer is awaited
+        *ANSWER,
+    )
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert mic.watching.wait(WAIT_S)
+        answers.append(hooks.confirm("Should I continue?"))
+        return "Okay."
+
+    def hear(samples: NDArray[np.int16]) -> str:
+        answer_samples.append(int(np.count_nonzero(samples)))
+        return "yes"
+
+    loop = _loop(Agent(reply), mic, speaker, answer=hear, cfg=LATE_LINE)
+
+    _run(loop)
+
+    assert answers == [True]
+    assert speaker.said == ["Should I continue?", "Okay."]
+    assert answer_samples == [FRAME * 2]
+    assert not mic.overlapped
+
+
+def test_the_working_line_is_not_said_after_a_question_was_asked_and_answered() -> None:
+    speaker = Speaker()
+    answers: list[bool | Declined] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        answers.append(hooks.confirm("Should I continue?"))
+        threading.Event().wait(0.6)  # the line would be due now
+        return "Okay."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST, *ANSWER), speaker, cfg=LATE_LINE))
+
+    assert answers == [True]
+    assert speaker.said == ["Should I continue?", "Okay."]
+
+
+def test_the_working_line_is_not_said_while_the_confirm_key_is_awaited() -> None:
+    clock, key_clock = Clock(), Clock()
+    key = ConfirmKey(clock=key_clock)
+    answers: list[bool | Declined] = []
+    speaker = Speaker()
+    mic = CheckingMic(
+        *REQUEST,
+        Idle(lambda: loop.state is State.CONFIRM),
+        SILENCE,
+        lambda: threading.Event().wait(0.6),  # the line is due while the answer is awaited
+        key_clock.advance(1),
+        key.press,
+        SILENCE,
+    )
+
+    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
+        assert mic.watching.wait(WAIT_S)
+        return _asking_for_the_key(answers=answers)(text, hooks, origin)
+
+    loop = _key_loop(Agent(reply), mic, speaker, key, clock, cfg=LATE_LINE)
+
+    _run(loop)
+
+    assert answers == [True]
+    assert "Still thinking." not in speaker.said
+    assert not mic.overlapped
+
+
+def test_the_working_line_is_not_said_after_the_owner_hushed_the_request() -> None:
+    speaker = Speaker()
+    loops: list[VoiceLoop] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        loops[0].hush()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    loop = _loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT)
+    loops.append(loop)
+    _run(loop)
+
+    assert speaker.said == []
+
+
+def test_the_working_line_is_not_said_while_paused() -> None:
+    speaker = Speaker()
+    paused = threading.Event()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        paused.set()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT, paused=paused.is_set))
+
+    assert speaker.said == []
+
+
+def test_the_working_line_is_not_said_once_the_owner_spoke_over_the_thinking() -> None:
+    speaker = Speaker()
+    patient = CFG.model_copy(update={"working_line_s": 0.4})
+    calls: list[int] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        calls.append(1)
+        if len(calls) > 1:
+            return "Done."
+        until(hooks.cancelled)()  # the wake word came while it thought
+        threading.Event().wait(0.6)  # the line would be due now
+        return ""
+
+    agent = Agent(reply)
+    mic = Mic(*REQUEST, until(agent.called.is_set), WAKE, *REQUEST[1:])
+    _run(_loop(agent, mic, speaker, cfg=patient))
+
+    assert len(calls) == 2
+    assert speaker.said == ["Done."]
+
+
+def test_a_request_heard_in_pc_audio_gets_no_working_line() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    loop = _loop(Agent(reply), Mic(), speaker, cfg=LONG_WAIT)
+
+    loop._think("pause the music", Origin.PC_AUDIO)  # pyright: ignore[reportPrivateUsage]
+
+    assert speaker.said == []

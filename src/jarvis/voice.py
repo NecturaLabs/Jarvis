@@ -714,7 +714,9 @@ class VoiceLoop:
         # the first words, so it is never queued after the answer's.
         self._words_lock = threading.Lock()
         self._work_label: str | None = None  # what the request is doing, from its audit events
-        self._cued = False  # a line about waiting was said, so the working line is not
+        # A line about waiting was said, or a question asked: Jarvis has spoken, so the working
+        # line is not.
+        self._told = False
         self.state = State.IDLE
 
     def _chime(self) -> None:
@@ -945,6 +947,11 @@ class VoiceLoop:
             if self._first_words is None:
                 self._first_words = time.perf_counter()
 
+    def _note_told(self) -> None:
+        """Note that Jarvis said a line or asked a question, so the working line is not said."""
+        with self._words_lock:
+            self._told = True
+
     def _work_event(self, entry: dict[str, object]) -> None:
         """Keep what the request is doing, for the working line (the agent's `recorded` hook)."""
         label = working_label(entry)
@@ -964,7 +971,7 @@ class VoiceLoop:
         with self._words_lock:
             if (
                 self._first_words is not None
-                or self._cued
+                or self._told
                 or self._asking_confirmation
                 or self._silent()
                 or self._speaker.busy
@@ -1045,13 +1052,14 @@ class VoiceLoop:
 
     def _cue(self, text: str) -> None:
         """Say a line while the agent works, then let the loop carry on thinking."""
-        self._cued = True
+        self._note_told()
         self._try_say(text)
         if self.state is State.SPEAK:
             self._watch_work()
 
     def _confirm(self, question: str) -> bool | Declined:
         """Ask the owner; anything but a clear spoken yes, a failure included, is no."""
+        self._note_told()
         try:
             return self._ask(question)
         except AudioError as exc:
@@ -1147,6 +1155,7 @@ class VoiceLoop:
 
     def _confirm_key(self, question: str, action: str) -> bool | Declined:
         """Ask about one exact action and wait for the confirm key; anything else is no."""
+        self._note_told()
         try:
             return self._await_key(question, action)
         except AudioError as exc:
@@ -1509,12 +1518,13 @@ class VoiceLoop:
             time.perf_counter() - started,
         )
 
-    def _working_timer(self, *, scheduled: bool) -> threading.Timer | None:
+    def _working_timer(self, origin: Origin, *, scheduled: bool) -> threading.Timer | None:
         """Start the timer that says what the request is doing if it takes long (or None).
 
-        A request that runs on its own says nothing: the owner did not ask for it just now.
+        A request that runs on its own, or was heard in PC audio, says nothing: the first is
+        not one the owner just made, and the second may be anyone's words in a call.
         """
-        if scheduled or self._cfg.working_line_s <= 0:
+        if scheduled or origin is Origin.PC_AUDIO or self._cfg.working_line_s <= 0:
             return None
         timer = threading.Timer(self._cfg.working_line_s, self._say_working)
         timer.name = "jarvis-working-line"
@@ -1556,8 +1566,8 @@ class VoiceLoop:
             heard = self._speaker.take_heard()
             return " ".join(heard) if self._barged_request is not None else None
 
-        self._work_label, self._cued = None, False
-        working = self._working_timer(scheduled=scheduled)
+        self._work_label, self._told = None, False
+        working = self._working_timer(origin, scheduled=scheduled)
         self._watch_work()
         try:
             reply = self._agent.handle(

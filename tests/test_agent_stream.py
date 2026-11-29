@@ -162,6 +162,37 @@ def test_words_before_a_tool_call_stop_but_what_was_said_plays_to_its_end() -> N
     assert "spoken_before_tool_call" in _events(audit)
 
 
+def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() -> None:
+    reply = "Here is what I found about the owls in the garden, and they sleep by day."
+    model = ScriptedModel([_say(reply)])
+    drafts: list[str] = []
+    agent, _ = _agent(model, [])
+
+    hooks = Hooks(confirm=lambda _q: False, draft=drafts.append)  # a window: no `speak`
+    assert agent.handle("owls", hooks) == reply
+
+    # The rest of the sentence reaches the window as the whole reply `handle` returns.
+    assert drafts == ["Here is what I found about the owls in the garden,"]
+
+
+def test_a_first_clause_before_a_tool_call_is_heard_and_nothing_more_of_the_message() -> None:
+    counter = Counter()
+    first = _call("pause")
+    first["content"] = "Let me look into that for you, one moment while I do"
+    model = ScriptedModel([first, _say("Paused.")])
+    ear = Ear(model)
+    agent, audit = _agent(model, [counter.op("pause")])
+
+    assert agent.handle("pause", ear.hooks()) == "Paused."
+
+    # The clause was whole and no claim, so it plays to its end; the rest of the sentence, cut
+    # by the call, is never said.
+    assert ear.heard == ["Let me look into that for you,", "Paused."]
+    assert ear.hushes == 0
+    assert counter.runs == [{"op": "pause"}]
+    assert "spoken_before_tool_call" in _events(audit)
+
+
 def test_no_action_after_another_call_is_not_spoken_until_the_answer_is_whole() -> None:
     counter = Counter()
     both = _call("pause")
@@ -343,6 +374,28 @@ def test_a_sentence_ends_only_where_it_really_ends(text: str, first: str | None)
         ("Here is what I found about owls, ", "Here is what I found about owls,"),
         ("Here is what I found about owls,", None),  # the white space after it has not come yet
         ("Here is what I found about owls", None),
+        (
+            "Here is what I found (the full list, in order) about owls, they",
+            "Here is what I found (the full list, in order) about owls,",
+        ),
+        (
+            "Here is a note [first, second, third] about owls; they",
+            "Here is a note [first, second, third] about owls;",
+        ),
+        (
+            'He said "this is the first thing, and then" and left, so',
+            'He said "this is the first thing, and then" and left,',
+        ),
+        (
+            "He said \u201cthis is the first thing, and then\u201d and left, so",
+            "He said \u201cthis is the first thing, and then\u201d and left,",
+        ),
+        ("The numbers I picked for you are 12, 34, and 56", None),  # not right after a digit
+        (
+            "The numbers I picked for you are 12, 34, and 56 or so, then",
+            "The numbers I picked for you are 12, 34, and 56 or so,",
+        ),
+        ("An open (bracket never closes, and so on and so on", None),
     ],
 )
 def test_a_first_clause_ends_at_a_break_once_it_is_long_enough_to_say(
