@@ -599,7 +599,9 @@ added to the prompt, and, when you set one, a model of its own.
   coding` and `jarvis model normal` switch, and so does `/model` in the chat. Where `auto` is on, the model
   switches by itself when a request is programming work, and back when you say that work is over
   (`switch_model`; switch it off like any tool with `jarvis tools switch_model off`). After
-  `back_after_s` without a request in coding mode Jarvis goes back to normal. In the chat, `/config` has
+  `back_after_s` without a request in coding mode Jarvis goes back to normal. If coding mode has
+  already expired at startup, the voice service tries to switch back to normal before warming
+  the model. In the chat, `/config` has
   these under Mode: `back_after_s`, `coding.chat.auto` and `coding.voice.auto`. What the chat changed since
   it started (`/effort`, `/format`, `/config`) is kept when the mode changes; coding mode still starts at
   its own `[coding.chat]` values where it sets them.
