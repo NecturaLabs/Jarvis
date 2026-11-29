@@ -87,7 +87,7 @@ MAX_CALLS_PER_TURN = 12
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
 REPLY_TOKENS = 400
-MEMORY_TOKENS = 3000  # speech's short-term memory, as `[agent]` sets it
+MEMORY_TOKENS = 3000  # `Limits`' own default; `[agent] memory_tokens` sets speech's (8,000)
 MEMORY_IDLE_S = 300.0
 CONTEXT_TOKENS = 24576
 CONTEXT_MARGIN = 512  # tokens kept free of the estimate, for the template and estimate error
@@ -253,6 +253,7 @@ _CLAUSE_BREAK = re.compile(r"[,\u3001\uff0c(\[]")  # a comma, or an aside openin
 _EDGES = "\"'\u201c\u201d\u2018)]"
 # What memory puts round a remembered reply (`memory.Turn.messages`), which a model may copy: its
 # notes, and the data wrapper of a reply that drew on outside text.
+_SENTENCE_STOP = re.compile(r"[.!?](?=\s|$)")
 _NOTE_OPEN = re.compile(r"\[(?:actions taken|looked up):", re.IGNORECASE)
 _NOTE_STARTS = ("[actions taken:", "[looked up:")
 _WRAPPER_OPEN = re.compile(r'<data origin="[a-z_]*">', re.IGNORECASE)
@@ -435,6 +436,12 @@ def _out_of_time(turn: _Turn) -> str:
     if turn.done:
         return f"{turn.done[-1]} {RAN_OUT}"
     return ACTED_THEN_TOO_LONG
+
+
+def _whole_sentences(text: str) -> str:
+    """Return `text` up to the end of its last whole sentence; "" when none ended."""
+    ends = list(_SENTENCE_STOP.finditer(text))
+    return text[: ends[-1].end()].strip() if ends else ""
 
 
 def _asked(function: Mapping[str, Any]) -> str:
@@ -989,10 +996,13 @@ def _carried(turn: _Turn, before: _Turn | None) -> None:
 
     What it read stays read: outside text or the owner's own data seen before the switch still
     puts the actions after it behind a yes. The words typed into it come along; they were
-    audited and counted as the owner's own the first time.
+    audited and counted as the owner's own the first time. What it called and looked up is
+    remembered with the request, though the new mode's model starts its own calls afresh.
     """
     if before is None:
         return
+    turn.earlier = [*before.earlier, *before.actions]
+    turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
     turn.untrusted = turn.untrusted or before.untrusted
     turn.private = turn.private or before.private
     turn.outside = turn.outside or before.outside
@@ -1263,6 +1273,8 @@ class _Turn:
     seen: set[str] = field(default_factory=set[str])
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
+    # The calls made in the mode the request was switched out of, remembered with its own.
+    earlier: list[str] = field(default_factory=list[str])
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
     noted: list[str] = field(default_factory=list[str])  # Jarvis's own notes that joined it
     stream: _ReplyStream | None = None  # the last model call's, when the reply is spoken
@@ -1618,6 +1630,8 @@ class Agent:
             log.warning("the conversation could not be summarized: %s", exc)
             return None
         summary = _text(message).strip()
+        if message.get("finish_reason") == "length":
+            summary = _whole_sentences(summary)  # the cap cut it: keep what it finished saying
         return summary or None
 
     def prime(self) -> bool:
@@ -1662,9 +1676,9 @@ class Agent:
         """Add what the owner asked of the other channel since the last request to this talk.
 
         A request heard in PC audio reads no history, so it takes none either; nor does a
-        scheduled one, which runs with the talk it was asked in, not what came after: the turns
-        wait for the owner's next request. A failure to read the shared file costs the request
-        nothing: it goes on with this channel's own talk.
+        scheduled one, which runs with what this conversation holds when it runs: the other
+        channel's turns wait for the owner's next request. A failure to read the shared file
+        costs the request nothing: it goes on with this channel's own talk.
         """
         if self._shared is None or foreign or scheduled:
             return
@@ -1713,7 +1727,7 @@ class Agent:
         if memory.over_budget():
             if self.compact():
                 done.append("summarized the oldest requests")
-            else:
+            if memory.over_budget():  # no summary, or one that left too little room
                 summarized = bool(memory.summary)
                 dropped = memory.drop_to_fit()
                 self._audit.record("memory_trimmed", turns=dropped)
@@ -1768,7 +1782,7 @@ class Agent:
             Turn(
                 text,
                 reply,
-                "; ".join(turn.actions),
+                "; ".join([*turn.earlier, *turn.actions]),
                 outside,
                 self._clock(),
                 private=turn.private and bool(outside),

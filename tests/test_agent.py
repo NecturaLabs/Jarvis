@@ -1509,6 +1509,45 @@ def test_when_the_summary_fails_the_oldest_turns_are_dropped_to_fit() -> None:
     assert agent.memory.cost() <= 700
 
 
+def test_a_summary_cut_off_by_its_cap_keeps_only_its_whole_sentences() -> None:
+    cut = {
+        **_say("Kettles were descaled. They went on to talk about tea and"),
+        "finish_reason": "length",
+    }
+    model = ScriptedModel([*_chatty(4), cut, *_chatty(1)])
+    agent, _ = _agent(model, [], limits=Limits(memory_tokens=700))
+
+    for number in range(5):
+        agent.handle(f"request {number}", NO_CONFIRM)
+
+    assert agent.memory.summary == "Kettles were descaled."
+
+
+def test_a_summary_cut_off_before_its_first_sentence_ended_is_not_kept() -> None:
+    cut = {**_say("Kettles were descaled and then"), "finish_reason": "length"}
+    model = ScriptedModel([*_chatty(4), cut, *_chatty(1)])
+    agent, audit = _agent(model, [], limits=Limits(memory_tokens=700))
+
+    for number in range(5):
+        agent.handle(f"request {number}", NO_CONFIRM)
+
+    assert "Kettles" not in agent.memory.summary
+    assert "memory_trimmed" in _events(audit)
+    assert agent.memory.cost() <= 700
+
+
+def test_a_summary_that_still_leaves_the_talk_over_budget_is_trimmed_to_fit() -> None:
+    # Otherwise every later request would summarize the summary again.
+    model = ScriptedModel([*_chatty(4), _say("They talked at length. " * 120), *_chatty(1)])
+    agent, audit = _agent(model, [], limits=Limits(memory_tokens=700))
+
+    for number in range(4):
+        agent.handle(f"request {number}", NO_CONFIRM)
+
+    assert "memory_summarized" in _events(audit)
+    assert agent.memory.cost() <= 700
+
+
 def test_compact_folds_every_turn_but_the_latest_on_request() -> None:
     model = ScriptedModel([*_chatty(3), _say("We said hello three times.")])
     agent, _ = _agent(model, [])

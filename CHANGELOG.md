@@ -421,6 +421,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request answered anew after a mode switch can still read a search result found before it, and
+  its remembered turn keeps what was looked up before the switch.
+- A summary the length cap cut off keeps only its whole sentences, and one with none is not kept.
+  When the summary still leaves the conversation over its room, the oldest turns are dropped as
+  well, so the next request does not summarize the summary again.
+- A second `jarvis chat` window no longer opens over the first; both saved the one conversation
+  file and the last write won.
+- Voice and chat read each other's turns as far back as the voice conversation is kept
+  (`agent.memory_idle_s`), not a fixed 15 minutes.
 - A plain file in a plugin's `skills` folder, such as a README, is passed over instead of being
   reported as a skill folder with a bad name.
 - The model server no longer stays down after it was killed outright: its unit deletes the ready file

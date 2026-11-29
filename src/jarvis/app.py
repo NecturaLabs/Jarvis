@@ -79,7 +79,7 @@ from jarvis.web import browser, browserops, preview
 from jarvis.web.arctic import ArcticShift
 from jarvis.web.guard import public_client
 from jarvis.web.openmeteo import OpenMeteo
-from jarvis.web.ops import Clients, WebOps
+from jarvis.web.ops import Clients, Found, WebOps
 from jarvis.web.page import PageReader
 from jarvis.web.searxng import Searxng
 
@@ -536,10 +536,13 @@ def voice_busy() -> bool:
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
-def web_ops(config: Config, shown: PictureCache | None = None) -> WebOps:
+def web_ops(
+    config: Config, shown: PictureCache | None = None, found: Found | None = None
+) -> WebOps:
     """Return the time, weather, web and Reddit operations' owner, with clients made on first use.
 
     With `shown`, where the chat keeps the pictures it shows, the picture operations come too.
+    With `found`, they reach what the channel's other mode found (`Found`).
     """
     return WebOps(
         config,
@@ -550,6 +553,7 @@ def web_ops(config: Config, shown: PictureCache | None = None) -> WebOps:
             pages=PageReader(factory=public_client),
         ),
         shown=shown,
+        found=found,
     )
 
 
@@ -868,6 +872,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     forgetter: Forgetter | None = None,
     persona: PersonaStore | None = None,
     browsers: dict[str, browser.Browser] | None = None,
+    found: Found | None = None,
     off: Collection[str] = (),
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
@@ -876,7 +881,8 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     """Return every operation a channel's agent is offered, sized to its limits.
 
     A read page fills the chat's room for one result; spoken requests keep the configured length.
-    Resetting the registry forgets what the web operations' searches returned. `voice_running`
+    Resetting the registry forgets what the web operations' searches returned, which are those of
+    the channel's other mode too when both are given the same `found`. `voice_running`
     says whether a voice service is there to say the reminders set here. Where `auto` in
     `[coding.chat]` or `[coding.voice]` lets the model switch modes itself, `switch_model` is
     offered: into coding mode, or with `coding` (the registry of coding mode) back out of it. With
@@ -896,7 +902,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     shipped = skills.available(extra=plugins.loaded(config.plugins, config.data_dir).skills)
     guides = osskills.catalog()
     shown = chat_pictures() if channel == "chat" else None
-    online = web_ops(web, shown)
+    online = web_ops(web, shown, found)
     browsing = browser_ops(
         config, online, channel, page_chars=pages, shown=shown, sessions=browsers, coding=coding
     )
@@ -1027,16 +1033,18 @@ def shared_turns(config: Config, via: str | None, session: str) -> SharedTurns |
     """Return the voice service's or a chat window's side of the shared conversation, if on.
 
     Only those two share (ADR 0030): `jarvis ask`, an ACP session and a speech test keep their
-    own conversation. A chat window without a session (a test) shares nothing.
+    own conversation. A chat window without a session (a test) shares nothing. Both read the
+    turns as recent as the voice conversation is kept (`agent.memory_idle_s`).
     """
     from jarvis.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
 
     if not config.channels.shared:
         return None
+    fresh_s = config.agent.memory_idle_s  # the voice conversation's own: 0 never forgets
     if via == VOICE_VIA:
-        return SharedTurns(paths.shared_turns_file(), "voice")
+        return SharedTurns(paths.shared_turns_file(), "voice", fresh_s=fresh_s)
     if via == "chat" and session:
-        return SharedTurns(paths.shared_turns_file(), "chat")
+        return SharedTurns(paths.shared_turns_file(), "chat", fresh_s=fresh_s)
     return None
 
 
@@ -1161,6 +1169,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     forgetter: Forgetter | None = None,
     persona: PersonaStore | None = None,
     browsers: dict[str, browser.Browser] | None = None,
+    found: Found | None = None,
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
     questions: Questions | None = None,
@@ -1198,6 +1207,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         forgetter=forgetter,
         persona=persona,
         browsers=browsers,
+        found=found,
         watching=watching,
         todos=todos,
         questions=questions,
@@ -1335,6 +1345,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         else None
     )
 
+    found = Found()  # what this agent's searches found, reached from both modes
+
     def setup(
         mode: modes.Mode,
         chat: ChatConfig | None = None,
@@ -1361,6 +1373,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             forgetter=forgetter,
             persona=persona,
             browsers=browsers,
+            found=found,
             watching=watch,
             todos=todos,
             questions=questions,

@@ -5,8 +5,10 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
+import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine, touch
+from test_web_ops import Net
 
 from jarvis import cli, config, modes, operations, paths, services
 from jarvis.agent import Agent, Hooks, Limits, Setup
@@ -25,11 +27,13 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.cli import main
 from jarvis.config import Config
-from jarvis.operations import Operation, Registry, Result
+from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.router import use_tools_operation
 from jarvis.secretfile import write_private
+from jarvis.web.page import PageReader
+from jarvis.web.searxng import Searxng
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -230,6 +234,37 @@ def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_
     assert model.max_tokens == [400, 8192]
     assert "Switching to coding." in drafted
     assert [turn.request for turn in agent.memory.turns] == ["build me a small game"]
+
+
+def test_what_was_looked_up_before_a_switch_is_remembered_after_it() -> None:
+    # The request answered anew in coding mode is the one remembered, so it must keep what the
+    # first mode already looked up: memory must not say nothing was done when something was.
+    look = Operation(
+        "find_notes",
+        "Find notes.",
+        {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        lambda _args: Result("Two notes about the game."),
+        side_effect=False,
+    )
+    model = _Model(
+        [
+            _call("find_notes", {"query": "game ideas"}),
+            _call("switch_model", {"mode": "coding"}),
+            _reply("The game is written."),
+        ]
+    )
+    agent, _kept = _agent(model, [look])
+
+    agent.handle("build the game from my notes", Hooks(confirm=lambda _q: True))
+
+    (turn,) = agent.memory.turns
+    assert "find_notes -> ok" in turn.actions
+    assert turn.looked == "find_notes game ideas"
 
 
 def test_the_owner_hears_the_switch_when_the_request_was_spoken() -> None:
@@ -1095,6 +1130,43 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
 
     assert coding.registry.get("browser_open") is not None
     assert len(made) == before  # coding mode made none of its own
+
+
+def test_what_a_search_found_before_a_switch_is_still_found_after_it(
+    installed: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Memory carries across a switch, so the results it speaks of must too: "read the second
+    # result" after the switch reads it, and forgetting in either mode forgets it in both.
+    net = Net()
+    client = httpx.Client(transport=httpx.MockTransport(net.handle))
+    monkeypatch.setattr("jarvis.app.voice_busy", lambda: False)
+
+    def search(url: str) -> Searxng:
+        return Searxng(url, client)
+
+    def pages(**_kw: object) -> PageReader:
+        return PageReader(client)
+
+    monkeypatch.setattr("jarvis.app.Searxng", search)
+    monkeypatch.setattr("jarvis.app.PageReader", pages)
+
+    built = build(installed, via="chat", units=_Unit())
+    assert built.modes is not None
+    normal = built.modes.setup("normal").registry
+    coding = built.modes.setup("coding").registry
+    _run(normal, "web_search", query="kettle")
+
+    assert "citric acid" in _run(coding, "web_read", url="https://kettles.example/descale").text
+
+    normal.reset()
+    with pytest.raises(OperationError, match="search first"):
+        _run(coding, "web_read", url="https://kettles.example/descale")
+
+
+def _run(registry: Registry, name: str, **args: object) -> Result:
+    op = registry.get(name)
+    assert op is not None
+    return op.run(validate_args(op, args))
 
 
 def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> None:

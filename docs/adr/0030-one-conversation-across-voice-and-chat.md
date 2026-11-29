@@ -30,11 +30,13 @@ shared conversation.
   in PC audio or run by a schedule. A spoken reply cut off by a new request is written as far as it played
   ([ADR 0008](0008-speak-while-writing-and-barge-in.md)), and a request answered in silence is written too.
 - **Before each request** (not one heard in PC audio, which reads no history, nor a scheduled one, which runs
-  with the talk it was asked in; the turns wait for the owner's next request), an agent adds the other channel's
+  with what its own conversation holds when it runs and takes none of the other channel's turns; those wait for
+  the owner's next request), an agent adds the other channel's
   turns since its last request to its own conversation, marked "(said aloud)" or "(typed in the chat)", with
   their outside and private marks. So a page read in the chat makes an action by voice ask for a yes, exactly as
   a page the voice itself read earlier would (remembered outside text). The audit records `shared_turns_taken`.
-- **Only the turns of the last 15 minutes** (the voice conversation's idle time) are read, by a process that
+- **Only the turns as recent as the voice conversation is kept** (`agent.memory_idle_s`, 15 minutes by
+  default; set to 0, all the file holds) are read, by a process that
   starts and by one that sat idle, so a window opened later picks up the current talk but not an old one. A chat
   window that reopens its saved conversation starts after the turns that conversation already took (its
   `shared_mark`), and a file that was removed and written again is read from its first turn (each row names
