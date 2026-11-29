@@ -53,6 +53,7 @@ from jarvis.operations import (
     cut_inert,
     inert_chars,
 )
+from jarvis.pc.regexwork import MatchTimeoutError, RegexWorker
 from jarvis.pc.workspace import folder_problem, workspace_path, workspace_problem
 from jarvis.policy import OpClass, Origin
 
@@ -723,6 +724,14 @@ def _matcher(pattern: str, *, regex: bool, fold: bool) -> re.Pattern[str]:
     return compiled
 
 
+def _start(scan: _Search, matcher: re.Pattern[str], number: int, line: str) -> int:
+    """Return where line `number`'s match starts: the worker's answer, or plain text found here."""
+    if scan.worker is not None:
+        return scan.starts.get(number, 0)
+    found = matcher.search(line)
+    return found.start() if found else 0
+
+
 def _count(number: int, noun: str) -> str:
     """Return a count with its noun: "1 file", "3 files"."""
     return f"{number} {noun}{'' if number == 1 else 's'}"
@@ -759,6 +768,8 @@ class _Search:
     context: int
     limit: int
     deadline: float
+    worker: RegexWorker | None = None  # matches a regular expression apart, killed at the deadline
+    starts: dict[int, int] = field(default_factory=dict[int, int])  # the worker's, per line
     files: int = 0  # looked at
     read: int = 0  # bytes
     too_big: int = 0
@@ -1005,9 +1016,17 @@ class FileOps:
         )
         stopped = ""
         try:
+            if regex and pattern:
+                scan.worker = RegexWorker(pattern, fold=args.get("case_insensitive") is True)
             self._search(scan, path, shown)
         except _StopError as stop:
             stopped = stop.reason
+        except OSError as exc:  # the matcher child could not start
+            msg = f"I couldn't search with a regular expression here: {exc.strerror or exc}."
+            raise FileRefusalError(msg) from exc
+        finally:
+            if scan.worker is not None:
+                scan.worker.close()
         return Result(self._found(scan, shown, pattern, stopped), Origin.FILE)
 
     def _search(self, scan: _Search, path: Path, shown: str) -> None:
@@ -1147,9 +1166,28 @@ class FileOps:
 
     @staticmethod
     def _matching(scan: _Search, matcher: re.Pattern[str], lines: list[str]) -> list[int]:
-        """Return the numbers (from 0) of the lines that match: all, or enough for the mode."""
+        """Return the numbers (from 0) of the lines that match: all, or enough for the mode.
+
+        A regular expression is matched by the search's worker, which is stopped at the deadline
+        however long one line takes; plain text is matched here, in time linear in the line.
+
+        Raises:
+            _StopError: the time limit was reached.
+        """
         found: list[int] = []
         room = scan.limit - scan.hits + 1 if scan.mode == "content" else 1
+        if scan.worker is not None:
+            scan.tick()
+            try:
+                hits = scan.worker.search(
+                    [line[:MATCH_WIDTH] for line in lines],
+                    len(lines) if scan.mode == "count" else room,
+                    scan.deadline,
+                )
+            except MatchTimeoutError:
+                raise _StopError("time") from None
+            scan.starts = dict(hits)
+            return [index for index, _start in hits]
         for index, line in enumerate(lines):
             if index % 2000 == 0:
                 scan.tick()
@@ -1198,9 +1236,8 @@ class FileOps:
             for n in shown_lines:
                 if previous >= 0 and n != previous + 1:
                     scan.out.append("--")
-                found = matcher.search(lines[n] if scan.literal else lines[n][:MATCH_WIDTH])
                 mark = ":" if n in marked else "-"
-                start = found.start() if found and n in marked else 0
+                start = _start(scan, matcher, n, lines[n]) if n in marked else 0
                 scan.out.append(f"{shown}{mark}{n + 1}{mark} {_snippet(lines[n], start)}")
                 previous = n
             scan.hits += len(taken)

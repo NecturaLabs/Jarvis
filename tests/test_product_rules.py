@@ -52,6 +52,9 @@ SUBPROCESS_FILES = {
     "pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its Hyprland id, "
     "PNG to stdout) and `wl-copy --type image/png` for `pc_screenshot`, fixed argument lists "
     "(the owner's request, 2026-11-26)",
+    "pc/regexwork.py": "this interpreter with `-I -S` and a fixed standard-library script that "
+    "matches `search_files`' regular expression over lines it is sent, killed at the search's "
+    "deadline (Python's `re` cannot be stopped in-process)",
     "pc/shell.py": "`pc_shell`, the opt-in `strong` shell ADR 0002 allows (#19): "
     "`systemd-run --user --scope` with fixed limits and `setpriv --no-new-privs`, and "
     "`systemctl --user stop` of that scope; `run_command` (`pc/coding_shell.py`) runs through "

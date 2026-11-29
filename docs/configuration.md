@@ -1021,7 +1021,8 @@ A relative path (`notes.md`, `drafts/a.md`) means the workspace: `write_file` al
 `list_dir` and `read_file`: only inside `read_roots`, never what is private or hidden and shut (the names of such files
 never show up, in any mode), no link followed, and a file with a second name under home is passed over. Text is plain
 unless the call says it is a regular expression, and one that could take forever to check (a repeat inside a repeat) is
-refused. A search stops at 20,000 files, 256 MB read or 8 seconds, passes over files over 2 MB, skips `.git`, `node_modules`
+refused. A regular expression is matched in a child of Jarvis's own Python that is stopped at the time limit,
+since one slow pattern could otherwise hold Jarvis however long it takes. A search stops at 20,000 files, 256 MB read or 8 seconds, passes over files over 2 MB, skips `.git`, `node_modules`
 and similar folders found on the way, shows at most 50 matches unless asked for up to 200, and says when it stopped
 early. The text it shows is outside data, like a file read.
 

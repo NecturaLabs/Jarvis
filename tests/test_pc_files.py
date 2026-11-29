@@ -4,6 +4,7 @@ import errno
 import itertools
 import os
 import stat
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -1622,6 +1623,30 @@ def test_a_search_stops_at_its_time_limit(tree: Path, monkeypatch: pytest.Monkey
 
     assert "stopped" in text.lower()
     assert "time" in text.lower()
+
+
+def test_a_slow_regular_expression_is_stopped_at_the_time_limit(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each line takes the backtracking engine seconds (the pattern passes the checks on its
+    # shape), so only a bound on the matching itself keeps the search to its time.
+    (tree / "Documents" / "slow.txt").write_text(("a" * 600 + "\n") * 8, encoding="utf-8")
+    monkeypatch.setattr(files_module, "SEARCH_SECONDS", 1.0)
+    answer: list[str] = []
+    began = time.monotonic()
+    worker = threading.Thread(
+        target=lambda: answer.append(
+            _search(_ops(tree), "~/Documents", pattern="a*a*a*c", regex=True)
+        ),
+        daemon=True,
+    )
+
+    worker.start()
+    worker.join(timeout=10)
+
+    assert answer, "the search ran past its time limit"
+    assert time.monotonic() - began < 5
+    assert "time" in answer[0].lower()
 
 
 def test_a_file_too_big_to_search_is_passed_over_and_said(
