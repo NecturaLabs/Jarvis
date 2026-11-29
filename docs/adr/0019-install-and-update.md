@@ -14,7 +14,8 @@ is answering can interrupt a request. A checkout may also contain a user's chang
 Ship a Bash installer with the release branch. The installer checks prerequisites, uses system
 Python with the uv lockfile, verifies the model assets it downloads by size and SHA-256, and asks
 for a Strata run config only if it cannot reuse or find one. Omarchy packages, Strata and Voxtype
-models follow their own setup procedures. Starting user services requires an explicit flag.
+models follow their own setup procedures; since [ADR 0032](0032-jarvis-keeps-strata-current.md),
+`jarvis doctor` and `jarvis update` keep a local Strata current. Starting user services requires an explicit flag.
 
 The headless browser is part of Jarvis, not an option (the owner's decision): the installer stops
 without agent-browser, printing how to get it, and has it download its own Chrome into the home

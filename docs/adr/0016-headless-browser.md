@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -89,9 +89,13 @@ quick commands.
   - `browser_open` opens only an address `web_read` would open: one a search in the conversation returned,
     or one the owner wrote (`WebOps.admit`). It also follows a link the open page shows, by its ref, and
     reads further parts of the page. It needs no yes.
-  - `browser_screenshot` (the chat only) shows one screen of the page. It needs no yes.
+  - `browser_screenshot` (the chat only) shows one screen of the page. It needs no yes. Since 2026-11-29
+    the model sees the same picture too, so it can check what it built: the picture is web data like the
+    page's text (its turn becomes untrusted), it is named by Jarvis (`screen N`), never by the page's
+    title, and it is left out of kept history.
   - `browser_act` clicks an element or types into a text box. It is `confirm`, its lowest class is
-    `confirm`, and it is `always_ask`: the owner is asked even with `boundaries.bypass_consent` on, and
+    `confirm`, and it was `always_ask` (since ADR 0033 it runs unasked with consent bypassed, like any
+    `confirm` action; the rest of this item holds when consent is asked): the owner is asked even with `boundaries.bypass_consent` on, and
     `jarvis ask --yes`, which answers other questions by itself, asks this one on the terminal and refuses
     it when there is no terminal to answer on (`Hooks.confirm_always`). The
     question names the element, its site and the exact words ('Should I type "red shoes" into the
@@ -171,7 +175,10 @@ opened first), and opens it in a preview session of its own. Until a web address
 `browser_open` with a link, `browser_act` and `browser_screenshot` work on the preview's page; a web address
 closes the preview and goes back to the web session, and forgetting the conversation closes both. A model
 that tried `file://` in `browser_open` was refused with no way to see its own page; it is now told to use
-the preview.
+the preview. Since 2026-11-29 `browser_open` also opens the open preview's own address (the same scheme,
+host and port) in the preview session without a search: that session reaches nothing else, so there is
+nothing for `WebOps.admit` to guard. A `?query` or `#hash` after the previewed path goes to the page; a
+path that exists as written, `?` or `#` and all, stays the path.
 
 ### Consequences
 

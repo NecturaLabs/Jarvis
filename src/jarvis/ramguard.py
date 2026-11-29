@@ -5,7 +5,10 @@ available, the kernel fails page allocations and kills a running program. So bef
 server starts or restarts, and before anything asks it to load, Jarvis compares the model file's
 size with `MemAvailable` (the kernel's own figure for what a program can take without swapping,
 reclaimable page cache included) and refuses when the load would leave less than
-`strata.min_free_ram_mib` free. `strata.allow_low_ram` loads anyway.
+`strata.min_free_ram_mib` free. `strata.allow_low_ram` loads anyway. In resident mode
+(`strata.resident_experts`) Strata itself keeps in RAM only the experts that fit with that margin
+left free and reads the rest from the file, so the load is refused only when the margin itself is
+not free.
 
 `python -m jarvis.ramguard` is the check the model server's unit runs before it starts, as an
 `ExecCondition=`: an exit of 1 to 254 skips the start without failing the unit, so systemd retries
@@ -90,6 +93,7 @@ class Verdict:
     allowed: bool = False
     model: Path | None = None
     credit: int = 0  # what `available` includes of the memory a stopping server gives back
+    resident: bool = False  # Strata fits the experts to the free memory (`--resident-experts`)
 
     @property
     def known(self) -> bool:
@@ -108,10 +112,16 @@ class Verdict:
         """The figures in one line; empty when they are not known."""
         if self.need is None or self.available is None:
             return ""
-        figures = (
-            f"needs about {_gib(self.need)}, {_gib(self.available)} available, "
-            f"{_gib(self.margin)} kept free"
-        )
+        if self.resident:
+            figures = (
+                f"keeps in RAM only what fits, {_gib(self.available)} available, "
+                f"{_gib(self.margin)} kept free"
+            )
+        else:
+            figures = (
+                f"needs about {_gib(self.need)}, {_gib(self.available)} available, "
+                f"{_gib(self.margin)} kept free"
+            )
         return f"{figures}; loading anyway: strata.allow_low_ram is on" if self.allowed else figures
 
     @property
@@ -124,16 +134,24 @@ class Verdict:
         )
 
 
-def check(model: Path | None, strata: config.StrataConfig, *, credit: int = 0) -> Verdict:
+def check(
+    model: Path | None,
+    strata: config.StrataConfig,
+    *,
+    credit: int = 0,
+    resident: bool | None = None,
+) -> Verdict:
     """Return whether `model` fits in the available memory.
 
     `credit` is memory a stopping server gives back before the load (`held_by_unit`). The need is
-    the size of the model file, which Strata reads into RAM.
+    the size of the model file, which Strata reads into RAM; in resident mode (`resident`, by
+    default `strata.resident_experts`) it is none, since Strata takes only what fits.
     """
+    resident = strata.resident_experts if resident is None else resident
     need: int | None = None
     if model is not None and model != Path():
         try:
-            need = model.stat().st_size
+            need = 0 if resident else model.stat().st_size
         except OSError:
             need = None
     free = available_bytes()
@@ -144,6 +162,7 @@ def check(model: Path | None, strata: config.StrataConfig, *, credit: int = 0) -
         allowed=strata.allow_low_ram,
         model=model,
         credit=credit,
+        resident=resident,
     )
 
 
@@ -204,14 +223,17 @@ def switch_reason(cfg: config.Config) -> str:
     return reload_reason(cfg, "mode switch")
 
 
-def _profile_model(path: Path) -> Path | None:
-    """Return the model the written profile serves, or None when there is none to read."""
+def _profile_model(path: Path) -> tuple[Path | None, bool]:
+    """Return the model the written profile serves and whether it is served in resident mode.
+
+    The model is None when the profile cannot be read or names none.
+    """
     try:
         data = obj(json.loads(path.read_text(encoding="utf-8")))
     except OSError, ValueError:
-        return None
+        return None, False
     run = services.RunConfig(path, data, tuple(str(a) for a in data.get("args", ())))
-    return run.model if run.model != Path() else None
+    return (run.model if run.model != Path() else None), "--resident-experts" in run.args
 
 
 def _check(argv: Sequence[str] | None) -> int:
@@ -223,7 +245,8 @@ def _check(argv: Sequence[str] | None) -> int:
         cfg = config.load(args.config)
     except config.ConfigError:
         return 0  # the server's other checks and `jarvis doctor` say what is wrong with it
-    why = refusal("unit", check(_profile_model(args.profile), cfg.strata))
+    model, resident = _profile_model(args.profile)
+    why = refusal("unit", check(model, cfg.strata, resident=resident))
     if why:
         print(f"jarvis: {why}", file=sys.stderr)
         return EXIT_SHORT

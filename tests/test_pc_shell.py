@@ -19,6 +19,7 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationStoppedError,
     Registry,
     Result,
     request_scope,
@@ -119,11 +120,20 @@ def _agent(
     *,
     overrides: dict[str, str] | None = None,
     extra: tuple[Operation, ...] = (),
+    bypass: bool = False,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops.operations(), *extra, no_action_operation()])
     limits = Limits()
-    agent = Agent(Script(replies), registry, "system", audit, overrides or {}, limits=limits)
+    agent = Agent(
+        Script(replies),
+        registry,
+        "system",
+        audit,
+        overrides or {},
+        limits=limits,
+        bypass_consent=bypass,
+    )
     return agent, audit
 
 
@@ -412,6 +422,46 @@ def test_a_spoken_yes_never_runs_it() -> None:
     assert runner.calls == []
 
 
+def test_with_consent_bypassed_an_everyday_command_runs_without_the_key() -> None:
+    # ADR 0033: bypass is the owner's "skip permissions"; only a serious command still asks.
+    runner = FakeRunner()
+    key = Key(answer=False)
+    replies = [_call({"command": "df -h"}), _say("Here it is.")]
+    agent, audit = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("run df -h", Hooks(confirm=_never, confirm_key=key))
+
+    assert len(runner.calls) == 1
+    assert key.asked == []
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["consent"] == "bypassed"
+
+
+def test_with_consent_bypassed_a_serious_command_still_waits_for_the_key() -> None:
+    runner = FakeRunner()
+    key = Key(answer=False)
+    replies = [_call({"command": "rm -rf ~/old"}), _say("Okay.")]
+    agent, audit = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("clear out old", Hooks(confirm=_never, confirm_key=key))
+
+    assert runner.calls == []
+    assert len(key.asked) == 1
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["serious"] == "it deletes folders and what is in them"
+    assert call["verdict"] == "strong"
+
+
+def test_with_consent_bypassed_a_serious_command_is_refused_where_there_is_no_key() -> None:
+    runner = FakeRunner()
+    replies = [_call({"command": "sudo pacman -Syu"}), _say("I can't.")]
+    agent, _ = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("update the system", Hooks(confirm=lambda _q: True))
+
+    assert runner.calls == []
+
+
 def test_a_command_after_outside_text_is_refused_before_the_key_is_asked() -> None:
     page = Operation(
         "web_read",
@@ -655,6 +705,23 @@ def test_a_command_past_its_time_is_killed_and_its_scope_still_ended(
     assert not ran.ended
     assert units == ["jarvis-shell-t"]
     assert time.monotonic() - started < 10
+
+
+def test_a_command_ends_as_soon_as_its_request_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    units = _scope_ends(monkeypatch)
+    started = time.monotonic()
+    stop_at = started + 0.4
+
+    with (
+        request_scope(foreign=False, cancelled=lambda: time.monotonic() > stop_at),
+        pytest.raises(OperationStoppedError, match="stopped with the request"),
+    ):
+        run_in_scope(
+            [sys.executable, "-c", "import time; time.sleep(60)"], "jarvis-shell-s", 30, 4000
+        )
+
+    assert units == ["jarvis-shell-s"]  # the scope was ended all the same
+    assert time.monotonic() - started < 5
 
 
 @dataclass

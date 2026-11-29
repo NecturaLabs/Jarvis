@@ -294,6 +294,7 @@ NO_REASON_WORDS = {  # the confirmation's `reason`, as the window says it after 
     "slept": ": the PC slept with the question open",
     "mic_lost": ": the microphone stopped",
     "closed": ": the window closed",
+    "timed_out": ": nobody answered in time",
     "stopped": ": the request was stopped",
     "cleared": ": the conversation was cleared",
     "failed": ": asking failed",
@@ -498,6 +499,42 @@ _LABELS = {
     "think_harder": "Thinking harder",
     "switch_model": "Switching the model",
 }
+
+
+THOUSAND = 1000  # token counts from here on are shown in thousands
+
+
+def progress_label(doing: str, tokens: int, rate: float) -> str:
+    """Return the working line while an answer is written: what, about how much, how fast.
+
+    `doing` is "thinking", "reply" or the tool call being written (`agent.Progress`).
+    """
+    what = (
+        "Thinking"
+        if doing == "thinking"
+        else "Writing the reply"
+        if doing in {"reply", "no_action"}
+        else f"Preparing {_plain(doing.replace('_', ' '))}"
+    )
+    count = f"{tokens / THOUSAND:.1f}k" if tokens >= THOUSAND else str(tokens)
+    speed = f" · {rate:.0f} tok/s" if rate > 0 else ""
+    return f"{what} · about {count} tokens{speed}"
+
+
+_THINKING_LABELS = frozenset({"Thinking", "Thinking harder", "Writing"})
+
+
+def spoken_working(label: str | None) -> str:
+    """Return a short line to say aloud for the work in hand, from the working line's `label`.
+
+    None is no event yet. A label that names a tool call's own words ("Running Brand new op")
+    says nothing worth reading aloud, so it becomes a plain "Working on it."
+    """
+    if label is None or label in _THINKING_LABELS:
+        return "Still thinking."
+    if label.startswith("Running "):
+        return "Working on it."
+    return f"{label}."
 
 
 def working_label(entry: dict[str, object]) -> str | None:

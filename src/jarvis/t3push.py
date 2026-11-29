@@ -203,6 +203,14 @@ def t3_home() -> Path:
     return Path(os.environ.get("T3CODE_HOME") or Path.home() / ".t3")
 
 
+def installed(command: str = "t3") -> bool:
+    """Whether T3 Code is on this PC: its program is on the path or its data folder is there.
+
+    Looks only; no program is run.
+    """
+    return shutil.which(command) is not None or t3_home().is_dir()
+
+
 def jarvis_providers() -> frozenset[str]:
     """Return the ids of T3 Code's providers that run `jarvis acp` (or `jarvis acp --coding`)."""
     path = t3_home() / "userdata" / "settings.json"
@@ -267,6 +275,20 @@ class T3Push:
     def available(self) -> bool:
         """Whether the program is there to run."""
         return shutil.which(self._command) is not None
+
+    def missing_problem(self) -> str | None:
+        """Say that nothing can be pushed when pushing is on and the T3 Code program is not there.
+
+        Only looks the program up on the path (no program is run), so it is cheap to ask.
+        """
+        if not self._enabled or self.available():
+            return None
+        return (
+            f"acp.push_to_t3 is on but T3 Code's program `{self._command}` is not installed "
+            "(not found on the path), so announcements are not sent into T3 Code and wait for "
+            "your next message there: install T3 Code (https://github.com/pingdotgg/t3code, or set "
+            "acp.t3_command to its program), or set push_to_t3 to false"
+        )
 
     def _wanted(self) -> frozenset[str]:
         """The providers to push into: those T3 Code runs as `jarvis acp`, or the one picked."""

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Managed by agentic-setup lint/common. Do not edit; update with: lint.py sync.
+# Managed by lint-standards common. Do not edit; update with: lint.py sync.
 # The shared lint runner. Run from anywhere in a project: .lint/check.sh
 # Runs .lint/check.d/<bundle>.sh for each bundle in the record .lint/bundles, in record order, with the
 # bundle's package directories in LINT_PACKAGES (default: .), and prints one line per step.
 # Exit 0: every step ran and passed. 1: a step failed (under CI=true a missing tool is a failure).
 # 3: every step that ran passed, but a tool was missing so a step did not run.
 # A tool is found in <pkg>/node_modules/.bin, then PATH, then $LINT_<TOOL> (LINT_RUFF=/path/to/ruff).
-# Nothing is downloaded. Locally, when agentic-setup is present ($AGENTIC_SETUP, default
-# /data/dev/Projects/agentic-setup) the managed files are also compared with it, as a warning.
+# Nothing is downloaded. Locally, when a lint-standards checkout is named ($LINT_STANDARDS, or
+# $AGENTIC_SETUP/lint) the managed files are also compared with it, as a warning.
 set -u
 
 lint_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -36,10 +36,10 @@ while IFS=$'\t' read -r -a fields; do
   . "${script}"
 done <"${record}"
 
-agentic=${AGENTIC_SETUP:-/data/dev/Projects/agentic-setup}
-if [[ ${CI:-} != true ]] && [[ -f "${agentic}/lint/lint.py" ]]; then
-  if ! drift=$(python3 "${agentic}/lint/lint.py" check --target . 2>&1); then
-    printf '\nWARN lint configs behind agentic-setup: run lint.py sync\n%s\n' "${drift}"
+standards=${LINT_STANDARDS:-${AGENTIC_SETUP:+${AGENTIC_SETUP}/lint}}
+if [[ ${CI:-} != true ]] && [[ -n ${standards} ]] && [[ -f "${standards}/lint.py" ]]; then
+  if ! drift=$(python3 "${standards}/lint.py" check --target . 2>&1); then
+    printf '\nWARN lint configs behind lint-standards: run lint.py sync\n%s\n' "${drift}"
   fi
 fi
 

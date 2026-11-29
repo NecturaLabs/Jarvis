@@ -35,6 +35,7 @@ WARM_ATTEMPTS = 60
 WARM_RETRY_S = 2.0
 RETRY_AFTER_RANGE_S = (1.0, 30.0)  # what a server's `Retry-After` is clamped to while warming
 SERVICE_UNAVAILABLE = 503
+BAD_REQUEST = 400
 DEFAULT_MAX_TOKENS = 400
 REMOTE_CONNECT_S = 2.0
 # A remote probe is one attempt of at most REMOTE_CONNECT_S + REMOTE_PROBE_READ_S, and its answer,
@@ -55,6 +56,35 @@ def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
 
 class ModelError(Exception):
     """The model server could not answer."""
+
+
+class ModelContextError(ModelError):
+    """The request is longer than the model's context window, so the server refused it.
+
+    `prompt_tokens` is the prompt's length as the server counted it, None when it did not say.
+    """
+
+    def __init__(self, message: str, *, prompt_tokens: int | None = None) -> None:
+        """Keep the server's words and its count of the prompt."""
+        super().__init__(message)
+        self.prompt_tokens = prompt_tokens
+
+
+# Strata's answer to a request that does not fit (OpenAI's wording; Strata never truncates).
+_OVERFLOW = "exceeds the context window"
+_PROMPT_COUNT = re.compile(r"prompt \((\d+) tokens\)")
+
+
+def _overflow(response: httpx.Response) -> ModelContextError | None:
+    """Return the error for a refusal because the request does not fit, else None."""
+    if response.status_code != BAD_REQUEST:
+        return None
+    response.read()  # a streamed refusal has not been read yet
+    if _OVERFLOW not in response.text:
+        return None
+    found = _PROMPT_COUNT.search(response.text)
+    msg = f"model server answered {response.status_code}: {response.text[:200]}"
+    return ModelContextError(msg, prompt_tokens=int(found[1]) if found else None)
 
 
 class ModelMissingError(ModelError):
@@ -136,6 +166,7 @@ class Delta:
     name: str = ""
     arguments: str = ""
     thinking: bool = False
+    thought: int = 0  # characters of thinking this piece stands for (never shown)
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +223,9 @@ def _message(response: httpx.Response) -> dict[str, Any]:
         ModelError: the server refused or the answer holds no message object.
     """
     if response.is_error:  # httpx: status 400 to 599
+        too_long = _overflow(response)
+        if too_long is not None:
+            raise too_long
         msg = f"model server answered {response.status_code}: {response.text[:200]}"
         raise ModelError(msg)
     try:
@@ -250,7 +284,7 @@ class _Assembly:
         pieces: list[Delta] = []
         thought = delta.get("reasoning_content")
         if isinstance(thought, str) and thought:
-            pieces.append(Delta(thinking=True))
+            pieces.append(Delta(thinking=True, thought=len(thought)))
         text = delta.get("content")
         if isinstance(text, str) and text:
             self.content += text
@@ -686,6 +720,9 @@ class StrataModel:
 
     def _answer(self, response: httpx.Response) -> dict[str, Any]:
         if self.remote and not response.is_success:
+            too_long = _overflow(response)
+            if too_long is not None:
+                raise too_long
             msg = f"remote model server returned HTTP {response.status_code}"
             raise RemoteModelError(msg)
         return _message(response)

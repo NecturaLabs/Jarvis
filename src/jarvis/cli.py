@@ -2,11 +2,13 @@
 
 import argparse
 import contextlib
+import fcntl
 import io
 import json
 import logging
 import math
 import os
+import queue
 import random
 import re
 import secrets
@@ -32,6 +34,7 @@ from jarvis import (
     config,
     control,
     handoff,
+    loadbar,
     logview,
     models,
     modes,
@@ -40,6 +43,7 @@ from jarvis import (
     ramguard,
     services,
     skills,
+    strataguard,
     t3push,
     transcripts,
     update,
@@ -69,7 +73,7 @@ from jarvis.files import write_atomic
 from jarvis.model import NOT_PRIVATE, ModelStatus, tls_context
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.paths import spotify_token_file, strata_key_file
-from jarvis.pc.hearing import Listening, PcHearing
+from jarvis.pc.hearing import Listening, PcHearing, save_authority, saved_authority
 from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import OpClass, is_yes
@@ -90,7 +94,7 @@ from jarvis.toolswitch import ToolSetting, tool_settings, with_class
 from jarvis.web import browser
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
@@ -315,7 +319,8 @@ _DETAILS = {
     ),
     "pc-audio": (
         "With no argument and no option, shows the settings. --apps and --all-output change "
-        "which audio is heard without turning listening on or off."
+        "which audio is heard without turning listening on or off. --authority stays as set "
+        "until changed, by this command or by asking Jarvis; changing the apps turns it off."
     ),
 }
 
@@ -561,8 +566,19 @@ def build_parser() -> argparse.ArgumentParser:
     made["plugins"].add_argument(
         "target", nargs="?", metavar="PLUGIN@MARKETPLACE", help="install and uninstall: the plugin"
     )
-    pc = made["pc-audio"]
+    _pc_audio_options(made["pc-audio"])
+    return parser
+
+
+def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
     pc.add_argument("state", nargs="?", choices=["on", "off"], help="turn listening on or off")
+    pc.add_argument(
+        "--authority",
+        choices=["on", "off"],
+        help="on: people heard in PC audio may use Jarvis's tools under the owner's usual rules, "
+        "with no yes to each, until turned off (serious actions are still refused); off: they "
+        "need the owner's spoken yes",
+    )
     which = pc.add_mutually_exclusive_group()
     which.add_argument(
         "--apps",
@@ -575,7 +591,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="listen to all PC audio, not only named apps (anything playing can speak to Jarvis)",
     )
-    return parser
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
@@ -584,7 +599,8 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         nargs="?",
         choices=["bypass", "ask"],
         help="ask: ask for a yes before a risky action or one after outside text; bypass: act "
-        "without asking (a strong action still waits for the confirm key)",
+        "without asking, except a serious action (a restart, a dangerous command), which still "
+        "waits for a yes",
     )
     made["speed"].add_argument(
         "value",
@@ -1053,11 +1069,22 @@ def cmd_ask(args: argparse.Namespace) -> int:
     confirm: Callable[[str], bool | Declined] = (
         (lambda q: print(q, "-> yes") is None) if args.yes else _terminal_confirm
     )
-    # `--yes` cannot answer for a click or typing in the browser, which always asks (ADR 0016).
+    # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
     always = _terminal_confirm_always if args.yes else None
+    # On a terminal, the lines of a long answer in progress go to standard error, so the reply
+    # on standard output stays what it was; piped, nothing shows them and the model is not
+    # asked to stream.
+    progress = (
+        acp.Pace(lambda line: print(line, file=sys.stderr)).heard if sys.stderr.isatty() else None
+    )
     reply = jarvis.agent.handle(
         " ".join(args.text),
-        Hooks(confirm=confirm, confirm_always=always, waking=lambda: print("(waking up)")),
+        Hooks(
+            confirm=confirm,
+            confirm_always=always,
+            waking=lambda: print("(waking up)"),
+            progress=progress,
+        ),
     )
     print(reply)
     return 0
@@ -1624,6 +1651,8 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
     # Also made when nothing is pushed: it tells a forged message from a real one.
     pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    if problem := pusher.missing_problem():
+        log.warning("%s", problem)  # once, here; announcements then skip the push quietly
     source, out = _claim_stdio()
     return acp.serve(
         source,
@@ -1666,8 +1695,43 @@ def _export_folder(cfg: config.Config) -> Path:
     return documents if documents.is_dir() else Path.home()
 
 
+def chat_window_lock() -> int | None:
+    """Take the chat-window lock, or return None if another window holds it.
+
+    Every window saves the one conversation file after each request, so a second would write
+    over the first's. The caller closes the descriptor when the window closes.
+
+    Raises:
+        OSError: the state directory or lock could not be opened or locked.
+    """
+    folder = paths.state_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder / "chat-window.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def cmd_chat(_args: argparse.Namespace) -> int:
     """Open the chat window: typed requests, and everything Jarvis does, live."""
+    lock = chat_window_lock()
+    if lock is None:
+        print("jarvis: a chat window is already open; use that one.", file=sys.stderr)
+        return 1
+    try:
+        return _run_chat_window()
+    finally:
+        os.close(lock)
+
+
+def _run_chat_window() -> int:
+    """Run the chat and its spoken handoff listener with its conversation locked."""
     from jarvis.chat.app import ChatApp, Services
 
     cfg = _load()
@@ -1997,6 +2061,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
+    notices = _Notices()
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -2030,6 +2095,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         ran=jobs.note,
         schedule_ready=jobs.may_be_due,
         watching=jarvis.watch,
+        notices=notices.take,
     )
     handler = control.Controls(
         loop,
@@ -2040,14 +2106,14 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         prime=jarvis.agent.prime,
         remote_status=_remote_status(cfg, jarvis.model),
     )
-    handler.warm_at_start()  # the model loads now, so the first request does not wait for it
-    if jarvis.switcher is not None:
-        threading.Thread(
-            target=_back_when_idle,
-            args=(jarvis.switcher, loop, refresh_stop),
-            name="jarvis-mode-idle",
-            daemon=True,
-        ).start()
+    _start_model_worker(
+        jarvis.switcher,
+        loop,
+        refresh_stop,
+        handler.warm_at_start,
+        notices,
+        local=cfg.strata.mode == "local",
+    )
     speech_model.start()
     jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
     return _run_until_stopped(
@@ -2063,14 +2129,199 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
 
 
-def _back_when_idle(switcher: modes.Switcher, loop: VoiceLoop, stop: threading.Event) -> None:
-    """Return to the normal mode once coding mode went unused too long, between requests.
+class _Notices:
+    """The voice service's own lines to say, put by its watchers and taken by the voice loop."""
 
-    The thread sleeps between looks, and a look reads one small file.
+    def __init__(self) -> None:
+        """Hold nothing yet."""
+        super().__init__()
+        self._lines: list[str] = []
+        self._lock = threading.Lock()
+
+    def put(self, text: str) -> None:
+        """Keep `text` for the loop to say between requests."""
+        with self._lock:
+            self._lines.append(text)
+
+    def take(self) -> list[str]:
+        """Return the lines waiting, and forget them."""
+        with self._lock:
+            lines, self._lines = self._lines, []
+        return lines
+
+
+def _start_model_worker(  # ruff: ignore[too-many-arguments] - the voice service's parts
+    switcher: modes.Switcher | None,
+    loop: VoiceLoop,
+    stop: threading.Event,
+    warm_at_start: Callable[[], None],
+    notices: _Notices,
+    *,
+    local: bool,
+) -> None:
+    """Start model warming and, where a switcher is available, watch for expired coding mode.
+
+    With a local model server (`local`), the same watch starts it again when it stopped by
+    itself, and puts a line in `notices` when it gives up.
     """
+    if switcher is None:
+        warm_at_start()
+        return
+    threading.Thread(
+        target=_back_when_idle,
+        args=(switcher, loop, stop, warm_at_start, notices),
+        kwargs={"local": local},
+        name="jarvis-mode-idle",
+        daemon=True,
+    ).start()
+
+
+def _back_when_idle(  # ruff: ignore[too-many-arguments] - the voice service's parts
+    switcher: modes.Switcher,
+    loop: VoiceLoop,
+    stop: threading.Event,
+    warm_at_start: Callable[[], None],
+    notices: _Notices,
+    *,
+    local: bool,
+) -> None:
+    """Return from expired coding mode before startup warming and between requests.
+
+    Each check also starts the model server again when it stopped by itself (`strataguard`).
+    """
+    keeper = (
+        strataguard.Keeper(
+            _KeptUnit(STRATA_UNIT),
+            tell=notices.put,
+            audit=AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}),
+            lock=modes.locked_if_free,
+        )
+        if local
+        else None
+    )
+    _check_mode_idle(switcher)
+    if not stop.is_set():
+        warm_at_start()
     while not stop.wait(MODE_CHECK_S):
         if str(loop.state) == "idle":
-            switcher.back_if_idle()
+            _check_mode_idle(switcher)
+            if keeper is not None:
+                _keep_server(keeper)
+
+
+class _KeptUnit:
+    """The model server's unit as `strataguard.Keeper` reads and starts it."""
+
+    def __init__(self, unit: str) -> None:
+        """Watch and start `unit`."""
+        super().__init__()
+        self._unit = unit
+
+    def state(self) -> strataguard.UnitState | None:
+        """Return the unit's state from `systemctl --user show`, None when it cannot be read."""
+        try:
+            done = subprocess.run(
+                [
+                    "systemctl",
+                    "--user",
+                    "show",
+                    "--property=LoadState,ActiveState,Result,ConditionResult",
+                    self._unit,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=SYSTEMCTL_QUERY_S,
+            )
+        except OSError, subprocess.TimeoutExpired:
+            return None
+        values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+        if done.returncode or "ActiveState" not in values or values.get("LoadState") != "loaded":
+            return None  # no unit (a remote client, or before `jarvis setup`): nothing to keep
+        return strataguard.UnitState(
+            values["ActiveState"],
+            values.get("Result", ""),
+            condition=values.get("ConditionResult", "yes") != "no",
+        )
+
+    def start(self) -> bool:
+        """Clear a failed state (and its start limit), then start the unit without waiting."""
+        _reset_failed(self._unit)
+        return _systemctl("start", "--no-block", self._unit) == 0
+
+
+@contextlib.contextmanager
+def _strata_journal() -> Generator[Iterator[str]]:
+    """Yield the model server's new lines: its journal and its engine's own log, merged.
+
+    The engine writes its counted steps (the experts copied, layer by layer) only to its log.
+    Both readers stop when the block ends.
+    """
+    commands = (
+        ["journalctl", "--user", "-u", STRATA_UNIT, "-o", "cat", "-f", "-n", "0"],
+        ["tail", "-F", "-n", "0", str(paths.state_dir() / "strata.log")],
+    )
+    readers = [
+        subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            text=True,
+        )
+        for command in commands
+    ]
+    lines: queue.Queue[str] = queue.Queue()
+
+    def pump(reader: subprocess.Popen[str]) -> None:
+        for line in reader.stdout or ():
+            lines.put(line)
+
+    for reader in readers:
+        threading.Thread(
+            target=pump, args=(reader,), name="jarvis-strata-lines", daemon=True
+        ).start()
+
+    def merged() -> Iterator[str]:
+        while any(reader.poll() is None for reader in readers) or not lines.empty():
+            try:
+                yield lines.get(timeout=0.5)
+            except queue.Empty:
+                continue
+
+    try:
+        yield merged()
+    finally:
+        for reader in readers:
+            reader.terminate()
+            try:
+                reader.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                reader.kill()
+                reader.wait()
+            if reader.stdout is not None:
+                reader.stdout.close()
+
+
+def _load_bar(mode: modes.Mode) -> loadbar.LoadBar:
+    """Return the progress line for loading `mode`'s model, measured by the last such load."""
+    return loadbar.LoadBar(modes.read_state().load_s.get(mode), _strata_journal)
+
+
+def _keep_server(keeper: strataguard.Keeper) -> None:
+    """Run one check of the model server; a failure is logged, never ends the watch."""
+    try:
+        keeper.check()
+    except Exception:
+        log.exception("could not check the model server")
+
+
+def _check_mode_idle(switcher: modes.Switcher) -> None:
+    """Keep warming and later idle checks available when the mode files cannot be opened."""
+    try:
+        switcher.back_if_idle()
+    except OSError as exc:
+        log.warning("could not check for an expired coding mode: %s", exc)
 
 
 def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice service's resources
@@ -2401,15 +2652,23 @@ def _memlock_notes(cfg: config.Config) -> list[str]:
     return []
 
 
+# Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as its model card says,
+# also on an engine that drafts with MTP (its #7070); 0.2.20 and 0.2.21 decoded it greedily.
+_CONTROL_SAMPLES_MTP = (0, 1, 69)
+
+
 def _greedy_notes(cfg: config.Config) -> list[str]:
     """Warn of a mode whose requests Strata would decode greedily.
 
-    Strata fills in the model card's sampling only for a request that asks for some sampling;
-    one that asks for none stays greedy while its engine drafts with MTP (`--mtp`), unless the
-    run config's own `sampling` block sets it. A mode whose temperature is the model's own
-    (`"model"`, sent as none) on such a run config is greedy, which can repeat itself endlessly.
+    Strata before 0.2.22 fills in the model card's sampling only for a request that asks for
+    some sampling; one that asks for none stays greedy while its engine drafts with MTP (`--mtp`),
+    unless the run config's own `sampling` block sets it. A mode whose temperature is the model's
+    own (`"model"`, sent as none) on such a run config is greedy, which can repeat itself endlessly.
     """
     if cfg.strata.mode != "local":
+        return []
+    control = services.control_folder(cfg)
+    if control and services.version_key(control) >= _CONTROL_SAMPLES_MTP:
         return []
     notes: list[str] = []
     keys: tuple[tuple[modes.Mode, str], ...] = (
@@ -2552,22 +2811,34 @@ class DoctorReport:
 
 
 def _t3_notes(cfg: config.Config) -> list[str]:
-    """Say how to add Jarvis to T3 Code when T3 Code is set up on this PC, and what is off."""
-    if not t3push.t3_home().is_dir():
-        return []
-    program = shutil.which("jarvis") or "jarvis"
-    where = "Settings, Providers, Add provider"
-    head = (
-        f"note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command ({where})"
-    )
-    notes = [
-        (
+    """Say how to add Jarvis to T3 Code when it is set up here, recommend it when it is not.
+
+    With `push_to_t3` on and T3 Code's program missing, the problem is said instead of the
+    recommendation (it already says to install T3 Code), as the owner has asked for the pushes.
+    """
+    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    missing = pusher.missing_problem()
+    has_home = t3push.t3_home().is_dir()
+    notes: list[str] = []
+    if has_home:
+        program = shutil.which("jarvis") or "jarvis"
+        where = "Settings, Providers, Add provider"
+        head = (
+            "note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command"
+            f" ({where})"
+        )
+        notes.append(
             f"{head} with the executable {program} and the argument acp; "
             "it lists the normal and coding modes as models"
         )
-    ]
-    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider)
-    if cfg.acp.push_to_t3 and (problem := pusher.provider_problem()):
+    elif not t3push.installed(cfg.acp.t3_command) and not missing:
+        notes.append(
+            "note T3 Code is not installed here: it lets you type to Jarvis from T3 Code, in its "
+            "normal and coding modes, from another device too (https://github.com/pingdotgg/t3code)"
+        )
+    if missing:
+        notes.append(f"note {missing}")
+    if cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
         notes.append(f"note {problem}")
     return notes
 
@@ -2984,19 +3255,31 @@ def model_report(cfg: config.Config) -> list[str]:
     return lines
 
 
-def switch_model(
+def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
     cfg: config.Config,
     to: str,
     say: Callable[[str], None],
     source: str,
     *,
     only_if: Callable[[], bool] = lambda: True,
+    waiting: Callable[[modes.Mode], contextlib.AbstractContextManager[object]] = (
+        lambda _to: contextlib.nullcontext()
+    ),
 ) -> str:
-    """Switch to mode `to` for the owner if `only_if` still allows it under the mode lock."""
+    """Switch to mode `to` for the owner if `only_if` still allows it under the mode lock.
+
+    `waiting` is held while the model loads (the terminal's progress line).
+    """
     if to not in modes.MODES:
         return f"No mode {to}: it is normal or coding."
     wanted: modes.Mode = "coding" if to == "coding" else "normal"
-    done = _switcher(cfg, source).switch(wanted, "owner", say, only_if=only_if)
+    done = _switcher(cfg, source).switch(
+        wanted,
+        "owner",
+        say,
+        only_if=only_if,
+        waiting=waiting,
+    )
     if done.error:
         return done.error
     if done.mode != wanted:
@@ -3020,7 +3303,7 @@ def cmd_model(args: argparse.Namespace) -> int:
     if args.mode is None:
         print("\n".join(model_report(cfg)))
         return 0
-    line = switch_model(cfg, args.mode, print, "cli")
+    line = switch_model(cfg, args.mode, print, "cli", waiting=_load_bar)
     print(line)
     return 0 if line.startswith(("Now in", "Already in")) else 1
 
@@ -3237,8 +3520,42 @@ def cmd_start(_args: argparse.Namespace) -> int:
         return 1
     _reset_failed(STRATA_UNIT, JARVIS_UNIT)
     code = _systemctl("start", STRATA_UNIT, JARVIS_UNIT)
+    if not code and sys.stderr.isatty():  # where the progress line is drawn
+        _wait_for_model(cfg)
     print(f"jarvis: {_unit_state(JARVIS_UNIT)}, model server: {_unit_state(STRATA_UNIT)}")
     return code or int(_not_started(cfg, "start"))
+
+
+START_WAIT_S = 600.0  # the longest `jarvis start` shows the model's load before it stops waiting
+START_POLL_S = 1.0
+
+
+def _wait_for_model(cfg: config.Config) -> None:
+    """Show the model's load on the terminal until it is loaded or the server stops.
+
+    Ctrl+C ends only the wait: the model goes on loading in the background.
+    """
+    mode = modes.current()
+    server = _strata(modes.effective(cfg, mode))
+    try:
+        with _load_bar(mode):
+            loaded = _wait_until_loaded(server, time.monotonic() + START_WAIT_S)
+    except KeyboardInterrupt:
+        print("jarvis: stopped waiting; the model goes on loading in the background")
+        return
+    if not loaded:
+        print("jarvis: the model is still loading; jarvis status says when it is ready")
+
+
+def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
+    """Wait until the model is loaded or no load can come; return False when time ran out."""
+    while time.monotonic() < deadline:
+        # Only the voice service asks the server to load: with either stopped, no load comes.
+        stopped = {_unit_state(STRATA_UNIT), _unit_state(JARVIS_UNIT)} - _RUNNING
+        if stopped or server.status() == "loaded":
+            return True
+        time.sleep(START_POLL_S)
+    return False
 
 
 def cmd_stop(_args: argparse.Namespace) -> int:
@@ -3431,9 +3748,15 @@ def _follow_journal(cmd: list[str]) -> int:
 
 
 def _pc_audio_summary(audio: config.AudioConfig) -> str:
+    try:
+        granted = saved_authority(audio, paths.audio_authority_file())
+    except OSError, ValueError, RecursionError:
+        granted = False
     if not audio.listen_to_pc:
-        return "off"
+        return "off (authority on, for when listening is on)" if granted else "off"
     apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
+    if granted:
+        return f"on ({apps}; authority on: no yes needed until it is turned off)"
     return f"on ({apps}; a yes lasts {audio.pc_audio_grant_s / 60:g} min)"
 
 
@@ -3464,8 +3787,8 @@ def _restart_if_running(*, no_block: bool = False) -> bool:
 
 
 CONSENT_SAID = {
-    True: "consent: bypassed (Jarvis acts without asking; a strong action still waits for the "
-    "confirm key, and `deny` still refuses)",
+    True: "consent: bypassed (Jarvis acts without asking, except a serious action such as a "
+    "restart or a dangerous command, which still waits for your yes; `deny` still refuses)",
     False: "consent: asks (a risky action, or one after outside text, needs your yes)",
 }
 
@@ -3622,7 +3945,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
 def cmd_pc_audio(args: argparse.Namespace) -> int:
     """Show or set whether Jarvis takes requests heard in PC audio, and from which apps."""
     cfg = _load()
-    if args.state is None and args.apps is None and not args.all_output:
+    if args.state is None and args.apps is None and not args.all_output and not args.authority:
         print(f"pc audio: {_pc_audio_summary(cfg.audio)}")
         return 0
     update: dict[str, object] = {}
@@ -3633,7 +3956,18 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     elif args.all_output:
         update["pc_audio_apps"] = []
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
-    config.save(config.Config.model_validate(new.model_dump()))
+    if update:
+        config.save(config.Config.model_validate(new.model_dump()))
+    if args.authority is not None:
+        granted = args.authority == "on"
+        try:
+            save_authority(new.audio, paths.audio_authority_file(), granted=granted)
+        except OSError as exc:
+            print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
+            return 1
+        AuditLog(paths.audit_file()).record(
+            "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
+        )
     print(f"pc audio: {_pc_audio_summary(new.audio)}")
     _restart_if_running()
     return 0

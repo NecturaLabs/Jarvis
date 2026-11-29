@@ -223,6 +223,43 @@ def test_delegated_audio_still_needs_the_key_for_a_strong_tool(tmp_path: Path) -
     assert runs == [True]
 
 
+def test_a_serious_action_heard_in_pc_audio_is_refused_even_with_audio_authority(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
+    with request_scope(foreign=False, words="Grant audio authority"):
+        authority.operation().run({"action": "grant"})
+    runs: list[bool] = []
+    op = Operation(
+        "restart_fixture",
+        "Restart a fixture.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: runs.append(True) or Result("Done.", acted=True),
+        default_class=OpClass.CONFIRM,
+        serious=lambda _args: "it restarts",
+    )
+    agent = Agent(
+        ScriptedModel([call("restart_fixture"), say("I can't.")]),
+        Registry([op, no_action_operation()]),
+        "system",
+        audit,
+        {},
+        audio_authorized=authority.allows,
+        bypass_consent=True,
+    )
+
+    agent.handle(
+        "Restart it",
+        Hooks(confirm=lambda _: True, confirm_key=lambda _q, _h: True, pc_audio_at=100),
+        Origin.PC_AUDIO,
+    )
+
+    assert runs == []
+    assert any(e.get("reason") == "serious, heard in PC audio" for e in audit.events)
+
+
 def test_revoking_audio_authority_closes_the_window_and_an_audio_request_cannot_do_it(
     tmp_path: Path,
 ) -> None:

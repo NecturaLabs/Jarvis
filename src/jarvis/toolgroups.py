@@ -97,9 +97,10 @@ GROUPS = (
     ),
     ToolGroup(
         "system",
-        "The PC itself: its load, temperatures, memory, disks and specs, and a shell command "
-        "where the owner allows it.",
-        ("pc_stats", "pc_shell"),
+        "The PC itself: its load, temperatures, memory, disks and specs, power (suspend, "
+        "restart, shut down, log out), a shell command where the owner allows it, and in coding "
+        "mode commands in a project folder (git, bun, tests).",
+        ("pc_stats", "pc_shell", "pc_power", "run_command"),
     ),
     ToolGroup(
         "files",

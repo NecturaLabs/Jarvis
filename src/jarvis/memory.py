@@ -8,9 +8,11 @@ model last read them (`memory_detail = "full"`). That goes first when room runs 
 first, before anything is summarized.
 
 A turn whose reply drew on outside text (a web page, a song name, a file) is kept as data, never
-as the model's own words, and the conversation counts as holding outside text until that turn is
-summarized away or forgotten. A turn that read one of the owner's files is also marked private, so
-what Jarvis sends off the PC needs a yes while it is remembered.
+as the model's own words. So is a reply written while the conversation held such text, since it may
+repeat it, and a summary written from either: the mark ends only when the conversation is forgotten
+(idle expiry, "forget", the chat's /clear), never by summarizing. A turn that read one of the
+owner's files is also marked private, so what Jarvis sends off the PC needs a yes while it is
+remembered.
 """
 
 import copy
@@ -37,6 +39,7 @@ CHARS_PER_TOKEN = 3.0  # Qwen's tokenizer averages about 3.5 to 4 characters of 
 MESSAGE_OVERHEAD = 8  # the chat template's role markers around each message
 NO_ACTIONS = "none (nothing was changed)"
 KEEP_RECENT = 2  # turns never folded into the summary, so the latest exchange stays word for word
+CUT = " [... cut to fit the conversation's room]"
 SHED_TO = 3 / 4  # of the budget: work is shed down to this, so it is not shed again every request
 FILE_VERSION = 1
 _ROLES = frozenset({"assistant", "tool", "user"})
@@ -261,20 +264,39 @@ class Conversation:
         return shed
 
     def drop_to_fit(self) -> int:
-        """Shed work, then drop the oldest turns, then the summary, until it fits; return drops.
+        """Shed work, drop the oldest turns, then the summary, until it fits; return drops.
 
-        Only the turns dropped are counted; work shed on the way is not.
+        The latest turn is never dropped: one too big alone (a long paste) is cut to fit, where
+        its bulk is, so the follow-up still knows what was just said. Only the turns dropped
+        are counted; work shed on the way is not.
         """
         self.shed_work(self.budget)
         dropped = 0
-        while self.turns and self.over_budget():
+        while len(self.turns) > 1 and self.over_budget():
             del self.turns[0]
             dropped += 1
         if self.over_budget():
             self.summary = ""
             self.summary_outside = False
             self.summary_private = False
+        if self.turns and self.over_budget():
+            self._cut_latest()
         return dropped
+
+    def _cut_latest(self) -> None:
+        """Shorten the latest turn where its bulk is, the longer part first, until it fits.
+
+        A part no longer than a few times the cut note is left whole: cutting it saves nothing.
+        """
+        turn = self.turns[-1]
+        turn.shed()
+        for part in sorted(("request", "reply"), key=lambda name: -len(getattr(turn, name))):
+            over = self.cost() - self.budget
+            text: str = getattr(turn, part)
+            if over <= 0 or len(text) <= 2 * len(CUT):
+                continue
+            keep = max(len(CUT), len(text) - math.ceil(over * CHARS_PER_TOKEN) - len(CUT))
+            setattr(turn, part, f"{text[:keep]}{CUT}")
 
     # --- keeping it across sessions -----------------------------------------------------------
 
@@ -299,17 +321,31 @@ class Conversation:
         """
         try:
             saved = _read(path)
+        except FileNotFoundError:
+            return False
         except (OSError, ValueError, TypeError, RecursionError) as exc:
-            if not isinstance(exc, FileNotFoundError):
-                log.warning("the saved conversation could not be read: %s", exc)
+            log.warning("the saved conversation could not be read: %s", exc)
+            _set_aside(path)
             return False
         if saved is None:
+            _set_aside(path)
             return False
         turns, summary, (summary_outside, summary_private), saved_at, shared_mark = saved
         self.turns, self.summary = turns, summary
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.shared_mark = saved_at, 0.0, shared_mark
         return bool(turns or summary)
+
+
+def _set_aside(path: Path) -> None:
+    """Rename a saved conversation that cannot be read, so the next save does not replace it."""
+    aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%dT%H%M%S')}")
+    try:
+        path.rename(aside)
+    except OSError as exc:
+        log.warning("the unreadable conversation could not be set aside: %s", exc)
+        return
+    log.warning("the unreadable conversation was kept as %s", aside)
 
 
 def origin_name(value: object) -> str:

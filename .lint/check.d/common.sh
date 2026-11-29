@@ -1,4 +1,4 @@
-# Managed by agentic-setup lint/common. Do not edit; update with: lint.py sync.
+# Managed by lint-standards common. Do not edit; update with: lint.py sync.
 # common: shellcheck and shfmt over the tracked shell files, editorconfig-checker over every tracked
 # file, and two opt-in CI checks: a test registry (.lint/test-registry) and a self-hosted runner guard
 # (.lint/ci-self-hosted). Sourced by .lint/check.sh; uses the helpers of .lint/lib.sh.

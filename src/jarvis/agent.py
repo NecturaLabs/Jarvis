@@ -34,7 +34,14 @@ from jarvis.memory import (
     message_tokens,
     tokens,
 )
-from jarvis.model import ModelMemoryError, ModelMissingError, RemoteModelError, Thinking
+from jarvis.model import (
+    Delta,
+    ModelContextError,
+    ModelMemoryError,
+    ModelMissingError,
+    RemoteModelError,
+    Thinking,
+)
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
@@ -53,7 +60,7 @@ from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
-from jarvis.sentences import looped_at, sentence_end
+from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
 if TYPE_CHECKING:
@@ -63,7 +70,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.config import AgentConfig
-    from jarvis.model import ChatModel, Delta
+    from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
     from jarvis.shared import SharedTurns
 
@@ -80,7 +87,7 @@ MAX_CALLS_PER_TURN = 12
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
 REPLY_TOKENS = 400
-MEMORY_TOKENS = 3000  # speech's short-term memory, as `[agent]` sets it
+MEMORY_TOKENS = 3000  # `Limits`' own default; `[agent] memory_tokens` sets speech's (8,000)
 MEMORY_IDLE_S = 300.0
 CONTEXT_TOKENS = 24576
 CONTEXT_MARGIN = 512  # tokens kept free of the estimate, for the template and estimate error
@@ -108,6 +115,12 @@ _THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "hig
 MODEL_DOWN = "My model isn't answering right now."
 REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
 MODEL_MISSING = "My model's file is missing, so I can't answer. Is its drive mounted?"
+CONTEXT_FULL = (
+    "That didn't fit in what my model can read at once, so I made room by forgetting the oldest "
+    "part of our conversation. Please ask again."
+)
+MAX_TOKEN_RATIO = 4.0  # the most the server's token count may exceed the estimate by
+RATIO_STEP = 0.01  # a smaller change of that ratio is not worth re-budgeting for
 MODEL_NO_ROOM = (
     "I can't load my model: there isn't enough free memory. Close something heavy, a game "
     "maybe, then ask again, or run jarvis start if the model server is stopped."
@@ -240,6 +253,7 @@ _CLAUSE_BREAK = re.compile(r"[,\u3001\uff0c(\[]")  # a comma, or an aside openin
 _EDGES = "\"'\u201c\u201d\u2018)]"
 # What memory puts round a remembered reply (`memory.Turn.messages`), which a model may copy: its
 # notes, and the data wrapper of a reply that drew on outside text.
+_SENTENCE_STOP = re.compile(r"[.!?](?=\s|$)")
 _NOTE_OPEN = re.compile(r"\[(?:actions taken|looked up):", re.IGNORECASE)
 _NOTE_STARTS = ("[actions taken:", "[looked up:")
 _WRAPPER_OPEN = re.compile(r'<data origin="[a-z_]*">', re.IGNORECASE)
@@ -424,6 +438,12 @@ def _out_of_time(turn: _Turn) -> str:
     return ACTED_THEN_TOO_LONG
 
 
+def _whole_sentences(text: str) -> str:
+    """Return `text` up to the end of its last whole sentence; "" when none ended."""
+    ends = list(_SENTENCE_STOP.finditer(text))
+    return text[: ends[-1].end()].strip() if ends else ""
+
+
 def _asked(function: Mapping[str, Any]) -> str:
     """Return what a look-up asked for, its argument values in short ("kettle descaling")."""
     raw = function.get("arguments")
@@ -491,6 +511,76 @@ def partial_reply(arguments: str) -> str | None:
         return str(json.loads(f'"{_complete_prefix(arguments[found.end() :])}"'))
     except ValueError:
         return None
+
+
+PROGRESS_EVERY_S = 0.5  # the most often the working line hears how an answer is going
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How the answer being written is going, for a working line that never looks stalled.
+
+    `doing` is "thinking", "reply", or the name of the tool call being written. `tokens` counts,
+    roughly, everything the model wrote in this answer so far, its thinking included; `seconds`
+    is the time since the answer's first piece.
+    """
+
+    doing: str
+    tokens: int
+    seconds: float
+
+    @property
+    def rate(self) -> float:
+        """Tokens a second so far (0 before a second of writing)."""
+        return self.tokens / self.seconds if self.seconds >= 1 else 0.0
+
+
+class _Meter:
+    """Count an answer's streamed pieces and pass `Progress` on, at most every PROGRESS_EVERY_S."""
+
+    def __init__(self, tell: Callable[[Progress], None], clock: Callable[[], float]) -> None:
+        super().__init__()
+        self._tell = tell
+        self._clock = clock
+        self._chars = 0
+        self._first: float | None = None
+        self._last = -PROGRESS_EVERY_S
+        self._names: dict[int, str] = {}
+
+    def feed(self, piece: Delta) -> None:
+        now = self._clock()
+        if self._first is None:
+            self._first = now
+        self._chars += piece.thought + len(piece.text) + len(piece.name) + len(piece.arguments)
+        if piece.call is not None and piece.name:
+            self._names[piece.call] = piece.name
+        doing = (
+            "thinking"
+            if piece.thinking
+            else self._names.get(piece.call, "a tool call")
+            if piece.call is not None
+            else "reply"
+        )
+        if now - self._last < PROGRESS_EVERY_S:
+            return
+        self._last = now
+        tokens = round(self._chars / CHARS_PER_TOKEN)
+        try:
+            self._tell(Progress(doing, tokens, now - self._first))
+        except Exception:
+            log.exception("could not show how the answer is going")
+
+
+def _both(
+    first: Callable[[Delta], None], second: Callable[[Delta], None]
+) -> Callable[[Delta], None]:
+    """Return one listener that passes each piece to `first`, then to `second`."""
+
+    def feed(piece: Delta) -> None:
+        first(piece)
+        second(piece)
+
+    return feed
 
 
 class _Stopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
@@ -598,6 +688,20 @@ class _ReplyStream:
             return True
         return looped_at(said) is not None
 
+    def _next_end(self, words: str) -> int | None:
+        """Return where the next piece to speak ends in `words`, or None when it is not whole.
+
+        It is the next sentence. Before anything is said, a long first sentence still being
+        written is spoken from its first clause, unless that clause says something was done:
+        the claim check judges whole sentences, and a sentence that says it waits for the answer.
+        """
+        end = sentence_end(words, len(self.spoken))
+        if end is None and not self.spoken:
+            clause = first_clause_end(words)
+            if clause is not None and not claims_action(words[:clause]):
+                return clause
+        return end
+
     def _speak_ready(self) -> None:
         if self._held:
             return
@@ -609,7 +713,7 @@ class _ReplyStream:
             words = _streamed_words(words)  # what memory's marks put round a reply is not spoken
             if words is None:
                 return  # it may yet turn out to be a note or a wrapper: wait for more
-        while (end := sentence_end(words, len(self.spoken))) is not None:
+        while (end := self._next_end(words)) is not None:
             piece = words[len(self.spoken) : end]
             if self._holds_back(words[:end], piece):
                 self._held = True
@@ -906,10 +1010,13 @@ def _carried(turn: _Turn, before: _Turn | None) -> None:
 
     What it read stays read: outside text or the owner's own data seen before the switch still
     puts the actions after it behind a yes. The words typed into it come along; they were
-    audited and counted as the owner's own the first time.
+    audited and counted as the owner's own the first time. What it called and looked up is
+    remembered with the request, though the new mode's model starts its own calls afresh.
     """
     if before is None:
         return
+    turn.earlier = [*before.earlier, *before.actions]
+    turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
     turn.untrusted = turn.untrusted or before.untrusted
     turn.private = turn.private or before.private
     turn.outside = turn.outside or before.outside
@@ -955,6 +1062,7 @@ class NoReason(StrEnum):
     SLEPT = "slept"  # the PC slept with the question open
     MIC_LOST = "mic_lost"  # the microphone stopped or was paused
     CLOSED = "closed"  # the window asking was closed
+    TIMED_OUT = "timed_out"  # nobody answered in the chat within `chat.ask_timeout_s`
     STOPPED = "stopped"  # the request was stopped (ACP `session/cancel`) while asking
     CLEARED = "cleared"  # the conversation was cleared (`/clear` in a T3 Code thread) while asking
     EARLIER_NO = "earlier_no"  # not asked: an earlier no in the same request
@@ -989,10 +1097,11 @@ class Hooks:
     takes long; both run beside the model call and have finished before anything else is said.
     `confirm` asks for a spoken yes and returns `True` for one; a no is `False`, or `Declined`
     when the hook knows why (the PC slept, nothing was heard). `confirm_always`, where `confirm`
-    answers by itself (`jarvis ask --yes`), asks the owner instead about an operation that always
-    asks (`Operation.always_ask`). `confirm_key`, where the channel
+    answers by itself (`jarvis ask --yes`), asks the owner instead about a serious call
+    (`Operation.serious`). `confirm_key`, where the channel
     has one, asks the question and waits for the confirm key bound to the action's hash
-    (`confirmkey`); without it a `strong` action is refused. `cancelled` turning true (Jarvis
+    (`confirmkey`); without it a `strong` action is refused, a serious one included.
+    `cancelled` turning true (Jarvis
     is stopping, or the owner spoke over it) ends the request.
     With `speak`, the reply is spoken through it, sentence by sentence and while the model is
     still writing; `hush` drops what was passed to `speak` and not yet heard, and `quiet` is
@@ -1015,7 +1124,8 @@ class Hooks:
     meanwhile (`Request.hushed`, `Request.making_sound`). `finished` is told how the request
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     `heard_reply` waits for the voice channel to finish playback and returns the part heard
-    if it was interrupted by a new request.
+    if it was interrupted by a new request. `progress` hears how each answer is being written
+    (`Progress`), so a window can show it is not stalled.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1040,6 +1150,7 @@ class Hooks:
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
     finished: Callable[[Outcome], None] = lambda _outcome: None
+    progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
 
@@ -1165,6 +1276,7 @@ class _Turn:
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
     failed: bool = False  # the model did not answer, or time ran out before any action succeeded
+    estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer
     declined: bool = False
     played: bool = False  # a sound an operation made (a song) was queued to be heard
@@ -1175,6 +1287,8 @@ class _Turn:
     seen: set[str] = field(default_factory=set[str])
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
+    # The calls made in the mode the request was switched out of, remembered with its own.
+    earlier: list[str] = field(default_factory=list[str])
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
     noted: list[str] = field(default_factory=list[str])  # Jarvis's own notes that joined it
     stream: _ReplyStream | None = None  # the last model call's, when the reply is spoken
@@ -1238,6 +1352,17 @@ _NO_KEY = Result(
 )
 _DECLINED = Result(
     "The owner did not confirm, so nothing was done.", ok=False, spoken="Okay, I'll leave it."
+)
+_SERIOUS_DECLINED = Result(
+    "The owner did not confirm, so nothing was done. Take the safest course: do not try it again "
+    "or another way round; go on without it, or tell the owner what is left.",
+    ok=False,
+    spoken="Okay, I'll leave it.",
+)
+_SERIOUS_HEARD = Result(
+    "Refused: only the owner's own request can do this, not one heard in PC audio.",
+    ok=False,
+    spoken="Only you can ask me for that one.",
 )
 _REPEATED = Result("Error: this exact call was already made.", ok=False)
 
@@ -1307,6 +1432,9 @@ class Agent:
         self._styled = ""  # the style note the prompt holds now
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
+        # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
+        self._ratio = 1.0
+        self._used: list[Registry] = [registry]  # every mode's operations this agent worked with
         self._memory = Conversation(self._memory_budget(), self._limits.memory_idle_s)
         self._memory_file = memory_file
         if memory_file is not None:
@@ -1353,6 +1481,8 @@ class Agent:
         self._fixed = tokens(self._instructions()) + self._schemas
         self._memory.budget = self._memory_budget()
         self._last_used = 0
+        if all(used is not setup.registry for used in self._used):
+            self._used.append(setup.registry)
 
     def _memory_budget(self) -> int:
         """Return the room for the conversation: the setting, within what the window leaves.
@@ -1364,8 +1494,9 @@ class Agent:
         """
         limits = self._limits
         work = 2 * tokens("x" * limits.tool_text_chars)
-        room = limits.context_tokens - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
-        wanted = room if limits.memory_tokens is None else limits.memory_tokens
+        window = int(limits.context_tokens / self._ratio)  # in estimated tokens
+        room = window - CONTEXT_MARGIN - self._fixed - limits.answer_tokens - work
+        wanted = room if limits.memory_tokens is None else int(limits.memory_tokens / self._ratio)
         return max(0, min(wanted, room))
 
     def set_system(self, prompt: str) -> None:
@@ -1440,7 +1571,7 @@ class Agent:
         The operations forget what they kept from it too, such as the addresses searches found.
         """
         self._memory.clear()
-        self._registry.reset()
+        self._reset_operations()
         self._last_used = 0
         if self._shared is not None:  # one conversation: the other channel forgets it too
             try:
@@ -1449,6 +1580,11 @@ class Agent:
                 log.warning("the shared turns could not be cleared: %s", exc)
         self._audit.record("memory_cleared")
         self._save_memory()
+
+    def _reset_operations(self) -> None:
+        """Make the operations of every mode used forget what they kept from the conversation."""
+        for registry in self._used:
+            registry.reset()
 
     def forget_after_request(self) -> None:
         """Forget the conversation, this request with it, once the request in flight ends."""
@@ -1468,7 +1604,7 @@ class Agent:
         self._memory.last = self._clock()
         if self._shared is not None:
             self._shared.resume(restored.shared_mark)
-        self._registry.reset()
+        self._reset_operations()
         self._last_used = 0
         self._audit.record("memory_resumed", turns=len(restored.turns))
         self._save_memory()
@@ -1516,6 +1652,8 @@ class Agent:
             log.warning("the conversation could not be summarized: %s", exc)
             return None
         summary = _text(message).strip()
+        if message.get("finish_reason") == "length":
+            summary = _whole_sentences(summary)  # the cap cut it: keep what it finished saying
         return summary or None
 
     def prime(self) -> bool:
@@ -1553,16 +1691,16 @@ class Agent:
         reach search results an expired conversation left behind.
         """
         if self._memory.expire(now):
-            self._registry.reset()
+            self._reset_operations()
             self._audit.record("memory_expired")
 
     def _take_shared(self, *, foreign: bool, scheduled: bool) -> None:
         """Add what the owner asked of the other channel since the last request to this talk.
 
         A request heard in PC audio reads no history, so it takes none either; nor does a
-        scheduled one, which runs with the talk it was asked in, not what came after: the turns
-        wait for the owner's next request. A failure to read the shared file costs the request
-        nothing: it goes on with this channel's own talk.
+        scheduled one, which runs with what this conversation holds when it runs: the other
+        channel's turns wait for the owner's next request. A failure to read the shared file
+        costs the request nothing: it goes on with this channel's own talk.
         """
         if self._shared is None or foreign or scheduled:
             return
@@ -1611,7 +1749,7 @@ class Agent:
         if memory.over_budget():
             if self.compact():
                 done.append("summarized the oldest requests")
-            else:
+            if memory.over_budget():  # no summary, or one that left too little room
                 summarized = bool(memory.summary)
                 dropped = memory.drop_to_fit()
                 self._audit.record("memory_trimmed", turns=dropped)
@@ -1666,7 +1804,7 @@ class Agent:
             Turn(
                 text,
                 reply,
-                "; ".join(turn.actions),
+                "; ".join([*turn.earlier, *turn.actions]),
                 outside,
                 self._clock(),
                 private=turn.private and bool(outside),
@@ -1936,8 +2074,10 @@ class Agent:
         asked = "\n".join([asked, *steered, *noted])
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
         kept = None
-        if not turn.foreign:
-            kept = self._remember(asked, said, turn, work)
+        if not turn.foreign and (turn.answered or not turn.failed):
+            kept = self._remember(
+                asked, said, turn, work
+            )  # never an apology for a model that failed
             self._groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
@@ -2030,6 +2170,16 @@ class Agent:
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
         )
+
+    def _listener(
+        self, stream: _ReplyStream | None, hooks: Hooks
+    ) -> Callable[[Delta], None] | None:
+        """Return what hears each piece of the next answer: its reply stream and its progress."""
+        shown = None if stream is None else stream.feed
+        if hooks.progress is None:
+            return shown
+        meter = _Meter(hooks.progress, self._clock).feed
+        return meter if shown is None else _both(shown, meter)
 
     def _reply_allowed(self) -> bool:
         """Whether `no_action`, the call that carries a reply, runs even with outside text in."""
@@ -2150,6 +2300,7 @@ class Agent:
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
+        on_delta = self._listener(stream, hooks)
         began = self._clock()
         try:
             message = self._model.chat(
@@ -2160,7 +2311,7 @@ class Agent:
                     AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
                     turn.limit_s - (began - turn.started),
                 ),
-                on_delta=None if stream is None else stream.feed,
+                on_delta=on_delta,
                 max_tokens=self._limits.reply_tokens,
                 load_s=COLD_LOAD_S if turn.cold else 0.0,
                 thinking=turn.thinking,
@@ -2168,10 +2319,7 @@ class Agent:
         except _Stopped:
             message = None
         except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
-            self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
-            log.warning("the model did not answer: %s", exc)
-            turn.failed = True
-            return _model_failure(exc)
+            return self._failed(turn, exc)
         finally:
             turn.cues.settle()
             turn.cold = False  # the first call waited for the load; the model is in after it
@@ -2182,6 +2330,7 @@ class Agent:
             return spoken
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
+        self._calibrate(counts.get("prompt_tokens"), turn.estimate)
         self._audit.record(
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )
@@ -2227,10 +2376,10 @@ class Agent:
             self._cut(stream)  # the request is answered again in the other mode
             return ""
         if any(result.quiet for result in results):
+            hooks.quiet()
             self._cut(stream)  # the owner asked for silence: no reply, not even words before it
             if not turn.played:  # a song asked for in this request still plays, in full
                 hooks.hush()
-            hooks.quiet()
             turn.answered = True
             return ""
         if len(results) == 1 and results[0].ends and results[0].ok and results[0].spoken:
@@ -2330,6 +2479,53 @@ class Agent:
             self._written[1] += float(spent)
         return counts
 
+    def _failed(self, turn: _Turn, exc: Exception) -> str:
+        """Audit a model call that failed and return what the owner hears.
+
+        A request too long for the window first makes room (`_overflowed`).
+        """
+        self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
+        turn.failed = True
+        if isinstance(exc, ModelContextError):
+            log.warning("the request did not fit the model's context: %s", exc)
+            self._overflowed(turn, exc.prompt_tokens)
+            return CONTEXT_FULL
+        log.warning("the model did not answer: %s", exc)
+        return _model_failure(exc)
+
+    def _calibrate(self, counted: int | None, estimated: int) -> None:
+        """Take the server's count of a call's prompt as how dense the text is against the estimate.
+
+        Text the tokenizer reads at fewer characters a token than `CHARS_PER_TOKEN` (another
+        script, code) costs more than estimated; from then on the window is taken as that much
+        smaller, so the conversation is condensed before a request overflows it.
+        """
+        if counted is None or estimated <= 0:
+            return
+        ratio = min(MAX_TOKEN_RATIO, max(1.0, counted / estimated))
+        if abs(ratio - self._ratio) < RATIO_STEP:
+            return
+        self._ratio = ratio
+        self._memory.budget = self._memory_budget()
+
+    def _overflowed(self, turn: _Turn, counted: int | None) -> None:
+        """Make room after the server refused a request too long for its window.
+
+        The server's count corrects the estimate, then the oldest of the conversation goes until
+        it fits; the refused request is not remembered (`_close`).
+        """
+        self._calibrate(counted, turn.estimate)
+        memory = self._memory
+        memory.budget = min(memory.budget, self._memory_budget())
+        if counted is not None and turn.estimate:
+            window = int(self._limits.context_tokens / self._ratio) - self._limits.answer_tokens
+            over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
+            memory.budget = max(0, min(memory.budget, memory.cost() - over))
+        dropped = memory.drop_to_fit()
+        memory.budget = self._memory_budget()
+        self._audit.record("memory_trimmed", turns=dropped)
+        self._save_memory()
+
     def last_rate(self) -> float | None:
         """Return how fast the model wrote in the last request, in tokens per second."""
         made, spent = self._written
@@ -2386,8 +2582,8 @@ class Agent:
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         self._record(cut, Result(self._cut_note(name), ok=False), turn)
         if any(result.quiet for result in results):
-            hooks.hush()
             hooks.quiet()
+            hooks.hush()
             turn.answered = True
             return ""
         return None
@@ -2418,11 +2614,14 @@ class Agent:
         definitions of this call take: routed, only those it is offered now (the remembered
         conversation's own budget still counts them all, for the request that loads every group).
         """
-        limit = self._limits.context_tokens - CONTEXT_MARGIN - self._limits.answer_tokens
+        limit = int(self._limits.context_tokens / self._ratio)
+        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
         messages = turn.messages
         used = schemas + sum(_cost(m) for m in messages)  # the messages hold the prompt
+        turn.estimate = used
         for message in messages[turn.first :]:
             if used <= limit:
+                turn.estimate = used
                 return
             text = _text(message)
             if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
@@ -2945,17 +3144,10 @@ class Agent:
         prepare), or the call ready to run, with its arguments bound and audited.
         """
         untrusted, private = taint
-        parsed = self._parse_call(call)
-        if isinstance(parsed, Result):
-            return parsed
-        op, args = parsed
-        if (hint := self._not_offered(op, turn)) is not None:
-            return hint
-        asked_for = action_hash(op.name, args)
-        if asked_for in turn.seen:
-            self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
-            return _REPEATED
-        turn.seen.add(asked_for)
+        screened = self._screened(call, turn)
+        if isinstance(screened, Result):
+            return screened
+        op, args, asked_for, serious = screened
         audio_needs_consent = turn.foreign and not (turn.request and turn.request.delegated)
         tainted = untrusted or (audio_needs_consent and self._clock() >= self._grant_until)
         decision = decide(
@@ -2964,9 +3156,9 @@ class Agent:
             self._overrides,
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
-            unasked=self._unasked(op, args),
+            unasked="" if serious else self._unasked(op, args),
         )
-        decision, consent = self._consent(decision, op)
+        decision, consent = self._consent(decision, serious, judged=op.serious is not None)
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
         stopped = _REFUSALS.get(decision.verdict)
@@ -2996,8 +3188,33 @@ class Agent:
         if stopped is not None:
             return stopped
         if not self._allowed(decision.verdict, op, args, digest, (hooks, turn)):
-            return _DECLINED
+            return _SERIOUS_DECLINED if serious else _DECLINED
         return _Ready(op, args, digest)
+
+    def _screened(
+        self, call: dict[str, Any], turn: _Turn
+    ) -> Result | tuple[Operation, dict[str, Any], str, str]:
+        """Parse one call and refuse it before the policy when it may not be weighed at all.
+
+        Returns what to report (unknown, malformed, not offered, repeated, or serious and heard
+        in PC audio), or the operation, its arguments, the call's hash and why it is serious.
+        """
+        parsed = self._parse_call(call)
+        if isinstance(parsed, Result):
+            return parsed
+        op, args = parsed
+        if (hint := self._not_offered(op, turn)) is not None:
+            return hint
+        asked_for = action_hash(op.name, args)
+        if asked_for in turn.seen:
+            self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
+            return _REPEATED
+        turn.seen.add(asked_for)
+        serious = self._serious(op, args)
+        if serious and turn.foreign:
+            self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
+            return _SERIOUS_HEARD
+        return op, args, asked_for, serious
 
     def _finished(self, item: _Ready, outcome: Result | _Failed) -> Result:
         """Audit what a call that ran returned, and give the result to report for it."""
@@ -3069,14 +3286,42 @@ class Agent:
             log.exception("%s could not tell whether to ask; it will ask", op.name)
             return ""
 
-    def _consent(self, decision: Decision, op: Operation) -> tuple[Decision, dict[str, str]]:
-        """Return the decision to act on, and the audit fields of a question that was bypassed.
+    @staticmethod
+    def _serious(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call is serious (`Operation.serious`), or "".
 
-        With consent bypassed, a verdict that would ask for a spoken yes (`confirm`) runs, unless
-        the operation always asks (`Operation.always_ask`). A `strong` one still waits for the
-        confirm key, and `deny` holds (#34, decision 3).
+        The operation's check is code that may fail: a failure makes the call serious, so it is
+        asked about rather than run unasked.
         """
-        if not self._bypass_consent or decision.verdict is not Verdict.CONFIRM or op.always_ask:
+        if op.serious is None:
+            return ""
+        try:
+            return op.serious(args)
+        except Exception:
+            log.exception("%s could not tell whether a call is serious; it will ask", op.name)
+            return "its check failed"
+
+    def _consent(
+        self, decision: Decision, serious: str, *, judged: bool
+    ) -> tuple[Decision, dict[str, str]]:
+        """Return the decision to act on, and the audit fields of a question bypassed or kept.
+
+        With consent bypassed, a `confirm` verdict runs unasked, and so does a `strong` one
+        (the confirm key) where the operation can tell its serious calls (`judged`, ADR 0033).
+        A serious call is asked about whatever the mode, a `safe` one included, and a `strong`
+        one without a serious check keeps the key. `deny` holds.
+        """
+        if serious:
+            if decision.verdict is Verdict.RUN:
+                asked = Decision(
+                    Verdict.CONFIRM, f"{decision.reason}; serious: {serious}", decision.op_class
+                )
+                return asked, {"serious": serious}
+            return decision, {"serious": serious}
+        asks = decision.verdict is Verdict.CONFIRM or (
+            decision.verdict is Verdict.STRONG and judged
+        )
+        if not self._bypass_consent or not asks:
             return decision, {}
         bypassed = Decision(
             Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
@@ -3121,7 +3366,7 @@ class Agent:
             return False
         turn.cues.settle()
         ask = hooks.confirm
-        if op.always_ask and hooks.confirm_always is not None:
+        if hooks.confirm_always is not None and self._serious(op, args):
             ask = hooks.confirm_always
         try:  # wording the question runs the operation's own code, which may fail too
             question = self._question(op, args, turn)

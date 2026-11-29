@@ -23,7 +23,7 @@ from jarvis.jsonutil import obj
 from jarvis.secretfile import read_api_key, read_private, remote_key, write_private_json
 
 if TYPE_CHECKING:
-    from jarvis.config import Config
+    from jarvis.config import Config, StrataConfig
 
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
@@ -38,6 +38,7 @@ _TITLE_CHARS = 26  # longer, a model list cuts the name or what follows it (80 c
 # wrapper lets only the check's own refusal (`RAM_SHORT_EXIT`) through: a check that is missing,
 # will not run or crashes (a moved venv exits 203) must not keep the model server from starting.
 _SHELL = "/bin/sh"
+_RM = "/bin/rm"
 RAM_SHORT_EXIT = 75  # the unit's memory check exits with this (1 to 254 skips the start)
 _FAIL_OPEN = f'"$@"; [ $? -eq {RAM_SHORT_EXIT} ] && exit {RAM_SHORT_EXIT}; exit 0'
 _SETUP_ERROR = 2  # `jarvis run` exits with this when setup is missing; restarting cannot fix it
@@ -229,6 +230,77 @@ class StrataSetupError(ConfigError):
     """Something the Strata profile needs is missing from the Strata install."""
 
 
+def strata_components(config: Config) -> Path:
+    """Return Strata's component folder: its engines, its Control and other models' engines."""
+    return config.strata.components_parent / "strata" / "components"
+
+
+def version_key(name: str) -> tuple[int, ...]:
+    """Order Strata versions and version folders (`0.1.69-linux-x86_64-hip-rx7900`) by number."""
+    return tuple(int(n) if n.isdigit() else -1 for n in name.split("-", 1)[0].split("."))
+
+
+def control_folder(config: Config) -> str:
+    """Return the folder of the Strata Control in use (`control/active.json`), "" when unknown."""
+    try:
+        loaded: object = json.loads(
+            (strata_components(config) / "control" / "active.json").read_text(encoding="utf-8")
+        )
+    except OSError, ValueError:
+        return ""
+    folder = cast("dict[str, object]", loaded).get("folder") if isinstance(loaded, dict) else None
+    return folder if isinstance(folder, str) and "/" not in folder else ""
+
+
+_SHAPE_ENGINE_PARTS = 3  # shapes/<shape>/engine, then the version folder
+
+
+def _current_path(config: Config, value: str) -> str:
+    """Return `value` moved to the version in use when it names a Strata version that is gone.
+
+    A run config `strata launch` wrote names files inside the Control and engine of its day
+    (`control/0.1.66/data/...`); once an update has removed that version, the same file of the
+    Control in use, or of the newest engine of the same build, stands in for it. A path whose
+    version is still installed, or whose file the newer version lacks, is left as it is.
+    """
+    root = strata_components(config)
+    prefix = f"{root}/"
+    if not value.startswith(prefix):
+        return value
+    parts = value[len(prefix) :].split("/")
+    if parts[0] in {"control", "engine"}:
+        at = 1
+    elif parts[0] == "shapes" and parts[2:3] == ["engine"]:
+        at = _SHAPE_ENGINE_PARTS
+    else:
+        return value
+    if len(parts) <= at:
+        return value
+    parent = root.joinpath(*parts[:at])
+    if (parent / parts[at]).exists():
+        return value
+    if parts[0] == "control":
+        current = control_folder(config)
+    else:
+        build = parts[at].partition("-")[2]
+        same = [d.name for d in parent.glob(f"*-{build}") if d.is_dir()] if build else []
+        current = max(same, key=version_key, default="")
+    moved = parent.joinpath(current, *parts[at + 1 :]) if current else None
+    return str(moved) if moved is not None and moved.exists() else value
+
+
+def _current_paths(config: Config, value: object) -> object:
+    """Return `value` (a run config, or part of one) with `_current_path` applied to each text."""
+    if isinstance(value, str):
+        return _current_path(config, value)
+    if isinstance(value, list):
+        return [_current_paths(config, item) for item in cast("list[object]", value)]
+    if isinstance(value, dict):
+        items = cast("dict[str, object]", value).items()
+        return {key: _current_paths(config, item) for key, item in items}
+    return value
+
+
 def _reader(config: Config) -> Path:
     """Return the picture reader of the newest Strata engine folder.
 
@@ -237,8 +309,12 @@ def _reader(config: Config) -> Path:
     Raises:
         StrataSetupError: no engine folder carries the reader.
     """
-    engines = config.strata.components_parent / "strata" / "components" / "engine"
-    found = sorted(engines.glob(f"*/{READER}")) if engines.is_dir() else []
+    engines = strata_components(config) / "engine"
+    found = (
+        sorted(engines.glob(f"*/{READER}"), key=lambda f: version_key(f.parent.name))
+        if engines.is_dir()
+        else []
+    )
     if not found:
         msg = f"no picture reader ({READER}) in {engines}; install the Strata engine first"
         raise StrataSetupError(msg)
@@ -333,7 +409,8 @@ def read_run_config(config: Config) -> RunConfig:
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
         msg = f"cannot read the Strata run config {path}: {exc}"
         raise StrataSetupError(msg) from exc
-    data = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+    written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+    data = cast("dict[str, object]", _current_paths(config, written))
     exe, raw = data.get("exe"), data.get("args")
     if not (isinstance(exe, str) and exe.startswith("component:strata-") and isinstance(raw, list)):
         msg = f"{path} is not a Strata run config (no Strata engine and arguments in it)"
@@ -461,6 +538,25 @@ def _without_projection(args: list[str] | tuple[str, ...]) -> list[str]:
     return kept
 
 
+def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
+    """Return `args` in Strata's resident mode, leaving Jarvis's RAM margin free.
+
+    Raises:
+        StrataSetupError: the engine has no expert cache to keep the other experts beside.
+    """
+    if not fills_the_card(run):
+        msg = (
+            "strata.resident_experts needs an engine whose expert cache fills the card "
+            f"(--expert-cache auto), which {run.path} does not use: turn it off for this model"
+        )
+        raise StrataSetupError(msg)
+    if "--resident-experts" not in args:
+        args = [*args, "--resident-experts"]
+    if s.min_free_ram_mib:
+        args = _with(args, "--ram-keep-gib", f"{s.min_free_ram_mib / 1024:.3g}")
+    return args
+
+
 def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     """Return the run config's arguments with Jarvis's context and VRAM limits.
 
@@ -491,6 +587,8 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
         args = _with(args, "--vram-reserve-mib", str(s.vram_reserve_mib))
     if s.kv_resident:
         args = _with(args, "--kv-resident", str(s.kv_resident))
+    if s.resident_experts:
+        args = _resident(s, run, args)
     if learns_experts(config, run):
         learned = str(expert_profile_file(config))  # `write_strata_profile` starts it from Strata's
         args = _with(_with(args, "--expert-profile", learned), "--expert-profile-save", learned)
@@ -647,7 +745,8 @@ def write_strata_profile(config: Config) -> Path:
     return path
 
 
-def _strata_bin(config: Config) -> str:
+def strata_bin(config: Config) -> str:
+    """Return Jarvis's `strata` command: its Strata terminal's, else the one on PATH."""
     candidate = config.strata.home / "terminal" / "current" / "bin" / "strata"
     return str(candidate) if candidate.exists() else (shutil.which("strata") or str(candidate))
 
@@ -668,7 +767,7 @@ def strata_unit(config: Config, key_file: Path) -> str:
     condition = f"ConditionPathExists={_path(model, 'model file')}\n" if model != Path() else ""
     start = " ".join(
         [
-            exec_program(_strata_bin(config), "strata executable"),
+            exec_program(strata_bin(config), "strata executable"),
             "serve --profile",
             exec_word(str(strata_profile_file()), "profile file"),
             "\\\n  --ready-file",
@@ -688,6 +787,10 @@ def strata_unit(config: Config, key_file: Path) -> str:
             exec_word(str(strata_profile_file()), "profile file"),
         ]
     )
+    # A server killed outright (systemd-oomd sends SIGKILL) leaves its ready file, and `strata
+    # serve` refuses to start beside one. Only this unit's own server writes it, and systemd runs
+    # one at a time, so before a start it is always stale. `-`: a missing file is no failure.
+    clear = f"-{exec_program(_RM, 'rm')} -f -- {exec_word(str(strata_ready_file()), 'ready file')}"
     memory = _path(s.memory_max, "memory_max")
     limit = memory_limit(memory)
     in_ram = _KEEP_IN_RAM if s.keep_in_ram else ""
@@ -708,6 +811,7 @@ Environment=PIPEWIRE_REMOTE=/nonexistent
 Environment=PULSE_SERVER=unix:/nonexistent
 EnvironmentFile={_path(key_file, "key file")}
 ExecCondition={check}
+ExecStartPre={clear}
 ExecStart={start}
 Restart=on-failure
 RestartSec=5

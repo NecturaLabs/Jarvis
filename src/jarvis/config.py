@@ -136,7 +136,7 @@ class ModelConfig(_Section):
     request_timeout_s: float = Field(default=120.0, gt=0, le=600)  # one model call's longest wait
     # None (coding mode's default, `coding.temperature = "model"`): none is sent. Strata samples as
     # the model card says, except on a run config that drafts with MTP and has no `sampling` block:
-    # there it decodes greedily (`jarvis doctor` warns).
+    # Strata before 0.2.22 decodes it greedily there (`jarvis doctor` warns).
     temperature: float | None = Field(default=0.2, ge=0, le=2)
 
 
@@ -210,7 +210,8 @@ class ChatConfig(AgentConfig):
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
     # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
-    # closes and the model goes on with what it judges best; 0 waits forever.
+    # closes and the model goes on with the safest course that needs no answer, and how long a
+    # yes or no about an action waits before it is a no; 0 waits forever.
     ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
     history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
@@ -351,6 +352,10 @@ class StrataConfig(_Section):
     # Context cells kept in VRAM (`--kv-resident`); the whole context then lives in pinned RAM, so
     # `context` can grow past them without more VRAM. 0: all of the context in VRAM.
     kv_resident: KvResident = 0
+    # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
+    # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
+    # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
+    resident_experts: bool = False
     # Let an engine that keeps a routing profile (`--expert-profile`) learn which experts Jarvis's
     # requests use, and start from them: those experts are on the card from the first request.
     learn_experts: bool = True
@@ -476,6 +481,9 @@ class AudioConfig(_Section):
     # Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off.
     follow_up_s: float = Field(default=6.0, ge=0, le=15)
     follow_up_over_audio: bool = False  # open the window while another program plays audio too
+    # Seconds into a request with nothing said yet after which Jarvis says what it is doing, once;
+    # 0 turns it off.
+    working_line_s: float = Field(default=6.0, ge=0, le=60)
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv
@@ -775,20 +783,36 @@ class AppConfig(_Section):
     window: Annotated[WindowPattern, AfterValidator(_check_window)]
 
 
+def _default_programs() -> dict[str, AppConfig]:
+    """Spotify, and Omarchy's own terminal, browser and file manager, started as its menu does."""
+    return {
+        "spotify": AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b"),
+        "terminal": AppConfig(
+            command=["uwsm-app", "--", "xdg-terminal-exec"],
+            window=r"\b(?:alacritty|kitty|foot|wezterm)\b|ghostty",
+        ),
+        "browser": AppConfig(
+            command=["omarchy-launch-browser"],
+            window=r"\b(?:firefox|chromium|brave-browser|google-chrome|zen|librewolf|vivaldi)\b",
+        ),
+        "files": AppConfig(
+            command=["uwsm-app", "--", "nautilus", "--new-window"],
+            window=r"\borg\.gnome\.nautilus\b",
+        ),
+    }
+
+
 class AppsConfig(_Section):
     """The programs Jarvis may open when the owner asks, by name; nothing else is ever started."""
 
-    programs: dict[AppName, AppConfig] = Field(
-        default_factory=lambda: {
-            "spotify": AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b")
-        }
-    )
+    programs: dict[AppName, AppConfig] = Field(default_factory=_default_programs)
 
 
 class ShellConfig(_Section):
     """The opt-in shell operation, `pc_shell` (ADR 0002): off unless `enabled` is set.
 
-    When on, every command is `strong` (the confirm key at the PC) and runs once in a user scope
+    When on, every command is `strong` (the confirm key at the PC; with consent bypassed only a
+    serious one, ADR 0033) and runs once in a user scope
     limited to `memory_max_mib` of memory with no swap, `cpu_percent` of one core (200 is two),
     `tasks_max` processes and threads, and `timeout_s` seconds; never with raised rights.
     """
@@ -868,6 +892,31 @@ class CodingVoiceConfig(CodingChatConfig):
     auto: bool = False
 
 
+class CodingShellConfig(_Section):
+    """`run_command` in coding mode (ADR 0033): a sandboxed shell in a project folder.
+
+    Each command runs at most `timeout_s` seconds with `memory_max_mib` of memory, `cpu_percent`
+    of one core and `tasks_max` processes and threads. `tool_paths` are folders of programs the
+    sandbox may run besides the system's (bun's and node's installs); those that exist are put on
+    its `PATH`, read-only.
+    """
+
+    enabled: bool = True
+    timeout_s: float = Field(default=180.0, ge=5, le=600)
+    memory_max_mib: int = Field(default=4096, ge=256, le=65536)
+    cpu_percent: int = Field(default=400, ge=10, le=6400)
+    tasks_max: int = Field(default=1024, ge=16, le=8192)
+    tool_paths: Annotated[
+        list[Annotated[str, StringConstraints(max_length=400)]], Field(max_length=16)
+    ] = Field(
+        default_factory=lambda: [
+            "~/.bun/bin",
+            "~/.local/share/mise/installs/bun/latest/bin",
+            "~/.local/share/mise/installs/node/latest/bin",
+        ]
+    )
+
+
 class CodingConfig(_Section):
     """Coding mode: what changes while Jarvis does programming work.
 
@@ -877,10 +926,10 @@ class CodingConfig(_Section):
     on programming work, and the model server runs `strata.coding_run_config` when one is set,
     with `context` tokens of context. Its model calls may each take `request_timeout_s`, since
     one call can write a whole file, and send no temperature (`temperature = "model"`, Strata's
-    card sampling, but greedy on a run config that drafts with MTP) unless a number is set. A
-    value left unset here (`expert_vram_gib`, `vram_reserve_mib` 0, an empty `memory_max`,
-    `kv_resident`, `keep_in_ram`, `pictures`, `effort_position`) stays as `[model]` and
-    `[strata]` have it.
+    card sampling; before Strata 0.2.22 greedy on a run config that drafts with MTP) unless a
+    number is set. A value left unset here (`expert_vram_gib`, `vram_reserve_mib` 0, an empty
+    `memory_max`, `kv_resident`, `keep_in_ram`, `pictures`, `effort_position`) stays as `[model]`
+    and `[strata]` have it.
     """
 
     chat: CodingChatConfig = Field(default_factory=CodingChatConfig)
@@ -902,6 +951,7 @@ class CodingConfig(_Section):
     tools_off: list[SafeText] = Field(default_factory=list[str])  # not offered in coding mode
     write_roots: list[RootPath] = Field(default_factory=list[str])  # besides `files.write_roots`
     prompt: str = ""  # the owner's own instructions for programming work
+    shell: CodingShellConfig = Field(default_factory=CodingShellConfig)
 
 
 class BoundariesConfig(_Section):
@@ -909,10 +959,11 @@ class BoundariesConfig(_Section):
 
     `bypass_consent` (the owner's choice, on by default) runs every action that would need a
     spoken yes without asking: `confirm` actions, actions after outside or file text, and requests
-    heard in PC audio. A `strong` action still waits for the confirm key, and an operation set to
-    `deny` stays refused. Whatever the consent mode, at most `max_actions` side-effecting actions
-    run in any `actions_window_s` seconds, counted across the voice service, the chat and
-    `jarvis ask` together.
+    heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell`
+    command that is not serious; a serious action is always asked about (ADR 0033), and an
+    operation set to `deny` stays refused. Whatever the consent mode, at most `max_actions`
+    side-effecting actions run in any `actions_window_s` seconds, counted across the voice
+    service, the chat and `jarvis ask` together.
     """
 
     classes: dict[str, OpClassName] = Field(default_factory=dict[str, OpClassName])
@@ -1008,6 +1059,8 @@ class PluginsAlwaysOn(_Section):
 
     chat: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
     voice: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
+    # In coding mode (the chat and T3 Code) these are on instead of the chat's.
+    coding: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
 
 
 class PluginsConfig(_Section):

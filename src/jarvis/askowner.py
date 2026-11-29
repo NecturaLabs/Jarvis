@@ -6,7 +6,8 @@ is offered only there, never by voice. With `wait` false the call returns at onc
 carries on; the answer, or a note that none came, joins the request that runs or starts one.
 With `wait` true the request pauses on the question, and the pause counts against neither its
 time limit nor its steps. With no answer in `chat.ask_timeout_s` the question closes with a
-visible note and the model is told, as Jarvis's own status text, to go on with what it judges best.
+visible note and the model is told, as Jarvis's own status text, to go on with the best course
+that needs nothing more from the owner, and to say at the end what is left for them.
 
 An answer is never consent (ADR 0026). It reaches the model as a note or a tool result and goes
 nowhere else: the confirmation flow of an action is a separate question of its own, asked of the
@@ -322,8 +323,10 @@ def answer_text(question: Question) -> str:
 
 def _go_on(question: Question) -> str:
     return (
-        "Go on with what you judge best, the recommended option "
-        f"({recommended_label(question)}) unless something else is better, and say what you chose."
+        "Go on with the best course that needs nothing more from the owner: the recommended "
+        f"option ({recommended_label(question)}) unless another is safer or better. Leave undone "
+        "whatever needs the owner's approval or decision, and say at the end what you chose and "
+        "what is left for them."
     )
 
 

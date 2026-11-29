@@ -8,6 +8,51 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- After six seconds of silence on a voice request, Jarvis can give one progress update, such as
+  "Searching the web" or "Still thinking." Set `audio.working_line_s` to change the delay or use
+  0 to turn it off. Jarvis skips the update after it starts replying, asks a question, says the
+  model is waking, or is asked to stay quiet. Scheduled and PC-audio requests skip it too.
+- A long first sentence of a reply is spoken from its first clause (a comma, semicolon or colon at
+  least 24 characters in, not after a digit or inside brackets or quotes), so the first words come a clause sooner; the chat and T3 Code get that
+  text the same way. A clause that says something was done still waits for its whole sentence.
+- `jarvis ask` on a terminal shows the same progress lines T3 Code gets (what the model is writing, how
+  many tokens) on standard error while it works; the reply on standard output is unchanged.
+- In coding mode, in the chat and T3 Code, Jarvis runs commands in a project folder with
+  `run_command` (`git`, `bun`, tests, a build): in a sandbox that can write only that folder, sees
+  none of the rest of your home, reaches the network, and stops everything it started when it ends
+  (`[coding.shell]`, ADR 0033). It needs `bwrap`.
+- Jarvis can suspend, restart or shut down the PC, or log you out, when you ask (`pc_power`). It
+  always asks first, even with questions off, and acts ten seconds after your yes, so it answers
+  first and you can still call it off.
+- `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
+  it back, from a terminal; it lasts until you change it, as the spoken grant does.
+- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+
+- `[plugins.always_on] coding` names the skills always on in coding mode, which every channel uses
+  instead of its own, so a reply style meant for talk stays out of programming work. The `craft` plugin in
+  NecturaLabs/jarvis-plugins has two for it: `craft:conventions` (one folder, git, separate files,
+  tests, lint, a README, bun, headless runs, a todo list and cleanup) and `craft:frontend-design`
+  (how a page should look and work, and checking it by eye).
+- The voice service starts the model server again by itself after it was killed for memory, stopped
+  by its start limit or skipped for short memory, waiting longer after each failed try. After five
+  failed tries in a row (ten minutes up in a row starts the count again) it stops and says so
+  once, aloud and in the open chat and T3 Code. A model server you
+  stopped stays stopped.
+- `jarvis start` and `jarvis model normal|coding` show a progress line while the model loads: the step
+  Strata reports, a bar, and the seconds against the last measured load. `jarvis start` waits for the
+  model; Ctrl+C ends only the wait.
+- While the model writes, the chat's working line says what it is writing and how far it is
+  ("Thinking · about 1.2k tokens · 66 tok/s", "Preparing write file · about 512 tokens"), so a long
+  think no longer looks stalled. T3 Code gets a thought line when the work changes and every 15 s
+  meanwhile. The figures are estimated from the text's length while it streams.
+- `strata.resident_experts` runs Strata in its resident mode: RAM holds only the experts the card
+  does not, as many as fit with `strata.min_free_ram_mib` left free, and the rest are read from the
+  model file. The memory check then lets the model start beside a game that leaves too little room for
+  a full copy, and refuses only when the margin itself is not free.
+- `jarvis doctor` warns when the Strata on this PC is out of date, and `jarvis update --apply`
+  updates it with Strata's own updater, test-starting the new engine with Jarvis's VRAM reserve and
+  then removing the engines and Control versions nothing uses (ADR 0032). The doctor warning about
+  greedy decoding with MTP is gone on Strata 0.2.22 and later, which fixed it.
 - Saying the wake word over Jarvis's reply now pauses the reply while Jarvis listens, instead of ending
   it. A false wake, a cough, or nothing said within 2 s lets the reply go on from the sentence it cut, and
   a song goes on from where it stopped (#60). A real request stops the reply as before. Jarvis does
@@ -384,9 +429,45 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model calls were paused, by up to 9.8 s. Swapping it out frees little, since quantized weights barely
   compress (2 % under zstd). `jarvis restart` writes it into the unit and restarts the model server
   ([docs/configuration.md](docs/configuration.md#keeping-the-model-in-ram)).
+- If T3 Code is missing, `jarvis doctor` links to it. If announcement pushing is enabled and the
+  command is missing, `jarvis doctor` explains how to fix it and `jarvis acp` logs one startup
+  warning. Jarvis can also report that status in a reply.
 
 ### Fixed
 
+- A request answered anew after a mode switch can still read a search result found before it, and
+  its remembered turn keeps what was looked up before the switch.
+- A summary the length cap cut off keeps only its whole sentences, and one with none is not kept.
+  When the summary still leaves the conversation over its room, the oldest turns are dropped as
+  well, so the next request does not summarize the summary again.
+- A second `jarvis chat` window no longer opens over the first; both saved the one conversation
+  file and the last write won.
+- Voice and chat read each other's turns as far back as the voice conversation is kept
+  (`agent.memory_idle_s`), not a fixed 15 minutes.
+- A plain file in a plugin's `skills` folder, such as a README, is passed over instead of being
+  reported as a skill folder with a bad name.
+- The model server no longer stays down after it was killed outright: its unit deletes the ready file
+  a killed server leaves before each start. Before, `strata serve` refused to start beside that file,
+  every restart failed, and the start limit left Jarvis without a model until the file was removed by
+  hand.
+- A switch of modes that only restarted the model server, with no model to load, no longer records
+  that restart as the load time, so the next switch no longer promises "about 5 seconds" for a load
+  of nearly a minute.
+- Jarvis can check the pages it builds: `browser_screenshot` now gives the model the picture it shows
+  you (as outside data), `browser_open` opens the preview's own address in the preview instead of
+  asking for a web search first, and `browser_preview` passes a `?query` or `#hash` after the path to
+  the page instead of looking for a file with that name.
+
+- The voice service avoids loading the coding model at startup when its idle timer has already expired.
+
+- Memory: a request the model never answered is no longer remembered or shared as a turn; a
+  request too long for the model's window (Strata's 400) now makes room by forgetting the oldest
+  talk and says to ask again; the server's own token count corrects the 3-characters-a-token
+  estimate; one turn too big alone is cut to fit instead of wiping the conversation; an unreadable
+  saved conversation is set aside instead of overwritten; "forget" clears what every mode's tools
+  kept; a restarted voice service takes back its own recent shared turns.
+- The picture reader now comes from the newest Strata engine by version, so engine 0.1.100 counts as
+  newer than 0.1.69.
 - The first write to an older shared conversation file preserves each channel's read position, so
   a chat window keeps only one copy of a voice turn it has already read.
 - A wake word from PC audio leaves your reply playing, including when Jarvis also detects its echo
@@ -638,6 +719,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
+  or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
+  to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions
+  off, refused when heard in PC audio, and a no when nobody answers. Browser clicks and typing no
+  longer ask, and a `pc_shell` command that is not serious runs without the confirm key.
+- A yes-or-no question in the chat now closes as a no after `chat.ask_timeout_s` (5 minutes),
+  so an unanswered action no longer holds the request; the model goes on without it.
 - The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
   and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
   model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).

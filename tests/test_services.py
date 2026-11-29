@@ -61,6 +61,20 @@ def test_the_strata_unit_for_a_normal_config(tmp_path: Path) -> None:
     assert text.endswith("WantedBy=graphical-session.target\n")
 
 
+def test_the_strata_unit_clears_a_ready_file_a_killed_server_left(tmp_path: Path) -> None:
+    # A server killed outright (systemd-oomd, SIGKILL) leaves its ready file, and `strata serve`
+    # refuses to start beside one, so every restart failed until the start limit stopped it.
+    cfg = _config(tmp_path)
+    ready = services.strata_ready_file()
+
+    lines = _lines(services.strata_unit(cfg, tmp_path / "strata.env"))
+
+    clear = f"ExecStartPre=-/bin/rm -f -- {ready}"
+    assert clear in lines
+    start = next(i for i, line in enumerate(lines) if line.startswith("ExecStart="))
+    assert lines.index(clear) < start
+
+
 def test_the_strata_unit_keeps_the_model_in_ram_unless_told_not_to(tmp_path: Path) -> None:
     key = tmp_path / "state" / "jarvis" / "strata.env"
     kept = _config(tmp_path)
@@ -681,6 +695,39 @@ def test_pictures_stay_on_while_the_models_drive_is_not_mounted(tmp_path: Path) 
 
     assert services.reads_pictures(cfg)
     assert services.model_name(cfg) == "flash-q4"
+
+
+def test_resident_experts_are_off_unless_set(tmp_path: Path) -> None:
+    args = _args(services.strata_profile(_config(tmp_path)))
+
+    assert "--resident-experts" not in args
+    assert "--ram-keep-gib" not in args
+
+
+@pytest.mark.parametrize(("keep_mib", "gib"), [(4096, "4"), (6144, "6"), (5000, "4.88")])
+def test_resident_experts_leave_jarvis_margin_free(tmp_path: Path, keep_mib: int, gib: str) -> None:
+    cfg = _config(tmp_path, resident_experts=True, min_free_ram_mib=keep_mib)
+
+    args = _args(services.strata_profile(cfg))
+
+    assert "--resident-experts" in args
+    assert args[args.index("--ram-keep-gib") + 1] == gib
+
+
+def test_resident_experts_without_a_margin_leave_strata_its_own_headroom(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, resident_experts=True, min_free_ram_mib=0)
+
+    args = _args(services.strata_profile(cfg))
+
+    assert "--resident-experts" in args
+    assert "--ram-keep-gib" not in args
+
+
+def test_resident_experts_need_an_engine_with_an_expert_cache(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path), resident_experts=True)
+
+    with pytest.raises(services.StrataSetupError, match="resident_experts"):
+        services.strata_profile(cfg)
 
 
 def test_an_engine_whose_cache_fills_the_card_needs_a_vram_reserve(tmp_path: Path) -> None:

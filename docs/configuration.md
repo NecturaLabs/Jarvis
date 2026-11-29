@@ -65,8 +65,8 @@ changed default in a later version reaches you.
 | `auto` | `false` | Allows the automatic update timer to apply updates. Use `jarvis update --auto on` to create and enable it, or `jarvis update --auto off` to disable and remove it. |
 
 Run `jarvis update` to fetch and preview the release commits and file changes.
-`jarvis update --apply` first updates the enabled plugins ([`[plugins]`](#plugins-skills-from-plugin-marketplaces)),
-then fast-forwards a clean checkout, syncs the checkout's `.venv` from the lockfile,
+`jarvis update --apply` first updates the enabled plugins ([`[plugins]`](#plugins-skills-from-plugin-marketplaces))
+and a local Strata (below), then fast-forwards a clean checkout, syncs the checkout's `.venv` from the lockfile,
 and regenerates its Strata profile and user units when needed. It restarts a running voice service
 only when idle, leaves stopped services stopped and keeps a running Strata if its settings are unchanged.
 If validation or service startup fails, it restores the previous commit, environment and generated
@@ -76,6 +76,16 @@ previous commit for manual recovery.
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvis doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
+
+A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
+`jarvis doctor` warns when Strata's signed update feed offers a newer engine or Control, and
+`jarvis update` says so in its preview. `jarvis update --apply` installs them with `strata update`:
+it waits until no request is being answered, stops the voice and Strata services while Strata
+installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
+were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
+uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
+reported and audited and does not stop Jarvis's own update. None of this runs with
+`strata.mode = "remote"`.
 `jarvis doctor --no-service` checks the installation before the services are enabled.
 Use `--essential` to report any Spotify login problems as notes.
 See [ADR 0019](adr/0019-install-and-update.md) for the release trust and rollback boundaries.
@@ -94,7 +104,7 @@ grants nothing, since every boundary is in code ([ADR 0027](adr/0027-skill-plugi
 | `marketplaces` | `["NecturaLabs/jarvis-plugins"]` | Where plugins come from: `owner/repo` on GitHub, or an `https://` address of a Git repository on a public host (no address, port or login). Only edited here. |
 | `enabled` | `[]` | Plugins in use, `plugin@marketplace`. `jarvis plugins install` and `uninstall` edit it. **While it is empty nothing is downloaded or fetched**, not by `jarvis setup`, `jarvis update` or its timer. |
 | `auto_update` | `true` | Whether `jarvis update --apply` (and the daily timer) also moves what is enabled to the newest commit. `jarvis plugins update` always does. |
-| `always_on.chat`, `always_on.voice` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). Every other plugin skill is listed with a short description and read with `read_skill`. |
+| `always_on.chat`, `always_on.voice`, `always_on.coding` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). In coding mode every channel (the chat, T3 Code and the voice) uses `coding` instead of its own list, so a reply style for talk stays out of programming work. Every other plugin skill is listed with a short description and read with `read_skill`. |
 | `always_on_args` | `{}` | One line said under an always-on skill's heading, such as `"plugin:skill" = "full"` for a skill with levels (at most 40 characters). |
 
 For example, with [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, by Dietrich Gebert), whose
@@ -166,7 +176,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `tool_text_chars` | `3000` | 500 to 50000 | Most characters of one tool result the model reads. |
 | `memory_tokens` | `8000` | 0 to 200000, or unset | Room the remembered conversation may take of the context window; left out of the file in `[chat]`, as much as the window leaves. When a reply makes it outgrow that, the oldest requests' tool calls and results (kept with `memory_detail = "full"`) are left out first, down to three quarters of the room, the latest request's only when it alone does not fit; when it still does not fit, the model summarizes the oldest turns after the reply, on its own time (the latest two stay word for word); if that fails, the oldest are dropped. A request that finds it over its room (a plain command's turns, a saved conversation) is given the newest turns that fit, and the summary follows its reply. Jarvis uses less when the window cannot hold it beside the prompt, a reply and two tool results. |
 | `memory_detail` | `condensed` | `condensed`, `full` | What later requests keep of one. `condensed`: the request, the reply, what was done and what was looked up. `full`: also its tool calls and their results, as the model read them, so a follow-up has the pages, files and outputs a request read without fetching them again, and the model server reuses what it already read of them. Outside text in them stays data and keeps actions behind a yes while it is remembered. A request in full detail takes more of `memory_tokens`; when it runs short, the oldest work goes first, and the chat says in one line what it condensed. |
-| `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) is kept apart and outlives the reset. `jarvis ask` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. |
+| `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) is kept apart and outlives the reset. `jarvis ask` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. It is also how far back the voice and the chat read each other's turns ([ADR 0030](adr/0030-one-conversation-across-voice-and-chat.md)); `0` reads all the shared file keeps. |
 | `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks before each answer at the start of a request (Strata's reasoning effort). `none` answers at once; on everyday requests thinking made answers slower and no more accurate ([models.md](models.md#thinking)). Thinking is never spoken or shown, and costs time: at about 65 tokens a second, the full cap below is about 3 s more before the first words of each model call. |
 | `thinking_tokens` | `192` | 32 to 8192 | The most the model thinks before each answer at `thinking`; Strata then closes the thinking and lets it answer. It comes on top of `reply_tokens`, so the reply keeps all its room, and the context keeps room for both. |
 | `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
@@ -221,7 +231,7 @@ The same keys as `[agent]`, with room for longer written work: `max_steps` `30`,
 | `toolbar` | `true` | `true`, `false` | The line under the input with the PC's CPU, GPU, VRAM and RAM use, temperatures, and how full the model's context is. In a narrow window it leaves out the temperatures first, so it stays on one line. |
 | `while_working` | `steer` | `steer`, `queue` | What Enter does while a request runs. `steer`: the words join that request as yours, before the model's next call; words it ended before taking run next. `queue`: they wait and run as the next request. Words sent with a picture or with anything pasted into them, however short, are always queued. Esc still stops the request; queued words then run. `/config` changes it. |
 | `response_format` | `concise` | `concise`, `normal`, `verbose` | How the model writes chat replies: briefly, in a sentence or two with at most one short list or table and no headings; as much as the request needs; or explained in full, with headings for a long answer. In each, the first line is the answer, and several readings of one thing (a status, specs) are one bullet each with a bold label. `/format` and `/config` change it, from the next request on. The voice keeps its own short spoken style. |
-| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with what it judges best, the option it marked as recommended unless something else is better. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
+| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a yes-or-no about an action waits before it closes as a no, and seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with the best course that needs nothing more from you, the option it marked as recommended unless another is safer or better, and says at the end what it left for you to approve or decide. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
 | `archive_keep` | `50` | 0 to 1000 | Chat conversations kept in `~/.local/state/jarvis/chat-archive/` (0600) for `/resume` and reading back: each with its full log of requests, steps, results and replies. Older ones are deleted; `0` keeps none, deletes those kept before when the chat opens, and turns `/resume` off; it also keeps no T3 Code sessions (`jarvis acp`). `/forget all` deletes them all, T3 Code's kept sessions too, and forgets the conversation in the window; with `0` there is no archive, and it deletes T3 Code's kept sessions (those kept before) and forgets the conversation in the window, and says so. A conversation is written once it has a request; opening and closing the chat writes no copy of the one it remembers. |
 | `history_size` | `1000` | 0 to 100000 | Typed lines kept for ↑ between sessions, with what was pasted into each, 0600 in `~/.local/state/jarvis/chat-history`; `0` keeps none. |
 
@@ -252,7 +262,8 @@ and can be switched off with `todo_write = "deny"` or `ask_owner = "deny"` under
   - With `wait`, the request pauses on the question. The wait counts against neither the request's time limit nor its
     steps.
   - With no answer in `ask_timeout_s` the question closes with a note in the transcript, and Jarvis is told, as
-    its own status text and not as your words, to go on with what it judges best and say what it chose.
+    its own status text and not as your words, to go on with the best course that needs nothing more from you, leave undone what needs your
+    approval or decision, and say at the end what it chose and what is left for you.
   - **An answer is never a yes.** What you pick, or a timeout, reaches the model as a note; it never answers the
     yes or no that an action asks, which is asked on its own, about that exact action, as always, and the
     countdown stops while it waits. Your pick is not counted among your own words either (a web address in an
@@ -361,8 +372,9 @@ and listens on `127.0.0.1`. Remote and backend setup are described below.
 | `keep_in_ram` | `true` | `true` or `false` | Keep the model server's memory in RAM: its unit gets `MemorySwapMax=0`, so the kernel never swaps it out, and `LimitMEMLOCK=infinity`, so the engine can lock its model as it asks to. Off, a PC short of memory swaps part of the model out between requests and back in on the next one; while it does, the graphics driver pauses the GPU ([Keeping the model in RAM](#keeping-the-model-in-ram)). Turn it off only with swap on a disk and a game that needs that memory more than Jarvis needs a quick answer. |
 | `min_free_ram_mib` | `4096` | 0 to 1048576 | Memory in MiB that must stay available after the model loads into RAM. Before the model server starts, restarts or loads its model, Jarvis compares the model file's size (`--native` in the run config) with `MemAvailable` in `/proc/meminfo` (free memory plus the page cache the kernel can reclaim; the memory a running model server holds counts as free, since a restart gives it back) and refuses when the load would leave less than this. 4 GiB is room for the context, the picture reader and the desktop, and keeps the load clear of the kernel's emergency reserve, where page allocations fail and a running program is killed ([Refusing a load that does not fit](#refusing-a-load-that-does-not-fit)). |
 | `allow_low_ram` | `false` | `true` or `false` | Load anyway when the memory available is less than the model needs plus `min_free_ram_mib`. For a PC with swap on a disk or a reason the owner knows better; with it on, a load beside a game can take the memory the game runs in. Set it, run `jarvis start`, and turn it off again. |
-| `speed_projection` | `true` | `true` or `false` | Keep a control vector the run config loads, such as Strata's experimental speed projection, which makes the model decline far fewer requests ([The speed projection](#the-speed-projection)). Off, Jarvis's profile leaves the control-vector options out, so the model declines as it was trained to. Jarvis never adds a vector itself. |
-| `vram_reserve_mib` | `0` (unset) | 0, or 100 to 65536 | VRAM in MiB the engine leaves free for other programs, passed as `--vram-reserve-mib`. `0` passes nothing, so Strata's own default (700) applies. For an engine whose expert cache fills the card (`--expert-cache auto`) it is the VRAM limit and must be set: `jarvis setup` refuses such a run config without it, and `jarvis doctor` fails "VRAM left for games". On a 20 GB card, 12000 holds Qwen3.8-Flash-Next at about 8 GiB ([models.md](models.md)). A card with at most about 8 GB of VRAM cannot start with a reserve (Strata's tuner never tries one there). |
+| `speed_projection` | `true` | `true` or `false` | Keep a control vector the run config loads, such as Strata's experimental speed projection, which makes the model decline far fewer requests; despite its name it is not faster, it costs 0.2 to 0.4% per token ([The speed projection](#the-speed-projection)). Off, Jarvis's profile leaves the control-vector options out, so the model declines as it was trained to. Jarvis never adds a vector itself. |
+| `vram_reserve_mib` | `0` (unset) | 0, or 100 to 65536 | VRAM in MiB the engine leaves free for other programs, passed as `--vram-reserve-mib`. `0` passes nothing, so Strata's own default (700) applies. For an engine whose expert cache fills the card (`--expert-cache auto`) it is the VRAM limit and must be set: `jarvis setup` refuses such a run config without it, and `jarvis doctor` fails "VRAM left for games". Size it from the most VRAM your other programs use, with room to spare: 4096 on a 20 GB card whose games and desktop take about 3 GiB, 12000 to hold Qwen3.8-Flash-Next at about 8 GiB ([models.md](models.md#memory-budget-beside-other-programs)). A card with at most about 8 GB of VRAM cannot start with a reserve (Strata's tuner never tries one there). |
+| `resident_experts` | `false` | `true` or `false` | Strata's resident mode (`--resident-experts`): RAM holds only the experts the card does not, as many as fit with `min_free_ram_mib` left free (passed as `--ram-keep-gib`), and Strata reads the rest from the model file, slower than from RAM. The memory check then refuses a load only when that margin itself is not free, so the model starts beside a game that leaves too little for a full copy. Only for an engine whose expert cache fills the card (`--expert-cache auto` in the run config); on another, `jarvis setup` stops with an error. |
 | `kv_resident` | `0` (the run config's own; without one, all in VRAM) | 0, or 20480 to 262144 | Context cells kept in VRAM, passed as `--kv-resident`. Set, the whole context also lives in pinned RAM and only this many cells stay on the card, so `context` can grow past them without more VRAM; the VRAM saved goes to expert slots. Pinned RAM counts against `memory_max`. A `context` of this many cells or fewer is not streamed. Reading past the cells on the card is slower; measure before raising `context` far. |
 | `learn_experts` | `true` | `true` or `false` | For an engine whose run config starts from a routing profile (`--expert-profile`): the engine saves which experts Jarvis's requests use to `~/.local/state/jarvis/strata-expert-profile-<model>.bin` (one file per model, so one model's profile never starts another) (when it stops, and every 10 minutes between requests) and starts from that file next time, so those experts are on the card from the first request. Nothing is deleted from the model. `jarvis setup` starts the file once from a copy of the run config's own profile and never overwrites what the engine learned; `jarvis doctor` fails when it is missing or empty. A routing profile the run config names by a relative path is refused. |
 | `pictures` | `true` | `true` or `false` | Read pictures with the reader the run config names: Strata's reader beside the main engine runs on the processor, in RAM and no VRAM, from the first picture until `vision_idle_s` without one; Inkling's engine reads them itself. `false` drops the reader. A run config without a reader reads no pictures either way. |
@@ -467,6 +479,15 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
 - The start limit: a unit that fails five times in 15 minutes stays `failed` and shows in `jarvis status` instead
   of restarting for ever (each Strata restart reads the model again). `jarvis start` and `jarvis restart` run
   `systemctl --user reset-failed` first on a unit that is `failed`, so they bring it back.
+- The voice service brings Strata back by itself (`strataguard.py`). Every minute while it is idle it
+  reads the unit's state. A `failed` unit (killed by systemd-oomd, stopped by the start limit, crashed)
+  is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
+  running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
+  the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
+  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+- Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
+  leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units on this PC (`systemd-run --user`), not with the model loaded
   on the GPU; [the playbook](playbook/README.md#owner-runs-for-the-service-units-33) lists what the owner still runs.
 
@@ -550,6 +571,11 @@ be read never blocks a load.
 The check is a size comparison, not a measurement of the load: a model whose engine uses much more than its
 file (a long context, `strata.kv_resident`, the picture reader) needs a larger `min_free_ram_mib`.
 
+With `strata.resident_experts` the need is not the file: Strata keeps in RAM only the experts that fit with
+`min_free_ram_mib` left free and reads the others from the file, so the check refuses a load only when
+`MemAvailable` (with the credit) is below the margin itself. `jarvis doctor` says "keeps in RAM only what
+fits" in place of the need.
+
 ### The speed projection
 
 Strata ships a control vector for Qwen3.8-Flash-Next, its "experimental speed projection" (in its
@@ -583,7 +609,9 @@ added to the prompt, and, when you set one, a model of its own.
   coding` and `jarvis model normal` switch, and so does `/model` in the chat. Where `auto` is on, the model
   switches by itself when a request is programming work, and back when you say that work is over
   (`switch_model`; switch it off like any tool with `jarvis tools switch_model off`). After
-  `back_after_s` without a request in coding mode Jarvis goes back to normal. In the chat, `/config` has
+  `back_after_s` without a request in coding mode Jarvis goes back to normal. If coding mode has
+  already expired at startup, the voice service tries to switch back to normal before warming
+  the model. In the chat, `/config` has
   these under Mode: `back_after_s`, `coding.chat.auto` and `coding.voice.auto`. What the chat changed since
   it started (`/effort`, `/format`, `/config`) is kept when the mode changes; coding mode still starts at
   its own `[coding.chat]` values where it sets them.
@@ -606,7 +634,7 @@ the served model on the backend.
 |---|---|---|
 | `back_after_s` | `1800.0` | Back to normal after this long without a request in coding mode; `0` never |
 | `context` | `65536` | The model server's context in coding mode (`strata.context` in normal mode) |
-| `temperature` | `"model"` | The sampling temperature in coding mode. `"model"` sends none, so Strata samples as the model's card says, except on a run config that drafts with MTP (`--mtp`) and has no `sampling` block: Strata 0.1.66 keeps such a request greedy, and `jarvis doctor` warns. A number sets one, and Strata adds the card's other values (Qwen3.8-Flash-Next while it thinks: top_p 0.95, top_k 20, with the card's temperature 1.0). Greedy and low temperatures make long agent runs loop |
+| `temperature` | `"model"` | The sampling temperature in coding mode. `"model"` sends none, so Strata samples as the model's card says, except on a run config that drafts with MTP (`--mtp`) and has no `sampling` block: Strata before 0.2.22 keeps such a request greedy, and `jarvis doctor` warns. A number sets one, and Strata adds the card's other values (Qwen3.8-Flash-Next while it thinks: top_p 0.95, top_k 20, with the card's temperature 1.0). Greedy and low temperatures make long agent runs loop |
 | `request_timeout_s` | `600.0` | How long one model call may take in coding mode (`model.request_timeout_s` in normal mode). One call can write a whole file or think at length, which takes minutes at the coding model's speed |
 | `vram_reserve_mib`, `expert_vram_gib`, `memory_max` | unset | The same keys of `[strata]`, for coding mode only; unset (`0`, absent, `""`): `[strata]`'s |
 | `kv_resident`, `keep_in_ram`, `pictures`, `effort_position` | unset | The same keys of `[strata]`, for coding mode only; unset (absent): `[strata]`'s. Here `0` and `""` count as set: `kv_resident = 0` leaves the run config's own, whatever `[strata]` sets. A switch that changes one restarts the model server. Pinned RAM from a larger `kv_resident` counts against `memory_max`, so raise that too |
@@ -614,6 +642,33 @@ the served model on the backend.
 | `tools_off` | `[]` | Tools not offered in coding mode |
 | `write_roots` | `[]` | Folders Jarvis may also write in coding mode, besides `files.write_roots` |
 | `prompt` | `""` | Your own instructions for programming work, added to the prompt in coding mode |
+
+### `[coding.shell]`: commands in a project folder
+
+In coding mode, in the chat and in T3 Code (`jarvis acp`), Jarvis has `run_command`: one shell
+command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
+build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
+([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). It needs `bwrap` (the `bubblewrap`
+package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
+
+The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
+workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
+with the limits below: `/usr` and `/etc` read-only; the `tool_paths` read-only and first on `PATH`;
+an empty home and `/tmp` of its own; the project folder the only place it can write; nothing else
+of your home; the network on, but TCP connects only to ports 53, 80 and 443, so it cannot open a
+TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging port, the
+model server) or to other ports on your network (UDP is not fenced); an environment of its own with `CI=1`, so tools run headless and ask
+nothing; commits made in the persona's name. When it ends or runs out of time, everything it
+started is killed, so a server it starts does not stay up (`browser_preview` shows a page).
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `enabled` | `true` | `true`, `false` | Offer `run_command` in coding mode. |
+| `timeout_s` | `180` | 5 to 600 | Seconds one command may run. |
+| `memory_max_mib` | `4096` | 256 to 65536 | Memory one command may use, with no swap. |
+| `cpu_percent` | `400` | 10 to 6400 | CPU one command may use, in percent of one core. |
+| `tasks_max` | `1024` | 16 to 8192 | Processes and threads one command may have. |
+| `tool_paths` | `~/.bun/bin` and mise's bun and node installs | up to 16 folders | Tool folders bound read-only and put on `PATH`; one that does not exist is left out. |
 
 **Coding mode with the whole PC.** Coding mode is meant for when nothing else needs the PC: no game, no other
 heavy program. It then does best with most of the graphics card and memory. The model's experts that fit on the
@@ -699,6 +754,7 @@ the playlist ones: everything else works, and adding to a playlist says to run `
 | `listen_when_locked` | `true` | true or false | `false`: while the Omarchy lock screen is up, Jarvis takes no request: not after the wake word, not in the follow-up window, not spoken over a reply (the wake word still stops its speech), and none from PC audio. It asks the shell (`omarchy-shell lock isLocked`) once such a request is heard, and a state it cannot read counts as locked; `jarvis doctor` checks it can be read. `true` lets anyone at a locked PC talk to Jarvis. |
 | `follow_up_s` | `6.0` | 0 to 15 | Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off. The window opens once the reply has finished playing, only after a request in your own voice, and never while Voxtype dictation is recording or transcribing or a Voxtype meeting runs, or while that cannot be read (`voxtype status`, see [Dictation and meetings](#dictation-and-meetings)); with `listen_to_pc` on, speech heard while PC audio also held speech is dropped; speech shorter than 0.3 s (a cough, a click) is ignored and the window listens on; speech in it that cannot be made out is dropped without a word. No window opens while another program plays audio (music, a video, a game, a call), or while PipeWire cannot be read (`pw-dump`), and speech heard in the window is dropped if such audio started meanwhile (see `follow_up_over_audio`). The wake word inside the window starts a request as usual. Background speech in a quiet room can still start a request: if it does, shorten the window or set 0. |
 | `follow_up_over_audio` | `false` | true or false | `true` opens the follow-up window even while another program plays audio. Sung lyrics, a video or a game's voices are then taken as your next request as readily as your own voice. |
+| `working_line_s` | `6.0` | 0 to 60 | Seconds into a request, with nothing said yet, after which Jarvis says what it is doing, once: the tool it is running ("Searching the web.", "Reading a page."), or "Still thinking.", or "Working on it.". It says nothing when words are already on their way, after the line about the model waking up or a question it asked you, while paused or after a hush, for a scheduled request, or for one heard in PC audio. 0 turns it off. |
 | `voice` | `kokoro:bm_george` | text | `kokoro:<name>` for a Kokoro voice, otherwise a Piper voice name. `jarvis voice` lists the 28 English Kokoro voices with their accent, grade and how each sounds, and `jarvis voice af_heart` switches and restarts the voice service (`female` and `male` pick `af_heart` and `am_michael`). Each listed voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. See [models.md](models.md). |
 | `speech_speed` | `1.0` | 0.5 to 3.0 | Speaking speed, for Kokoro and Piper voices: 2.0 says the same words in half the time. `jarvis speed` shows it, and `jarvis speed 1.5` sets it and restarts the voice service. Past about 2.0 words start to blur. |
 | `kokoro_phoneme_map` | `false` | true or false | Kokoro voices only. Rewrite espeak's phonemes into the symbols Kokoro was trained on (`eɪ` to `A`, `aɪ` to `I`, `tʃ` to `ʧ`, `r` to `ɹ`, and the rest of the table in `src/jarvis/phonemes.py`) before they are spoken. Off, Kokoro gets espeak's raw output, as the kokoro-onnx package does. It is off until you have heard it help: set it, run `jarvis restart` and compare a few sentences. |
@@ -722,11 +778,13 @@ a request came from. Pausing or suspending clears the queue.
 PC-audio requests are separate from the conversation that your microphone and chat share.
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool is `safe`. The explicit grant stays on until you revoke it, including across service restarts.
+tool is `safe`. `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
+The explicit grant stays on until you revoke it, including across service restarts.
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
-and confirmations. Only you can change the grant or hand your words off to chat.
+and confirmations, and a serious action (below) heard there is refused even with the grant. Only you
+can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
 
@@ -926,13 +984,16 @@ offered). The tools:
 
 - `browser_open` opens an address a search in the conversation returned or you wrote (the same rule as
   `web_read`), follows a link the open page shows, or reads on in the page. It asks nothing.
-- `browser_screenshot` (the chat only) shows you one screen of the page. It asks nothing.
+- `browser_screenshot` (the chat only) shows you one screen of the page, and the model sees it too, as
+  outside data, so it can check what it built. It asks nothing.
+- `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
+  and `browser_open` opens the preview's own address in the preview without a search.
 - `browser_act` clicks something on the page, or types up to 200 characters into a text box (never a
-  password field) and presses Enter. It always asks first, naming the element, the site and the words (and
-  where a link goes), even with `bypass_consent` on. With `jarvis ask --yes`, browser actions require
-  an answer on an interactive terminal. Jarvis refuses actions when it cannot identify the link
-  or fit the full host in the question. `[boundaries.classes]` can switch it off (`deny`) or
-  ask for the confirm key (`strong`), never set it to run unasked.
+  password field) and presses Enter. It is `confirm`: with `bypass_consent` on it runs unasked
+  ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)); with it off it asks first, naming the
+  element, the site and the words (and where a link goes). Jarvis refuses actions when it cannot
+  identify the link or fit the full host in the question. `[boundaries.classes]` can switch it off
+  (`deny`) or ask for the confirm key (`strong`), never set it to run unasked.
 
 The browser runs headless and muted, opens no window, and uses a throwaway profile and home folder in
 `$XDG_RUNTIME_DIR/jarvis/browser/`: none of your browsers, cookies, logins or Downloads. Every connection it makes goes
@@ -972,7 +1033,7 @@ Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed li
 say: `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
-change its own configuration. `about_jarvis` tells it its version, model and settings without reading a
+change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed without reading a
 file.
 
 The question before a write names the file, how much text, the folders it would make ("making the new
@@ -995,9 +1056,21 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio. A `strong` action still waits for the confirm key, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
+
+**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) wait for your yes in
+both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
+rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
+session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
+work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
+into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
+`sh -c`). A command Jarvis cannot read for certain counts as serious. The list is a safety net: a
+harmful command it does not know runs unasked with questions off. One heard in PC audio is
+refused. With no answer it is a no: a question in the chat closes after `chat.ask_timeout_s`, and the
+model goes on without the action. A `strong` serious action still needs the confirm key, so the chat
+cannot run it.
 
 With consent bypassed, text from a web page, a file, a picture or a call's audio can steer actions with no
 question in between. Turn asking on (`jarvis consent ask`) before letting Jarvis read pages or listen to PC
@@ -1006,7 +1079,8 @@ audio you do not trust.
 ## `[boundaries.classes]`
 
 A table from operation name to a class: `safe` (runs), `confirm` (needs your spoken yes), `strong`
-(needs the confirm key, below; never a spoken yes, and not skipped by `bypass_consent`) or `deny`.
+(needs the confirm key, below; never a spoken yes, and not skipped by `bypass_consent` except for a
+`pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
 its shipped class, which is `safe` for every operation but `write_file`, `browser_act` and `pc_window_close` (`confirm`) and `stop_process`
@@ -1088,9 +1162,17 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `programs` | Spotify only | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. An empty table removes `open_app`. |
+| `programs` | `spotify`, `terminal` (`xdg-terminal-exec`), `browser` (`omarchy-launch-browser`), `files` (Nautilus) | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. Setting the table replaces the defaults; an empty table removes `open_app`. |
 | `programs.<name>.command` | | 1 to 32 strings | The program and its arguments. |
 | `programs.<name>.window` | | a regular expression | How the program's window is known: by its class, never its title, so a browser tab named after it is not taken for it. Only windows that were not open before it was started are moved. |
+
+## Power: suspend, restart, shut down, log out
+
+`pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
+asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
+refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
+or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. One change waits at a
+time.
 
 ## Seeing what is running
 
@@ -1213,8 +1295,13 @@ t3_provider = ""     # the provider's id in T3 Code; empty finds it in T3 Code's
 ```
 
 A message that starts with Jarvis's mark but whose tag is not valid is dropped (answered with a fixed refusal, never given
-to the model), whether `push_to_t3` is on or not. Nothing happens, and nothing fails, when `t3` is not installed or no such thread exists: the line then
-waits for the session's next reply. If T3 Code delivers the announcement while the session is busy,
+to the model), whether `push_to_t3` is on or not. Nothing is pushed, and nothing fails, when `t3` is not installed or no such thread exists: the line then
+waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvis acp` logs one startup warning and
+`jarvis doctor` reports that pushing is unavailable. Install T3 Code, point `t3_command` to its program, or turn `push_to_t3` off.
+With it off, `jarvis doctor` still prints one quiet note when T3 Code is not installed (its program is not on the path and `$T3CODE_HOME`, else
+`~/.t3`, is not a folder), recommending it and linking <https://github.com/pingdotgg/t3code>. `about_jarvis` tells the model the same
+facts (whether T3 Code is installed, and whether `push_to_t3` is on and can work) so it can recommend T3 Code when asked.
+These checks do not start T3 Code. If T3 Code delivers the announcement while the session is busy,
 Jarvis shows it after the current reply or at the start of the next one.
 Jarvis reads `userdata/settings.json` under `$T3CODE_HOME` (else `~/.t3`), and in it only
 `providerInstances` (each one's `config.commandPath` and `commandArgs`), to find the providers that run `jarvis acp` or `jarvis acp --coding`
@@ -1241,7 +1328,9 @@ tasks_max = 256      # processes and threads together
 ```
 
 Every command is `strong`: only your confirm key runs it. No `[boundaries.classes]` entry lowers that
-(`deny` still turns it off), and `bypass_consent` never skips it. Before the key, Jarvis reads the command
+(`deny` still turns it off). With `bypass_consent` on, a command that is not serious (see
+[`[boundaries]`](#boundaries-whether-jarvis-asks-first)) runs without the key and without being read
+out; a serious one still waits for the key. Before the key, Jarvis reads the command
 out character by character, so that two commands that run differently never sound the same: each symbol by
 its name ("ls space star dot txt"), each space as "space", and capitals marked ("all capitals HOME",
 "capitalised Notes"). A command with a tab, a line break or two spaces in a row, or one too long to read out

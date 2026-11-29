@@ -15,6 +15,7 @@ from jarvis.model import (
     LOAD_TIMEOUT_S,
     WARM_RETRY_S,
     Delta,
+    ModelContextError,
     ModelError,
     ModelMissingError,
     StrataModel,
@@ -988,8 +989,10 @@ def test_streamed_thinking_is_passed_on_without_its_words_and_is_not_part_of_the
         MESSAGES, TOOLS, on_delta=pieces.append, thinking=Thinking("low", 192)
     )
 
-    # Each piece of thinking is passed on, without its words, so a stop takes effect at once.
-    assert pieces == [Delta(thinking=True), Delta(text="Paused it.")]
+    # Each piece of thinking is passed on, without its words, so a stop takes effect at once;
+    # only its size goes with it, for the working line's count.
+    thought = len("The owner wants the music paused.")
+    assert pieces == [Delta(thinking=True, thought=thought), Delta(text="Paused it.")]
     assert reply["content"] == "Paused it."
     assert "reasoning_content" not in reply
 
@@ -1010,3 +1013,18 @@ def test_a_broken_character_in_the_conversation_is_sent_as_a_replacement_not_a_c
 
     sent = json.loads(seen[0].content)
     assert sent["messages"][0]["content"] == "Folder: caf�.txt"
+
+
+def test_a_request_too_long_for_the_context_is_its_own_error_with_the_prompt_size() -> None:
+    # Strata answers 400 with OpenAI's wording and never truncates (its test_context_overflow).
+    text = (
+        "request exceeds the context window: prompt (52113 tokens) + max tokens (400) > "
+        "the context (49152); requests are never truncated"
+    )
+    error = {"error": {"type": "invalid_request_error", "message": text}}
+    model = _model(httpx.MockTransport(lambda _request: httpx.Response(400, json=error)))
+
+    with pytest.raises(ModelContextError) as raised:
+        model.chat(MESSAGES, TOOLS)
+
+    assert raised.value.prompt_tokens == 52113

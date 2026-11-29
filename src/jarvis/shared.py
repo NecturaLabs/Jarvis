@@ -12,8 +12,8 @@ its own remembered turns, and an action after a page read in the chat still need
 yes by voice. A request heard in PC audio is never shared, and nor are the tool calls and
 results a turn kept (`Turn.work`): only the request, the reply, what was done and looked up.
 
-The file holds the newest `MAX_TURNS` turns, and an agent reads only turns of the last
-`FRESH_S` seconds, the voice conversation's own idle time, so an old talk does not come back:
+The file holds the newest `MAX_TURNS` turns, and an agent reads only turns as recent as the
+voice conversation's own idle time (`agent.memory_idle_s`), so an old talk does not come back:
 not in a process that starts, nor in one that sat idle. Every row names the file it was written
 to (`epoch`), so a file that was removed and written again is read from its first turn. Asking
 Jarvis to forget the conversation clears the file too (`clear`).
@@ -23,6 +23,7 @@ import contextlib
 import errno
 import fcntl
 import json
+import math
 import os
 import secrets
 import time
@@ -41,9 +42,10 @@ type Channel = Literal["voice", "chat"]
 
 MAX_TURNS = 40  # the newest turns the file keeps
 MAX_FIELD = 4000  # the most characters of one request, reply, actions or looked-up list kept
-FRESH_S = 900.0  # how old a turn an agent still reads
+FRESH_S = 900.0  # how old a turn an agent still reads, unless told otherwise
 LOCK_WAIT_S = 2.0  # how long a request waits for the other process to finish with the file
 HOW = {"voice": "said aloud", "chat": "typed in the chat"}  # how the owner made the request
+_now = time.time  # the wall clock, unless a test gives its own
 LEGACY_EPOCH = "legacy"  # keep old rows' identity when the next write adds the epoch field
 
 
@@ -114,17 +116,30 @@ class SharedTurns:
     """One channel's side of the shared conversation file."""
 
     def __init__(
-        self, path: Path, channel: Channel, *, clock: Callable[[], float] = time.time
+        self,
+        path: Path,
+        channel: Channel,
+        *,
+        fresh_s: float = FRESH_S,
+        clock: Callable[[], float] | None = None,
     ) -> None:
-        """Share through `path` as `channel`; read the other channel's turns of the last FRESH_S."""
+        """Share through `path` as `channel`; read the other channel's turns of the last `fresh_s`.
+
+        `fresh_s` 0 reads them however old (a voice conversation that is never forgotten).
+        """
         super().__init__()
         self._path = path
         self._channel: Channel = channel
-        self._clock = clock
+        self._fresh_s = fresh_s or math.inf
+        self._clock = clock or _now
         self._epoch, self._seen = "", 0
+        # This channel's own turns written before it started: a process that keeps no saved
+        # conversation (the voice service) takes them back once, with the other channel's.
+        self._own_before = 0
         with contextlib.suppress(OSError):  # an unreadable file is reported when it is used
             turns = self._read()
             self._epoch = turns[-1].epoch if turns else ""
+            self._own_before = max((t.number for t in turns if t.channel == channel), default=0)
 
     @property
     def mark(self) -> str:
@@ -136,6 +151,7 @@ class SharedTurns:
         epoch, _, number = mark.partition(":")
         if epoch and epoch == self._epoch and number.isdigit():
             self._seen = max(self._seen, int(number))
+            self._own_before = 0  # the saved conversation already holds this channel's turns
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[None]:
@@ -190,18 +206,25 @@ class SharedTurns:
             write_private(self._path, "\n".join([*lines, json.dumps(row)]) + "\n")
 
     def take(self) -> list[SharedTurn]:
-        """Return the other channel's turns of the last FRESH_S written since the last call."""
+        """Return the other channel's turns of the last `fresh_s` written since the last call.
+
+        The first call also returns this channel's own turns from before it started, unless it
+        resumed a saved conversation that holds them (`resume`).
+        """
         turns = self._read()
         epoch = turns[-1].epoch if turns else self._epoch
         if epoch != self._epoch:
-            self._epoch, self._seen = epoch, 0  # the file was removed and written again
-        fresh = self._clock() - FRESH_S
+            self._epoch, self._seen, self._own_before = epoch, 0, 0  # removed and written again
+        fresh = self._clock() - self._fresh_s
         new = [
             t
             for t in turns
-            if t.number > self._seen and t.channel != self._channel and t.at >= fresh
+            if t.number > self._seen
+            and (t.channel != self._channel or t.number <= self._own_before)
+            and t.at >= fresh
         ]
         self._seen = max((t.number for t in turns), default=self._seen)
+        self._own_before = 0
         return new
 
     def clear(self) -> None:

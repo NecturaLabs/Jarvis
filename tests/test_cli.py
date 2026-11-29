@@ -2,8 +2,10 @@
 
 import contextlib
 import hashlib
+import io
 import json
 import logging
+import os
 import shutil
 import signal
 import subprocess
@@ -28,7 +30,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import __version__, acpstore, app, cli, config, models, modes, paths, services, voices
 from jarvis import audio as audio_module
 from jarvis import voice as voice_module
-from jarvis.agent import Hooks
+from jarvis.agent import Hooks, Progress
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
@@ -39,7 +41,7 @@ from jarvis.confirmkey import ConfirmKey
 from jarvis.logview import LogView, format_entry
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
-from jarvis.pc.hearing import Listening
+from jarvis.pc.hearing import Listening, PcAudioAuthority, saved_authority
 from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
 from jarvis.todos import TodoList
@@ -462,6 +464,33 @@ def test_pc_audio_toggle_saves_the_setting(
     assert "off" in capsys.readouterr().out.splitlines()[-1]
 
 
+def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    restarts: list[bool] = []
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    assert main(["pc-audio", "--authority", "on"]) == 0
+    assert "authority on, for when listening is on" in capsys.readouterr().out
+    assert main(["pc-audio", "on"]) == 0
+
+    audio = config.load().audio
+    assert saved_authority(audio, paths.audio_authority_file())
+    assert "authority on" in capsys.readouterr().out.splitlines()[-1]
+    restored = PcAudioAuthority(
+        audio, paths.audio_authority_file(), AuditLog(None), clock=lambda: 5
+    )
+    assert restored.allows(6)  # the restarted service takes what it hears after it starts
+
+    assert main(["pc-audio", "--authority", "off"]) == 0
+
+    assert not saved_authority(config.load().audio, paths.audio_authority_file())
+    assert "a yes lasts" in capsys.readouterr().out.splitlines()[-1]
+    assert len(restarts) == 3
+    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
+    granted = [e["granted"] for e in events if e["event"] == "pc_audio_authority"]
+    assert granted == [True, False]
+
+
 def test_pc_audio_without_arguments_changes_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,11 +617,18 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
     assert lines[-1].startswith(f"{total} checks, {failed or 'none'} failed")
 
 
-def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
+def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _t3_absent(monkeypatch)
     cli.main(["doctor"])
-    assert not any("T3" in line for line in _doctor_output(capsys))
+    recommended = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(recommended) == 1
+    assert recommended[0].startswith("note ")
+    assert "not installed" in recommended[0]
+    assert "normal and coding modes" in recommended[0]
+    assert "another device" in recommended[0]
+    assert "https://github.com/pingdotgg/t3code" in recommended[0]
 
     (cli.Path.home() / ".t3").mkdir()
 
@@ -605,10 +641,40 @@ def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
     said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
     assert len(said) == 1
     assert said[0].startswith("note ")
+    assert "not installed" not in said[0]
     assert "Local ACP command" in said[0]
     assert "/opt/bin/jarvis" in said[0]
     assert "and the argument acp;" in said[0]
     assert said[0].rstrip().endswith("it lists the normal and coding modes as models")
+
+
+def test_doctor_does_not_recommend_t3_code_when_its_program_is_on_the_path(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = shutil.which
+
+    def which(name: str, path: str | None = None) -> str | None:
+        return "/usr/bin/t3" if name == "t3" else real(name, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)
+
+    cli.main(["doctor"])  # no T3 data folder, but the program is there
+
+    assert not any("T3 Code is not installed" in line for line in _doctor_output(capsys))
+
+
+def test_doctor_gives_one_t3_note_when_pushing_is_on_and_t3_code_is_missing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor"])
+
+    said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(said) == 1  # the problem, which already says to install it
+    assert "push_to_t3" in said[0]
+    assert "https://github.com/pingdotgg/t3code" in said[0]
 
 
 def test_doctor_looks_for_t3_code_where_t3code_home_says(
@@ -626,6 +692,7 @@ def test_doctor_looks_for_t3_code_where_t3code_home_says(
 def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jarvis(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _t3_absent(monkeypatch)
     home = tmp_path / "t3"
     (home / "userdata").mkdir(parents=True)
     settings = {
@@ -640,10 +707,86 @@ def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jar
 
     cli.main(["doctor"])
 
-    said = [line for line in _doctor_output(capsys) if "t3_provider" in line]
+    notes = _doctor_output(capsys)
+    assert any("push_to_t3 is on" in line for line in notes)
+    said = [line for line in notes if "t3_provider" in line]
     assert len(said) == 1
     assert "other" in said[0]
     assert "nothing is pushed" in said[0]
+
+
+def _t3_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = cli.shutil.which
+
+    def which(name: str, path: str | None = None) -> str | None:
+        return None if name == "t3" else real(name, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)  # the one module `cli` and `t3push` share
+
+
+def test_doctor_says_t3_is_missing_when_pushing_to_it_is_on(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor"])
+
+    said = [line for line in _doctor_output(capsys) if "push_to_t3" in line]
+    assert len(said) == 1
+    assert said[0].startswith("note ")
+    assert "`t3` is not installed" in said[0]
+    assert "install T3 Code" in said[0]
+    assert "set push_to_t3 to false" in said[0]
+
+
+def test_doctor_does_not_call_t3_code_missing_when_its_data_is_here_and_pushing_is_off(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    (cli.Path.home() / ".t3").mkdir()  # T3 Code's data is here, its program is not on the path
+
+    cli.main(["doctor"])
+
+    lines = _doctor_output(capsys)
+    assert not any("`t3`" in line or "not installed" in line for line in lines if "T3" in line)
+
+
+def test_doctor_reports_a_missing_t3_in_the_agent_format(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor", "--agent"])
+
+    answer = json.loads(capsys.readouterr().out)
+    assert [n for n in answer["notes"] if "push_to_t3" in n and "not installed" in n]
+
+
+def test_acp_warns_once_at_start_when_pushing_to_a_missing_t3_is_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    with caplog.at_level("WARNING"):
+        _Acp().run(monkeypatch)
+
+    warned = [r for r in caplog.records if r.levelname == "WARNING" and "push_to_t3" in r.message]
+    assert len(warned) == 1
+    assert "`t3` is not installed" in warned[0].message
+
+
+def test_acp_does_not_warn_of_a_missing_t3_while_pushing_is_off(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _t3_absent(monkeypatch)
+
+    with caplog.at_level("WARNING"):
+        _Acp().run(monkeypatch)
+
+    assert not any("t3" in r.message for r in caplog.records)
 
 
 class _Said:
@@ -1017,7 +1160,9 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
             _say: Callable[[str], None],
             *,
             only_if: Callable[[], bool] = lambda: True,
+            waiting: object = None,  # the real switch takes the progress line too
         ) -> modes.Switched:
+            del waiting
             cancelled.set()  # cancelled by the time the shared mode lock is available
             if only_if():
                 switched.append(to)
@@ -1623,6 +1768,33 @@ def test_chat_opens_the_window_with_typing_off_until_setup_is_done(
     assert "jarvis setup" in app._unavailable  # pyright: ignore[reportPrivateUsage] - why the chat app is unavailable, shown in its window
 
 
+def test_a_second_chat_window_is_not_opened_over_the_first(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Both would save the one conversation file after every request, the last write winning.
+    opened = _opened_chat(monkeypatch)
+    lock = cli.chat_window_lock()
+    assert lock is not None
+
+    try:
+        assert main(["chat"]) == 1
+    finally:
+        os.close(lock)
+
+    assert opened == []
+    assert "already open" in capsys.readouterr().err
+
+
+def test_chat_window_can_reopen_after_the_previous_one_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = _opened_chat(monkeypatch)
+
+    assert main(["chat"]) == 0
+    assert main(["chat"]) == 0
+    assert len(opened) == 2
+
+
 def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1849,6 +2021,8 @@ def _cmd_run(
     body: Callable[[_Run, Callable[[], bool]], None],
     cfg: config.Config | None = None,
     run: _Run | None = None,
+    *,
+    switcher: SimpleNamespace | None = None,
 ) -> tuple[_Run, int]:
     run = run or _Run()
     for name in ("Microphone", "Speaker", "Vad", "WakeWord", "AppAudio", "VoxtypeWatch"):
@@ -1880,7 +2054,7 @@ def _cmd_run(
         ops=ops,
         hint=lambda: "",
         audit=run.audit,
-        switcher=None,
+        switcher=switcher,
         watch=run.watch,
     )
 
@@ -2008,6 +2182,30 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     assert mic.started
     assert all(part.stopped.is_set() for part in (mic, speaker, pc_audio))
     assert run.loops[0]["pc"] is not None
+
+
+@pytest.mark.parametrize("mode_lock_error", [False, True])
+def test_startup_checks_for_expired_coding_mode_before_warming_the_model(
+    monkeypatch: pytest.MonkeyPatch, *, mode_lock_error: bool
+) -> None:
+    run = _Run()
+    checked = threading.Event()
+    warmed_during_check: list[bool] = []
+
+    def back_if_idle() -> None:
+        warmed_during_check.append(run.warmed.is_set())
+        checked.set()
+        if mode_lock_error:
+            msg = "cannot open the mode lock"
+            raise OSError(msg)
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        assert run.warmed.wait(5)
+        assert checked.is_set()
+        assert warmed_during_check == [False]
+        run.handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+    _cmd_run(monkeypatch, body, run=run, switcher=SimpleNamespace(back_if_idle=back_if_idle))
 
 
 def test_a_loop_failure_after_a_stop_ends_the_run_cleanly(
@@ -2639,16 +2837,62 @@ def test_jarvis_ask_with_yes_has_no_confirm_key(
     assert "I can't." in capsys.readouterr().out
 
 
+def _terminal() -> io.StringIO:
+    shown = io.StringIO()
+    shown.isatty = lambda: True  # type: ignore[method-assign]
+    return shown
+
+
+def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A long think shows lines on the terminal's error stream, never in the reply on standard out.
+    def handle(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 120, 3.0))
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    shown = _terminal()
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", shown)
+
+    assert main(["ask", "think"]) == 0
+
+    assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
+    assert capsys.readouterr().out == "Done.\n"
+
+
+def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Hooks] = []
+
+    def handle(_text: str, hooks: Hooks) -> str:
+        seen.append(hooks)
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", io.StringIO())
+
+    assert main(["ask", "think"]) == 0
+
+    assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
+
+
 @pytest.mark.parametrize(
     ("terminal", "typed", "allowed"),
     [(True, "y", True), (True, "n", False), (True, None, False), (False, "y", False)],
     ids=["yes", "no", "eof", "piped-yes"],
 )
-def test_jarvis_ask_with_yes_still_asks_here_about_a_browser_click_or_typing(
+def test_jarvis_ask_with_yes_still_asks_here_about_a_serious_action(
     monkeypatch: pytest.MonkeyPatch, typed: str | None, *, terminal: bool, allowed: bool
 ) -> None:
-    # `--yes` cannot know which element a page will offer: an action that always asks is asked
-    # on the terminal, and with no terminal to answer on it is refused.
+    # `--yes` never answers for a serious action (ADR 0033): it is asked on the terminal, and with
+    # no terminal to answer on it is refused.
     answers: list[object] = []
     asked: list[str] = []
 
@@ -3433,6 +3677,26 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
     assert len(notes) == 1
     assert notes[0].startswith("warning: the normal mode")
     assert "model.temperature" in notes[0]
+
+
+def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
+    home: Path,
+) -> None:
+    # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as the card says.
+    cfg = config.Config(
+        strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
+        model=config.ModelConfig(temperature=None),
+        coding=config.CodingConfig(temperature=0.6),
+    )
+    control = services.strata_components(cfg) / "control"
+    control.mkdir(parents=True)
+    active = control / "active.json"
+    greedy = cli._greedy_notes  # pyright: ignore[reportPrivateUsage] - the note itself
+
+    active.write_text('{"version": "0.1.70", "folder": "0.1.70"}', encoding="utf-8")
+    assert greedy(cfg) == []
+    active.write_text('{"version": "0.1.66", "folder": "0.1.66"}', encoding="utf-8")
+    assert len(greedy(cfg)) == 1
 
 
 def test_doctor_says_nothing_of_sampling_without_mtp_drafting(home: Path) -> None:

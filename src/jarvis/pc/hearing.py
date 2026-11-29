@@ -70,6 +70,28 @@ def _boot_clock() -> float:
 AUDIO_AUTHORITY = "pc_audio_authority"
 
 
+def _apps_of(audio: AudioConfig) -> list[str]:
+    return sorted({app.strip().casefold() for app in audio.pc_audio_apps})
+
+
+def saved_authority(audio: AudioConfig, path: Path) -> bool:
+    """Return whether a saved grant is on for these capture settings (the apps heard).
+
+    A grant saved for other apps is off: it was given for what was heard then. An `OSError`
+    (unreadable) or `ValueError` (not JSON) passes through.
+    """
+    state = obj(json.loads(read_private(path) or "{}"))
+    return state.get("granted") is True and state.get("apps") == _apps_of(audio)
+
+
+def save_authority(audio: AudioConfig, path: Path, *, granted: bool) -> None:
+    """Save the grant on or off for these capture settings; it lasts until changed.
+
+    An `OSError` from writing passes through.
+    """
+    write_private_json(path, {"granted": granted, "apps": _apps_of(audio)})
+
+
 class PcAudioAuthority:
     """An owner-approved grant over this voice service's configured capture sources."""
 
@@ -84,7 +106,7 @@ class PcAudioAuthority:
         """Load a saved grant only when it matches this voice service's capture settings."""
         super().__init__()
         self._source = audio.pc_audio_source
-        self._apps = sorted({app.strip().casefold() for app in audio.pc_audio_apps})
+        self._audio = audio
         self._path = path
         self._audit = audit
         self._clock = clock
@@ -92,11 +114,10 @@ class PcAudioAuthority:
 
     def _restored(self) -> bool:
         try:
-            state = obj(json.loads(read_private(self._path) or "{}"))
+            return saved_authority(self._audio, self._path)
         except OSError, ValueError, RecursionError:
             log.warning("Could not read saved PC audio authority. Starting with it off.")
             return False
-        return state.get("granted") is True and state.get("apps") == self._apps
 
     def allows(self, captured_at: float | None) -> bool:
         """Check that the request was heard after the current grant started."""
@@ -138,7 +159,7 @@ class PcAudioAuthority:
                 " Nothing changed."
             )
         try:
-            write_private_json(self._path, {"granted": granted, "apps": self._apps})
+            save_authority(self._audio, self._path, granted=granted)
         except OSError as exc:
             msg = "Could not save the change to PC audio authority."
             raise OperationError(msg) from exc

@@ -1,0 +1,110 @@
+# 0033. Serious actions, bypass as "skip permissions", and commands for coding work
+
+Status: accepted (2026-11-29)  
+Date: 2026-11-29  
+Amends: [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
+[ADR 0031](0031-pc-audio-authority.md)
+
+## Context
+
+With `boundaries.bypass_consent` on (the owner's choice), Jarvis still stopped to ask about some
+actions: every browser click or typing (`browser_act` asked even with bypass on, ADR 0016), and
+every `pc_shell` command (the confirm key, never skipped). Building a game in the chat, the owner
+was asked "may I press …?" over and over. The owner wants bypass to work like a coding agent's
+"skip permissions": everything runs, and only a dangerous command waits for the owner. Some
+actions are serious enough to need the owner's yes even then, a restart or a shutdown among them,
+and Jarvis should be able to do those too. The coding work needs a terminal of its own: `git`,
+`bun`, tests and builds in a project folder.
+
+## Decision
+
+**A serious tier.** An operation can say which of its calls are serious (`Operation.serious`,
+which returns why in a few words, or nothing). A serious call:
+
+- is asked about whatever the consent mode, a `safe` one included;
+- is refused, before any question, for a request heard in PC audio, with or without audio
+  authority (ADR 0031);
+- is never lowered by an operation's own reason to run unasked (`Operation.unasked`);
+- is a no when nobody answers. In the chat a yes-or-no question now closes after
+  `chat.ask_timeout_s` (5 minutes by default, the same timer as `ask_owner`), so the model goes
+  on without the action. A declined serious call tells the model to take the safest course: not
+  to try it again another way, but to go on without it or say what is left;
+- keeps its class otherwise: a serious `strong` call still needs the confirm key, so it is refused
+  where there is none (the chat, `jarvis ask`).
+
+A serious check that fails counts as serious.
+
+**What bypass skips.** With consent bypassed, a `confirm` verdict runs unasked as before, and so
+does a `strong` one for an operation that can tell its serious calls apart: `pc_shell`. A `strong`
+operation with no serious check (`stop_process`) keeps the confirm key. `deny` still refuses.
+`browser_act` no longer always asks: it follows bypass like any `confirm` action. With consent on
+"ask", nothing changes.
+
+**Serious shell commands** (`jarvis.pc.serious`, used by `pc_shell` and `run_command`), read from
+the command's words: raised rights (`sudo`, `su`, `doas`, `pkexec`, `run0`); power changes
+(`shutdown`, `reboot`, `poweroff`, `systemctl reboot`…); ending a login session; disk writes and
+mounts (`dd`, `mkfs`, `fdisk`, `mount`…); ending other programs (`kill`, `pkill`, `killall`);
+deleting folders (`rm -r`, `find -delete`); recursive permission changes; `git push`, and git
+commands that throw away work (`clean`, `reset --hard`, `checkout .`); `gh`; publishing a package;
+and a download run as a script. Every simple command counts: each part of a pipeline or list,
+what runs in `$( )`, backticks and `<( )`, inside `if`, `for` and `{ }` blocks, after a wrapper
+(`env`, `nohup`, `timeout`, `xargs`…) and its options, through `sh -c` (`-lc` too), `eval` and
+`find -exec`, and a git verb after git's own options. A command that cannot be parsed is serious.
+This is a safety net, not the boundary: a harmful command it does not know still runs unasked.
+
+**`run_command`, for coding work.** In coding mode, in the chat (ADR 0023's T3 Code threads
+included), the model gets `run_command`: one shell command in a project folder the file
+operations may write. It is `confirm`, so with bypass it runs unasked unless serious. The boundary
+is a sandbox, not the command's words: `bwrap` inside the same limited user scope as `pc_shell`
+(`systemd-run --user --scope` with memory, CPU, task and run-time limits, behind `setpriv
+--no-new-privs`), with `/usr` and `/etc` read-only, the configured tool folders (bun, node)
+read-only and on `PATH`, an empty home and `/tmp` of its own, the project folder as the only
+place it can write, no other part of the owner's home, the network on (`bun add`, `git clone`)
+but fenced by Landlock to TCP connects on ports 53, 80 and 443, with abstract sockets and signals
+kept inside (the shared network namespace would otherwise let a command reach T3 Code, a browser's
+debugging port or other services on loopback, and the user manager ignores IP filters on a user
+scope),
+a clean environment with `CI=1` so tools run headless, and commits made in Jarvis's name. When it
+ends, everything it started is killed. It is refused for a request that is not the owner's own
+(PC audio, a scheduled job) and offered only where `bwrap` is installed.
+
+**`pc_power`.** Suspend, restart, shut down or log out, and cancel. Every change is serious; a
+request heard in PC audio or a scheduled one is refused. After the yes, a user timer
+(`systemd-run --user --on-active=10`) runs `systemctl suspend`, `reboot` or `poweroff`, or
+`uwsm stop`, ten seconds later, so Jarvis can answer first and the owner can still say cancel.
+logind decides whether the session may.
+
+**Audio authority from the command line.** `jarvis pc-audio --authority on|off` sets the same
+saved grant the spoken `pc_audio_authority` sets (ADR 0031), lasting until changed. It is
+audited as `pc_audio_authority` with `via: cli`.
+
+**`open_app` presets.** `[apps] programs` ships with Omarchy's terminal (`xdg-terminal-exec`),
+default browser (`omarchy-launch-browser`) and file manager (Nautilus) beside Spotify.
+
+## Consequences
+
+- With bypass on, an approved `pc_shell` setting means a misheard everyday command runs with no
+  read-out. `pc_shell` stays off by default, still refuses PC audio and outside text in its own
+  check, and every serious command still waits for the key.
+- The serious list is words, so a harmful command it does not know runs unasked under bypass.
+  For `run_command` the sandbox bounds the harm to the project folder and the network; for
+  `pc_shell` it is the owner's choice to turn the shell on.
+- `run_command` can write files that run later outside the sandbox: `.git/hooks`, `package.json`
+  scripts, `.envrc`. They run the next time the owner uses git or bun in that folder.
+- The fence covers TCP connects and abstract sockets, not UDP.
+- `pc_power` acts after Jarvis has answered, so a change the system then refuses (an inhibitor
+  holding off a suspend) is not reported.
+- `browser_act` under bypass clicks and types on public pages unasked. The browser is still fenced
+  by the proxy (ADR 0016), and typing into a password field is still refused.
+
+## Alternatives
+
+- A per-operation `always_ask` flag (ADR 0016's) asked about every click and gave no way to tell a
+  harmless command from a harmful one.
+- Lowering every `strong` operation under bypass would let `stop_process` end programs unasked;
+  it has no way to say which ends are serious, so it keeps the key.
+- Running `run_command` without a sandbox, guarded by the serious list alone, would leave the
+  owner's home writable by any command the list misses.
+- A network namespace of its own (`pasta`, `slirp4netns`) would fence loopback by address, but
+  needs a package this PC does not have; the port fence keeps a project's tests from reaching a
+  server of their own on another port, which `browser_preview` covers for pages.

@@ -24,7 +24,7 @@ from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry
-from jarvis.sentences import sentence_end, split_sentences
+from jarvis.sentences import first_clause_end, sentence_end, split_sentences
 from jarvis.shortcuts import Shortcut
 
 
@@ -157,6 +157,37 @@ def test_words_before_a_tool_call_stop_but_what_was_said_plays_to_its_end() -> N
     # "One moment." was not finished when the call began, so it is never said; "Let me look."
     # passed the claim check, so it is heard to its end rather than cut off mid-word.
     assert ear.heard == ["Let me look.", "Paused."]
+    assert ear.hushes == 0
+    assert counter.runs == [{"op": "pause"}]
+    assert "spoken_before_tool_call" in _events(audit)
+
+
+def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() -> None:
+    reply = "Here is what I found about the owls in the garden, and they sleep by day."
+    model = ScriptedModel([_say(reply)])
+    drafts: list[str] = []
+    agent, _ = _agent(model, [])
+
+    hooks = Hooks(confirm=lambda _q: False, draft=drafts.append)  # a window: no `speak`
+    assert agent.handle("owls", hooks) == reply
+
+    # The rest of the sentence reaches the window as the whole reply `handle` returns.
+    assert drafts == ["Here is what I found about the owls in the garden,"]
+
+
+def test_a_first_clause_before_a_tool_call_is_heard_and_nothing_more_of_the_message() -> None:
+    counter = Counter()
+    first = _call("pause")
+    first["content"] = "Let me look into that for you, one moment while I do"
+    model = ScriptedModel([first, _say("Paused.")])
+    ear = Ear(model)
+    agent, audit = _agent(model, [counter.op("pause")])
+
+    assert agent.handle("pause", ear.hooks()) == "Paused."
+
+    # The clause was whole and no claim, so it plays to its end; the rest of the sentence, cut
+    # by the call, is never said.
+    assert ear.heard == ["Let me look into that for you,", "Paused."]
     assert ear.hushes == 0
     assert counter.runs == [{"op": "pause"}]
     assert "spoken_before_tool_call" in _events(audit)
@@ -328,6 +359,57 @@ def test_a_partial_reply_is_read_only_as_far_as_it_is_whole(
 def test_a_sentence_ends_only_where_it_really_ends(text: str, first: str | None) -> None:
     end = sentence_end(text)
     assert (None if end is None else text[:end]) == first
+
+
+@pytest.mark.parametrize(
+    ("text", "first"),
+    [
+        ("Here is what I found about owls, they sleep", "Here is what I found about owls,"),
+        ("Here is what I found about owls; they sleep", "Here is what I found about owls;"),
+        ("This is what the weather will do: rain", "This is what the weather will do:"),
+        ("Sure thing, I will look it up for you, now", "Sure thing, I will look it up for you,"),
+        ("Sure, it is fine", None),  # too short a start to be worth a sound of its own
+        ("It is 1,000,000 times bigger than we thought", None),  # no space after the comma
+        ("It starts at 7:30 on the dot and goes on a while", None),
+        ("Here is what I found about owls, ", "Here is what I found about owls,"),
+        ("Here is what I found about owls,", None),  # the white space after it has not come yet
+        ("Here is what I found about owls", None),
+        (
+            "Here is what I found (the full list, in order) about owls, they",
+            "Here is what I found (the full list, in order) about owls,",
+        ),
+        (
+            "Here is a note [first, second, third] about owls; they",
+            "Here is a note [first, second, third] about owls;",
+        ),
+        (
+            'He said "this is the first thing, and then" and left, so',
+            'He said "this is the first thing, and then" and left,',
+        ),
+        (
+            "He said \u201cthis is the first thing, and then\u201d and left, so",
+            "He said \u201cthis is the first thing, and then\u201d and left,",
+        ),
+        ("The numbers I picked for you are 12, 34, and 56", None),  # not right after a digit
+        (
+            "The numbers I picked for you are 12, 34, and 56 or so, then",
+            "The numbers I picked for you are 12, 34, and 56 or so,",
+        ),
+        ("An open (bracket never closes, and so on and so on", None),
+    ],
+)
+def test_a_first_clause_ends_at_a_break_once_it_is_long_enough_to_say(
+    text: str, first: str | None
+) -> None:
+    end = first_clause_end(text)
+    assert (None if end is None else text[:end]) == first
+
+
+def test_a_clause_is_counted_from_where_the_search_starts() -> None:
+    text = "Done. Here is what I found about owls, they sleep"
+    end = first_clause_end(text, len("Done."))
+    assert end is not None
+    assert text[len("Done.") : end].strip() == "Here is what I found about owls,"
 
 
 def test_a_time_at_the_end_of_a_line_ends_its_sentence() -> None:

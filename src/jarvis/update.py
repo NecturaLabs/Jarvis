@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from jarvis import config, modes, paths, ramguard, services
+from jarvis import config, modes, paths, ramguard, services, strataupdate
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
 
@@ -535,6 +535,96 @@ def _apply(
     return 0
 
 
+def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
+    """Update Strata with `--apply`, else say whether it is behind (unless `--quiet`)."""
+    if args.apply:
+        _update_strata(cfg, audit, quiet=args.quiet)
+    elif not args.quiet:
+        _show_strata(cfg)
+
+
+def _show_strata(cfg: config.Config) -> None:
+    """Say whether the local Strata is behind, for `jarvis update` without `--apply`."""
+    if not strataupdate.installed(cfg):
+        return
+    try:
+        versions = strataupdate.check(cfg, _LAUNCH.get())
+    except (strataupdate.StrataUpdateError, UpdateError) as exc:
+        print(f"jarvis: Strata update check failed ({exc})", file=sys.stderr)
+        return
+    if versions.behind:
+        print(f"jarvis: Strata {versions.describe()} (jarvis update --apply installs it)")
+    else:
+        print(f"jarvis: Strata up to date ({versions.describe()})")
+
+
+def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
+    """Bring the local Strata up to date and remove the versions it replaced (ADR 0032).
+
+    The model server and the voice loop are stopped only while Strata installs a newer version,
+    and only when no request is being handled; each comes back as it was. Old versions nothing
+    runs from are removed at every apply. A failure is said and recorded, and the rest of the
+    update goes ahead.
+
+    Raises:
+        BusyError: a request is in flight, which holds the whole update off.
+    """
+    if not strataupdate.installed(cfg):
+        return
+    launch = _LAUNCH.get()
+    try:
+        versions = strataupdate.check(cfg, launch)
+        result = _install_strata(cfg, launch) if versions.behind else None
+        removed = strataupdate.remove_old(cfg, launch, result.unproven if result else frozenset())
+        if removed:
+            services.write_strata_profile(modes.effective(cfg, modes.current()))
+    except BusyError:
+        raise
+    except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
+        print(f"jarvis: Strata not updated ({exc})", file=sys.stderr)
+        audit.record("strata-update", result="failed", error=str(exc)[:200])
+        return
+    if result is not None and result.changed:
+        print(f"jarvis: Strata updated ({versions.describe()})")
+        audit.record("strata-update", result="applied", versions=versions.describe())
+    elif not quiet:
+        print(f"jarvis: Strata up to date ({versions.describe()})")
+    if removed:
+        print(f"jarvis: removed old Strata versions: {', '.join(removed)}")
+        audit.record("strata-update", result="removed", removed=removed)
+
+
+def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
+    """Run `strata update` with Jarvis's services stopped, then start the ones that ran.
+
+    The served profile is written again first, so the server starts on the new version's files.
+
+    Raises:
+        BusyError: Jarvis is handling a request.
+    """
+    root = Path.home()
+    with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
+        if not free or not idle:
+            msg = "Jarvis is handling a request; try the update again when it is idle"
+            raise BusyError(msg)
+        voice = _unit_state(root, services.JARVIS_UNIT) == "active"
+        strata = _unit_state(root, services.STRATA_UNIT) == "active"
+        try:
+            if voice:
+                _systemctl(root, "stop", services.JARVIS_UNIT)
+            if strata:
+                _systemctl(root, "stop", services.STRATA_UNIT)
+            result = strataupdate.update(cfg, launch)
+            if result.changed:
+                services.write_strata_profile(modes.effective(cfg, modes.current()))
+            return result
+        finally:
+            if strata:
+                _systemctl(root, "start", services.STRATA_UNIT)
+            if voice:
+                _systemctl(root, "start", services.JARVIS_UNIT)
+
+
 def _timer(cfg: config.Config, *, on: bool) -> None:
     directory = services.unit_dir()
     timer, job = directory / TIMER, directory / JOB
@@ -609,6 +699,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         return 0
     if args.apply and before_apply is not None:
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
+    _strata_step(cfg, audit, args)
     checkout = Checkout.installed(cfg.update.branch)
     before = checkout.clean_head()
     target = checkout.fetch()
@@ -649,7 +740,10 @@ def _last_result() -> str:
 
 
 def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
-    """Report cached update availability, the opt-in flag and the most recent audit result."""
+    """Report cached update availability, the opt-in flag, the most recent audit result and Strata.
+
+    Jarvis's own availability comes from the last fetch; Strata's from its update feed.
+    """
     token = _LAUNCH.set(launch)
     try:
         available = _available(cfg)
@@ -666,4 +760,12 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         f"note update available: {available}",
         f"note automatic updates: {state}",
         f"note last update result: {_last_result()}",
+        *_strata_notes(cfg, launch),
     ]
+
+
+def _strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
+    try:
+        return strataupdate.doctor_notes(cfg, launch)
+    except UpdateError as exc:  # the launcher stopped the check at its timeout
+        return [f"note Strata update check failed: {exc}"]
