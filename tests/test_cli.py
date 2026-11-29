@@ -771,7 +771,7 @@ def test_acp_lists_each_mode_by_its_models_short_name_with_its_use_below(
 
     assert [(m.id, m.name, m.effort) for m in acp.models] == [
         ("normal", "Flash", "none"),
-        ("coding", "Flash Coder", "medium"),
+        ("coding", "Flash Coder", "low"),
     ]
     assert [m.description for m in acp.models] == [
         modes.PURPOSE["normal"],

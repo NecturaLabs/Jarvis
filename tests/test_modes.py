@@ -148,14 +148,14 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
 
     assert coding.chat.reply_tokens == 8192
     assert coding.chat.max_steps == 60
-    assert coding.chat.thinking == "medium"
+    assert coding.chat.thinking == "low"  # changed on purpose (2026-11-29): coding starts low
     assert coding.chat.thinking_max == cfg.chat.thinking_max  # unset there: the chat's own
     assert coding.chat.resume == cfg.chat.resume
     assert coding.chat.verbosity == cfg.chat.verbosity
     assert coding.strata.run_config == cfg.strata.coding_run_config
     assert coding.strata.context == 65536
     assert coding.strata.vram_reserve_mib == 12000  # unset in [coding]: [strata]'s
-    assert coding.chat.thinking_tokens == 2048
+    assert coding.chat.thinking_tokens == 1024
     assert coding.model.temperature is None  # the model's own sampling, from its card
     assert coding.model.request_timeout_s == pytest.approx(600.0)
     assert cfg.model.request_timeout_s == pytest.approx(120.0)
@@ -285,9 +285,9 @@ def test_coding_mode_keeps_the_strata_keys_it_leaves_unset(tmp_path: Path) -> No
 
 def test_a_thinking_ceiling_never_ends_below_where_coding_starts(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
-    low = cfg.model_copy(update={"chat": cfg.chat.model_copy(update={"thinking_max": "low"})})
+    low = cfg.model_copy(update={"chat": cfg.chat.model_copy(update={"thinking_max": "none"})})
 
-    assert modes.effective(low, "coding").chat.thinking_max == "medium"
+    assert modes.effective(low, "coding").chat.thinking_max == "low"  # where coding starts
 
 
 def test_without_a_coding_run_config_coding_mode_keeps_the_model(tmp_path: Path) -> None:

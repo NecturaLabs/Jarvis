@@ -405,15 +405,32 @@ class Operation:
         )
 
     def tool_schema(self) -> dict[str, Any]:
-        """Return the OpenAI tool definition."""
+        """Return the OpenAI tool definition, as the model reads it.
+
+        `additionalProperties` is left out: the model server does no constrained decoding, so
+        the keyword only costs tokens, and `validate_args` refuses an unknown argument anyway.
+        """
         return {
             "type": "function",
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": self.parameters,
+                "parameters": _as_read(self.parameters),
             },
         }
+
+
+def _as_read(schema: object) -> Any:  # ruff: ignore[any-type] - a JSON schema of any shape
+    """Return a copy of `schema` without `additionalProperties`, at every depth."""
+    if isinstance(schema, dict):
+        return {
+            key: _as_read(value)
+            for key, value in cast("dict[str, object]", schema).items()
+            if key != "additionalProperties"
+        }
+    if isinstance(schema, list):
+        return [_as_read(item) for item in cast("list[object]", schema)]
+    return schema
 
 
 def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: bool = False) -> str:

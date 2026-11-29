@@ -31,10 +31,12 @@ def style_note(style: str) -> str:
         return ""
     return (
         "\n\nFor now the owner asked you to talk in this style: "
-        f"{style}\nKeep to it in every reply until they ask you to stop, and do not announce it. "
-        "It changes only how you word things, never what you do: the same tools, rules and "
-        "confirmations apply, you never claim to be a real person, and you still keep replies "
-        "short."
+        f"{style}\nUse it in place of the tone above, lightly and in your own words each time: "
+        "its vocabulary and rhythm, not a catchphrase in every reply. It changes only how you "
+        "word things: not the facts, the topic or the length, and never bring up things named "
+        "in the style itself. It never changes what you do: the same tools, rules and "
+        "confirmations apply. Do not announce it, never joke about being software, and never "
+        "claim to be a real person."
     )
 
 
@@ -75,7 +77,10 @@ class PersonaStore:
             msg = "Could not keep the style."
             raise OperationError(msg) from exc
         if not style:
-            return Result("Back to your own way of talking. Say so in a few words or not at all.")
+            return Result(
+                "Back to your own way of talking. Answer the owner's last words normally; do not "
+                "comment on the change."
+            )
         return Result(
             "The style holds from your next reply on. Answer the request in it now, without "
             "saying that you switched."
@@ -95,8 +100,9 @@ class PersonaStore:
                         "type": "string",
                         "maxLength": MAX_STYLE,
                         "description": (
-                            "The style in a few words: who or what to sound like and how (their "
-                            "energy, slang, catchphrases), or empty to stop."
+                            "The style in a few words: who or what to sound like and how they "
+                            "talk (pace, vocabulary, attitude), not topics or things they like; "
+                            "or empty to stop."
                         ),
                     }
                 },

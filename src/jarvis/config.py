@@ -552,7 +552,7 @@ class PersonaConfig(_Section):
     """Who Jarvis is and how it speaks."""
 
     name: str = "Jarvis"
-    tone: str = "Calm, warm and to the point, like a capable butler with a light touch of dry wit."
+    tone: str = "Calm, warm and plain, like a sensible colleague."
     addendum: str = ""
 
 
@@ -846,6 +846,42 @@ class AcpConfig(_Section):
         return plain
 
 
+CODING_TOOLS_OFF = (
+    *(
+        f"spotify_{name}"
+        for name in (
+            "play",
+            "pause",
+            "resume",
+            "seek",
+            "next",
+            "previous",
+            "set_volume",
+            "change_volume",
+            "shuffle",
+            "repeat",
+            "queue",
+            "like",
+            "library",
+            "now_playing",
+        )
+    ),
+    "weather",
+    "schedule_add",
+    "schedule_list",
+    "schedule_cancel",
+    "pc_volume",
+    "pc_media",
+    "set_persona",
+    "sing",
+    "set_voice",
+    "voice_record",
+    "pc_watch",
+    "pc_watches",
+    "pc_watch_stop",
+)
+
+
 class CodingChatConfig(_Section):
     """What coding mode changes for a typed request, laid over `[chat]`.
 
@@ -861,8 +897,10 @@ class CodingChatConfig(_Section):
     reply_tokens: int | None = Field(default=8192, ge=64, le=65536)
     tool_text_chars: int | None = Field(default=20000, ge=500, le=200000)
     memory_tokens: int | None = Field(default=None, ge=0, le=200000)  # unset: the chat's own
-    thinking: Effort | None = "medium"
-    thinking_tokens: int | None = Field(default=2048, ge=32, le=32768)
+    # Low by default: each step of a long run thinks to its cap, so a lower one keeps the work
+    # moving; the model raises it for a hard step (`think_harder`, up to `thinking_max`).
+    thinking: Effort | None = "low"
+    thinking_tokens: int | None = Field(default=1024, ge=32, le=32768)
     thinking_max: Effort | None = None
     thinking_raised_tokens: int | None = Field(default=4096, ge=32, le=32768)
     auto: bool = True
@@ -945,7 +983,9 @@ class CodingConfig(_Section):
     pictures: bool | None = None
     effort_position: Literal["", "start", "end"] | None = None
     reasoning_budget_tokens: int = Field(default=4096, gt=0, le=32768)
-    tools_off: list[SafeText] = Field(default_factory=list[str])  # not offered in coding mode
+    # Not offered in coding mode: the everyday tools programming work never needs, so the coding
+    # model reads fewer tools and picks among fewer. Set it to [] to keep them all.
+    tools_off: list[SafeText] = Field(default_factory=lambda: list(CODING_TOOLS_OFF))
     write_roots: list[RootPath] = Field(default_factory=list[str])  # besides `files.write_roots`
     prompt: str = ""  # the owner's own instructions for programming work
     shell: CodingShellConfig = Field(default_factory=CodingShellConfig)
