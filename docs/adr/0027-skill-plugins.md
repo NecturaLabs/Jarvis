@@ -33,7 +33,7 @@ Chosen option 3.
   only program involved, with hooks off, https only, no links written, no submodules and none of the owner's own
   Git configuration, started through the CLI's launcher.
 - **Config.** `[plugins]` lists `marketplaces` (edited only in `config.toml`, defaulting to NecturaLabs's own),
-  the `enabled` plugins, the skills `always_on` in each channel, and `auto_update`. **Nothing is fetched while
+  the `enabled` plugins, the skills `always_on` in each channel (`chat`, `voice`, and since 2026-11-29 `coding`, which coding mode uses instead of `chat`, so a reply style for talk stays out of programming work), and `auto_update`. **Nothing is fetched while
   `enabled` is empty**, so a default install contacts nobody; no third-party plugin is enabled by default.
 - **Storage.** Jarvis's own folder, `<data_dir>/plugins/`, closed to the file operations like its config and
   state, and read once per process like the owner's skills: only folders and regular files that are the owner's
