@@ -162,10 +162,11 @@ def _t3_fact(config: Config) -> str:
     """Say whether T3 Code is installed and whether `push_to_t3` can work; looks only."""
     acp = config.acp
     if not t3push.installed(acp.t3_command):
+        push = " push_to_t3 is on, but pushing cannot work until T3 Code is installed."
         return (
-            "T3 Code (a coding app that talks to Jarvis through `jarvis acp`): not installed; the"
-            " owner can get it at https://github.com/pingdotgg/t3code to type to Jarvis from it,"
-            " in the normal and coding modes, from another device too."
+            "T3 Code is not installed. Install it from https://github.com/pingdotgg/t3code"
+            " to use Jarvis through `jarvis acp`, including from another device."
+            + (push if acp.push_to_t3 else "")
         )
     there = t3push.T3Push(acp.t3_command).available()
     if acp.push_to_t3:

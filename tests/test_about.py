@@ -246,6 +246,17 @@ def test_it_says_t3_code_is_not_installed_and_where_to_get_it(
     assert "https://github.com/pingdotgg/t3code" in line
 
 
+def test_it_explains_why_push_cannot_work_when_t3_code_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _t3(monkeypatch, tmp_path, program=False, data=False)
+
+    line = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
+
+    assert "push_to_t3 is on" in line
+    assert "cannot work" in line
+
+
 def test_it_says_whether_pushing_into_t3_code_can_work(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

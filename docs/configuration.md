@@ -1295,8 +1295,8 @@ t3_provider = ""     # the provider's id in T3 Code; empty finds it in T3 Code's
 
 A message that starts with Jarvis's mark but whose tag is not valid is dropped (answered with a fixed refusal, never given
 to the model), whether `push_to_t3` is on or not. Nothing is pushed, and nothing fails, when `t3` is not installed or no such thread exists: the line then
-waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvis acp` logs one warning when it
-starts and `jarvis doctor` prints a note that says to install T3 Code (or set `t3_command` to its program) or turn `push_to_t3` off.
+waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvis acp` logs one startup warning and
+`jarvis doctor` reports that pushing is unavailable. Install T3 Code, point `t3_command` to its program, or turn `push_to_t3` off.
 With it off, `jarvis doctor` still prints one quiet note when T3 Code is not installed (its program is not on the path and `$T3CODE_HOME`, else
 `~/.t3`, is not a folder), recommending it and linking <https://github.com/pingdotgg/t3code>. `about_jarvis` tells the model the same
 facts (whether T3 Code is installed, and whether `push_to_t3` is on and can work) so it can recommend T3 Code when asked.
