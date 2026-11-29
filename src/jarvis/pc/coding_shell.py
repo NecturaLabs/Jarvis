@@ -291,7 +291,9 @@ class CodingShell:
                 "git, bun, tests, linters, a build. It runs headless in a sandbox that can write "
                 "only that folder and reaches the network; everything it starts is stopped when "
                 f"it ends, after at most {self._config.timeout_s:g} s, so never start a server "
-                "to keep (use browser_preview to see a page). Prefer bun to npm. Serious "
+                "to keep (use browser_preview to see a page). Prefer bun to npm. Read and "
+                "write files with read_file and write_file, not cat, sed or echo, and never "
+                "pipe output through head or tail just to shorten it. Serious "
                 "commands (deleting folders, git push, sudo) wait for the owner's yes.",
                 {
                     "type": "object",

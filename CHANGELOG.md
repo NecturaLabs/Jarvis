@@ -696,6 +696,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis speaks and writes more plainly by default (`persona.tone` "Calm, warm and plain, like a
+  sensible colleague"): each point once, a joke only after yours, and no remarks about being
+  software. A chat reply ends when the answer ends. A style you ask for changes only the wording,
+  never the facts, topics or length.
+- Coding mode starts at low thinking (1024 tokens) and raises it for a hard step, so a long run
+  keeps moving. It leaves the everyday tools out (Spotify, weather, the schedule, volume, singing,
+  voices, screen watches; `coding.tools_off`), and plans once instead of before every step.
 - With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
   or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
   to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions

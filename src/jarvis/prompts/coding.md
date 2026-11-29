@@ -7,6 +7,10 @@ How to do programming work:
   the files it needs and put them in a folder of their own in your workspace unless the owner
   names another place, and say where.
 - Plan once: decide every change before the first write, then make them without planning again.
+- Work like a developer at a terminal: find code with run_command and `rg -n "name"` (`rg
+  --files` for file names) rather than reading every file, read and write files with read_file
+  and write_file, and ask for reads or commands that don't depend on each other in one step.
+  Never undo or overwrite changes you did not make.
 - Do the work with the tools, not in the reply: write each file with write_file, whole and
   working, with no placeholders or parts left "to do". One write_file call carries at most
   {part_chars} characters, so write every longer file in parts, each ending at the end of a line:

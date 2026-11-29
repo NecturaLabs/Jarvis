@@ -639,7 +639,7 @@ the served model on the backend.
 | `vram_reserve_mib`, `expert_vram_gib`, `memory_max` | unset | The same keys of `[strata]`, for coding mode only; unset (`0`, absent, `""`): `[strata]`'s |
 | `kv_resident`, `keep_in_ram`, `pictures`, `effort_position` | unset | The same keys of `[strata]`, for coding mode only; unset (absent): `[strata]`'s. Here `0` and `""` count as set: `kv_resident = 0` leaves the run config's own, whatever `[strata]` sets. A switch that changes one restarts the model server. Pinned RAM from a larger `kv_resident` counts against `memory_max`, so raise that too |
 | `reasoning_budget_tokens` | `4096` | Strata's cap on thinking in coding mode |
-| `tools_off` | `[]` | Tools not offered in coding mode |
+| `tools_off` | the everyday tools: `spotify_*`, `weather`, `schedule_*`, `pc_volume`, `pc_media`, `set_persona`, `sing`, `set_voice`, `voice_record`, `pc_watch*` | Tools not offered in coding mode, so the coding model reads fewer tools and picks among fewer. `[]` keeps them all |
 | `write_roots` | `[]` | Folders Jarvis may also write in coding mode, besides `files.write_roots` |
 | `prompt` | `""` | Your own instructions for programming work, added to the prompt in coding mode |
 
@@ -700,8 +700,8 @@ holds only what coding changes; a key you take out keeps the channel's own value
 | `reply_tokens` | `8192` | `4096` |
 | `tool_text_chars` | `20000` | unset |
 | `memory_tokens` | unset | unset |
-| `thinking` | `medium` | `low` |
-| `thinking_tokens` | `2048` | `512` |
+| `thinking` | `low` | `low` |
+| `thinking_tokens` | `1024` | `512` |
 | `thinking_max` | unset | unset |
 | `thinking_raised_tokens` | `4096` | `2048` |
 | `auto` | `true` | `false` |
@@ -888,7 +888,7 @@ be spoken over.
 | Key | Default | What it does |
 |---|---|---|
 | `name` | `Jarvis` | What the prompt calls the assistant. It is also dropped from the start or end of a request ("Jarvis, pause"). The wake phrase is fixed by the wake word model and is not changed by this. |
-| `tone` | calm, warm, to the point, with a light touch of dry wit | How it speaks. |
+| `tone` | calm, warm and plain, like a sensible colleague | How it speaks. A style the owner asks for (`set_persona`) changes only the wording: never the facts, the topics or the length. |
 | `addendum` | empty | Your own extra instructions, added to the system prompt. |
 
 ## `[sing]`: how Jarvis sings

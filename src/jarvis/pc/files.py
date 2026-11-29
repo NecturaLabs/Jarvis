@@ -1016,7 +1016,8 @@ class FileOps:
             ),
             Operation(
                 "read_file",
-                "Read a text file on the owner's PC, in parts if long.",
+                "Read a text file on the owner's PC, in parts if long. Use it, not a shell "
+                "command, to read a file.",
                 {
                     "type": "object",
                     "properties": {
@@ -1034,7 +1035,7 @@ class FileOps:
             Operation(
                 "write_file",
                 "Create, replace, add to or edit a file (mode; edit: find, found exactly once, "
-                "becomes content).",
+                "becomes content). Its result confirms the write: don't read the file back.",
                 {
                     "type": "object",
                     "properties": {

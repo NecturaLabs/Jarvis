@@ -1172,7 +1172,7 @@ class SpotifyOps:
                 "kind=liked for the owner's saved songs (shuffled; no query). Use kind=playlist "
                 "for the owner's playlists, "
                 'with mine=true when they said "my" playlist. For "the song X by Y" set '
-                "query=X and artist=Y.",
+                'query=X and artist=Y; "something by X" or "an X song" is kind=artist, query=X.',
                 {
                     "type": "object",
                     "properties": {

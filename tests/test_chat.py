@@ -901,7 +901,9 @@ def test_a_question_nobody_answers_closes_as_a_no_after_the_ask_timeout() -> Non
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
+        # Under load the question can open and time out between two looks, so either will do:
+        # only a question that timed out answers TIMED_OUT, which the end of the test checks.
+        await _until(pilot, lambda: _question_open(app) or done.is_set())
         await _until(pilot, done.is_set)
         await pilot.pause(0.05)
         assert not app.query_one("#question").display  # the panel closed with it
