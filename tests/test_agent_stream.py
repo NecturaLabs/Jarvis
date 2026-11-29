@@ -24,7 +24,7 @@ from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry
-from jarvis.sentences import sentence_end, split_sentences
+from jarvis.sentences import first_clause_end, sentence_end, split_sentences
 from jarvis.shortcuts import Shortcut
 
 
@@ -328,6 +328,35 @@ def test_a_partial_reply_is_read_only_as_far_as_it_is_whole(
 def test_a_sentence_ends_only_where_it_really_ends(text: str, first: str | None) -> None:
     end = sentence_end(text)
     assert (None if end is None else text[:end]) == first
+
+
+@pytest.mark.parametrize(
+    ("text", "first"),
+    [
+        ("Here is what I found about owls, they sleep", "Here is what I found about owls,"),
+        ("Here is what I found about owls; they sleep", "Here is what I found about owls;"),
+        ("This is what the weather will do: rain", "This is what the weather will do:"),
+        ("Sure thing, I will look it up for you, now", "Sure thing, I will look it up for you,"),
+        ("Sure, it is fine", None),  # too short a start to be worth a sound of its own
+        ("It is 1,000,000 times bigger than we thought", None),  # no space after the comma
+        ("It starts at 7:30 on the dot and goes on a while", None),
+        ("Here is what I found about owls, ", "Here is what I found about owls,"),
+        ("Here is what I found about owls,", None),  # the white space after it has not come yet
+        ("Here is what I found about owls", None),
+    ],
+)
+def test_a_first_clause_ends_at_a_break_once_it_is_long_enough_to_say(
+    text: str, first: str | None
+) -> None:
+    end = first_clause_end(text)
+    assert (None if end is None else text[:end]) == first
+
+
+def test_a_clause_is_counted_from_where_the_search_starts() -> None:
+    text = "Done. Here is what I found about owls, they sleep"
+    end = first_clause_end(text, len("Done."))
+    assert end is not None
+    assert text[len("Done.") : end].strip() == "Here is what I found about owls,"
 
 
 def test_a_time_at_the_end_of_a_line_ends_its_sentence() -> None:

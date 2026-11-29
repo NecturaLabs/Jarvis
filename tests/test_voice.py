@@ -4746,3 +4746,109 @@ def test_a_check_is_dropped_when_the_wake_word_is_heard() -> None:
     _run(_loop(Agent(), mic, Speaker(), watching=screens))
 
     assert dropped.is_set()
+
+
+# A long wait is said once (`audio.working_line_s`): what Jarvis is doing, never over the answer.
+LONG_WAIT = CFG.model_copy(update={"working_line_s": 0.05})
+BEYOND_THE_LINE_S = 0.25  # the request keeps on this long after the line is due
+
+
+def test_a_long_wait_says_what_jarvis_is_doing_before_the_answer() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "tool_call", "op": "web_search"})
+        until(lambda: bool(speaker.said))()  # the answer is ready only after the line was said
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == ["Searching the web.", "Done."]
+
+
+def test_a_quick_reply_gets_no_working_line() -> None:
+    speaker = Speaker()
+    patient = CFG.model_copy(update={"working_line_s": 30.0})
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Paused."), Mic(*REQUEST), speaker, cfg=patient))
+
+    assert speaker.said == ["Paused."]
+
+
+def test_the_working_line_is_said_once_however_long_the_wait() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "model_call"})
+        until(lambda: bool(speaker.said))()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == ["Still thinking.", "Done."]
+
+
+def test_the_working_line_is_not_said_over_words_already_on_their_way() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Here is the first part.")
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""  # the reply was all said through `speak`
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == ["Here is the first part."]
+
+
+def test_the_working_line_is_not_said_after_a_line_about_the_model_waking() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        hooks.waking()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == [voice.WAKING, "Done."]
+
+
+def test_the_working_line_can_be_turned_off() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return "Done."
+
+    off = CFG.model_copy(update={"working_line_s": 0})
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=off))
+
+    assert speaker.said == ["Done."]
+
+
+def test_a_request_that_runs_on_its_own_gets_no_working_line() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    loop = _loop(Agent(reply), Mic(), speaker, cfg=LONG_WAIT)
+
+    loop._think("remind me", Origin.OWNER_SPEECH, scheduled=True)  # pyright: ignore[reportPrivateUsage]
+
+    assert speaker.said == []
+
+
+def test_the_working_line_timer_ends_with_the_request() -> None:
+    speaker = Speaker()
+    patient = CFG.model_copy(update={"working_line_s": 30.0})
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=patient))
+
+    assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]

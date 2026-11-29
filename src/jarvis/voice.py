@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 import numpy as np
 
 from jarvis import announce, modes
+from jarvis.activity import spoken_working, working_label
 from jarvis.agent import Declined, Hooks, NoReason
 from jarvis.audio import (
     FRAME,
@@ -709,6 +710,11 @@ class VoiceLoop:
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
+        # The working line (`audio.working_line_s`): said under `_words_lock`, which also guards
+        # the first words, so it is never queued after the answer's.
+        self._words_lock = threading.Lock()
+        self._work_label: str | None = None  # what the request is doing, from its audit events
+        self._cued = False  # a line about waiting was said, so the working line is not
         self.state = State.IDLE
 
     def _chime(self) -> None:
@@ -934,13 +940,48 @@ class VoiceLoop:
             self._speaker.hush()
         self._end_speaking()
 
+    def _note_first_words(self) -> None:
+        with self._words_lock:
+            if self._first_words is None:
+                self._first_words = time.perf_counter()
+
+    def _work_event(self, entry: dict[str, object]) -> None:
+        """Keep what the request is doing, for the working line (the agent's `recorded` hook)."""
+        label = working_label(entry)
+        if label is not None:
+            self._work_label = label
+
+    def _say_working(self) -> None:
+        """Say what the request is doing, unless words are on their way or it is already told."""
+        try:
+            if self._queue_working() and self.state is State.SPEAK:
+                self._watch_work()
+        except Exception:
+            log.exception("could not say what the request is doing")
+
+    def _queue_working(self) -> bool:
+        """Queue the working line unless words were said or are on their way; return if queued."""
+        with self._words_lock:
+            if (
+                self._first_words is not None
+                or self._cued
+                or self._asking_confirmation
+                or self._silent()
+                or self._speaker.busy
+            ):
+                return False
+            self._begin_speaking()
+            self._speaker.queue(speakable(spoken_working(self._work_label)))
+            if self._silent():  # spoken over or hushed while it was being queued
+                self._speaker.hush()
+            return True
+
     def _utter(self, text: str) -> None:
         """Queue part of a reply while the agent works on (the agent's `speak` hook)."""
         words = speakable(text)
         if not words or self._silent():
             return
-        if self._first_words is None:
-            self._first_words = time.perf_counter()
+        self._note_first_words()
         self._begin_speaking()
         for sentence in split_sentences(words):
             self._speaker.queue(sentence, track_reply=True)
@@ -955,8 +996,7 @@ class VoiceLoop:
         """
         if self._silent():
             return
-        if self._first_words is None:
-            self._first_words = time.perf_counter()
+        self._note_first_words()
         self._begin_speaking()
         self._speaker.queue_sound(sound.pcm, sound.rate, sound.lyrics, sound.times)
         if self._silent():  # spoken over or hushed while it was being queued
@@ -1005,6 +1045,7 @@ class VoiceLoop:
 
     def _cue(self, text: str) -> None:
         """Say a line while the agent works, then let the loop carry on thinking."""
+        self._cued = True
         self._try_say(text)
         if self.state is State.SPEAK:
             self._watch_work()
@@ -1468,6 +1509,19 @@ class VoiceLoop:
             time.perf_counter() - started,
         )
 
+    def _working_timer(self, *, scheduled: bool) -> threading.Timer | None:
+        """Start the timer that says what the request is doing if it takes long (or None).
+
+        A request that runs on its own says nothing: the owner did not ask for it just now.
+        """
+        if scheduled or self._cfg.working_line_s <= 0:
+            return None
+        timer = threading.Timer(self._cfg.working_line_s, self._say_working)
+        timer.name = "jarvis-working-line"
+        timer.daemon = True
+        timer.start()
+        return timer
+
     def _think(  # ruff: ignore[too-many-arguments] - request text, provenance and recording
         self,
         text: str,
@@ -1502,11 +1556,14 @@ class VoiceLoop:
             heard = self._speaker.take_heard()
             return " ".join(heard) if self._barged_request is not None else None
 
+        self._work_label, self._cued = None, False
+        working = self._working_timer(scheduled=scheduled)
         self._watch_work()
         try:
             reply = self._agent.handle(
                 text,
                 Hooks(
+                    recorded=self._work_event,
                     confirm=self._confirm,
                     confirm_key=None if self._keys is None else self._confirm_key,
                     waking=lambda: self._cue(WAKING),
@@ -1535,6 +1592,9 @@ class VoiceLoop:
                 self._said_nothing = True
             return time.perf_counter() - started - playback_s
         finally:
+            if working is not None:
+                working.cancel()
+                working.join()
             self._work_wake_at = 0.0
             self._end_speaking()
 

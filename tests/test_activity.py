@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.activity import NO_REASON_WORDS, AuditTail, describe, working_label
+from jarvis.activity import NO_REASON_WORDS, AuditTail, describe, spoken_working, working_label
 from jarvis.agent import NoReason
 from jarvis.audit import AuditLog
 from jarvis.memory import NOTED
@@ -312,6 +312,23 @@ def test_the_working_line_follows_what_jarvis_does(
     entry: dict[str, object], label: str | None
 ) -> None:
     assert working_label(entry) == label
+
+
+@pytest.mark.parametrize(
+    ("label", "line"),
+    [
+        (None, "Still thinking."),
+        ("Thinking", "Still thinking."),
+        ("Thinking harder", "Still thinking."),
+        ("Writing", "Still thinking."),
+        ("Searching the web", "Searching the web."),
+        ("Reading a page", "Reading a page."),
+        ("Talking to Spotify", "Talking to Spotify."),
+        ("Running Brand new op", "Working on it."),
+    ],
+)
+def test_the_working_line_is_said_as_a_short_line_of_speech(label: str | None, line: str) -> None:
+    assert spoken_working(label) == line
 
 
 def test_the_time_is_shown_in_local_time() -> None:

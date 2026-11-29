@@ -1070,9 +1070,20 @@ def cmd_ask(args: argparse.Namespace) -> int:
     )
     # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
     always = _terminal_confirm_always if args.yes else None
+    # On a terminal, the lines of a long answer in progress go to standard error, so the reply
+    # on standard output stays what it was; piped, nothing shows them and the model is not
+    # asked to stream.
+    progress = (
+        acp.Pace(lambda line: print(line, file=sys.stderr)).heard if sys.stderr.isatty() else None
+    )
     reply = jarvis.agent.handle(
         " ".join(args.text),
-        Hooks(confirm=confirm, confirm_always=always, waking=lambda: print("(waking up)")),
+        Hooks(
+            confirm=confirm,
+            confirm_always=always,
+            waking=lambda: print("(waking up)"),
+            progress=progress,
+        ),
     )
     print(reply)
     return 0

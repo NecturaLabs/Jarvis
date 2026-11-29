@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import io
 import json
 import logging
 import shutil
@@ -28,7 +29,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import __version__, acpstore, app, cli, config, models, modes, paths, services, voices
 from jarvis import audio as audio_module
 from jarvis import voice as voice_module
-from jarvis.agent import Hooks
+from jarvis.agent import Hooks, Progress
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
@@ -2692,6 +2693,52 @@ def test_jarvis_ask_with_yes_has_no_confirm_key(
 
     assert seen[0].confirm_key is None
     assert "I can't." in capsys.readouterr().out
+
+
+def _terminal() -> io.StringIO:
+    shown = io.StringIO()
+    shown.isatty = lambda: True  # type: ignore[method-assign]
+    return shown
+
+
+def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A long think shows lines on the terminal's error stream, never in the reply on standard out.
+    def handle(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 120, 3.0))
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    shown = _terminal()
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", shown)
+
+    assert main(["ask", "think"]) == 0
+
+    assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
+    assert capsys.readouterr().out == "Done.\n"
+
+
+def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Hooks] = []
+
+    def handle(_text: str, hooks: Hooks) -> str:
+        seen.append(hooks)
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", io.StringIO())
+
+    assert main(["ask", "think"]) == 0
+
+    assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
 
 
 @pytest.mark.parametrize(
