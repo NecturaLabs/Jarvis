@@ -1061,7 +1061,11 @@ def test_the_unit_check_runs_isolated_and_a_refused_start_is_skipped_not_failed(
     (line,) = (x for x in text.splitlines() if x.startswith("ExecCondition="))
     assert line.startswith("ExecCondition=/bin/sh -c ")
     assert f" sh {sys.executable} -I -m jarvis.ramguard --config " in line
-    assert "ExecStartPre" not in text
+    # Before a start the unit only removes a stale ready file, and that step cannot fail the unit
+    # (`-`); the memory check is never an ExecStartPre=, where a refusal would fail it.
+    pre = [x for x in text.splitlines() if x.startswith("ExecStartPre=")]
+    assert all(x.startswith("ExecStartPre=-/bin/rm ") for x in pre)
+    assert not any("ramguard" in x for x in pre)
     assert "RestartPreventExitStatus=75" not in text
     assert 1 <= ramguard.EXIT_SHORT <= 254
 

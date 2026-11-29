@@ -158,6 +158,7 @@ EnvironmentFile=<home>/state/jarvis/strata.env
 ExecCondition=/bin/sh -c "\\"$$@\\"; [ $$? -eq 75 ] && exit 75; exit 0" sh <bin>/python -I -m \
 jarvis.ramguard --config <home>/config/jarvis/config.toml \
 --profile <home>/config/jarvis/strata-profile.json
+ExecStartPre=-/bin/rm -f -- <home>/state/jarvis/strata-ready.json
 ExecStart=<home>/data/strata/terminal/current/bin/strata serve --profile \
 <home>/config/jarvis/strata-profile.json \\
   --ready-file <home>/state/jarvis/strata-ready.json

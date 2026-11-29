@@ -596,7 +596,7 @@ class VoiceLoop:
     # A request heard over Jarvis's held speech, and how long hearing it took.
     _barged_request: tuple[NDArray[np.int16], float] | None = None
 
-    def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - collaborators, each a test seam
+    def __init__(  # ruff: ignore[too-many-arguments, too-many-positional-arguments, too-many-statements] - collaborators, each a test seam
         self,
         agent: _Responder,
         mic: _Mic,
@@ -627,6 +627,7 @@ class VoiceLoop:
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
+        notices: Callable[[], list[str]] = list,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -681,6 +682,7 @@ class VoiceLoop:
         self._keys = keys
         self._due, self._ran = due, ran
         self._schedule_ready = schedule_ready
+        self._notices = notices  # the voice service's own lines to say, between requests
         self._screens = None if watching is None else _Screens(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when
@@ -1558,16 +1560,19 @@ class VoiceLoop:
         return [replace(item, late_s=item.late_s + now - at) for item, at in held]
 
     def _served_due(self) -> bool:
-        """Serve each job whose time came, if any; return whether there was one."""
+        """Serve each job whose time came, and each notice of the service; return whether any."""
+        notices = self._take_notices()
+        for text in notices:
+            self._serve(functools.partial(self._say_notice, text))
         if not self._held and not self._schedule_ready():
-            return False
+            return bool(notices)
         with modes.voice_request() as admitted:
             if not admitted:
                 return False
             due = self._take_due()
             for item in due:
                 self._serve(functools.partial(self._run_due, item))
-        if not due:
+        if not due and not notices:
             return False
         self._mic.drain()
         self._wake.reset()
@@ -1678,6 +1683,21 @@ class VoiceLoop:
             self._ran(job, outcome)
         except Exception:
             log.exception("could not keep how job %d ran", job.id)
+
+    def _take_notices(self) -> list[str]:
+        """Return the service's own lines waiting to be said (none if they cannot be read)."""
+        try:
+            return [text for text in self._notices() if text.strip()]
+        except Exception:
+            log.exception("could not read the service's notices")
+            return []
+
+    def _say_notice(self, text: str) -> None:
+        """Say a line of the service's own (the model server left down), as a reminder is said."""
+        self.state = State.SPEAK
+        announce.publish(text, announce.SERVICE)  # a text front end shows it too
+        self._chime()
+        self._say(text)
 
     def _run_due(self, due: Due) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.

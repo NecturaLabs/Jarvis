@@ -251,6 +251,17 @@ def locked() -> Generator[None]:
 
 
 @contextlib.contextmanager
+def locked_if_free() -> Generator[bool]:
+    """Hold the mode's lock if nobody holds it; yield False, holding nothing, when somebody does.
+
+    For the voice service starting a stopped model server (`strataguard`): never in the middle
+    of a switch, which stops and restarts the server itself.
+    """
+    with _locked(wait=False) as free:
+        yield free
+
+
+@contextlib.contextmanager
 def nobody_answering() -> Generator[bool]:
     """Keep requests from beginning while held; yield False when one is in flight already.
 
@@ -495,6 +506,7 @@ class Switcher:
         self._ram_reason = ram_reason
         self._clock = clock
         self._sleep = sleep
+        self._loaded = False  # whether the last restart waited for the model to load
         self._now = now
 
     def needs_restart(self, to: Mode) -> bool:
@@ -513,7 +525,7 @@ class Switcher:
             return True
         return json.dumps(profile, indent=1) + "\n" != _texts()[0]
 
-    def switch(
+    def switch(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
         self,
         to: Mode,
         by: By,
@@ -521,8 +533,13 @@ class Switcher:
         *,
         rehold: Callable[[], None] = lambda: None,
         only_if: Callable[[], bool] = lambda: True,
+        waiting: Callable[[Mode], contextlib.AbstractContextManager[object]] = (
+            lambda _to: contextlib.nullcontext()
+        ),
     ) -> Switched:
         """Put Jarvis in mode `to`; `say` gets the line for the owner before a restart.
+
+        `waiting` is held while the restarted server loads the model (a progress line).
 
         `rehold` is called once requests may begin again and before another switch can: a request
         that makes the switch itself takes its mark back there (`Answering.hold`), so it goes on
@@ -550,7 +567,7 @@ class Switcher:
                         return Switched(state.mode, error=BUSY)
                     if not only_if():
                         return Switched(read_state().mode)
-                    return self._switch(to, by, say, state)
+                    return self._switch(to, by, say, state, waiting)
             finally:
                 rehold()
 
@@ -565,7 +582,14 @@ class Switcher:
             or (_texts()[0] is not None and self.needs_restart(state.mode))
         )
 
-    def _switch(self, to: Mode, by: By, say: Callable[[str], None], state: State) -> Switched:
+    def _switch(
+        self,
+        to: Mode,
+        by: By,
+        say: Callable[[str], None],
+        state: State,
+        waiting: Callable[[Mode], contextlib.AbstractContextManager[object]],
+    ) -> Switched:
         """Make the switch from `state` to `to`, with the lock held and no request in flight."""
         began = self._clock()
         if self._config.strata.mode == "remote":
@@ -604,7 +628,9 @@ class Switcher:
         running = restart and self._units.active()
         if running:
             say(announcement(self._config, to, restart=True))
-            if not self._restart(to, state):
+            with waiting(to):
+                restarted_ok = self._restart(to, state)
+            if not restarted_ok:
                 if self._write_back(state.mode, restart=True):
                     self._settle(dataclasses.replace(state, pending=None))
                 return Switched(state.mode, restarted=True, error=self._failed(to, state))
@@ -626,7 +652,9 @@ class Switcher:
         self, to: Mode, by: By, state: State, began: float, *, restarted: bool
     ) -> Switched:
         seconds = round(self._clock() - began, 1)
-        loads = {**state.load_s, to: seconds} if restarted else state.load_s
+        # Only a switch that waited for the model's load measured how long a load takes.
+        measured = restarted and self._loaded
+        loads = {**state.load_s, to: seconds} if measured else state.load_s
         _write_state(State(to, by, self._now(), loads))
         self._audit.record(
             "mode_switched",
@@ -712,7 +740,11 @@ class Switcher:
             if self._clock() > deadline:
                 return False
             self._sleep(READY_POLL_S)
-        return server.load() if was_loaded or to == "coding" else True
+        if not (was_loaded or to == "coding"):
+            self._loaded = False  # only the server restarted: no load time was measured
+            return True
+        self._loaded = True
+        return server.load()
 
     def _failed(self, to: Mode, state: State) -> str:
         self._audit.record("mode_switch_failed", to=to, was=state.mode)

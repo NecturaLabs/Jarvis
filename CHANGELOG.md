@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The voice service starts the model server again by itself after it was killed for memory, stopped
+  by its start limit or skipped for short memory, waiting longer after each failed try. After five
+  failed tries in a row (ten minutes up in a row starts the count again) it stops and says so
+  once, aloud and in the open chat and T3 Code. A model server you
+  stopped stays stopped.
+- `jarvis start` and `jarvis model normal|coding` show a progress line while the model loads: the step
+  Strata reports, a bar, and the seconds against the last measured load. `jarvis start` waits for the
+  model; Ctrl+C ends only the wait.
+
 - `strata.resident_experts` runs Strata in its resident mode: RAM holds only the experts the card
   does not, as many as fit with `strata.min_free_ram_mib` left free, and the rest are read from the
   model file. The memory check then lets the model start beside a game that leaves too little room for
@@ -392,6 +401,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ([docs/configuration.md](docs/configuration.md#keeping-the-model-in-ram)).
 
 ### Fixed
+
+- The model server no longer stays down after it was killed outright: its unit deletes the ready file
+  a killed server leaves before each start. Before, `strata serve` refused to start beside that file,
+  every restart failed, and the start limit left Jarvis without a model until the file was removed by
+  hand.
+- A switch of modes that only restarted the model server, with no model to load, no longer records
+  that restart as the load time, so the next switch no longer promises "about 5 seconds" for a load
+  of nearly a minute.
 
 - The voice service avoids loading the coding model at startup when its idle timer has already expired.
 

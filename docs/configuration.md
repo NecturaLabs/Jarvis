@@ -478,6 +478,15 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
 - The start limit: a unit that fails five times in 15 minutes stays `failed` and shows in `jarvis status` instead
   of restarting for ever (each Strata restart reads the model again). `jarvis start` and `jarvis restart` run
   `systemctl --user reset-failed` first on a unit that is `failed`, so they bring it back.
+- The voice service brings Strata back by itself (`strataguard.py`). Every minute while it is idle it
+  reads the unit's state. A `failed` unit (killed by systemd-oomd, stopped by the start limit, crashed)
+  is reset and started again after 1, 2, 4 and 8 minutes; after five failed tries in a row (ten minutes
+  running in a row starts the count again) it is left alone and Jarvis says so once, aloud and in
+  the open text front ends. Only a local Strata is kept this way. A start the memory check skipped is tried again
+  every minute, as long as it takes, and the check decides whether there is room. A unit you stopped
+  stays stopped, and nothing starts while a switch of modes holds the mode lock.
+- Before each start the unit deletes Strata's ready file (`ExecStartPre=`). A server killed outright
+  leaves that file, and `strata serve` refuses to start beside one.
 - These options were checked with transient units on this PC (`systemd-run --user`), not with the model loaded
   on the GPU; [the playbook](playbook/README.md#owner-runs-for-the-service-units-33) lists what the owner still runs.
 

@@ -350,6 +350,7 @@ def _loop(
     ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
+    notices: Callable[[], list[str]] = list,
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -376,6 +377,7 @@ def _loop(
         due=due,
         ran=ran,
         watching=watching,
+        notices=notices,
     )
 
 
@@ -4212,6 +4214,28 @@ def test_a_due_reminder_is_published_for_text_front_ends_as_well_as_said(
     assert speaker.said == ["Reminder: take the bread out"]
     assert [(a.kind, a.text) for a in hub.recent()] == [
         ("reminder", "Reminder: take the bread out")
+    ]
+
+
+def test_a_notice_of_the_service_is_said_after_a_chime_and_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The model server it gave up on: the owner must hear it, not only an open window.
+    hub = announce.Hub()
+    monkeypatch.setattr(announce, "HUB", hub)
+    speaker = Speaker()
+    waiting = ["The model server keeps failing to start."]
+
+    def notices() -> list[str]:
+        taken, waiting[:] = list(waiting), []
+        return taken
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, notices=notices))
+
+    assert speaker.chimes == 1
+    assert speaker.said == ["The model server keeps failing to start."]
+    assert [(a.kind, a.text) for a in hub.recent()] == [
+        ("service", "The model server keeps failing to start.")
     ]
 
 

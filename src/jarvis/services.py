@@ -38,6 +38,7 @@ _TITLE_CHARS = 26  # longer, a model list cuts the name or what follows it (80 c
 # wrapper lets only the check's own refusal (`RAM_SHORT_EXIT`) through: a check that is missing,
 # will not run or crashes (a moved venv exits 203) must not keep the model server from starting.
 _SHELL = "/bin/sh"
+_RM = "/bin/rm"
 RAM_SHORT_EXIT = 75  # the unit's memory check exits with this (1 to 254 skips the start)
 _FAIL_OPEN = f'"$@"; [ $? -eq {RAM_SHORT_EXIT} ] && exit {RAM_SHORT_EXIT}; exit 0'
 _SETUP_ERROR = 2  # `jarvis run` exits with this when setup is missing; restarting cannot fix it
@@ -786,6 +787,10 @@ def strata_unit(config: Config, key_file: Path) -> str:
             exec_word(str(strata_profile_file()), "profile file"),
         ]
     )
+    # A server killed outright (systemd-oomd sends SIGKILL) leaves its ready file, and `strata
+    # serve` refuses to start beside one. Only this unit's own server writes it, and systemd runs
+    # one at a time, so before a start it is always stale. `-`: a missing file is no failure.
+    clear = f"-{exec_program(_RM, 'rm')} -f -- {exec_word(str(strata_ready_file()), 'ready file')}"
     memory = _path(s.memory_max, "memory_max")
     limit = memory_limit(memory)
     in_ram = _KEEP_IN_RAM if s.keep_in_ram else ""
@@ -806,6 +811,7 @@ Environment=PIPEWIRE_REMOTE=/nonexistent
 Environment=PULSE_SERVER=unix:/nonexistent
 EnvironmentFile={_path(key_file, "key file")}
 ExecCondition={check}
+ExecStartPre={clear}
 ExecStart={start}
 Restart=on-failure
 RestartSec=5

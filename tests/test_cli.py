@@ -1017,7 +1017,9 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
             _say: Callable[[str], None],
             *,
             only_if: Callable[[], bool] = lambda: True,
+            waiting: object = None,  # the real switch takes the progress line too
         ) -> modes.Switched:
+            del waiting
             cancelled.set()  # cancelled by the time the shared mode lock is available
             if only_if():
                 switched.append(to)
