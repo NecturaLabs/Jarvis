@@ -393,6 +393,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The voice service avoids loading the coding model at startup when its idle timer has already expired.
+
 - Memory: a request the model never answered is no longer remembered or shared as a turn; a
   request too long for the model's window (Strata's 400) now makes room by forgetting the oldest
   talk and says to ask again; the server's own token count corrects the 3-characters-a-token

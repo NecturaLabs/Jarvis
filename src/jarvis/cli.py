@@ -2040,14 +2040,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         prime=jarvis.agent.prime,
         remote_status=_remote_status(cfg, jarvis.model),
     )
-    handler.warm_at_start()  # the model loads now, so the first request does not wait for it
-    if jarvis.switcher is not None:
-        threading.Thread(
-            target=_back_when_idle,
-            args=(jarvis.switcher, loop, refresh_stop),
-            name="jarvis-mode-idle",
-            daemon=True,
-        ).start()
+    _start_model_worker(jarvis.switcher, loop, refresh_stop, handler.warm_at_start)
     speech_model.start()
     jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
     return _run_until_stopped(
@@ -2063,14 +2056,45 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
 
 
-def _back_when_idle(switcher: modes.Switcher, loop: VoiceLoop, stop: threading.Event) -> None:
-    """Return to the normal mode once coding mode went unused too long, between requests.
+def _start_model_worker(
+    switcher: modes.Switcher | None,
+    loop: VoiceLoop,
+    stop: threading.Event,
+    warm_at_start: Callable[[], None],
+) -> None:
+    """Start model warming and, where a switcher is available, watch for expired coding mode."""
+    if switcher is None:
+        warm_at_start()
+        return
+    threading.Thread(
+        target=_back_when_idle,
+        args=(switcher, loop, stop, warm_at_start),
+        name="jarvis-mode-idle",
+        daemon=True,
+    ).start()
 
-    The thread sleeps between looks, and a look reads one small file.
-    """
+
+def _back_when_idle(
+    switcher: modes.Switcher,
+    loop: VoiceLoop,
+    stop: threading.Event,
+    warm_at_start: Callable[[], None],
+) -> None:
+    """Return from expired coding mode before startup warming and between requests."""
+    _check_mode_idle(switcher)
+    if not stop.is_set():
+        warm_at_start()
     while not stop.wait(MODE_CHECK_S):
         if str(loop.state) == "idle":
-            switcher.back_if_idle()
+            _check_mode_idle(switcher)
+
+
+def _check_mode_idle(switcher: modes.Switcher) -> None:
+    """Keep warming and later idle checks available when the mode files cannot be opened."""
+    try:
+        switcher.back_if_idle()
+    except OSError as exc:
+        log.warning("could not check for an expired coding mode: %s", exc)
 
 
 def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice service's resources

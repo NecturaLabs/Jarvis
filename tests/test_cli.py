@@ -1849,6 +1849,8 @@ def _cmd_run(
     body: Callable[[_Run, Callable[[], bool]], None],
     cfg: config.Config | None = None,
     run: _Run | None = None,
+    *,
+    switcher: SimpleNamespace | None = None,
 ) -> tuple[_Run, int]:
     run = run or _Run()
     for name in ("Microphone", "Speaker", "Vad", "WakeWord", "AppAudio", "VoxtypeWatch"):
@@ -1880,7 +1882,7 @@ def _cmd_run(
         ops=ops,
         hint=lambda: "",
         audit=run.audit,
-        switcher=None,
+        switcher=switcher,
         watch=run.watch,
     )
 
@@ -2008,6 +2010,30 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     assert mic.started
     assert all(part.stopped.is_set() for part in (mic, speaker, pc_audio))
     assert run.loops[0]["pc"] is not None
+
+
+@pytest.mark.parametrize("mode_lock_error", [False, True])
+def test_startup_checks_for_expired_coding_mode_before_warming_the_model(
+    monkeypatch: pytest.MonkeyPatch, *, mode_lock_error: bool
+) -> None:
+    run = _Run()
+    checked = threading.Event()
+    warmed_during_check: list[bool] = []
+
+    def back_if_idle() -> None:
+        warmed_during_check.append(run.warmed.is_set())
+        checked.set()
+        if mode_lock_error:
+            msg = "cannot open the mode lock"
+            raise OSError(msg)
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        assert run.warmed.wait(5)
+        assert checked.is_set()
+        assert warmed_during_check == [False]
+        run.handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+    _cmd_run(monkeypatch, body, run=run, switcher=SimpleNamespace(back_if_idle=back_if_idle))
 
 
 def test_a_loop_failure_after_a_stop_ends_the_run_cleanly(
