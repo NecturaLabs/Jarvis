@@ -1008,7 +1008,7 @@ than `idle_close_s`) does nothing; ask again and Jarvis opens the page anew.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `read_roots` | `["~"]` | `~`, paths under `~/`, absolute paths | Folders whose files Jarvis may list and read (`list_dir`, `read_file`). |
+| `read_roots` | `["~"]` | `~`, paths under `~/`, absolute paths | Folders whose files Jarvis may list, read and search (`list_dir`, `read_file`, `search_files`). |
 | `write_roots` | `["~/Documents"]` | the same | Folders Jarvis may create files in, or replace, add to or edit them (`write_file`, asked first unless `bypass_consent` is on), and preview a page built there (`browser_preview`). |
 | `workspace` | `~/Documents/Jarvis` | `~`, a path under `~/`, an absolute path | Jarvis's own folder: always readable and writable whatever the roots say, and where a file written with a bare name or relative path goes. It is made mode 0700 if missing. It must be a real folder (not a link) of yours that nobody else can write to, under folders nobody else can write to or owns, root aside (unless sticky, like `/tmp`), else it is not used and `jarvis doctor` says why and which folder to `chmod go-w` (a group-writable `~` or `~/Documents` is refused even if the group is only you); it is judged again at every write. It may not be home, a hidden folder under home or inside one, hold or lie inside Jarvis's state or config folders, or use `..`. Inside it, hidden names are allowed but always asked about (secret names and `.git`, `.hg`, `.svn` are not allowed), and Jarvis does not ask before making a new file or changing one it made (with one name on disk), unless outside text is in the request or you set `write_file`'s class yourself. Replacing or adding to a file you put there asks as usual ([ADR 0025](adr/0025-workspace-folder.md)). Also the folder `/export` in the chat saves to and where `pc_shell` starts (home if it is missing or a link when the command is prepared; the question says where, and the run uses that folder). |
 | `deny` | `[]` | shell-style patterns | More names (`diary*`), paths under home (`.config/app`, `~/Documents/private`) or absolute paths (`/data/finance`) never read or written, with what is inside them. A trailing slash or a leading `./` makes no difference. An entry that could never match (`..` in it, `~` alone, another user's `~name`) is refused when the config loads. |
@@ -1016,6 +1016,14 @@ than `idle_close_s`) does nothing; ask again and Jarvis opens the page anew.
 
 A relative path (`notes.md`, `drafts/a.md`) means the workspace: `write_file` always writes it there, and
 `list_dir` and `read_file` look there first and under home if nothing of that name is in the workspace.
+
+`search_files` finds text, or file names by a glob such as `*.py`, in a folder and below it. It follows the same rules as
+`list_dir` and `read_file`: only inside `read_roots`, never what is private or hidden and shut (the names of such files
+never show up, in any mode), no link followed, and a file with a second name under home is passed over. Text is plain
+unless the call says it is a regular expression, and one that could take forever to check (a repeat inside a repeat) is
+refused. A search stops at 20,000 files, 256 MB read or 8 seconds, passes over files over 2 MB, skips `.git`, `node_modules`
+and similar folders found on the way, shows at most 50 matches unless asked for up to 200, and says when it stopped
+early. The text it shows is outside data, like a file read.
 
 Whatever the roots say, Jarvis never reads or writes keys, tokens, password stores, browser profiles,
 its own state and its own config folder (`~/.config/jarvis`, with your skills): `.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.netrc`, `.env` files, `*.pem`,
@@ -1084,7 +1092,7 @@ A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` wit
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
 its shipped class, which is `safe` for every operation but `write_file`, `browser_act` and `pc_window_close` (`confirm`) and `stop_process`
 (`strong`): `spotify_*`, `time_now`, `weather`, `web_search`, `web_read`, `reddit_search`, `reddit_read`,
-`pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `find_processes`, `open_app`,
+`pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `search_files`, `find_processes`, `open_app`,
 `sing`, `browser_open`, `browser_screenshot`; set one to `deny` to switch it off: it is then
 not offered to the model at all. `no_action`, `think_harder` and `stay_quiet` are how Jarvis answers, not tools, and
 cannot be switched off. `stop_process`

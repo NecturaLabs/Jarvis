@@ -104,8 +104,9 @@ GROUPS = (
     ),
     ToolGroup(
         "files",
-        "The owner's files: list a folder, read a file, write or change a file.",
-        ("list_dir", "read_file", "write_file"),
+        "The owner's files: list a folder, search files for text or names, read a file, write or "
+        "change a file.",
+        ("list_dir", "search_files", "read_file", "write_file"),
     ),
     ToolGroup(
         "everyday",

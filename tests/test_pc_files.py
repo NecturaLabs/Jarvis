@@ -1,6 +1,7 @@
 """Reading and writing the owner's files: only inside the allowed folders, never a secret."""
 
 import errno
+import itertools
 import os
 import stat
 import time
@@ -65,9 +66,11 @@ def _write(ops: FileOps, path: str, content: str, mode: str = "create") -> str:
 def test_reading_is_safe_and_writing_always_asks(home: Path) -> None:
     ops = {op.name: op for op in _ops(home).operations()}
 
-    assert set(ops) == {"list_dir", "read_file", "write_file"}
+    assert set(ops) == {"list_dir", "read_file", "write_file", "search_files"}
     assert ops["list_dir"].default_class is OpClass.SAFE
     assert ops["read_file"].default_class is OpClass.SAFE
+    assert ops["search_files"].default_class is OpClass.SAFE
+    assert not ops["search_files"].side_effect
     assert not ops["read_file"].side_effect
     assert not ops["list_dir"].side_effect
     assert ops["write_file"].default_class is OpClass.CONFIRM
@@ -1146,3 +1149,542 @@ def test_file_text_keeps_its_leading_spaces_and_line_breaks(home: Path) -> None:
     assert (home / "Documents" / "code.py").read_text(encoding="utf-8") == (
         "    if x:\n        y = 2\n\n"
     )
+
+
+# --- search_files -----------------------------------------------------------------------------
+
+
+def _search(ops: FileOps, path: str = "~", **args: object) -> str:
+    op = _op(ops, "search_files")
+    result = op.run(validate_args(op, {"path": path, **args}))
+    assert result.origin is Origin.FILE
+    return result.text
+
+
+@pytest.fixture
+def tree(home: Path) -> Path:
+    """A home with a few notes and sources to search, and things that must never turn up."""
+    docs = home / "Documents"
+    (docs / "notes.md").write_text("Buy milk\nCall Alice\nbuy bread\n", encoding="utf-8")
+    (docs / "plan.txt").write_text("one\ntwo\nthree milk\nfour\nfive\nsix\n", encoding="utf-8")
+    (home / "Projects" / "app").mkdir()
+    (home / "Projects" / "app" / "main.py").write_text("def milk():\n    pass\n", encoding="utf-8")
+    (home / "Projects" / "app" / "empty.py").write_text("", encoding="utf-8")
+    return home
+
+
+def test_text_is_found_with_its_file_and_line(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Documents", pattern="milk")
+
+    assert "~/Documents/notes.md:1: Buy milk" in text
+    assert "~/Documents/plan.txt:3: three milk" in text
+    assert "bread" not in text
+    assert "main.py" not in text
+
+
+def test_a_search_goes_into_subfolders_and_filters_by_file_name(tree: Path) -> None:
+    text = _search(_ops(tree), "~", pattern="milk", glob="*.py")
+
+    assert "~/Projects/app/main.py:1: def milk():" in text
+    assert "notes.md" not in text
+
+
+def test_text_is_plain_unless_it_is_asked_to_be_a_regular_expression(tree: Path) -> None:
+    (tree / "Documents" / "dots.txt").write_text("a.c\nabc\n", encoding="utf-8")
+    ops = _ops(tree)
+
+    plain = _search(ops, "~/Documents", pattern="a.c")
+    regex = _search(ops, "~/Documents", pattern="a.c", regex=True)
+
+    assert "dots.txt:1: a.c" in plain
+    assert "dots.txt:2" not in plain
+    assert "dots.txt:2: abc" in regex
+
+
+def test_case_is_kept_unless_it_is_asked_to_be_ignored(tree: Path) -> None:
+    ops = _ops(tree)
+
+    exact = _search(ops, "~/Documents", pattern="buy")
+    loose = _search(ops, "~/Documents", pattern="buy", case_insensitive=True)
+
+    assert "notes.md:3: buy bread" in exact
+    assert "notes.md:1" not in exact
+    assert "notes.md:1: Buy milk" in loose
+    assert "notes.md:3: buy bread" in loose
+
+
+def test_context_lines_are_shown_around_a_match(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Documents/plan.txt", pattern="three", context=1)
+
+    assert "plan.txt-2- two" in text
+    assert "plan.txt:3: three milk" in text
+    assert "plan.txt-4- four" in text
+    assert "five" not in text
+
+
+def test_files_mode_lists_only_the_files(tree: Path) -> None:
+    text = _search(_ops(tree), "~", pattern="milk", mode="files")
+
+    assert "~/Documents/notes.md" in text
+    assert "~/Documents/plan.txt" in text
+    assert "~/Projects/app/main.py" in text
+    assert ":1:" not in text
+    assert "Buy" not in text
+
+
+def test_count_mode_gives_the_matching_lines_of_each_file(tree: Path) -> None:
+    (tree / "Documents" / "notes.md").write_text("milk\nmilk\nbread\n", encoding="utf-8")
+
+    text = _search(_ops(tree), "~/Documents", pattern="milk", mode="count")
+
+    assert "~/Documents/notes.md: 2" in text
+    assert "~/Documents/plan.txt: 1" in text
+
+
+def test_with_only_a_glob_the_files_of_that_name_are_listed(tree: Path) -> None:
+    text = _search(_ops(tree), "~", glob="*.PY")
+
+    assert "~/Projects/app/main.py" in text
+    assert "~/Projects/app/empty.py" in text
+    assert "notes.md" not in text
+
+
+def test_a_glob_with_a_folder_matches_the_path_below_the_search_folder(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Projects", pattern="milk", glob="app/*.py")
+
+    assert "main.py:1" in text
+
+
+@pytest.mark.parametrize("glob", ["../*.md", "/etc/*", "a/../../b"])
+def test_a_glob_cannot_leave_the_folder(tree: Path, glob: str) -> None:
+    with pytest.raises(OperationError, match="glob"):
+        _search(_ops(tree), "~/Documents", pattern="x", glob=glob)
+
+
+def test_a_search_with_nothing_to_look_for_is_refused(tree: Path) -> None:
+    with pytest.raises(OperationError, match="pattern"):
+        _search(_ops(tree), "~/Documents")
+
+
+def test_no_match_is_said_plainly(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Documents", pattern="zebra")
+
+    assert "No match" in text
+    assert "zebra" in text
+
+
+def test_a_single_file_can_be_searched(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Documents/notes.md", pattern="Alice")
+
+    assert "~/Documents/notes.md:2: Call Alice" in text
+
+
+def test_the_search_arguments_are_checked_before_it_runs(tree: Path) -> None:
+    op = _op(_ops(tree), "search_files")
+
+    for bad in (
+        {},
+        {"path": "~", "extra": 1},
+        {"path": "~", "pattern": "x", "mode": "everything"},
+        {"path": "~", "pattern": "x", "context": 4},
+        {"path": "~", "pattern": "x", "limit": 0},
+        {"path": "~", "pattern": "x", "limit": 1000},
+        {"path": "~", "pattern": "x", "regex": "yes"},
+    ):
+        with pytest.raises(ArgumentError):
+            validate_args(op, bad)
+
+
+# What is never found, in any mode.
+
+_NEEDLE = "needle-in-here"
+
+
+def _plant(home: Path) -> None:
+    """Put the needle in files the owner's rules shut, and one open file beside them."""
+    for name in (
+        ".ssh/id_ed25519",
+        "Documents/server.pem",
+        "Documents/.env",
+        "Documents/aws-credentials.txt",
+        "Documents/my-password-list.txt",
+        ".config/gh/hosts.yml",
+        ".mozilla/profile/logins.json",
+        "Documents/diary/day.md",
+        ".bashrc",
+        ".cache/thing/data.txt",
+        ".config/other/app.conf",
+    ):
+        target = home / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{_NEEDLE}\n", encoding="utf-8")
+    (home / "Documents" / "open.md").write_text(f"{_NEEDLE}\n", encoding="utf-8")
+
+
+_SHUT_NAMES = (
+    "id_ed25519",
+    "server.pem",
+    ".env",
+    "aws-credentials",
+    "my-password-list",
+    "hosts.yml",
+    "logins.json",
+    "diary",
+    "day.md",
+    ".bashrc",
+    "data.txt",
+    "app.conf",
+)
+
+
+@pytest.mark.parametrize("mode", ["content", "files", "count"])
+def test_a_shut_file_never_turns_up_in_any_mode(home: Path, mode: str) -> None:
+    _plant(home)
+
+    text = _search(_ops(home, deny=["diary"]), "~", pattern=_NEEDLE, mode=mode)
+
+    assert "~/Documents/open.md" in text
+    for name in _SHUT_NAMES:
+        assert name not in text
+
+
+def test_a_shut_file_does_not_turn_up_by_its_name_either(home: Path) -> None:
+    _plant(home)
+
+    text = _search(_ops(home, deny=["diary"]), "~", glob="*")
+
+    assert "open.md" in text
+    for name in _SHUT_NAMES:
+        assert name not in text
+
+
+def test_the_owners_denied_path_and_jarvis_state_never_turn_up(home: Path) -> None:
+    state = home / ".local" / "state" / "jarvis"
+    state.mkdir(parents=True)
+    (state / "notes.txt").write_text(f"{_NEEDLE}\n", encoding="utf-8")
+    (home / "Documents" / "private").mkdir()
+    (home / "Documents" / "private" / "plan.md").write_text(_NEEDLE, encoding="utf-8")
+    (home / "Documents" / "open.md").write_text(_NEEDLE, encoding="utf-8")
+    ops = _ops(home, protected=(state,), deny=["Documents/private"], hidden_allow=[".local"])
+
+    text = _search(ops, "~", pattern=_NEEDLE)
+
+    assert "open.md" in text
+    assert "plan.md" not in text
+    assert "notes.txt" not in text
+
+
+def test_a_hidden_folder_the_owner_opened_is_searched(home: Path) -> None:
+    _plant(home)
+    ops = _ops(home, hidden_allow=[".config/other"])
+
+    text = _search(ops, "~", pattern=_NEEDLE)
+
+    assert "~/.config/other/app.conf:1" in text
+    assert ".config/gh" not in text
+
+
+@pytest.mark.parametrize(
+    ("path", "why"),
+    [
+        ("~/.ssh", "private"),
+        ("~/.config/gh", "private"),
+        ("~/.cache", "hidden"),
+        ("~/Documents/.env", "private"),
+        ("~/.bashrc", "hidden"),
+    ],
+)
+def test_a_shut_folder_or_file_cannot_be_the_place_to_search(
+    home: Path, path: str, why: str
+) -> None:
+    _plant(home)
+
+    with pytest.raises(OperationError, match=why):
+        _search(_ops(home), path, pattern=_NEEDLE)
+
+
+@pytest.mark.parametrize("path", ["/etc", "~/../outside", "~/Documents/../../outside", "~root"])
+def test_a_folder_outside_the_roots_is_refused(home: Path, path: str) -> None:
+    (home.parent / "outside").mkdir()
+    (home.parent / "outside" / "a.txt").write_text(_NEEDLE, encoding="utf-8")
+
+    with pytest.raises(OperationError, match="outside"):
+        _search(_ops(home), path, pattern=_NEEDLE)
+
+
+def test_a_search_folder_that_is_a_link_out_of_the_roots_is_refused(home: Path) -> None:
+    (home.parent / "outside").mkdir()
+    (home.parent / "outside" / "a.txt").write_text(_NEEDLE, encoding="utf-8")
+    (home / "Documents" / "way-out").symlink_to(home.parent / "outside")
+
+    with pytest.raises(OperationError, match="outside"):
+        _search(_ops(home), "~/Documents/way-out", pattern=_NEEDLE)
+
+
+def test_a_search_is_refused_in_a_folder_that_is_not_there(home: Path) -> None:
+    with pytest.raises(OperationError, match="no folder"):
+        _search(_ops(home), "~/Nowhere", pattern="x")
+
+
+def test_links_inside_the_search_are_never_followed(home: Path) -> None:
+    outside = home.parent / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text(_NEEDLE, encoding="utf-8")
+    docs = home / "Documents"
+    (docs / "out-file").symlink_to(outside / "a.txt")
+    (docs / "out-folder").symlink_to(outside)
+    (docs / "to-secret").symlink_to(home / ".ssh" / "id_ed25519")
+    (docs / "to-key-folder").symlink_to(home / ".ssh")
+    (docs / "inside").mkdir()
+    (docs / "inside" / "real.md").write_text(_NEEDLE, encoding="utf-8")
+    (docs / "alias").symlink_to(docs / "inside")
+    ops = _ops(home, read_roots=["~", str(outside)])
+
+    for mode in ("content", "files", "count"):
+        text = _search(ops, "~/Documents", pattern=_NEEDLE, mode=mode)
+        assert "real.md" in text
+        for name in ("out-file", "out-folder", "to-secret", "to-key-folder", "alias", "a.txt"):
+            assert name not in text
+    assert "out-file" not in _search(ops, "~/Documents", glob="*")
+
+
+def test_a_folder_swapped_for_a_link_during_the_search_is_not_followed(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = home.parent / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text(_NEEDLE, encoding="utf-8")
+    sub = home / "Documents" / "sub"
+    sub.mkdir()
+    (sub / "b.txt").write_text("harmless\n", encoding="utf-8")
+    real = os.open
+    swapped: list[str] = []
+
+    def swapping(path: str, flags: int, *, dir_fd: int | None = None) -> int:
+        if path == "sub" and not swapped:
+            swapped.append(path)
+            sub.rename(home / "Documents" / "sub-old")
+            sub.symlink_to(outside)
+        return real(path, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(files_module.os, "open", swapping)
+
+    text = _search(_ops(home), "~/Documents", pattern=_NEEDLE)
+
+    assert swapped
+    assert "a.txt" not in text
+
+
+def test_a_file_swapped_for_a_link_during_the_search_is_not_followed(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = home.parent / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text(_NEEDLE, encoding="utf-8")
+    victim = home / "Documents" / "swap.txt"
+    victim.write_text("harmless\n", encoding="utf-8")
+    real = os.open
+    swapped: list[str] = []
+
+    def swapping(path: str, flags: int, *, dir_fd: int | None = None) -> int:
+        if path == "swap.txt" and not swapped:
+            swapped.append(path)
+            victim.unlink()
+            victim.symlink_to(outside / "a.txt")
+        return real(path, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(files_module.os, "open", swapping)
+
+    text = _search(_ops(home), "~/Documents", pattern=_NEEDLE)
+
+    assert swapped
+    assert "swap.txt" not in text
+
+
+def test_a_file_with_a_second_name_under_home_is_not_searched(home: Path) -> None:
+    os.link(home / ".ssh" / "id_ed25519", home / "Documents" / "innocent.txt")
+    (home / ".ssh" / "id_ed25519").write_text(f"{_NEEDLE}\n", encoding="utf-8")
+
+    text = _search(_ops(home), "~/Documents", pattern=_NEEDLE)
+
+    assert "innocent" not in text
+
+
+def test_a_pipe_and_a_binary_file_are_passed_over(tree: Path) -> None:
+    os.mkfifo(tree / "Documents" / "pipe")
+    (tree / "Documents" / "photo.bin").write_bytes(b"\x89PNG\x00" + _NEEDLE.encode())
+    (tree / "Documents" / "t.txt").write_text(_NEEDLE, encoding="utf-8")
+
+    text = _search(_ops(tree), "~/Documents", pattern=_NEEDLE)
+
+    assert "t.txt" in text
+    assert "pipe" not in text
+    assert "photo.bin" not in text
+
+
+def test_version_control_and_dependency_folders_are_skipped_inside_a_search(tree: Path) -> None:
+    app = tree / "Projects" / "app"
+    for folder in (".git", "node_modules", "__pycache__"):
+        (app / folder).mkdir()
+        (app / folder / "x.txt").write_text(_NEEDLE, encoding="utf-8")
+    (app / "real.txt").write_text(_NEEDLE, encoding="utf-8")
+
+    text = _search(_ops(tree), "~/Projects", pattern=_NEEDLE)
+
+    assert "real.txt" in text
+    assert "x.txt" not in text
+
+
+# Caps.
+
+
+def test_a_search_stops_at_the_limit_and_says_there_is_more(tree: Path) -> None:
+    for n in range(30):
+        (tree / "Documents" / f"f{n:02d}.txt").write_text("hit\n", encoding="utf-8")
+
+    text = _search(_ops(tree, max_chars=20_000), "~/Documents", pattern="hit", limit=5)
+
+    assert text.count(".txt:1: hit") == 5
+    assert "more" in text.lower()
+
+
+def test_the_limit_counts_files_in_files_mode(tree: Path) -> None:
+    for n in range(30):
+        (tree / "Documents" / f"f{n:02d}.txt").write_text("hit\n", encoding="utf-8")
+
+    text = _search(
+        _ops(tree, max_chars=20_000), "~/Documents", pattern="hit", mode="files", limit=7
+    )
+
+    assert text.count("/f") == 7
+    assert "more" in text.lower()
+
+
+def test_by_default_fifty_matches_are_shown(tree: Path) -> None:
+    (tree / "Documents" / "big.txt").write_text("hit\n" * 120, encoding="utf-8")
+
+    text = _search(_ops(tree, max_chars=20_000), "~/Documents", pattern="hit")
+
+    assert text.count("big.txt:") == 50
+
+
+def test_a_result_fits_the_room_of_one_answer(tree: Path) -> None:
+    (tree / "Documents" / "big.txt").write_text(
+        "".join(f"<b>hit</b> {n} " + "x" * 80 + "\n" for n in range(200)), encoding="utf-8"
+    )
+
+    text = _search(_ops(tree, max_chars=800), "~/Documents", pattern="hit", limit=200)
+
+    assert _as_data(text) <= 800
+    assert "big.txt:1:" in text
+    assert "more" in text.lower()
+
+
+def test_a_long_line_is_cut_around_the_match(tree: Path) -> None:
+    (tree / "Documents" / "wide.txt").write_text(
+        "a" * 3000 + "MARK" + "b" * 3000 + "\n", encoding="utf-8"
+    )
+
+    text = _search(_ops(tree), "~/Documents/wide.txt", pattern="MARK")
+
+    assert "MARK" in text
+    assert len(text) < 600
+
+
+def test_control_characters_in_a_line_are_not_passed_on(tree: Path) -> None:
+    (tree / "Documents" / "esc.txt").write_text("hit \x1b[31mred\x07\n", encoding="utf-8")
+
+    text = _search(_ops(tree), "~/Documents", pattern="hit")
+
+    assert "\x1b" not in text
+    assert "\x07" not in text
+
+
+def test_a_search_stops_after_the_most_files_it_looks_at(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(20):
+        (tree / "Documents" / f"g{n:02d}.txt").write_text("nothing\n", encoding="utf-8")
+    monkeypatch.setattr(files_module, "MAX_SEARCH_FILES", 5)
+
+    text = _search(_ops(tree), "~/Documents", pattern="zebra")
+
+    assert "stopped" in text.lower()
+    assert "5 files" in text
+
+
+def test_a_search_stops_at_its_time_limit(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = itertools.count(0, 10)
+    monkeypatch.setattr(files_module, "_now", lambda: next(ticks))
+    monkeypatch.setattr(files_module, "SEARCH_SECONDS", 25)
+
+    text = _search(_ops(tree), "~", pattern="zebra")
+
+    assert "stopped" in text.lower()
+    assert "time" in text.lower()
+
+
+def test_a_file_too_big_to_search_is_passed_over_and_said(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tree / "Documents" / "huge.log").write_text("hit\n" * 50, encoding="utf-8")
+    monkeypatch.setattr(files_module, "MAX_SEARCH_FILE", 100)
+
+    text = _search(_ops(tree), "~/Documents/huge.log", pattern="hit")
+
+    assert "too big" in text.lower()
+    assert "huge.log:1" not in text
+
+
+def test_a_search_stops_after_the_most_bytes_it_reads(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(files_module, "MAX_SEARCH_BYTES", 10)
+
+    text = _search(_ops(tree), "~", pattern="zebra")
+
+    assert "stopped" in text.lower()
+
+
+# Regular expressions.
+
+
+def test_a_broken_regular_expression_is_said_plainly(tree: Path) -> None:
+    with pytest.raises(OperationError, match="regular expression"):
+        _search(_ops(tree), "~", pattern="(unclosed", regex=True)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["(a+)+$", "(a*)*b", "(.*a){30}", "(a|aa)+$", r"(\w|\d)+x", "((a+)b)+", "(?:x+y?)*"],
+)
+def test_a_regular_expression_that_can_hang_is_refused(tree: Path, pattern: str) -> None:
+    with pytest.raises(OperationError, match="repeat"):
+        _search(_ops(tree), "~", pattern=pattern, regex=True)
+
+
+def test_too_many_open_ended_repeats_are_refused(tree: Path) -> None:
+    with pytest.raises(OperationError, match="repeat"):
+        _search(_ops(tree), "~", pattern="a.*b.*c.*d.*e", regex=True)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [r"def \w+\(", "(foo|bar)+", r"^\s*import\b", "a.*b.*c", r"[a-z]{2,5}\.py", "(ab)?c", "x{3}"],
+)
+def test_ordinary_regular_expressions_are_accepted(tree: Path, pattern: str) -> None:
+    _search(_ops(tree), "~", pattern=pattern, regex=True)
+
+
+def test_a_regular_expression_finds_what_it_says(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Projects", pattern=r"def \w+\(\)", regex=True)
+
+    assert "main.py:1: def milk():" in text
+
+
+def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path) -> None:
+    (tree / "Documents" / "wide.txt").write_text("a" * 5000 + "MARK\n", encoding="utf-8")
+    ops = _ops(tree)
+
+    assert "No match" in _search(ops, "~/Documents/wide.txt", pattern="MARK.*", regex=True)
+    assert "wide.txt:1" in _search(ops, "~/Documents/wide.txt", pattern="MARK")
