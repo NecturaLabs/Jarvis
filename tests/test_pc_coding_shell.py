@@ -9,7 +9,7 @@ import pytest
 
 from jarvis.config import CodingShellConfig, FilesConfig
 from jarvis.operations import OperationError, Result, request_scope
-from jarvis.pc.coding_shell import SANDBOX_HOME, CodingShell
+from jarvis.pc.coding_shell import FENCE, FENCED, LANDLOCK_ABI, PYTHON, SANDBOX_HOME, CodingShell
 from jarvis.pc.files import Boundary
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
 from jarvis.policy import OpClass, Origin
@@ -77,7 +77,10 @@ def test_a_command_runs_in_the_project_folder_inside_the_sandbox(home: Path) -> 
     assert argv[home_at - 1 : home_at + 2] == ["--setenv", "HOME", SANDBOX_HOME]
     path = argv[argv.index("PATH") + 1]
     assert path.startswith(str(home / "tools" / "bun") + ":")
-    assert argv[-3:] == ["/bin/sh", "-c", "bun test"]
+    fence = argv.index("--", argv.index("--") + 1) + 1  # after bwrap's own options
+    assert argv[fence : fence + 5] == [PYTHON, "-I", "-S", "-c", FENCE]
+    assert argv[fence + 5 :] == [str(LANDLOCK_ABI), "53,80,443", "bun test"]
+    assert "--share-net" in argv
     assert result.origin is Origin.SHELL
     assert result.ok
 
@@ -128,3 +131,42 @@ def test_a_command_that_ran_out_of_time_says_so(home: Path) -> None:
 
     assert not result.ok
     assert "30 seconds" in result.text
+
+
+def test_a_fence_that_could_not_be_put_up_runs_nothing_and_says_so(home: Path) -> None:
+    message = "run_command: this kernel's Landlock (ABI 3) cannot fence the network"
+    runner = FakeRunner(Ran(FENCED, message))
+
+    result = _run(_shell(home, runner), "bun test", str(home / "Projects" / "game"))
+
+    assert not result.ok
+    assert not result.acted
+    assert result.text.startswith("Nothing ran")
+
+
+@pytest.mark.local
+def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> None:
+    # Run the fence itself (no sandbox): a connect to a loopback listener on an unlisted port is
+    # refused, the same connect to a port the fence lists (here the listener's own) gets through.
+    import socket  # ruff: ignore[import-outside-top-level] - only this real test opens one
+    import subprocess  # ruff: ignore[import-outside-top-level] - only this real test runs the fence
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        probe = (
+            "python3 -c 'import socket,sys; s=socket.socket(); "
+            f'sys.exit(s.connect_ex(("127.0.0.1", {port})))\''
+        )
+        fenced, listed = (
+            subprocess.run(
+                [PYTHON, "-I", "-S", "-c", FENCE, str(LANDLOCK_ABI), ports, probe],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            for ports in ("443", f"443,{port}")
+        )
+
+    assert fenced.returncode != 0, fenced.stderr  # EACCES: refused by the fence
+    assert listed.returncode == 0, listed.stderr

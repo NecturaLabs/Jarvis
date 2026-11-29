@@ -57,7 +57,11 @@ is a sandbox, not the command's words: `bwrap` inside the same limited user scop
 (`systemd-run --user --scope` with memory, CPU, task and run-time limits, behind `setpriv
 --no-new-privs`), with `/usr` and `/etc` read-only, the configured tool folders (bun, node)
 read-only and on `PATH`, an empty home and `/tmp` of its own, the project folder as the only
-place it can write, no other part of the owner's home, the network on (`bun add`, `git clone`),
+place it can write, no other part of the owner's home, the network on (`bun add`, `git clone`)
+but fenced by Landlock to TCP connects on ports 53, 80 and 443, with abstract sockets and signals
+kept inside (the shared network namespace would otherwise let a command reach T3 Code, a browser's
+debugging port or other services on loopback, and the user manager ignores IP filters on a user
+scope),
 a clean environment with `CI=1` so tools run headless, and commits made in Jarvis's name. When it
 ends, everything it started is killed. It is refused for a request that is not the owner's own
 (PC audio, a scheduled job) and offered only where `bwrap` is installed.
@@ -94,3 +98,6 @@ default browser (`omarchy-launch-browser`) and file manager (Nautilus) beside Sp
   it has no way to say which ends are serious, so it keeps the key.
 - Running `run_command` without a sandbox, guarded by the serious list alone, would leave the
   owner's home writable by any command the list misses.
+- A network namespace of its own (`pasta`, `slirp4netns`) would fence loopback by address, but
+  needs a package this PC does not have; the port fence keeps a project's tests from reaching a
+  server of their own on another port, which `browser_preview` covers for pages.

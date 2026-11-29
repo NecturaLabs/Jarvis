@@ -648,13 +648,15 @@ In coding mode, in the chat and in T3 Code (`jarvis acp`), Jarvis has `run_comma
 command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
 build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
 ([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). It needs `bwrap` (the `bubblewrap`
-package) and runs only for your own request, never one heard in PC audio or a scheduled one.
+package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
 workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
 with the limits below: `/usr` and `/etc` read-only; the `tool_paths` read-only and first on `PATH`;
 an empty home and `/tmp` of its own; the project folder the only place it can write; nothing else
-of your home; the network on; an environment of its own with `CI=1`, so tools run headless and ask
+of your home; the network on, but TCP connects only to ports 53, 80 and 443, so it cannot reach this
+PC's own services on loopback (T3 Code, a browser's debugging port, the model server) or other
+ports on your network; an environment of its own with `CI=1`, so tools run headless and ask
 nothing; commits made in the persona's name. When it ends or runs out of time, everything it
 started is killed, so a server it starts does not stay up (`browser_preview` shows a page).
 
