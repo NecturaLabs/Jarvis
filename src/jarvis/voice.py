@@ -959,15 +959,17 @@ class VoiceLoop:
             self._work_label = label
 
     def _say_working(self) -> None:
-        """Say what the request is doing, unless words are on their way or it is already told."""
+        """Queue progress without changing the request state or taking the microphone."""
         try:
-            if self._queue_working() and self.state is State.SPEAK:
-                self._watch_work()
+            chiming = self._chiming
+            if chiming is not None:
+                chiming.join()
+            self._queue_working()
         except Exception:
             log.exception("could not say what the request is doing")
 
-    def _queue_working(self) -> bool:
-        """Queue the working line unless words were said or are on their way; return if queued."""
+    def _queue_working(self) -> None:
+        """Queue only if the request has stayed quiet and still accepts speech."""
         with self._words_lock:
             if (
                 self._first_words is not None
@@ -976,12 +978,10 @@ class VoiceLoop:
                 or self._silent()
                 or self._speaker.busy
             ):
-                return False
-            self._begin_speaking()
+                return
             self._speaker.queue(speakable(spoken_working(self._work_label)))
             if self._silent():  # spoken over or hushed while it was being queued
                 self._speaker.hush()
-            return True
 
     def _utter(self, text: str) -> None:
         """Queue part of a reply while the agent works on (the agent's `speak` hook)."""
@@ -1017,6 +1017,7 @@ class VoiceLoop:
 
     def _asked_quiet(self) -> None:
         """Note that the owner asked for silence (the agent's `quiet` hook): no follow-up."""
+        self._note_told()
         self._said_nothing = True
 
     def _cancelled(self) -> bool:
@@ -1567,8 +1568,8 @@ class VoiceLoop:
             return " ".join(heard) if self._barged_request is not None else None
 
         self._work_label, self._told = None, False
-        working = self._working_timer(origin, scheduled=scheduled)
         self._watch_work()
+        working = self._working_timer(origin, scheduled=scheduled)
         try:
             reply = self._agent.handle(
                 text,

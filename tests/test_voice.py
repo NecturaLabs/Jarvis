@@ -4769,6 +4769,52 @@ def test_a_long_wait_says_what_jarvis_is_doing_before_the_answer() -> None:
     assert speaker.said == ["Searching the web.", "Done."]
 
 
+def test_the_working_line_cannot_restart_the_watcher_during_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    speaker = Speaker()
+    loop = _loop(Agent(), Mic(), speaker)
+    loop.state = State.THINK
+    ready, confirmed = threading.Event(), threading.Event()
+    watch_work = loop._watch_work  # pyright: ignore[reportPrivateUsage]
+
+    def restart_watcher() -> None:
+        ready.set()
+        assert confirmed.wait(WAIT_S)
+        watch_work()
+
+    def publish() -> None:
+        try:
+            loop._say_working()  # pyright: ignore[reportPrivateUsage]
+        finally:
+            ready.set()
+
+    monkeypatch.setattr(loop, "_watch_work", restart_watcher)
+    timer = threading.Thread(target=publish)
+    timer.start()
+    try:
+        assert ready.wait(WAIT_S)
+        loop.state = State.CONFIRM
+    finally:
+        confirmed.set()
+        timer.join(WAIT_S)
+
+    assert not timer.is_alive()
+    assert loop.state is State.CONFIRM
+    assert speaker.said == ["Still thinking."]
+
+
+def test_the_working_line_is_suppressed_when_the_owner_asked_for_silence() -> None:
+    speaker = Speaker()
+    loop = _loop(Agent(), Mic(), speaker)
+    loop.state = State.THINK
+
+    loop._asked_quiet()  # pyright: ignore[reportPrivateUsage]
+    loop._say_working()  # pyright: ignore[reportPrivateUsage]
+
+    assert speaker.said == []
+
+
 def test_a_quick_reply_gets_no_working_line() -> None:
     speaker = Speaker()
     patient = CFG.model_copy(update={"working_line_s": 30.0})

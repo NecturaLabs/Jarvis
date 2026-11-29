@@ -2325,10 +2325,10 @@ class Agent:
             self._cut(stream)  # the request is answered again in the other mode
             return ""
         if any(result.quiet for result in results):
+            hooks.quiet()
             self._cut(stream)  # the owner asked for silence: no reply, not even words before it
             if not turn.played:  # a song asked for in this request still plays, in full
                 hooks.hush()
-            hooks.quiet()
             turn.answered = True
             return ""
         if len(results) == 1 and results[0].ends and results[0].ok and results[0].spoken:
@@ -2531,8 +2531,8 @@ class Agent:
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         self._record(cut, Result(self._cut_note(name), ok=False), turn)
         if any(result.quiet for result in results):
-            hooks.hush()
             hooks.quiet()
+            hooks.hush()
             turn.answered = True
             return ""
         return None

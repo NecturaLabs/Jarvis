@@ -203,7 +203,7 @@ changes as one request moves through.
 | `TRANSCRIBE` | `THINK` | Voxtype returned text. |
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
-| `THINK` | `SPEAK` | A waiting line while the model loads or, after `audio.working_line_s` with nothing said, the working line (each then back to `THINK`), or the final reply. |
+| `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
 | `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word cancels the current request and starts the next. |
 | `THINK` | `CONFIRM` | The agent asks for a spoken yes: the question is spoken (`SPEAK`), then the loop listens in `CONFIRM`. |
 | `CONFIRM` | `THINK` or `SPEAK` | The answer is in; the call runs or is dropped, and the reply is spoken. |
@@ -236,9 +236,10 @@ A stretch of speech that ends without an interruption logs the closest score hea
 follow-up window. A sentence the speaker found wake-like (`Speaker.interruptible`) is not spoken over
 while it plays and for `GUARD_TAIL_S` (1 s) after. After
 speech that was not interrupted, `_end_speaking` drains the capture so Jarvis cannot hear itself. A
-line spoken while the agent works (`_cue`: a waiting line, a confirmation question; the working line)
-moves the loop to `SPEAK` and back to `THINK`. The working line is said at most once per request, and
-not once a waiting line was said or a question asked (`_told`). Every capture has a timeout, and a failed request ends in `IDLE`.
+waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`. After
+`audio.working_line_s` with nothing said, the timer can queue one working line while the loop stays
+in `THINK`. The timer skips it after a waiting line, a question or a request for silence.
+Every capture has a timeout, and a failed request ends in `IDLE`.
 
 ## One request, from wake word to spoken reply
 
