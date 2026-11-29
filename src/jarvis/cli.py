@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import queue
 import random
 import re
 import secrets
@@ -32,6 +33,7 @@ from jarvis import (
     config,
     control,
     handoff,
+    loadbar,
     logview,
     models,
     modes,
@@ -40,6 +42,7 @@ from jarvis import (
     ramguard,
     services,
     skills,
+    strataguard,
     t3push,
     transcripts,
     update,
@@ -90,7 +93,7 @@ from jarvis.toolswitch import ToolSetting, tool_settings, with_class
 from jarvis.web import browser
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
@@ -1997,6 +2000,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
+    notices = _Notices()
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -2030,6 +2034,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         ran=jobs.note,
         schedule_ready=jobs.may_be_due,
         watching=jarvis.watch,
+        notices=notices.take,
     )
     handler = control.Controls(
         loop,
@@ -2040,7 +2045,14 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         prime=jarvis.agent.prime,
         remote_status=_remote_status(cfg, jarvis.model),
     )
-    _start_model_worker(jarvis.switcher, loop, refresh_stop, handler.warm_at_start)
+    _start_model_worker(
+        jarvis.switcher,
+        loop,
+        refresh_stop,
+        handler.warm_at_start,
+        notices,
+        local=cfg.strata.mode == "local",
+    )
     speech_model.start()
     jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
     return _run_until_stopped(
@@ -2056,37 +2068,191 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
 
 
-def _start_model_worker(
+class _Notices:
+    """The voice service's own lines to say, put by its watchers and taken by the voice loop."""
+
+    def __init__(self) -> None:
+        """Hold nothing yet."""
+        super().__init__()
+        self._lines: list[str] = []
+        self._lock = threading.Lock()
+
+    def put(self, text: str) -> None:
+        """Keep `text` for the loop to say between requests."""
+        with self._lock:
+            self._lines.append(text)
+
+    def take(self) -> list[str]:
+        """Return the lines waiting, and forget them."""
+        with self._lock:
+            lines, self._lines = self._lines, []
+        return lines
+
+
+def _start_model_worker(  # ruff: ignore[too-many-arguments] - the voice service's parts
     switcher: modes.Switcher | None,
     loop: VoiceLoop,
     stop: threading.Event,
     warm_at_start: Callable[[], None],
+    notices: _Notices,
+    *,
+    local: bool,
 ) -> None:
-    """Start model warming and, where a switcher is available, watch for expired coding mode."""
+    """Start model warming and, where a switcher is available, watch for expired coding mode.
+
+    With a local model server (`local`), the same watch starts it again when it stopped by
+    itself, and puts a line in `notices` when it gives up.
+    """
     if switcher is None:
         warm_at_start()
         return
     threading.Thread(
         target=_back_when_idle,
-        args=(switcher, loop, stop, warm_at_start),
+        args=(switcher, loop, stop, warm_at_start, notices),
+        kwargs={"local": local},
         name="jarvis-mode-idle",
         daemon=True,
     ).start()
 
 
-def _back_when_idle(
+def _back_when_idle(  # ruff: ignore[too-many-arguments] - the voice service's parts
     switcher: modes.Switcher,
     loop: VoiceLoop,
     stop: threading.Event,
     warm_at_start: Callable[[], None],
+    notices: _Notices,
+    *,
+    local: bool,
 ) -> None:
-    """Return from expired coding mode before startup warming and between requests."""
+    """Return from expired coding mode before startup warming and between requests.
+
+    Each check also starts the model server again when it stopped by itself (`strataguard`).
+    """
+    keeper = (
+        strataguard.Keeper(
+            _KeptUnit(STRATA_UNIT),
+            tell=notices.put,
+            audit=AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}),
+            lock=modes.locked_if_free,
+        )
+        if local
+        else None
+    )
     _check_mode_idle(switcher)
     if not stop.is_set():
         warm_at_start()
     while not stop.wait(MODE_CHECK_S):
         if str(loop.state) == "idle":
             _check_mode_idle(switcher)
+            if keeper is not None:
+                _keep_server(keeper)
+
+
+class _KeptUnit:
+    """The model server's unit as `strataguard.Keeper` reads and starts it."""
+
+    def __init__(self, unit: str) -> None:
+        """Watch and start `unit`."""
+        super().__init__()
+        self._unit = unit
+
+    def state(self) -> strataguard.UnitState | None:
+        """Return the unit's state from `systemctl --user show`, None when it cannot be read."""
+        try:
+            done = subprocess.run(
+                [
+                    "systemctl",
+                    "--user",
+                    "show",
+                    "--property=LoadState,ActiveState,Result,ConditionResult",
+                    self._unit,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=SYSTEMCTL_QUERY_S,
+            )
+        except OSError, subprocess.TimeoutExpired:
+            return None
+        values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+        if done.returncode or "ActiveState" not in values or values.get("LoadState") != "loaded":
+            return None  # no unit (a remote client, or before `jarvis setup`): nothing to keep
+        return strataguard.UnitState(
+            values["ActiveState"],
+            values.get("Result", ""),
+            condition=values.get("ConditionResult", "yes") != "no",
+        )
+
+    def start(self) -> bool:
+        """Clear a failed state (and its start limit), then start the unit without waiting."""
+        _reset_failed(self._unit)
+        return _systemctl("start", "--no-block", self._unit) == 0
+
+
+@contextlib.contextmanager
+def _strata_journal() -> Generator[Iterator[str]]:
+    """Yield the model server's new lines: its journal and its engine's own log, merged.
+
+    The engine writes its counted steps (the experts copied, layer by layer) only to its log.
+    Both readers stop when the block ends.
+    """
+    commands = (
+        ["journalctl", "--user", "-u", STRATA_UNIT, "-o", "cat", "-f", "-n", "0"],
+        ["tail", "-F", "-n", "0", str(paths.state_dir() / "strata.log")],
+    )
+    readers = [
+        subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            text=True,
+        )
+        for command in commands
+    ]
+    lines: queue.Queue[str] = queue.Queue()
+
+    def pump(reader: subprocess.Popen[str]) -> None:
+        for line in reader.stdout or ():
+            lines.put(line)
+
+    for reader in readers:
+        threading.Thread(
+            target=pump, args=(reader,), name="jarvis-strata-lines", daemon=True
+        ).start()
+
+    def merged() -> Iterator[str]:
+        while any(reader.poll() is None for reader in readers) or not lines.empty():
+            try:
+                yield lines.get(timeout=0.5)
+            except queue.Empty:
+                continue
+
+    try:
+        yield merged()
+    finally:
+        for reader in readers:
+            reader.terminate()
+            try:
+                reader.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                reader.kill()
+                reader.wait()
+            if reader.stdout is not None:
+                reader.stdout.close()
+
+
+def _load_bar(mode: modes.Mode) -> loadbar.LoadBar:
+    """Return the progress line for loading `mode`'s model, measured by the last such load."""
+    return loadbar.LoadBar(modes.read_state().load_s.get(mode), _strata_journal)
+
+
+def _keep_server(keeper: strataguard.Keeper) -> None:
+    """Run one check of the model server; a failure is logged, never ends the watch."""
+    try:
+        keeper.check()
+    except Exception:
+        log.exception("could not check the model server")
 
 
 def _check_mode_idle(switcher: modes.Switcher) -> None:
@@ -3016,19 +3182,31 @@ def model_report(cfg: config.Config) -> list[str]:
     return lines
 
 
-def switch_model(
+def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
     cfg: config.Config,
     to: str,
     say: Callable[[str], None],
     source: str,
     *,
     only_if: Callable[[], bool] = lambda: True,
+    waiting: Callable[[modes.Mode], contextlib.AbstractContextManager[object]] = (
+        lambda _to: contextlib.nullcontext()
+    ),
 ) -> str:
-    """Switch to mode `to` for the owner if `only_if` still allows it under the mode lock."""
+    """Switch to mode `to` for the owner if `only_if` still allows it under the mode lock.
+
+    `waiting` is held while the model loads (the terminal's progress line).
+    """
     if to not in modes.MODES:
         return f"No mode {to}: it is normal or coding."
     wanted: modes.Mode = "coding" if to == "coding" else "normal"
-    done = _switcher(cfg, source).switch(wanted, "owner", say, only_if=only_if)
+    done = _switcher(cfg, source).switch(
+        wanted,
+        "owner",
+        say,
+        only_if=only_if,
+        waiting=waiting,
+    )
     if done.error:
         return done.error
     if done.mode != wanted:
@@ -3052,7 +3230,7 @@ def cmd_model(args: argparse.Namespace) -> int:
     if args.mode is None:
         print("\n".join(model_report(cfg)))
         return 0
-    line = switch_model(cfg, args.mode, print, "cli")
+    line = switch_model(cfg, args.mode, print, "cli", waiting=_load_bar)
     print(line)
     return 0 if line.startswith(("Now in", "Already in")) else 1
 
@@ -3269,8 +3447,42 @@ def cmd_start(_args: argparse.Namespace) -> int:
         return 1
     _reset_failed(STRATA_UNIT, JARVIS_UNIT)
     code = _systemctl("start", STRATA_UNIT, JARVIS_UNIT)
+    if not code and sys.stderr.isatty():  # where the progress line is drawn
+        _wait_for_model(cfg)
     print(f"jarvis: {_unit_state(JARVIS_UNIT)}, model server: {_unit_state(STRATA_UNIT)}")
     return code or int(_not_started(cfg, "start"))
+
+
+START_WAIT_S = 600.0  # the longest `jarvis start` shows the model's load before it stops waiting
+START_POLL_S = 1.0
+
+
+def _wait_for_model(cfg: config.Config) -> None:
+    """Show the model's load on the terminal until it is loaded or the server stops.
+
+    Ctrl+C ends only the wait: the model goes on loading in the background.
+    """
+    mode = modes.current()
+    server = _strata(modes.effective(cfg, mode))
+    try:
+        with _load_bar(mode):
+            loaded = _wait_until_loaded(server, time.monotonic() + START_WAIT_S)
+    except KeyboardInterrupt:
+        print("jarvis: stopped waiting; the model goes on loading in the background")
+        return
+    if not loaded:
+        print("jarvis: the model is still loading; jarvis status says when it is ready")
+
+
+def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
+    """Wait until the model is loaded or no load can come; return False when time ran out."""
+    while time.monotonic() < deadline:
+        # Only the voice service asks the server to load: with either stopped, no load comes.
+        stopped = {_unit_state(STRATA_UNIT), _unit_state(JARVIS_UNIT)} - _RUNNING
+        if stopped or server.status() == "loaded":
+            return True
+        time.sleep(START_POLL_S)
+    return False
 
 
 def cmd_stop(_args: argparse.Namespace) -> int:

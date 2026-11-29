@@ -1,5 +1,6 @@
 """Coding mode: what it lays over the config, the state every process shares, and the switch."""
 
+import contextlib
 import json
 import os
 import threading
@@ -14,7 +15,7 @@ from jarvis import modes, paths, services
 from jarvis.config import CodingConfig, Config, StrataConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 
 @pytest.fixture
@@ -364,6 +365,29 @@ def test_the_next_switch_says_how_long_the_model_took_to_load(tmp_path: Path) ->
     switcher.switch("coding", "owner", said.append)
 
     assert said == ["Switching to the coding model, flash-coder. It takes about 20 seconds."]
+
+
+def test_a_switch_that_loads_no_model_keeps_the_measured_load_time(tmp_path: Path) -> None:
+    # A switch from an unloaded model only restarts the server, in seconds; taking that as the
+    # load time made the next switch promise "about 5 seconds" for a load of nearly a minute.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock = _Clock()
+    server = _Server(on_load=lambda: clock.sleep(22.0))
+    switcher = _switcher(cfg, _Units(), server, _Audit(), clock=clock)
+    switcher.switch("coding", "owner")
+    switcher.switch("normal", "owner")  # the model was loaded: loaded again, 22 s
+    switcher.switch("coding", "owner")
+    server.state = "unloaded"
+    switcher.switch("normal", "owner")  # nothing loaded: only the restart
+    switcher.switch("coding", "owner")
+    said: list[str] = []
+
+    switcher.switch("normal", "owner", said.append)
+
+    assert said == [
+        "Switching to the usual model, flash-q4. It takes about 20 seconds.",
+    ]
 
 
 def test_a_switch_to_the_mode_jarvis_is_in_changes_nothing(tmp_path: Path) -> None:
@@ -819,3 +843,32 @@ def test_a_mark_two_calls_hold_is_not_let_go_for_the_switch_of_one(tmp_path: Pat
     assert not let_go
     assert done.error == modes.BUSY
     assert (modes.current(), units.restarts) == ("normal", 0)
+
+
+def test_the_progress_line_is_held_while_the_restarted_server_loads(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    events: list[str] = []
+    server = _Server(on_load=lambda: events.append("load"))
+
+    @contextlib.contextmanager
+    def waiting(to: modes.Mode) -> Generator[None]:
+        events.append(f"show {to}")
+        try:
+            yield
+        finally:
+            events.append("hide")
+
+    _switcher(cfg, _Units(), server, _Audit()).switch("coding", "owner", waiting=waiting)
+
+    assert events == ["show coding", "load", "hide"]
+
+
+def test_the_mode_lock_is_taken_only_when_free(tmp_path: Path) -> None:
+    del tmp_path
+    with modes.locked_if_free() as first:
+        assert first
+        with modes.locked_if_free() as second:  # another open file: held, so not free
+            assert not second
+    with modes.locked_if_free() as again:
+        assert again

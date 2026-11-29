@@ -61,6 +61,20 @@ def test_the_strata_unit_for_a_normal_config(tmp_path: Path) -> None:
     assert text.endswith("WantedBy=graphical-session.target\n")
 
 
+def test_the_strata_unit_clears_a_ready_file_a_killed_server_left(tmp_path: Path) -> None:
+    # A server killed outright (systemd-oomd, SIGKILL) leaves its ready file, and `strata serve`
+    # refuses to start beside one, so every restart failed until the start limit stopped it.
+    cfg = _config(tmp_path)
+    ready = services.strata_ready_file()
+
+    lines = _lines(services.strata_unit(cfg, tmp_path / "strata.env"))
+
+    clear = f"ExecStartPre=-/bin/rm -f -- {ready}"
+    assert clear in lines
+    start = next(i for i, line in enumerate(lines) if line.startswith("ExecStart="))
+    assert lines.index(clear) < start
+
+
 def test_the_strata_unit_keeps_the_model_in_ram_unless_told_not_to(tmp_path: Path) -> None:
     key = tmp_path / "state" / "jarvis" / "strata.env"
     kept = _config(tmp_path)
