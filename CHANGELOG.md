@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `[plugins.always_on] coding` names the skills always on in coding mode, which every channel uses
+  instead of its own, so a reply style meant for talk stays out of programming work. The `craft` plugin in
+  NecturaLabs/jarvis-plugins has two for it: `craft:conventions` (one folder, git, separate files,
+  tests, lint, a README, bun, headless runs, a todo list and cleanup) and `craft:frontend-design`
+  (how a page should look and work, and checking it by eye).
 - The voice service starts the model server again by itself after it was killed for memory, stopped
   by its start limit or skipped for short memory, waiting longer after each failed try. After five
   failed tries in a row (ten minutes up in a row starts the count again) it stops and says so
@@ -405,6 +410,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A plain file in a plugin's `skills` folder, such as a README, is passed over instead of being
+  reported as a skill folder with a bad name.
 - The model server no longer stays down after it was killed outright: its unit deletes the ready file
   a killed server leaves before each start. Before, `strata serve` refused to start beside that file,
   every restart failed, and the start limit left Jarvis without a model until the file was removed by

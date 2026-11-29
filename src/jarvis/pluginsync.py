@@ -763,6 +763,7 @@ def _uninstall(ref: str, cfg: config.Config) -> int:
             update={
                 "chat": [skill for skill in on.chat if not skill.startswith(f"{name}:")],
                 "voice": [skill for skill in on.voice if not skill.startswith(f"{name}:")],
+                "coding": [skill for skill in on.coding if not skill.startswith(f"{name}:")],
             }
         ),
         always_on_args={

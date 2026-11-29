@@ -1012,6 +1012,8 @@ class PluginsAlwaysOn(_Section):
 
     chat: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
     voice: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
+    # In coding mode (the chat and T3 Code) these are on instead of the chat's.
+    coding: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
 
 
 class PluginsConfig(_Section):

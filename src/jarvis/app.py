@@ -331,10 +331,11 @@ def system_prompt(
     style = prompts.joinpath(f"{channel}.md").read_text(encoding="utf-8")
     words = int(round(config.chat.reply_tokens * WORDS_PER_TOKEN, -1))
     extra = plugins.loaded(config.plugins, config.data_dir)
+    slot = "coding" if coding else channel  # coding work has its own always-on skills
     listed = tuple(
         skill
         for skill in skills.available(extra=extra.skills)
-        if skill.name not in extra.always_on(channel)  # their text is in the prompt already
+        if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
     fill = {
         "toolbox": toolbox_section(registry)
@@ -359,7 +360,7 @@ def system_prompt(
         text += prompts.joinpath("coding.md").read_text(encoding="utf-8")
     for key, value in fill.items():
         text = text.replace("{" + key + "}", value)
-    text += extra.text(channel)
+    text += extra.text(slot)
     if config.persona.addendum.strip():
         text += f"\nThe owner's own instructions:\n{config.persona.addendum.strip()}\n"
     if coding and config.coding.prompt.strip():
