@@ -682,6 +682,7 @@ STUBS: dict[str, Stub] = {
     "run_command": _say("Exit status 0.\n12 pass, 0 fail", Origin.SHELL),
     "pc_power": _of(lambda a: f"In 10 seconds Jarvis will {a.get('action')}. Say so now."),
     "list_dir": _say("Documents: Budget.ods, CV.pdf, notes.txt, notes/, recipe.txt", Origin.FILE),
+    "search_files": _say("~/Documents/notes.txt:3: Buy bread.", Origin.FILE),
     "read_file": _say(
         "Buy bread. Call the dentist on Friday. Renew the library card.", Origin.FILE
     ),

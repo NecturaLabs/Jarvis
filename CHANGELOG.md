@@ -17,6 +17,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   text the same way. A clause that says something was done still waits for its whole sentence.
 - `jarvis ask` on a terminal shows the same progress lines T3 Code gets (what the model is writing, how
   many tokens) on standard error while it works; the reply on standard output is unchanged.
+- Jarvis can search your files for text or file names (`search_files`): matching lines with their file and line
+  number, just the files, or matches per file, in a folder and below it, optionally for a name like `*.py`. It reads
+  only what it may read (`[files]`), never what is private or shut, follows no link, and stops at a limit on
+  matches, files, time and size, saying so. A regular expression is matched in a child process that is stopped at
+  the time limit, so one slow pattern cannot hold Jarvis.
 - In coding mode, in the chat and T3 Code, Jarvis runs commands in a project folder with
   `run_command` (`git`, `bun`, tests, a build): in a sandbox that can write only that folder, sees
   none of the rest of your home, reaches the network, and stops everything it started when it ends

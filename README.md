@@ -42,7 +42,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
 - **Your PC:** ask how the PC is doing, in any words, for its CPU, graphics card, VRAM, memory,
-  temperatures and disks. Jarvis can list and read your files (your home folder by default, hidden ones
+  temperatures and disks. Jarvis can list, search and read your files (your home folder by default, hidden ones
   only for the desktop's own settings) and create or change text files in `~/Documents`, asking first unless you turned questions
   off. It has a workspace folder of its own (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default and
   where a new file never waits on a question. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).

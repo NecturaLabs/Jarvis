@@ -37,7 +37,8 @@ import os
 import re
 import secrets
 import stat
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from jarvis.config import FilesConfig
+    from jarvis.pc.regexwork import RegexWorker
     from jarvis.pc.workspace import Ledger
 
 NEW_FILE = "a new file in the workspace"  # `FileOps.unasked`: the reasons a write needs no yes
@@ -151,6 +153,25 @@ SECRET_PATHS = (
 SYSTEM_FOLDERS = tuple(Path(name) for name in SYSTEM_FOLDER_NAMES)
 # Folders whose contents run programs (hooks): never written, even in the workspace.
 _VERSION_CONTROL = frozenset({".git", ".hg", ".svn"})
+
+# A search (`search_files`) is cut short at any of these, and says so.
+SEARCH_LIMIT = 50  # matches shown unless the call asks for fewer or more
+MAX_SEARCH_LIMIT = 200
+MAX_SEARCH_FILES = 20_000  # files looked at in one search
+MAX_SEARCH_FILE = 2 * 1024 * 1024  # a file bigger than this is passed over
+MAX_SEARCH_BYTES = 256 * 1024 * 1024  # text read in one search
+SEARCH_SECONDS = 8.0
+MAX_SEARCH_DEPTH = 24
+MAX_PATTERN = 300
+MATCH_WIDTH = 600  # how much of a line a regular expression looks at
+SNIPPET_WIDTH = 200  # how much of a matching line is shown
+MAX_OPEN_REPEATS = 3  # open-ended repeats (`*`, `+`) in one regular expression
+_WIDE_REPEAT = 20  # `{n,m}` with a bigger `m` is as costly as an open-ended repeat
+_SKIPPED_FOLDERS = frozenset(
+    {*_VERSION_CONTROL, "node_modules", "__pycache__", ".venv", ".mypy_cache", ".pytest_cache"}
+)
+_now = time.monotonic  # a search's clock, apart from every other use of the time
+_REPEAT_COUNT = re.compile(r"\{(\d*)(,?)(\d*)\}")
 
 
 class FileRefusalError(OperationError):
@@ -537,8 +558,237 @@ def _when(timestamp: float) -> str:
     return f"{datetime.fromtimestamp(timestamp).astimezone():%Y-%m-%d %H:%M}"
 
 
+# --- searching ----------------------------------------------------------------------------------
+
+
+class _StopError(Exception):
+    """The search ends here: `reason` is "more" (the limit), "files", "bytes" or "time"."""
+
+    def __init__(self, reason: str) -> None:
+        """Keep the reason."""
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(slots=True)
+class _Group:
+    """A group of a regular expression as `_regex_problem` reads it."""
+
+    alts: list[str] = field(default_factory=list[str])  # each alternative's first character
+    open_repeat: bool = False  # holds a repeat that is open-ended or large
+    starting: bool = True  # the next thing read is the start of an alternative
+
+
+def _note(group: _Group, token: str) -> None:
+    """Record the first thing of an alternative: a plain character, or "*" for anything else."""
+    if group.starting:
+        group.alts.append(token)
+        group.starting = False
+
+
+def _repeat(pattern: str, at: int) -> tuple[int, bool] | None:
+    """Return the length of the repeat that starts at `at` and whether it is open-ended or large."""
+    char = pattern[at]
+    wide, length = char in "*+", 1
+    if char == "{":
+        found = _REPEAT_COUNT.match(pattern, at)
+        if found is None or not (found.group(1) or found.group(3)):
+            return None
+        low, comma, high = found.groups()
+        wide = (bool(comma) and (not high or int(high) > _WIDE_REPEAT)) or (
+            not comma and int(low) > _WIDE_REPEAT
+        )
+        length = found.end() - at
+    elif char != "?" and not wide:
+        return None
+    if pattern[at + length : at + length + 1] in {"?", "+"}:  # lazy or possessive
+        length += 1
+    return length, wide
+
+
+def _class_end(pattern: str, at: int) -> int:
+    """Return where the character class that starts at `at` ends."""
+    end = at + 1
+    if pattern[end : end + 1] == "^":
+        end += 1
+    if pattern[end : end + 1] == "]":
+        end += 1
+    while end < len(pattern) and pattern[end] != "]":
+        end += 2 if pattern[end] == "\\" else 1
+    return end + 1
+
+
+def _group_start(pattern: str, at: int) -> tuple[int, bool]:
+    """Return where the `(` at `at` ends and whether it opens a group (a flag does not)."""
+    if not pattern.startswith("(?", at):
+        return at + 1, True
+    kind, after = pattern[at + 2 : at + 3], pattern[at + 3 : at + 4]
+    if kind in {":", "=", "!", ">"}:
+        return at + 3, True
+    if kind == "<" and after in {"=", "!"}:
+        return at + 4, True
+    if kind == "<" or (kind == "P" and after == "<"):
+        return pattern.index(">", at) + 1, True
+    flags = re.compile(r"\(\?[aiLmsux-]+([:)])").match(pattern, at)
+    if flags is not None:
+        return flags.end(), flags.group(1) == ":"
+    return pattern.index(")", at) + 1, False  # a comment or a named back-reference
+
+
+def _regex_problem(pattern: str) -> str:
+    """Return why a regular expression is refused as too costly to run, or "" when it is fine.
+
+    Python's matcher backtracks, so a repeat inside a repeat (`(a+)+`), alternatives that start
+    alike inside a repeat (`(a|aa)*`), or several open-ended repeats on one line can take
+    longer than any search may. These are refused; a plain-text search has none of them.
+    The pattern has compiled already, so its brackets match.
+    """
+    groups = [_Group()]
+    closed: _Group | None = None  # the group just closed: a repeat after it applies to it
+    open_ended, at = 0, 0
+    while at < len(pattern):
+        char = pattern[at]
+        found = _repeat(pattern, at) if char in "*+?{" else None
+        if found is not None:
+            length, wide = found
+            if wide:
+                open_ended += 1
+                if closed is not None and (closed.open_repeat or _overlapping(closed)):
+                    return (
+                        "has a repeat inside a repeat, such as (a+)+, which can take forever "
+                        "to check. Say it more simply, or search for plain text"
+                    )
+                groups[-1].open_repeat = True
+            closed, at = None, at + length
+        elif char == "|":
+            _note(groups[-1], "*")
+            groups[-1].starting, closed, at = True, None, at + 1
+        elif char == ")":
+            done = groups.pop()
+            _note(done, "*")
+            groups[-1].open_repeat = groups[-1].open_repeat or done.open_repeat
+            closed, at = done, at + 1
+        elif char == "(":
+            _note(groups[-1], "*")
+            at, opens = _group_start(pattern, at)
+            if opens:
+                groups.append(_Group())
+            closed = None
+        else:
+            _note(groups[-1], char if char not in ".^$[\\" else "*")
+            closed = None
+            at = _class_end(pattern, at) if char == "[" else at + (2 if char == "\\" else 1)
+    if open_ended > MAX_OPEN_REPEATS:
+        return (
+            f"has more than {MAX_OPEN_REPEATS} open-ended repeats (* or +), which can take "
+            "forever to check. Say it more simply, or search for plain text"
+        )
+    return ""
+
+
+def _overlapping(group: _Group) -> bool:
+    """Return whether two alternatives of a group can start alike (an empty one always can)."""
+    starts = [alt.casefold() for alt in group.alts]
+    return len(starts) > 1 and (len(set(starts)) < len(starts) or "*" in starts)
+
+
+def _glob_problem(glob: str) -> str:
+    """Return why a file-name filter is refused, or "" when it is fine."""
+    if glob.startswith("/") or "\x00" in glob or ".." in glob.split("/"):
+        return "must be a name pattern such as *.py or src/*.py, with no .. and no leading /"
+    return ""
+
+
+def _glob_matches(glob: str, name: str, below: str) -> bool:
+    """Return whether a file matches the filter: its name, or its path below the search folder."""
+    return fnmatch.fnmatchcase((below if "/" in glob else name).casefold(), glob.casefold())
+
+
+def _matcher(pattern: str, *, regex: bool, fold: bool) -> re.Pattern[str]:
+    """Return what finds `pattern` in a line: plain text unless `regex`, which may be refused.
+
+    Raises:
+        FileRefusalError: the regular expression is not valid or could take forever to check.
+    """
+    flags = re.IGNORECASE if fold else 0
+    if not regex:
+        return re.compile(re.escape(pattern), flags)
+    try:
+        compiled = re.compile(pattern, flags)
+    except (re.error, RecursionError, OverflowError) as exc:
+        msg = f"That is not a valid regular expression: {exc}."
+        raise FileRefusalError(msg) from exc
+    if problem := _regex_problem(pattern):
+        msg = f"The pattern {problem}."
+        raise FileRefusalError(msg)
+    return compiled
+
+
+def _start(scan: _Search, matcher: re.Pattern[str], number: int, line: str) -> int:
+    """Return where line `number`'s match starts: the worker's answer, or plain text found here."""
+    if scan.worker is not None:
+        return scan.starts.get(number, 0)
+    found = matcher.search(line)
+    return found.start() if found else 0
+
+
+def _count(number: int, noun: str) -> str:
+    """Return a count with its noun: "1 file", "3 files"."""
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _stopped_words(reason: str) -> str:
+    """Return how a search that was cut short says what cut it."""
+    return {
+        "files": f"after looking at {MAX_SEARCH_FILES} files",
+        "bytes": f"after reading {_size(MAX_SEARCH_BYTES)} of text",
+        "time": f"at its time limit of {SEARCH_SECONDS:g} seconds",
+    }[reason]
+
+
+def _snippet(line: str, start: int) -> str:
+    """Return a line to show: control characters marked, a long one cut around `start`."""
+    line = line.rstrip("\r")
+    first = 0
+    if len(line) > SNIPPET_WIDTH:
+        first = max(0, start - SNIPPET_WIDTH // 3)
+        shown = line[first : first + SNIPPET_WIDTH]
+        line = ("…" if first else "") + shown + "…"
+    return "".join(ch if ch.isprintable() else "\ufffd" for ch in line.replace("\t", " "))
+
+
+@dataclass(slots=True)
+class _Search:
+    """What one `search_files` call looks for and has found so far."""
+
+    matcher: re.Pattern[str] | None  # none: only file names are looked for
+    literal: bool
+    glob: str
+    mode: str
+    context: int
+    limit: int
+    deadline: float
+    worker: RegexWorker | None = None  # matches a regular expression apart, killed at the deadline
+    starts: dict[int, int] = field(default_factory=dict[int, int])  # the worker's, per line
+    files: int = 0  # looked at
+    read: int = 0  # bytes
+    too_big: int = 0
+    hits: int = 0  # matching lines (`content`) or files (the other modes)
+    matched_files: int = 0
+    out: list[str] = field(default_factory=list[str])
+
+    def tick(self) -> None:
+        """Stop when the time is up.
+
+        Raises:
+            _StopError: the time limit was reached.
+        """
+        if _now() > self.deadline:
+            raise _StopError("time")
+
+
 class FileOps:
-    """`list_dir`, `read_file` and `write_file` within a `Boundary`.
+    """`list_dir`, `read_file`, `search_files` and `write_file` within a `Boundary`.
 
     `max_chars` is the room for one result, so a long file is read in parts the model can ask for.
     `part_chars` is the most text one write carries, so a long file is written in parts too: one
@@ -722,6 +972,326 @@ class FileOps:
             return False, entry.name, f"- {entry.name}{link}"
         size, when = _size(info.st_size), _when(info.st_mtime)
         return False, entry.name, f"- {entry.name}{link}  {size}  {when}"
+
+    # --- searching ----------------------------------------------------------------------------
+
+    def search_files(self, args: dict[str, Any]) -> Result:
+        """Find text, or file names, in a folder and below it, within what may be read.
+
+        Every folder and file is walked by name from an open folder, following no link, and judged
+        by the same rules as `list_dir` and `read_file` before it is read: outside the read roots,
+        private, hidden and shut, or with a second name under home, it is passed over unseen, so
+        its name and lines never reach the result.
+
+        Raises:
+            FileRefusalError: the folder is not allowed, the filter or the pattern is refused, or
+                there is nothing to look for.
+        """
+        pattern, name_filter = str(args.get("pattern", "")), str(args.get("glob", "")).strip()
+        if name_filter and (problem := _glob_problem(name_filter)):
+            msg = f"The glob {problem}."
+            raise FileRefusalError(msg)
+        if not pattern and not name_filter:
+            msg = "Give a pattern to look for, a glob for file names, or both."
+            raise FileRefusalError(msg)
+        regex = args.get("regex") is True
+        matcher = (
+            _matcher(pattern, regex=regex, fold=args.get("case_insensitive") is True)
+            if pattern
+            else None
+        )
+        path = self._boundary.readable(str(args["path"]), folder=True)
+        shown = self._boundary.show(path)
+        if not path.exists():
+            msg = f"There's no folder or file {shown}."
+            raise FileRefusalError(msg)
+        scan = _Search(
+            matcher,
+            not regex,
+            name_filter,
+            str(args.get("mode", "content")),
+            int(args.get("context", 0)),
+            max(1, min(int(args.get("limit", SEARCH_LIMIT)), MAX_SEARCH_LIMIT)),
+            _now() + SEARCH_SECONDS,
+        )
+        stopped = ""
+        try:
+            if regex and pattern:
+                from jarvis.pc.regexwork import RegexWorker  # ruff: ignore[import-outside-top-level] - starts a program: loaded only for a regular expression
+
+                scan.worker = RegexWorker(pattern, fold=args.get("case_insensitive") is True)
+            self._search(scan, path, shown)
+        except _StopError as stop:
+            stopped = stop.reason
+        except OSError as exc:  # the matcher child could not start
+            msg = f"I couldn't search with a regular expression here: {exc.strerror or exc}."
+            raise FileRefusalError(msg) from exc
+        finally:
+            if scan.worker is not None:
+                scan.worker.close()
+        return Result(self._found(scan, shown, pattern, stopped), Origin.FILE)
+
+    def _search(self, scan: _Search, path: Path, shown: str) -> None:
+        """Walk the folder (or look at the one file) `path`, which may be read.
+
+        Raises:
+            FileRefusalError: the folder could not be opened.
+        """
+        single = not path.is_dir()
+        try:
+            folder = _open_folder(path.parent if single else path)
+        except OSError as exc:
+            msg = (
+                f"The way to {shown} changed (a folder became a link), so I didn't search it."
+                if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
+                else f"I couldn't search {shown}: {exc.strerror}."
+            )
+            raise FileRefusalError(msg) from exc
+        try:
+            if single:
+                if not self._shut(path, folder=False):
+                    self._look(scan, folder, path, path.name)
+            else:
+                self._walk(scan, folder, path, "", 0)
+        finally:
+            os.close(folder)
+
+    def _shut(self, path: Path, *, folder: bool) -> bool:
+        """Return whether a path found on the way is shut: not even its name may be shown."""
+        return (
+            not _inside(path, self._boundary.read_roots)
+            or self._boundary.secret(path)
+            or self._boundary.hidden_closed(path, folder=folder)
+        )
+
+    def _walk(self, scan: _Search, fd: int, folder: Path, below: str, depth: int) -> None:
+        """Look at what is in the open folder `fd` (`folder` on disk), then at the folders in it.
+
+        A link is passed over whatever it points at, and a folder is opened by name from this one
+        without following a link, so one swapped in since the listing is refused by the system.
+        """
+        try:
+            with os.scandir(fd) as found:
+                entries = list(itertools.islice(found, MAX_SCANNED + 1))
+        except OSError:
+            return
+        entries = sorted(entries[:MAX_SCANNED], key=lambda entry: entry.name.casefold())
+        for entry in entries:
+            scan.tick()
+            try:  # neither is true of a link: it is passed over whatever it points at
+                is_folder, is_file = (
+                    entry.is_dir(follow_symlinks=False),
+                    entry.is_file(follow_symlinks=False),
+                )
+            except OSError:
+                continue
+            child = folder / entry.name
+            if not (is_folder or is_file) or self._shut(child, folder=is_folder):
+                continue
+            if is_file:
+                self._look(scan, fd, child, f"{below}{entry.name}")
+            elif entry.name not in _SKIPPED_FOLDERS and depth < MAX_SEARCH_DEPTH:
+                try:
+                    inner = os.open(entry.name, _FOLDER_FLAGS, dir_fd=fd)
+                except OSError:
+                    continue
+                try:
+                    self._walk(scan, inner, child, f"{below}{entry.name}/", depth + 1)
+                finally:
+                    os.close(inner)
+
+    def _look(self, scan: _Search, fd: int, path: Path, below: str) -> None:
+        """Look at one file `path`, `below` the search folder, named in the open folder `fd`.
+
+        Raises:
+            _StopError: a limit of the search was reached.
+        """
+        if scan.glob and not _glob_matches(scan.glob, path.name, below):
+            return
+        scan.files += 1
+        if scan.files > MAX_SEARCH_FILES:
+            raise _StopError("files")
+        shown = self._boundary.show(path)
+        matcher = scan.matcher
+        if matcher is None:
+            self._hit_file(scan, shown, "")
+            return
+        data = self._slurp(scan, fd, path)
+        if data is None:
+            return
+        lines = data.decode("utf-8", errors="replace").split("\n")
+        if lines and not lines[-1]:
+            lines.pop()
+        matched = self._matching(scan, matcher, lines)
+        if not matched:
+            return
+        if scan.mode == "content":
+            self._hit_lines(scan, matcher, shown, lines, matched)
+        else:
+            self._hit_file(scan, shown, f": {len(matched)}" if scan.mode == "count" else "")
+
+    def _slurp(self, scan: _Search, fd: int, path: Path) -> bytes | None:
+        """Return a text file's bytes, or None when it is not to be searched.
+
+        It is opened by name from the open folder without following a link or blocking on a pipe;
+        what is opened must be a regular file, with one name when under home (as `read_file`).
+
+        Raises:
+            _StopError: reading it would pass the most a search reads.
+        """
+        try:
+            file = os.open(
+                path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd
+            )
+        except OSError:
+            return None
+        try:
+            info = os.fstat(file)
+            if not stat.S_ISREG(info.st_mode) or (
+                info.st_nlink > 1 and path.is_relative_to(self._boundary.home)
+            ):
+                return None
+            if info.st_size > MAX_SEARCH_FILE:
+                scan.too_big += 1
+                return None
+            if scan.read + info.st_size > MAX_SEARCH_BYTES:
+                raise _StopError("bytes")
+            with os.fdopen(os.dup(file), "rb") as handle:
+                data = handle.read(MAX_SEARCH_FILE + 1)
+        finally:
+            os.close(file)
+        if len(data) > MAX_SEARCH_FILE:  # it grew since it was measured
+            scan.too_big += 1
+            return None
+        scan.read += len(data)
+        return None if b"\x00" in data[:BINARY_PROBE] else data
+
+    @staticmethod
+    def _matching(scan: _Search, matcher: re.Pattern[str], lines: list[str]) -> list[int]:
+        """Return the numbers (from 0) of the lines that match: all, or enough for the mode.
+
+        A regular expression is matched by the search's worker, which is stopped at the deadline
+        however long one line takes; plain text is matched here, in time linear in the line.
+
+        Raises:
+            _StopError: the time limit was reached.
+        """
+        found: list[int] = []
+        room = scan.limit - scan.hits + 1 if scan.mode == "content" else 1
+        if scan.worker is not None:
+            scan.tick()
+            try:
+                hits = scan.worker.search(
+                    [line[:MATCH_WIDTH] for line in lines],
+                    len(lines) if scan.mode == "count" else room,
+                    scan.deadline,
+                )
+            except TimeoutError:
+                raise _StopError("time") from None
+            scan.starts = dict(hits)
+            return [index for index, _start in hits]
+        for index, line in enumerate(lines):
+            if index % 2000 == 0:
+                scan.tick()
+            if matcher.search(line if scan.literal else line[:MATCH_WIDTH]):
+                found.append(index)
+                if scan.mode != "count" and len(found) >= room:
+                    break
+        return found
+
+    @staticmethod
+    def _hit_file(scan: _Search, shown: str, count: str) -> None:
+        """Add a file to the list of files, or stop when the list is full.
+
+        Raises:
+            _StopError: there is no room for it: the limit is reached.
+        """
+        if scan.hits >= scan.limit:
+            raise _StopError("more")
+        scan.hits += 1
+        scan.matched_files += 1
+        scan.out.append(f"{shown}{count}")
+
+    @staticmethod
+    def _hit_lines(
+        scan: _Search, matcher: re.Pattern[str], shown: str, lines: list[str], matched: list[int]
+    ) -> None:
+        """Add the matching lines of a file, with the lines around them, up to the limit.
+
+        Raises:
+            _StopError: the limit is reached.
+        """
+        room = scan.limit - scan.hits
+        taken, over = matched[:room], len(matched) > room
+        if taken:
+            marked = set(taken)
+            shown_lines = sorted(
+                {
+                    n
+                    for m in taken
+                    for n in range(max(0, m - scan.context), min(len(lines), m + scan.context + 1))
+                }
+            )
+            if scan.context and scan.out:
+                scan.out.append("--")
+            previous = -1
+            for n in shown_lines:
+                if previous >= 0 and n != previous + 1:
+                    scan.out.append("--")
+                mark = ":" if n in marked else "-"
+                start = _start(scan, matcher, n, lines[n]) if n in marked else 0
+                scan.out.append(f"{shown}{mark}{n + 1}{mark} {_snippet(lines[n], start)}")
+                previous = n
+            scan.hits += len(taken)
+            scan.matched_files += 1
+        if over:
+            raise _StopError("more")
+
+    def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> str:
+        """Return the words of the result: what was found, what was left out, and why."""
+        looked = _snippet(pattern, 0)[:60]
+        what = f'"{looked}"' if pattern else f"files named {_snippet(scan.glob, 0)}"
+        where = f"{what} in {shown}"
+        seen = f"looked at {_count(scan.files, 'file')}"
+        if not scan.out:
+            head = f"No matches for {where} ({seen})."
+        elif scan.mode == "content" and pattern:
+            head = (
+                f"{_count(scan.hits, 'matching line')} in {_count(scan.matched_files, 'file')} "
+                f"for {where} ({seen}):"
+            )
+        else:
+            per = " (matching lines of each)" if scan.mode == "count" and pattern else ""
+            by = f"for {where}" if pattern else f"named {_snippet(scan.glob, 0)} in {shown}"
+            head = f"{_count(scan.hits, 'file')}{per} {by} ({seen}):"
+        notes: list[str] = []
+        if stopped == "more":
+            notes.append(
+                "(More matches exist: narrow the pattern, glob or folder, or raise limit.)"
+            )
+        elif stopped:
+            notes.append(
+                f"(Stopped {_stopped_words(stopped)}: the rest was not searched. "
+                "Narrow the folder or glob.)"
+            )
+        if scan.too_big:
+            notes.append(f"({_count(scan.too_big, 'file')} too big to search passed over.)")
+        room = max(
+            MIN_ROOM,
+            self._room(shown) - inert_chars(head) - sum(inert_chars(n) + 1 for n in notes) - 60,
+        )
+        body: list[str] = []
+        used = 0
+        for line in scan.out:
+            if body and used + inert_chars(line) + 1 > room:
+                break
+            body.append(line)
+            used += inert_chars(line) + 1
+        if len(body) < len(scan.out):
+            notes.insert(
+                0, f"… and {len(scan.out) - len(body)} more lines not shown; narrow the search."
+            )
+        return "\n".join([head, *body, *notes])
 
     # --- writing ------------------------------------------------------------------------------
 
@@ -980,7 +1550,7 @@ class FileOps:
     # --- the operations -----------------------------------------------------------------------
 
     def operations(self) -> list[Operation]:
-        """Return `list_dir`, `read_file` and `write_file`."""
+        """Return `list_dir`, `read_file`, `search_files` and `write_file`."""
         part = self._part_chars
         path = {
             "type": "string",
@@ -1030,6 +1600,58 @@ class FileOps:
                 self.read_file,
                 side_effect=False,
                 spoken_summary=lambda a: f"read {a.get('path', 'that file')}",
+            ),
+            Operation(
+                "search_files",
+                "Search the owner's files for text or file names, in a folder and below it. "
+                "Use it, not a shell command, to find something in files.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": {**path, "description": "Folder to search, such as ~/Projects"},
+                        "pattern": {
+                            "type": "string",
+                            "maxLength": MAX_PATTERN,
+                            "description": "Text to find in files; leave out to find by glob only",
+                        },
+                        "glob": {
+                            "type": "string",
+                            "maxLength": 100,
+                            "description": "Only files named like this, such as *.py",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["content", "files", "count"],
+                            "default": "content",
+                            "description": "Matching lines, just the files, or matches per file",
+                        },
+                        "regex": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Read pattern as a regular expression",
+                        },
+                        "case_insensitive": {"type": "boolean", "default": False},
+                        "context": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 3,
+                            "default": 0,
+                            "description": "Lines to show around each match",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": MAX_SEARCH_LIMIT,
+                            "default": SEARCH_LIMIT,
+                        },
+                    },
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+                self.search_files,
+                side_effect=False,
+                verbatim=frozenset({"pattern"}),
+                spoken_summary=lambda a: f"search {a.get('path', 'those files')}",
             ),
             Operation(
                 "write_file",
