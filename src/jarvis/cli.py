@@ -1071,9 +1071,20 @@ def cmd_ask(args: argparse.Namespace) -> int:
     )
     # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
     always = _terminal_confirm_always if args.yes else None
+    # On a terminal, the lines of a long answer in progress go to standard error, so the reply
+    # on standard output stays what it was; piped, nothing shows them and the model is not
+    # asked to stream.
+    progress = (
+        acp.Pace(lambda line: print(line, file=sys.stderr)).heard if sys.stderr.isatty() else None
+    )
     reply = jarvis.agent.handle(
         " ".join(args.text),
-        Hooks(confirm=confirm, confirm_always=always, waking=lambda: print("(waking up)")),
+        Hooks(
+            confirm=confirm,
+            confirm_always=always,
+            waking=lambda: print("(waking up)"),
+            progress=progress,
+        ),
     )
     print(reply)
     return 0
@@ -1640,6 +1651,8 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
     # Also made when nothing is pushed: it tells a forged message from a real one.
     pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    if problem := pusher.missing_problem():
+        log.warning("%s", problem)  # once, here; announcements then skip the push quietly
     source, out = _claim_stdio()
     return acp.serve(
         source,
@@ -2798,22 +2811,34 @@ class DoctorReport:
 
 
 def _t3_notes(cfg: config.Config) -> list[str]:
-    """Say how to add Jarvis to T3 Code when T3 Code is set up on this PC, and what is off."""
-    if not t3push.t3_home().is_dir():
-        return []
-    program = shutil.which("jarvis") or "jarvis"
-    where = "Settings, Providers, Add provider"
-    head = (
-        f"note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command ({where})"
-    )
-    notes = [
-        (
+    """Say how to add Jarvis to T3 Code when it is set up here, recommend it when it is not.
+
+    With `push_to_t3` on and T3 Code's program missing, the problem is said instead of the
+    recommendation (it already says to install T3 Code), as the owner has asked for the pushes.
+    """
+    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    missing = pusher.missing_problem()
+    has_home = t3push.t3_home().is_dir()
+    notes: list[str] = []
+    if has_home:
+        program = shutil.which("jarvis") or "jarvis"
+        where = "Settings, Providers, Add provider"
+        head = (
+            "note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command"
+            f" ({where})"
+        )
+        notes.append(
             f"{head} with the executable {program} and the argument acp; "
             "it lists the normal and coding modes as models"
         )
-    ]
-    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider)
-    if cfg.acp.push_to_t3 and (problem := pusher.provider_problem()):
+    elif not t3push.installed(cfg.acp.t3_command) and not missing:
+        notes.append(
+            "note T3 Code is not installed here: it lets you type to Jarvis from T3 Code, in its "
+            "normal and coding modes, from another device too (https://github.com/pingdotgg/t3code)"
+        )
+    if missing:
+        notes.append(f"note {missing}")
+    if cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
         notes.append(f"note {problem}")
     return notes
 

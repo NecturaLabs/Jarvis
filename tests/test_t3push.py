@@ -353,6 +353,51 @@ def test_nothing_is_run_when_t3_is_not_installed(monkeypatch: pytest.MonkeyPatch
     assert runner.runs == []
 
 
+def test_a_missing_t3_is_a_problem_only_when_pushing_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(t3push.shutil, "which", which_nothing)
+    runner = Runner([thread("t-1")])
+    on = T3Push("t3", "", runner, providers=frozenset)
+    custom = T3Push("/opt/t3code/t3", "", runner, providers=frozenset)
+    off = T3Push("t3", "", runner, providers=frozenset, enabled=False)
+
+    problem = on.missing_problem()
+    assert problem is not None
+    assert "`t3`" in problem
+    assert "install T3 Code" in problem
+    assert "push_to_t3" in problem
+    assert "/opt/t3code/t3" in (custom.missing_problem() or "")
+    assert off.missing_problem() is None
+    assert runner.runs == []  # looking costs no program
+
+
+def test_there_is_no_missing_t3_problem_where_t3_is_installed() -> None:
+    assert T3Push("t3", "", Runner([]), providers=frozenset).missing_problem() is None
+
+
+def test_a_missing_t3_stays_a_cheap_no_op_however_many_announcements_come(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(t3push.shutil, "which", which_nothing)
+    runner = Runner([thread("t-1")])
+    absent = pusher(runner)
+
+    assert [absent.push(item(str(n)), ["/p"]) for n in range(5)] == [set()] * 5
+    assert runner.runs == []
+
+
+def test_t3_code_is_installed_when_its_program_or_its_data_folder_is_there(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("T3CODE_HOME", str(tmp_path / "none"))
+    assert t3push.installed("t3")  # the program is on the path (the fixture)
+
+    monkeypatch.setattr(t3push.shutil, "which", which_nothing)
+    assert not t3push.installed("t3")
+
+    (tmp_path / "none").mkdir()
+    assert t3push.installed("t3")  # only its data folder
+
+
 def test_the_provider_is_looked_up_in_t3_settings_when_the_config_names_none() -> None:
     runner = Runner([thread("t-1", "found")])
     looked_up = T3Push("t3", "", runner, providers=lambda: frozenset({"found"}))

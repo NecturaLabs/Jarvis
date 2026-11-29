@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- After six seconds of silence on a voice request, Jarvis can give one progress update, such as
+  "Searching the web" or "Still thinking." Set `audio.working_line_s` to change the delay or use
+  0 to turn it off. Jarvis skips the update after it starts replying, asks a question, says the
+  model is waking, or is asked to stay quiet. Scheduled and PC-audio requests skip it too.
+- A long first sentence of a reply is spoken from its first clause (a comma, semicolon or colon at
+  least 24 characters in, not after a digit or inside brackets or quotes), so the first words come a clause sooner; the chat and T3 Code get that
+  text the same way. A clause that says something was done still waits for its whole sentence.
+- `jarvis ask` on a terminal shows the same progress lines T3 Code gets (what the model is writing, how
+  many tokens) on standard error while it works; the reply on standard output is unchanged.
 - In coding mode, in the chat and T3 Code, Jarvis runs commands in a project folder with
   `run_command` (`git`, `bun`, tests, a build): in a sandbox that can write only that folder, sees
   none of the rest of your home, reaches the network, and stops everything it started when it ends
@@ -418,6 +427,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model calls were paused, by up to 9.8 s. Swapping it out frees little, since quantized weights barely
   compress (2 % under zstd). `jarvis restart` writes it into the unit and restarts the model server
   ([docs/configuration.md](docs/configuration.md#keeping-the-model-in-ram)).
+- If T3 Code is missing, `jarvis doctor` links to it. If announcement pushing is enabled and the
+  command is missing, `jarvis doctor` explains how to fix it and `jarvis acp` logs one startup
+  warning. Jarvis can also report that status in a reply.
 
 ### Fixed
 

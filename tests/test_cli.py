@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import io
 import json
 import logging
 import os
@@ -29,7 +30,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import __version__, acpstore, app, cli, config, models, modes, paths, services, voices
 from jarvis import audio as audio_module
 from jarvis import voice as voice_module
-from jarvis.agent import Hooks
+from jarvis.agent import Hooks, Progress
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
@@ -616,11 +617,18 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
     assert lines[-1].startswith(f"{total} checks, {failed or 'none'} failed")
 
 
-def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
+def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _t3_absent(monkeypatch)
     cli.main(["doctor"])
-    assert not any("T3" in line for line in _doctor_output(capsys))
+    recommended = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(recommended) == 1
+    assert recommended[0].startswith("note ")
+    assert "not installed" in recommended[0]
+    assert "normal and coding modes" in recommended[0]
+    assert "another device" in recommended[0]
+    assert "https://github.com/pingdotgg/t3code" in recommended[0]
 
     (cli.Path.home() / ".t3").mkdir()
 
@@ -633,10 +641,40 @@ def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
     said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
     assert len(said) == 1
     assert said[0].startswith("note ")
+    assert "not installed" not in said[0]
     assert "Local ACP command" in said[0]
     assert "/opt/bin/jarvis" in said[0]
     assert "and the argument acp;" in said[0]
     assert said[0].rstrip().endswith("it lists the normal and coding modes as models")
+
+
+def test_doctor_does_not_recommend_t3_code_when_its_program_is_on_the_path(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = shutil.which
+
+    def which(name: str, path: str | None = None) -> str | None:
+        return "/usr/bin/t3" if name == "t3" else real(name, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)
+
+    cli.main(["doctor"])  # no T3 data folder, but the program is there
+
+    assert not any("T3 Code is not installed" in line for line in _doctor_output(capsys))
+
+
+def test_doctor_gives_one_t3_note_when_pushing_is_on_and_t3_code_is_missing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor"])
+
+    said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(said) == 1  # the problem, which already says to install it
+    assert "push_to_t3" in said[0]
+    assert "https://github.com/pingdotgg/t3code" in said[0]
 
 
 def test_doctor_looks_for_t3_code_where_t3code_home_says(
@@ -654,6 +692,7 @@ def test_doctor_looks_for_t3_code_where_t3code_home_says(
 def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jarvis(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _t3_absent(monkeypatch)
     home = tmp_path / "t3"
     (home / "userdata").mkdir(parents=True)
     settings = {
@@ -668,10 +707,86 @@ def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jar
 
     cli.main(["doctor"])
 
-    said = [line for line in _doctor_output(capsys) if "t3_provider" in line]
+    notes = _doctor_output(capsys)
+    assert any("push_to_t3 is on" in line for line in notes)
+    said = [line for line in notes if "t3_provider" in line]
     assert len(said) == 1
     assert "other" in said[0]
     assert "nothing is pushed" in said[0]
+
+
+def _t3_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = cli.shutil.which
+
+    def which(name: str, path: str | None = None) -> str | None:
+        return None if name == "t3" else real(name, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)  # the one module `cli` and `t3push` share
+
+
+def test_doctor_says_t3_is_missing_when_pushing_to_it_is_on(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor"])
+
+    said = [line for line in _doctor_output(capsys) if "push_to_t3" in line]
+    assert len(said) == 1
+    assert said[0].startswith("note ")
+    assert "`t3` is not installed" in said[0]
+    assert "install T3 Code" in said[0]
+    assert "set push_to_t3 to false" in said[0]
+
+
+def test_doctor_does_not_call_t3_code_missing_when_its_data_is_here_and_pushing_is_off(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    (cli.Path.home() / ".t3").mkdir()  # T3 Code's data is here, its program is not on the path
+
+    cli.main(["doctor"])
+
+    lines = _doctor_output(capsys)
+    assert not any("`t3`" in line or "not installed" in line for line in lines if "T3" in line)
+
+
+def test_doctor_reports_a_missing_t3_in_the_agent_format(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor", "--agent"])
+
+    answer = json.loads(capsys.readouterr().out)
+    assert [n for n in answer["notes"] if "push_to_t3" in n and "not installed" in n]
+
+
+def test_acp_warns_once_at_start_when_pushing_to_a_missing_t3_is_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    with caplog.at_level("WARNING"):
+        _Acp().run(monkeypatch)
+
+    warned = [r for r in caplog.records if r.levelname == "WARNING" and "push_to_t3" in r.message]
+    assert len(warned) == 1
+    assert "`t3` is not installed" in warned[0].message
+
+
+def test_acp_does_not_warn_of_a_missing_t3_while_pushing_is_off(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _t3_absent(monkeypatch)
+
+    with caplog.at_level("WARNING"):
+        _Acp().run(monkeypatch)
+
+    assert not any("t3" in r.message for r in caplog.records)
 
 
 class _Said:
@@ -2720,6 +2835,52 @@ def test_jarvis_ask_with_yes_has_no_confirm_key(
 
     assert seen[0].confirm_key is None
     assert "I can't." in capsys.readouterr().out
+
+
+def _terminal() -> io.StringIO:
+    shown = io.StringIO()
+    shown.isatty = lambda: True  # type: ignore[method-assign]
+    return shown
+
+
+def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A long think shows lines on the terminal's error stream, never in the reply on standard out.
+    def handle(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 120, 3.0))
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    shown = _terminal()
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", shown)
+
+    assert main(["ask", "think"]) == 0
+
+    assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
+    assert capsys.readouterr().out == "Done.\n"
+
+
+def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Hooks] = []
+
+    def handle(_text: str, hooks: Hooks) -> str:
+        seen.append(hooks)
+        return "Done."
+
+    def build(_cfg: object, **_kwargs: object) -> object:
+        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
+
+    monkeypatch.setattr(cli, "build", build)
+    monkeypatch.setattr(cli.sys, "stderr", io.StringIO())
+
+    assert main(["ask", "think"]) == 0
+
+    assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
 
 
 @pytest.mark.parametrize(
