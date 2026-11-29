@@ -8,8 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- `[plugins.always_on] coding` names the skills always on in coding mode, which uses them instead of
-  the chat's, so a reply style meant for talk stays out of programming work. The `craft` plugin in
+- `[plugins.always_on] coding` names the skills always on in coding mode, which every channel uses
+  instead of its own, so a reply style meant for talk stays out of programming work. The `craft` plugin in
   NecturaLabs/jarvis-plugins has two for it: `craft:conventions` (one folder, git, separate files,
   tests, lint, a README, bun, headless runs, a todo list and cleanup) and `craft:frontend-design`
   (how a page should look and work, and checking it by eye).

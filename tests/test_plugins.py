@@ -980,7 +980,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
             update={
                 "plugins": now.plugins.model_copy(
                     update={
-                        "always_on": PluginsAlwaysOn(chat=["far:deep"]),
+                        "always_on": PluginsAlwaysOn(chat=["far:deep"], coding=["far:deep"]),
                         "always_on_args": {"far:deep": "full"},
                     }
                 )
@@ -995,6 +995,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
     after = config.load().plugins
     assert after.enabled == []
     assert after.always_on.chat == []
+    assert after.always_on.coding == []
     assert after.always_on_args == {}
     assert not own.exists()
 
