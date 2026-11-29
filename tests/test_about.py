@@ -270,7 +270,7 @@ def test_it_says_whether_pushing_into_t3_code_can_work(
     assert "not installed" not in off
     assert "push_to_t3 is off" in off
     assert "push_to_t3 is on" in on
-    assert "works" in on
+    assert "a matching open Jarvis thread" in on
     assert "cannot work" in cannot
     assert "`t3` program is not on the path" in cannot
 

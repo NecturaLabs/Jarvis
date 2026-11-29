@@ -171,7 +171,7 @@ def _t3_fact(config: Config) -> str:
     there = t3push.T3Push(acp.t3_command).available()
     if acp.push_to_t3:
         state = (
-            "push_to_t3 is on (announcements are sent into its open Jarvis thread; this works)"
+            "push_to_t3 is on (announcements require a matching open Jarvis thread)"
             if there
             else "push_to_t3 is on, but its `t3` program is not on the path, so pushing cannot work"
         )
