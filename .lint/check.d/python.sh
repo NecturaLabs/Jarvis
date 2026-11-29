@@ -1,4 +1,4 @@
-# Managed by agentic-setup lint/python. Do not edit; there is no project override. Update with: lint.py sync.
+# Managed by lint-standards python. Do not edit; there is no project override. Update with: lint.py sync.
 # shellcheck shell=bash
 # Sourced by .lint/check.sh from the repository root, after .lint/lib.sh. Never exits. Checks the
 # tracked *.py files only, with the project's ruff.toml (which extends .lint/ruff.toml). Set

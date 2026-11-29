@@ -1,4 +1,4 @@
-# Managed by agentic-setup lint/common (composed with the installed bundles' fragments). Do not edit;
+# Managed by lint-standards common (composed with the installed bundles' fragments). Do not edit;
 # project changes go in a nested .editorconfig without `root = true`. Update with: lint.py sync.
 # Spec: https://spec.editorconfig.org/ (keys outside it are shfmt's, see lint/common/README.md).
 root = true

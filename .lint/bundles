@@ -1,5 +1,5 @@
-# agentic-setup lint record: written by lint.py, read by .lint/check.sh. Do not edit by hand.
-version	5.53.4
+# lint-standards record: written by lint.py, read by .lint/check.sh. Do not edit by hand.
+version	1.0.0
 name	Jarvis
 bundle	common
 bundle	python

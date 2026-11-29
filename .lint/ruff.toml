@@ -1,4 +1,4 @@
-# Managed by agentic-setup lint/python. Do not edit; project changes go in the project's ruff.toml (which extends this file). Update with: lint.py sync.
+# Managed by lint-standards python. Do not edit; project changes go in the project's ruff.toml (which extends this file). Update with: lint.py sync.
 #
 # Every ruff rule is selected, the preview rules included; each ignore below says why. Tested with ruff
 # 0.17.3. Sources:
