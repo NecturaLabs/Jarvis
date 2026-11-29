@@ -374,8 +374,8 @@ SETTINGS = (
         "Question timeout",
         (60, 300, 900, 1800, 0),
         live=True,
-        about="How long a question Jarvis puts to you waits for an answer before it goes on "
-        "with its own pick.",
+        about="How long a question waits for your answer before Jarvis goes on with its own "
+        "pick, or a yes or no about an action before it counts as no.",
         unit="seconds",
         zero="never",
     ),
@@ -2373,7 +2373,11 @@ class ChatApp(App[None]):
     # A question
 
     def _confirm(self, text: str) -> bool | Declined:
-        """Ask the owner in the window and wait for the choice (no when it closes)."""
+        """Ask the owner in the window and wait for the choice.
+
+        It is a no when the window closes, or when nobody answers within `chat.ask_timeout_s`
+        (0 waits for ever): the model then goes on without the action, the safest course.
+        """
         question = _Question(text)
         with self._lock:
             if self._closing:
@@ -2381,8 +2385,19 @@ class ChatApp(App[None]):
             self._question = question
         self._from_worker(self._open_question, question)
         asks = self._services.questions
+        wait_s = self._settings.ask_timeout_s or None
         with asks.holding() if asks is not None else nullcontext():  # a question's clock waits
-            question.answered.wait()  # answered no when the window closes
+            if question.answered.wait(wait_s):
+                return question.answer
+            with self._lock:
+                unanswered = self._question is question
+                if unanswered:
+                    self._question = None
+            if not unanswered:  # answered or closed just as the time ran out
+                question.answered.wait()
+                return question.answer
+        question.answer = Declined(NoReason.TIMED_OUT)
+        self._from_worker(self._close_question)
         return question.answer
 
     def _open_question(self, question: _Question) -> None:
@@ -2463,11 +2478,15 @@ class ChatApp(App[None]):
                 return  # a key meant for the input, pressed as the question opened
             self._question = None
         question.answer = yes
+        self._close_question()
+        question.answered.set()
+
+    def _close_question(self) -> None:
+        """Hide the yes or no once it is answered, or once nobody answered in time."""
         self.query_one("#question").display = False
         self._ask_shown = self._clock()  # the picker, if one waits, shows again: arm it
         self._sync_panels()
         self._focus_main()
-        question.answered.set()
         self._tick()
 
     # A question of the model's: a picker, with its answer sent to the model and nowhere else

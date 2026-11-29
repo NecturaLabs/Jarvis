@@ -3419,7 +3419,7 @@ def test_with_consent_bypassed_pc_audio_runs_unasked() -> None:
     assert counter.runs == [{"op": "pause"}]
 
 
-def _always_asking(counter: Counter, cls: OpClass) -> Operation:
+def _serious_op(counter: Counter, cls: OpClass) -> Operation:
     def run(args: dict[str, Any]) -> Result:
         counter.runs.append({"op": "press", **args})
         return Result("pressed")
@@ -3430,15 +3430,15 @@ def _always_asking(counter: Counter, cls: OpClass) -> Operation:
         {"type": "object", "properties": {}},
         run,
         default_class=cls,
-        always_ask=True,
+        serious=lambda _args: "it presses",
         spoken_summary=lambda _args: "press it",
     )
 
 
-def test_with_consent_bypassed_an_always_asking_action_is_still_asked() -> None:
+def test_with_consent_bypassed_a_serious_action_is_still_asked() -> None:
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Pressed.")])
-    agent, audit = _bypassing(model, [_always_asking(counter, OpClass.CONFIRM)])
+    agent, audit = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
     asked: list[str] = []
 
     agent.handle("press it", Hooks(confirm=lambda q: asked.append(q) or True))
@@ -3447,34 +3447,114 @@ def test_with_consent_bypassed_an_always_asking_action_is_still_asked() -> None:
     assert counter.runs == [{"op": "press"}]
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["verdict"] == "confirm"
+    assert call["serious"] == "it presses"
     assert "consent" not in call
 
 
-def test_with_consent_bypassed_an_always_asking_action_declined_does_not_run() -> None:
+def test_a_serious_action_declined_or_unanswered_does_not_run_and_says_take_the_safest_course() -> (
+    None
+):
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Okay.")])
-    agent, _ = _bypassing(model, [_always_asking(counter, OpClass.CONFIRM)])
+    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
+
+    agent.handle("press it", Hooks(confirm=lambda _q: Declined(NoReason.NO_ANSWER)))
+
+    assert counter.runs == []
+    assert "safest course" in json.dumps(model.seen[1])
+
+
+def test_a_serious_call_is_asked_about_even_when_its_class_is_safe() -> None:
+    # Changed on purpose (ADR 0033): serious raises a safe call to a question, whatever the mode.
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("Pressed.")])
+    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.SAFE)])
+    asked: list[str] = []
+
+    agent.handle("press it", Hooks(confirm=lambda q: asked.append(q) or True))
+
+    assert asked == ["Should I press it?"]
+    assert counter.runs == [{"op": "press"}]
+
+
+def test_a_serious_call_heard_in_pc_audio_is_refused_unasked() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("I can't.")])
+    agent, audit = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
+
+    agent.handle("press it", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+
+    assert counter.runs == []
+    assert any(e.get("reason") == "serious, heard in PC audio" for e in audit.events)
+
+
+def test_a_serious_strong_call_still_needs_the_key_with_consent_bypassed() -> None:
+    counter = Counter()
+    key = KeyPresses(answer=True)
+    model = ScriptedModel([_call("press"), _say("Pressed.")] * 2)
+    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.STRONG)])
+
+    agent.handle("press it", Hooks(confirm=_never_asked))  # no key here: refused
+    agent.handle("press it", Hooks(confirm=_never_asked, confirm_key=key))
+
+    assert len(key.asked) == 1
+    assert counter.runs == [{"op": "press"}]
+
+
+def _not_serious(_args: dict[str, Any]) -> str:
+    return ""
+
+
+def test_with_consent_bypassed_a_strong_call_that_is_not_serious_runs_without_the_key() -> None:
+    counter = Counter()
+    op = replace(_serious_op(counter, OpClass.STRONG), serious=_not_serious)
+    model = ScriptedModel([_call("press"), _say("Pressed.")])
+    agent, audit = _bypassing(model, [op])
+
+    agent.handle("press it", Hooks(confirm=_never_asked))
+
+    assert counter.runs == [{"op": "press"}]
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["consent"] == "bypassed"
+    assert call["would_need"] == "strong"
+
+
+def test_a_serious_check_that_fails_asks_rather_than_runs() -> None:
+    counter = Counter()
+
+    def broken(_args: dict[str, Any]) -> str:
+        raise RuntimeError
+
+    op = replace(_serious_op(counter, OpClass.CONFIRM), serious=broken)
+    model = ScriptedModel([_call("press"), _say("Okay.")])
+    agent, _ = _bypassing(model, [op])
 
     agent.handle("press it", Hooks(confirm=lambda _q: False))
 
     assert counter.runs == []
 
 
-def test_always_asking_raises_no_class_of_its_own() -> None:
-    # It only keeps a question that the policy asked for; a safe call still runs unasked.
+def _new_file(_args: dict[str, Any]) -> str:
+    return "a new file"
+
+
+def test_a_serious_call_is_never_lowered_by_its_unasked_reason() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("press"), _say("Pressed.")])
-    agent, _ = _bypassing(model, [_always_asking(counter, OpClass.SAFE)])
+    op = replace(_serious_op(counter, OpClass.CONFIRM), unasked=_new_file)
+    model = ScriptedModel([_call("press"), _say("Okay.")])
+    agent, _ = _agent(model, [op])
+    asked: list[str] = []
 
-    agent.handle("press it", Hooks(confirm=_never_asked))
+    agent.handle("press it", Hooks(confirm=lambda q: asked.append(q) or False))
 
-    assert counter.runs == [{"op": "press"}]
+    assert asked == ["Should I press it?"]
+    assert counter.runs == []
 
 
 def test_with_consent_bypassed_other_confirm_actions_beside_it_still_run_unasked() -> None:
     counter = Counter()
     model = ScriptedModel([_call("delete_all"), _say("Done.")])
-    ops = [_always_asking(counter, OpClass.CONFIRM), counter.op("delete_all", cls=OpClass.CONFIRM)]
+    ops = [_serious_op(counter, OpClass.CONFIRM), counter.op("delete_all", cls=OpClass.CONFIRM)]
     agent, _ = _bypassing(model, ops)
 
     agent.handle("delete it all", Hooks(confirm=_never_asked))

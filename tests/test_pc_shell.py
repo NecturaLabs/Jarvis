@@ -119,11 +119,20 @@ def _agent(
     *,
     overrides: dict[str, str] | None = None,
     extra: tuple[Operation, ...] = (),
+    bypass: bool = False,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops.operations(), *extra, no_action_operation()])
     limits = Limits()
-    agent = Agent(Script(replies), registry, "system", audit, overrides or {}, limits=limits)
+    agent = Agent(
+        Script(replies),
+        registry,
+        "system",
+        audit,
+        overrides or {},
+        limits=limits,
+        bypass_consent=bypass,
+    )
     return agent, audit
 
 
@@ -408,6 +417,46 @@ def test_a_spoken_yes_never_runs_it() -> None:
     agent, _ = _agent(_ops(runner), [_call({"command": "df -h"}), _say("Okay.")])
 
     agent.handle("run df -h", Hooks(confirm=lambda _q: True))  # a channel with no confirm key
+
+    assert runner.calls == []
+
+
+def test_with_consent_bypassed_an_everyday_command_runs_without_the_key() -> None:
+    # ADR 0033: bypass is the owner's "skip permissions"; only a serious command still asks.
+    runner = FakeRunner()
+    key = Key(answer=False)
+    replies = [_call({"command": "df -h"}), _say("Here it is.")]
+    agent, audit = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("run df -h", Hooks(confirm=_never, confirm_key=key))
+
+    assert len(runner.calls) == 1
+    assert key.asked == []
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["consent"] == "bypassed"
+
+
+def test_with_consent_bypassed_a_serious_command_still_waits_for_the_key() -> None:
+    runner = FakeRunner()
+    key = Key(answer=False)
+    replies = [_call({"command": "rm -rf ~/old"}), _say("Okay.")]
+    agent, audit = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("clear out old", Hooks(confirm=_never, confirm_key=key))
+
+    assert runner.calls == []
+    assert len(key.asked) == 1
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["serious"] == "it deletes folders and what is in them"
+    assert call["verdict"] == "strong"
+
+
+def test_with_consent_bypassed_a_serious_command_is_refused_where_there_is_no_key() -> None:
+    runner = FakeRunner()
+    replies = [_call({"command": "sudo pacman -Syu"}), _say("I can't.")]
+    agent, _ = _agent(_ops(runner), replies, bypass=True)
+
+    agent.handle("update the system", Hooks(confirm=lambda _q: True))
 
     assert runner.calls == []
 

@@ -40,9 +40,11 @@ from jarvis.operations import (
 from jarvis.paths import audit_file, spotify_token_file
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.pc.apps import AppOps
+from jarvis.pc.coding_shell import CodingShell
 from jarvis.pc.files import MAX_CONTENT, Boundary, FileOps
 from jarvis.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis.pc.media import MediaOps
+from jarvis.pc.power import PowerOps
 from jarvis.pc.processes import ProcessOps
 from jarvis.pc.screenshot import ScreenshotOps, save_folder
 from jarvis.pc.shell import ShellOps
@@ -736,6 +738,7 @@ def pc_operations(
         ).operations(),
         *([] if watching is None else watching.operations()),
         *AppOps(config.apps.programs).operations(),
+        *PowerOps().operations(),
         *ShellOps(
             config.shell,
             home or Path.home(),
@@ -954,6 +957,16 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         *(
             SingOps(singer_for(config, voice=speech_voice), voice=speech_voice).operations()
             if channel == "voice"
+            else []
+        ),
+        *(
+            CodingShell(
+                config.coding.shell,
+                files_boundary(config),
+                max_chars=limits.tool_text_chars,
+                author=config.persona.name,
+            ).operations()
+            if coding and channel == "chat"
             else []
         ),
         *([think] if (think := think_operation(limits)) is not None else []),

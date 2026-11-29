@@ -249,8 +249,31 @@ def test_no_listed_program_means_no_operation() -> None:
     assert AppOps({}, FakeHyprland()).operations() == []
 
 
-def test_the_default_list_has_spotify_only() -> None:
-    assert list(Config().apps.programs) == ["spotify"]
+def test_the_default_list_has_spotify_and_omarchys_terminal_browser_and_files() -> None:
+    # Changed on purpose: the owner asked that Jarvis can open a terminal and other apps.
+    programs = Config().apps.programs
+
+    assert sorted(programs) == ["browser", "files", "spotify", "terminal"]
+    assert programs["terminal"].command == ["uwsm-app", "--", "xdg-terminal-exec"]
+    assert programs["browser"].command == ["omarchy-launch-browser"]
+
+
+@pytest.mark.parametrize(
+    ("app", "klass"),
+    [
+        ("terminal", "kitty"),
+        ("terminal", "Alacritty"),
+        ("terminal", "com.mitchellh.ghostty"),
+        ("browser", "firefox"),
+        ("browser", "chromium"),
+        ("files", "org.gnome.Nautilus"),
+    ],
+)
+def test_a_default_programs_window_is_known_by_its_class(app: str, klass: str) -> None:
+    window = Config().apps.programs[app].window
+
+    assert re.search(window, klass, re.IGNORECASE)
+    assert not re.search(window, "steam_app_1", re.IGNORECASE)
 
 
 def _lua_bytes(inner: str) -> bytes:

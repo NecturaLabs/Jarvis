@@ -3,7 +3,9 @@
 Off unless `[shell] enabled` is set (ADR 0002): a shell cannot be bounded by command names, so
 it is never part of what Jarvis can do by default. When on, every call is `strong`, whatever
 `[boundaries.classes]` says: the owner hears the exact command and presses the confirm key at
-the PC. Only a request of the owner's own, with no outside text in it, may run one.
+the PC, unless consent is bypassed, which since ADR 0033 runs it unasked unless the command is
+serious (`jarvis.pc.serious`), which is always asked. Only a request of the owner's own, with no
+outside text in it, may run one.
 
 Each command runs once, as the owner's user, under `systemd-run --user --scope` with memory,
 swap, CPU, task and run-time limits, behind `setpriv --no-new-privs` (so `sudo` and every other
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from jarvis.operations import Operation, OperationError, Result, current_request, cut_inert
+from jarvis.pc.serious import serious_command
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -423,6 +426,7 @@ class ShellOps:
                 lowest_class=OpClass.STRONG,
                 spoken_summary=self._summary,
                 prepare=self._prepare,
+                serious=lambda args: serious_command(str(args.get("command", ""))),
                 audit_text=False,
             ),
         ]

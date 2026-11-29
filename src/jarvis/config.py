@@ -210,7 +210,8 @@ class ChatConfig(AgentConfig):
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
     # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
-    # closes and the model goes on with what it judges best; 0 waits forever.
+    # closes and the model goes on with what it judges best, and how long a yes or no about an
+    # action waits before it is a no; 0 waits forever.
     ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
     history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
@@ -779,20 +780,36 @@ class AppConfig(_Section):
     window: Annotated[WindowPattern, AfterValidator(_check_window)]
 
 
+def _default_programs() -> dict[str, AppConfig]:
+    """Spotify, and Omarchy's own terminal, browser and file manager, started as its menu does."""
+    return {
+        "spotify": AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b"),
+        "terminal": AppConfig(
+            command=["uwsm-app", "--", "xdg-terminal-exec"],
+            window=r"\b(?:alacritty|kitty|foot|wezterm)\b|ghostty",
+        ),
+        "browser": AppConfig(
+            command=["omarchy-launch-browser"],
+            window=r"\b(?:firefox|chromium|brave-browser|google-chrome|zen|librewolf|vivaldi)\b",
+        ),
+        "files": AppConfig(
+            command=["uwsm-app", "--", "nautilus", "--new-window"],
+            window=r"\borg\.gnome\.nautilus\b",
+        ),
+    }
+
+
 class AppsConfig(_Section):
     """The programs Jarvis may open when the owner asks, by name; nothing else is ever started."""
 
-    programs: dict[AppName, AppConfig] = Field(
-        default_factory=lambda: {
-            "spotify": AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b")
-        }
-    )
+    programs: dict[AppName, AppConfig] = Field(default_factory=_default_programs)
 
 
 class ShellConfig(_Section):
     """The opt-in shell operation, `pc_shell` (ADR 0002): off unless `enabled` is set.
 
-    When on, every command is `strong` (the confirm key at the PC) and runs once in a user scope
+    When on, every command is `strong` (the confirm key at the PC; with consent bypassed only a
+    serious one, ADR 0033) and runs once in a user scope
     limited to `memory_max_mib` of memory with no swap, `cpu_percent` of one core (200 is two),
     `tasks_max` processes and threads, and `timeout_s` seconds; never with raised rights.
     """
@@ -872,6 +889,31 @@ class CodingVoiceConfig(CodingChatConfig):
     auto: bool = False
 
 
+class CodingShellConfig(_Section):
+    """`run_command` in coding mode (ADR 0033): a sandboxed shell in a project folder.
+
+    Each command runs at most `timeout_s` seconds with `memory_max_mib` of memory, `cpu_percent`
+    of one core and `tasks_max` processes and threads. `tool_paths` are folders of programs the
+    sandbox may run besides the system's (bun's and node's installs); those that exist are put on
+    its `PATH`, read-only.
+    """
+
+    enabled: bool = True
+    timeout_s: float = Field(default=180.0, ge=5, le=600)
+    memory_max_mib: int = Field(default=4096, ge=256, le=65536)
+    cpu_percent: int = Field(default=400, ge=10, le=6400)
+    tasks_max: int = Field(default=1024, ge=16, le=8192)
+    tool_paths: Annotated[
+        list[Annotated[str, StringConstraints(max_length=400)]], Field(max_length=16)
+    ] = Field(
+        default_factory=lambda: [
+            "~/.bun/bin",
+            "~/.local/share/mise/installs/bun/latest/bin",
+            "~/.local/share/mise/installs/node/latest/bin",
+        ]
+    )
+
+
 class CodingConfig(_Section):
     """Coding mode: what changes while Jarvis does programming work.
 
@@ -906,6 +948,7 @@ class CodingConfig(_Section):
     tools_off: list[SafeText] = Field(default_factory=list[str])  # not offered in coding mode
     write_roots: list[RootPath] = Field(default_factory=list[str])  # besides `files.write_roots`
     prompt: str = ""  # the owner's own instructions for programming work
+    shell: CodingShellConfig = Field(default_factory=CodingShellConfig)
 
 
 class BoundariesConfig(_Section):
@@ -913,10 +956,11 @@ class BoundariesConfig(_Section):
 
     `bypass_consent` (the owner's choice, on by default) runs every action that would need a
     spoken yes without asking: `confirm` actions, actions after outside or file text, and requests
-    heard in PC audio. A `strong` action still waits for the confirm key, and an operation set to
-    `deny` stays refused. Whatever the consent mode, at most `max_actions` side-effecting actions
-    run in any `actions_window_s` seconds, counted across the voice service, the chat and
-    `jarvis ask` together.
+    heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell`
+    command that is not serious; a serious action is always asked about (ADR 0033), and an
+    operation set to `deny` stays refused. Whatever the consent mode, at most `max_actions`
+    side-effecting actions run in any `actions_window_s` seconds, counted across the voice
+    service, the chat and `jarvis ask` together.
     """
 
     classes: dict[str, OpClassName] = Field(default_factory=dict[str, OpClassName])

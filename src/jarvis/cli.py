@@ -72,7 +72,7 @@ from jarvis.files import write_atomic
 from jarvis.model import NOT_PRIVATE, ModelStatus, tls_context
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.paths import spotify_token_file, strata_key_file
-from jarvis.pc.hearing import Listening, PcHearing
+from jarvis.pc.hearing import Listening, PcHearing, save_authority, saved_authority
 from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import OpClass, is_yes
@@ -318,7 +318,8 @@ _DETAILS = {
     ),
     "pc-audio": (
         "With no argument and no option, shows the settings. --apps and --all-output change "
-        "which audio is heard without turning listening on or off."
+        "which audio is heard without turning listening on or off. --authority stays as set "
+        "until changed, by this command or by asking Jarvis; changing the apps turns it off."
     ),
 }
 
@@ -564,8 +565,19 @@ def build_parser() -> argparse.ArgumentParser:
     made["plugins"].add_argument(
         "target", nargs="?", metavar="PLUGIN@MARKETPLACE", help="install and uninstall: the plugin"
     )
-    pc = made["pc-audio"]
+    _pc_audio_options(made["pc-audio"])
+    return parser
+
+
+def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
     pc.add_argument("state", nargs="?", choices=["on", "off"], help="turn listening on or off")
+    pc.add_argument(
+        "--authority",
+        choices=["on", "off"],
+        help="on: people heard in PC audio may use Jarvis's tools under the owner's usual rules, "
+        "with no yes to each, until turned off (serious actions are still refused); off: they "
+        "need the owner's spoken yes",
+    )
     which = pc.add_mutually_exclusive_group()
     which.add_argument(
         "--apps",
@@ -578,7 +590,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="listen to all PC audio, not only named apps (anything playing can speak to Jarvis)",
     )
-    return parser
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
@@ -587,7 +598,8 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         nargs="?",
         choices=["bypass", "ask"],
         help="ask: ask for a yes before a risky action or one after outside text; bypass: act "
-        "without asking (a strong action still waits for the confirm key)",
+        "without asking, except a serious action (a restart, a dangerous command), which still "
+        "waits for a yes",
     )
     made["speed"].add_argument(
         "value",
@@ -1056,7 +1068,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
     confirm: Callable[[str], bool | Declined] = (
         (lambda q: print(q, "-> yes") is None) if args.yes else _terminal_confirm
     )
-    # `--yes` cannot answer for a click or typing in the browser, which always asks (ADR 0016).
+    # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
     always = _terminal_confirm_always if args.yes else None
     reply = jarvis.agent.handle(
         " ".join(args.text),
@@ -3678,6 +3690,12 @@ def _pc_audio_summary(audio: config.AudioConfig) -> str:
     if not audio.listen_to_pc:
         return "off"
     apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
+    try:
+        granted = saved_authority(audio, paths.audio_authority_file())
+    except OSError, ValueError, RecursionError:
+        granted = False
+    if granted:
+        return f"on ({apps}; authority on: no yes needed until it is turned off)"
     return f"on ({apps}; a yes lasts {audio.pc_audio_grant_s / 60:g} min)"
 
 
@@ -3708,8 +3726,8 @@ def _restart_if_running(*, no_block: bool = False) -> bool:
 
 
 CONSENT_SAID = {
-    True: "consent: bypassed (Jarvis acts without asking; a strong action still waits for the "
-    "confirm key, and `deny` still refuses)",
+    True: "consent: bypassed (Jarvis acts without asking, except a serious action such as a "
+    "restart or a dangerous command, which still waits for your yes; `deny` still refuses)",
     False: "consent: asks (a risky action, or one after outside text, needs your yes)",
 }
 
@@ -3866,7 +3884,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
 def cmd_pc_audio(args: argparse.Namespace) -> int:
     """Show or set whether Jarvis takes requests heard in PC audio, and from which apps."""
     cfg = _load()
-    if args.state is None and args.apps is None and not args.all_output:
+    if args.state is None and args.apps is None and not args.all_output and not args.authority:
         print(f"pc audio: {_pc_audio_summary(cfg.audio)}")
         return 0
     update: dict[str, object] = {}
@@ -3877,7 +3895,18 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
     elif args.all_output:
         update["pc_audio_apps"] = []
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
-    config.save(config.Config.model_validate(new.model_dump()))
+    if update:
+        config.save(config.Config.model_validate(new.model_dump()))
+    if args.authority is not None:
+        granted = args.authority == "on"
+        try:
+            save_authority(new.audio, paths.audio_authority_file(), granted=granted)
+        except OSError as exc:
+            print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
+            return 1
+        AuditLog(paths.audit_file()).record(
+            "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
+        )
     print(f"pc audio: {_pc_audio_summary(new.audio)}")
     _restart_if_running()
     return 0

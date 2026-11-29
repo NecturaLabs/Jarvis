@@ -231,7 +231,7 @@ The same keys as `[agent]`, with room for longer written work: `max_steps` `30`,
 | `toolbar` | `true` | `true`, `false` | The line under the input with the PC's CPU, GPU, VRAM and RAM use, temperatures, and how full the model's context is. In a narrow window it leaves out the temperatures first, so it stays on one line. |
 | `while_working` | `steer` | `steer`, `queue` | What Enter does while a request runs. `steer`: the words join that request as yours, before the model's next call; words it ended before taking run next. `queue`: they wait and run as the next request. Words sent with a picture or with anything pasted into them, however short, are always queued. Esc still stops the request; queued words then run. `/config` changes it. |
 | `response_format` | `concise` | `concise`, `normal`, `verbose` | How the model writes chat replies: briefly, in a sentence or two with at most one short list or table and no headings; as much as the request needs; or explained in full, with headings for a long answer. In each, the first line is the answer, and several readings of one thing (a status, specs) are one bullet each with a bold label. `/format` and `/config` change it, from the next request on. The voice keeps its own short spoken style. |
-| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with what it judges best, the option it marked as recommended unless something else is better. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
+| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a yes-or-no about an action waits before it closes as a no, and seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with what it judges best, the option it marked as recommended unless something else is better. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
 | `archive_keep` | `50` | 0 to 1000 | Chat conversations kept in `~/.local/state/jarvis/chat-archive/` (0600) for `/resume` and reading back: each with its full log of requests, steps, results and replies. Older ones are deleted; `0` keeps none, deletes those kept before when the chat opens, and turns `/resume` off; it also keeps no T3 Code sessions (`jarvis acp`). `/forget all` deletes them all, T3 Code's kept sessions too, and forgets the conversation in the window; with `0` there is no archive, and it deletes T3 Code's kept sessions (those kept before) and forgets the conversation in the window, and says so. A conversation is written once it has a request; opening and closing the chat writes no copy of the one it remembers. |
 | `history_size` | `1000` | 0 to 100000 | Typed lines kept for ↑ between sessions, with what was pasted into each, 0600 in `~/.local/state/jarvis/chat-history`; `0` keeps none. |
 
@@ -642,6 +642,31 @@ the served model on the backend.
 | `write_roots` | `[]` | Folders Jarvis may also write in coding mode, besides `files.write_roots` |
 | `prompt` | `""` | Your own instructions for programming work, added to the prompt in coding mode |
 
+### `[coding.shell]`: commands in a project folder
+
+In coding mode, in the chat and in T3 Code (`jarvis acp`), Jarvis has `run_command`: one shell
+command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
+build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
+([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). It needs `bwrap` (the `bubblewrap`
+package) and runs only for your own request, never one heard in PC audio or a scheduled one.
+
+The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
+workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
+with the limits below: `/usr` and `/etc` read-only; the `tool_paths` read-only and first on `PATH`;
+an empty home and `/tmp` of its own; the project folder the only place it can write; nothing else
+of your home; the network on; an environment of its own with `CI=1`, so tools run headless and ask
+nothing; commits made in the persona's name. When it ends or runs out of time, everything it
+started is killed, so a server it starts does not stay up (`browser_preview` shows a page).
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `enabled` | `true` | `true`, `false` | Offer `run_command` in coding mode. |
+| `timeout_s` | `180` | 5 to 600 | Seconds one command may run. |
+| `memory_max_mib` | `4096` | 256 to 65536 | Memory one command may use, with no swap. |
+| `cpu_percent` | `400` | 10 to 6400 | CPU one command may use, in percent of one core. |
+| `tasks_max` | `1024` | 16 to 8192 | Processes and threads one command may have. |
+| `tool_paths` | `~/.bun/bin` and mise's bun and node installs | up to 16 folders | Tool folders bound read-only and put on `PATH`; one that does not exist is left out. |
+
 **Coding mode with the whole PC.** Coding mode is meant for when nothing else needs the PC: no game, no other
 heavy program. It then does best with most of the graphics card and memory. The model's experts that fit on the
 card are read many times faster than those computed from RAM, and room for the conversation cache saves reading
@@ -749,11 +774,13 @@ a request came from. Pausing or suspending clears the queue.
 PC-audio requests are separate from the conversation that your microphone and chat share.
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool is `safe`. The explicit grant stays on until you revoke it, including across service restarts.
+tool is `safe`. `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
+The explicit grant stays on until you revoke it, including across service restarts.
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
-and confirmations. Only you can change the grant or hand your words off to chat.
+and confirmations, and a serious action (below) heard there is refused even with the grant. Only you
+can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
 
@@ -958,11 +985,11 @@ offered). The tools:
 - `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
   and `browser_open` opens the preview's own address in the preview without a search.
 - `browser_act` clicks something on the page, or types up to 200 characters into a text box (never a
-  password field) and presses Enter. It always asks first, naming the element, the site and the words (and
-  where a link goes), even with `bypass_consent` on. With `jarvis ask --yes`, browser actions require
-  an answer on an interactive terminal. Jarvis refuses actions when it cannot identify the link
-  or fit the full host in the question. `[boundaries.classes]` can switch it off (`deny`) or
-  ask for the confirm key (`strong`), never set it to run unasked.
+  password field) and presses Enter. It is `confirm`: with `bypass_consent` on it runs unasked
+  ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)); with it off it asks first, naming the
+  element, the site and the words (and where a link goes). Jarvis refuses actions when it cannot
+  identify the link or fit the full host in the question. `[boundaries.classes]` can switch it off
+  (`deny`) or ask for the confirm key (`strong`), never set it to run unasked.
 
 The browser runs headless and muted, opens no window, and uses a throwaway profile and home folder in
 `$XDG_RUNTIME_DIR/jarvis/browser/`: none of your browsers, cookies, logins or Downloads. Every connection it makes goes
@@ -1025,9 +1052,19 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio. A `strong` action still waits for the confirm key, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
+
+**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) wait for your yes in
+both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
+rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
+session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
+work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
+into a shell. A command Jarvis cannot read for certain counts as serious. One heard in PC audio is
+refused. With no answer it is a no: a question in the chat closes after `chat.ask_timeout_s`, and the
+model goes on without the action. A `strong` serious action still needs the confirm key, so the chat
+cannot run it.
 
 With consent bypassed, text from a web page, a file, a picture or a call's audio can steer actions with no
 question in between. Turn asking on (`jarvis consent ask`) before letting Jarvis read pages or listen to PC
@@ -1036,7 +1073,8 @@ audio you do not trust.
 ## `[boundaries.classes]`
 
 A table from operation name to a class: `safe` (runs), `confirm` (needs your spoken yes), `strong`
-(needs the confirm key, below; never a spoken yes, and not skipped by `bypass_consent`) or `deny`.
+(needs the confirm key, below; never a spoken yes, and not skipped by `bypass_consent` except for a
+`pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
 its shipped class, which is `safe` for every operation but `write_file`, `browser_act` and `pc_window_close` (`confirm`) and `stop_process`
@@ -1118,9 +1156,17 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `programs` | Spotify only | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. An empty table removes `open_app`. |
+| `programs` | `spotify`, `terminal` (`xdg-terminal-exec`), `browser` (`omarchy-launch-browser`), `files` (Nautilus) | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. Setting the table replaces the defaults; an empty table removes `open_app`. |
 | `programs.<name>.command` | | 1 to 32 strings | The program and its arguments. |
 | `programs.<name>.window` | | a regular expression | How the program's window is known: by its class, never its title, so a browser tab named after it is not taken for it. Only windows that were not open before it was started are moved. |
+
+## Power: suspend, restart, shut down, log out
+
+`pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
+asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
+refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
+or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. One change waits at a
+time.
 
 ## Seeing what is running
 
@@ -1271,7 +1317,9 @@ tasks_max = 256      # processes and threads together
 ```
 
 Every command is `strong`: only your confirm key runs it. No `[boundaries.classes]` entry lowers that
-(`deny` still turns it off), and `bypass_consent` never skips it. Before the key, Jarvis reads the command
+(`deny` still turns it off). With `bypass_consent` on, a command that is not serious (see
+[`[boundaries]`](#boundaries-whether-jarvis-asks-first)) runs without the key and without being read
+out; a serious one still waits for the key. Before the key, Jarvis reads the command
 out character by character, so that two commands that run differently never sound the same: each symbol by
 its name ("ls space star dot txt"), each space as "space", and capitals marked ("all capitals HOME",
 "capitalised Notes"). A command with a tab, a line break or two spaces in a row, or one too long to read out

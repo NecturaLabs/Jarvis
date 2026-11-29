@@ -20,7 +20,7 @@ edited once accepted; a later decision supersedes it with a new record that link
 | [0013](0013-free-speech-no-new-shortcuts.md) | Understand free speech with typed tools; add no new shortcuts | accepted |
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted |
-| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted |
+| [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033 |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | proposed |
 | [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted |
@@ -35,5 +35,6 @@ edited once accepted; a later decision supersedes it with a new record that link
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | accepted, amended by 0030 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | accepted |
-| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted |
+| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033 |
 | [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted |
+| [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted |

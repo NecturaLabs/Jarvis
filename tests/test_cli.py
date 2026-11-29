@@ -39,7 +39,7 @@ from jarvis.confirmkey import ConfirmKey
 from jarvis.logview import LogView, format_entry
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
-from jarvis.pc.hearing import Listening
+from jarvis.pc.hearing import Listening, PcAudioAuthority, saved_authority
 from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
 from jarvis.todos import TodoList
@@ -460,6 +460,33 @@ def test_pc_audio_toggle_saves_the_setting(
     assert not config.load().audio.listen_to_pc
     assert len(restarts) == 3
     assert "off" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    restarts: list[bool] = []
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    assert main(["pc-audio", "on"]) == 0
+
+    assert main(["pc-audio", "--authority", "on"]) == 0
+
+    audio = config.load().audio
+    assert saved_authority(audio, paths.audio_authority_file())
+    assert "authority on" in capsys.readouterr().out.splitlines()[-1]
+    restored = PcAudioAuthority(
+        audio, paths.audio_authority_file(), AuditLog(None), clock=lambda: 5
+    )
+    assert restored.allows(6)  # the restarted service takes what it hears after it starts
+
+    assert main(["pc-audio", "--authority", "off"]) == 0
+
+    assert not saved_authority(config.load().audio, paths.audio_authority_file())
+    assert "a yes lasts" in capsys.readouterr().out.splitlines()[-1]
+    assert len(restarts) == 3
+    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
+    granted = [e["granted"] for e in events if e["event"] == "pc_audio_authority"]
+    assert granted == [True, False]
 
 
 def test_pc_audio_without_arguments_changes_nothing(

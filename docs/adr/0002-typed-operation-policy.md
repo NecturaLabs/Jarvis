@@ -1,6 +1,6 @@
 # ADR: Bound every action with typed operations and default deny
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): an operation may mark calls serious, always asked
 **Date:** 2026-11-20
 
 ## Context and problem statement

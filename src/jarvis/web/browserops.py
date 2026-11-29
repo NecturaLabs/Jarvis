@@ -5,8 +5,9 @@ opened only when a search in the conversation returned it or the owner wrote it 
 and a link only when the page shows it. Everything a page shows is someone else's words
 (`Origin.WEB`). A click and typing can act (send a form, post, buy, log in), and typing sends the
 owner's words to whoever runs the page, so `browser_act` is `confirm` and cannot be set lower: the
-owner hears the exact element, the page and the words before anything is done, even with consent
-bypassed (`Operation.always_ask`). Typing is `outbound` as well. The fences around the browser
+owner hears the exact element, the page and the words before anything is done, unless the owner
+bypassed consent (`boundaries.bypass_consent`), which since ADR 0033 covers it like any other
+action. Typing is `outbound` as well. The fences around the browser
 itself are in `jarvis.web.browser`.
 """
 
@@ -425,7 +426,7 @@ class BrowserOps:
             Operation(
                 "browser_act",
                 "Click an element of the open page, or with text type into a text box (then "
-                "Enter unless submit is false). The owner is asked first; never a password.",
+                "Enter unless submit is false). Never a password.",
                 {
                     "type": "object",
                     "properties": {
@@ -439,7 +440,6 @@ class BrowserOps:
                 self.act,
                 default_class=OpClass.CONFIRM,
                 lowest_class=OpClass.CONFIRM,
-                always_ask=True,
                 outbound=True,
                 outbound_args=frozenset({"text"}),
                 spoken_summary=act_summary,

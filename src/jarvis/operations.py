@@ -347,9 +347,11 @@ class Operation:
     shell command's output can hold anything the owner's user can read).
     `concurrent` lets the agent run the call beside the other `concurrent` calls of the same
     model message; only a read-only operation whose `run` is safe in several threads at once
-    may set it. With `always_ask`, a call that needs a yes is asked about even while the owner
-    has consent bypassed (`boundaries.bypass_consent`): it can send the owner's words to whoever
-    wrote a page, so a page must not be able to make it happen unseen.
+    may set it. `serious` says, for one call's validated arguments, why that call is serious
+    (power off the PC, a command that deletes or publishes), or "" when it is not: a serious call
+    is always asked about, even while the owner has consent bypassed
+    (`boundaries.bypass_consent`), is refused for a request heard in PC audio, and is never lowered
+    by `unasked` (ADR 0033).
     `offered` says whether the model is offered the operation now (`chat_hand_off`, only while a
     chat window is open); without it the operation is always offered.
     `unasked` says, for one call's validated arguments, why that call needs no question although
@@ -376,7 +378,7 @@ class Operation:
     verbatim: frozenset[str] = frozenset()
     audit_text: bool = True
     concurrent: bool = False
-    always_ask: bool = False
+    serious: Callable[[dict[str, Any]], str] | None = None
     offered: Callable[[], bool] | None = None
     unasked: Callable[[dict[str, Any]], str] | None = None
 

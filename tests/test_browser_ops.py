@@ -230,12 +230,26 @@ def _opened(setup: Setup) -> None:
     setup.op("browser_open").run({"url": URL})
 
 
-@pytest.mark.parametrize("bypass", [True, False], ids=["bypassed", "asking"])
-def test_a_click_is_asked_about_even_with_consent_bypassed(tmp_path: Path, bypass: bool) -> None:
+def test_a_click_runs_unasked_with_consent_bypassed(tmp_path: Path) -> None:
+    # Changed on purpose (ADR 0033): bypassed consent covers the browser like any other action.
     setup = Setup(tmp_path)
     _opened(setup)
     agent, audit, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("Done.")], bypass=bypass
+        [_call("browser_act", {"element": "e1"}), _say("Done.")], bypass=True
+    )
+
+    agent.handle("press search", Hooks(confirm=_never_asked))
+
+    assert ["click", "@e1"] in setup.clicks()
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["consent"] == "bypassed"
+
+
+def test_a_click_is_asked_about_while_consent_is_asked(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    _opened(setup)
+    agent, audit, _ = setup.agent(
+        [_call("browser_act", {"element": "e1"}), _say("Done.")], bypass=False
     )
     asked: list[str] = []
 
@@ -249,8 +263,9 @@ def test_a_click_is_asked_about_even_with_consent_bypassed(tmp_path: Path, bypas
     assert "would_need" not in call
 
 
-def test_a_click_goes_to_the_hook_that_always_asks_where_one_is_given(tmp_path: Path) -> None:
-    # `jarvis ask --yes` answers `confirm` by itself; a click is asked through `confirm_always`.
+def test_a_click_is_not_serious_so_the_hook_that_always_asks_is_not_used(tmp_path: Path) -> None:
+    # Changed on purpose (ADR 0033): `jarvis ask --yes` answers a click like any other action;
+    # `confirm_always` is only for serious calls.
     setup = Setup(tmp_path)
     _opened(setup)
     agent, _, _ = setup.agent(
@@ -263,16 +278,15 @@ def test_a_click_goes_to_the_hook_that_always_asks_where_one_is_given(tmp_path: 
         Hooks(confirm=lambda _q: True, confirm_always=lambda q: asked.append(q) or False),
     )
 
-    assert asked == ['Should I click the button "Search" on site.example?']
-    assert setup.clicks() == []
+    assert asked == []
+    assert ["click", "@e1"] in setup.clicks()
 
 
-@pytest.mark.parametrize("bypass", [True, False], ids=["bypassed", "asking"])
-def test_a_click_the_owner_declines_does_nothing(tmp_path: Path, bypass: bool) -> None:
+def test_a_click_the_owner_declines_does_nothing(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     _opened(setup)
     agent, _, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("Okay.")], bypass=bypass
+        [_call("browser_act", {"element": "e1"}), _say("Okay.")], bypass=False
     )
 
     agent.handle("press search", Hooks(confirm=lambda _q: False))
@@ -285,7 +299,7 @@ def test_typing_asks_with_the_exact_words_and_field(tmp_path: Path) -> None:
     _opened(setup)
     agent, _, _ = setup.agent(
         [_call("browser_act", {"element": "e2", "text": "red shoes"}), _say("Searched.")],
-        bypass=True,
+        bypass=False,
     )
     asked: list[str] = []
 
@@ -307,7 +321,7 @@ def test_a_yes_holds_only_for_the_element_the_question_named(tmp_path: Path) -> 
         return True
 
     agent, _, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("It changed.")], bypass=True
+        [_call("browser_act", {"element": "e1"}), _say("It changed.")], bypass=False
     )
 
     agent.handle("press search", Hooks(confirm=swap))
@@ -409,7 +423,7 @@ def test_a_link_that_points_elsewhere_after_the_question_is_not_clicked(tmp_path
         return True
 
     agent, _, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("It changed.")], bypass=True
+        [_call("browser_act", {"element": "e1"}), _say("It changed.")], bypass=False
     )
 
     agent.handle("press more", Hooks(confirm=repoint))
@@ -487,7 +501,7 @@ def test_the_owner_can_switch_acting_off_but_never_on_without_asking(tmp_path: P
     assert effective_class(op, {}) is OpClass.CONFIRM
     assert effective_class(op, {"browser_act": "safe"}) is OpClass.CONFIRM
     assert effective_class(op, {"browser_act": "deny"}) is OpClass.DENY
-    assert op.always_ask
+    assert op.serious is None  # a click is never serious; consent decides (ADR 0033)
     assert op.side_effect
     assert op.sends_words({"text": "words"})
     assert not op.sends_words({"element": "e1"})

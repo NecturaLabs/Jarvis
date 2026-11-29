@@ -894,6 +894,22 @@ def test_leaving_while_a_question_waits_answers_no() -> None:
     assert answers == [Declined(NoReason.CLOSED)]  # a no, audited as the window closing
 
 
+def test_a_question_nobody_answers_closes_as_a_no_after_the_ask_timeout() -> None:
+    answers: list[bool | Declined] = []
+    done = threading.Event()
+    app = _app(session=_confirming(answers, done), settings=ChatConfig(ask_timeout_s=0.3))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "queue low tide")
+        await _until(pilot, lambda: _question_open(app))
+        await _until(pilot, done.is_set)
+        await pilot.pause(0.05)
+        assert not app.query_one("#question").display  # the panel closed with it
+
+    _run(test, app)
+    assert answers == [Declined(NoReason.TIMED_OUT)]
+
+
 # Typing
 
 

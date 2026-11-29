@@ -8,6 +8,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In coding mode, in the chat and T3 Code, Jarvis runs commands in a project folder with
+  `run_command` (`git`, `bun`, tests, a build): in a sandbox that can write only that folder, sees
+  none of the rest of your home, reaches the network, and stops everything it started when it ends
+  (`[coding.shell]`, ADR 0033). It needs `bwrap`.
+- Jarvis can suspend, restart or shut down the PC, or log you out, when you ask (`pc_power`). It
+  always asks first, even with questions off, and acts ten seconds after your yes, so it answers
+  first and you can still call it off.
+- `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
+  it back, from a terminal; it lasts until you change it, as the spoken grant does.
+- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+
 - The voice service starts the model server again by itself after it was killed for memory, stopped
   by its start limit or skipped for short memory, waiting longer after each failed try. After five
   failed tries in a row (ten minutes up in a row starts the count again) it stops and says so
@@ -678,6 +689,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
+  or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
+  to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions
+  off, refused when heard in PC audio, and a no when nobody answers. Browser clicks and typing no
+  longer ask, and a `pc_shell` command that is not serious runs without the confirm key.
+- A yes-or-no question in the chat now closes as a no after `chat.ask_timeout_s` (5 minutes),
+  so an unanswered action no longer holds the request; the model goes on without it.
 - The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
   and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
   model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).

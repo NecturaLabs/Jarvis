@@ -51,8 +51,12 @@ Jarvis is pre-1.0 software; see [Status](#status).
   protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
   audio needs an explicit authority grant and your confirm key to stop a program
   ([Stopping a program](docs/configuration.md#stopping-a-program)).
-  A shell command you say can run too, only if you turn it on (`[shell]`, off by default) and only after
-  your confirm key, with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
+  A shell command you say can run too, only if you turn it on (`[shell]`, off by default), after
+  your confirm key (or, with questions off, unasked unless it is serious, such as `sudo`, `rm -r` or
+  `git push`), with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
+  In coding mode it runs commands in a project folder (`git`, `bun`, tests) in a sandbox that can
+  write only that folder ([`[coding.shell]`](docs/configuration.md)). It can suspend, restart or shut
+  down the PC when you ask, always after your yes ([Power](docs/configuration.md)).
   It can read, set, turn up or down and mute the PC's own volume, and play, pause or skip a video or
   another media player (`playerctl` needed), leaving Spotify to its own tools unless you mean everything.
   It can list your open windows, show one, move it to another workspace, make it fullscreen or float,
@@ -231,7 +235,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis ask <text>` | Send one typed request as if spoken; a question is answered `y` or `n` on the terminal, and `--yes` answers yes to confirmations, except a browser click or typing, which it still asks on the terminal (and refuses with no terminal to answer on). |
 | `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live. Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. |
 | `jarvis acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
-| `jarvis consent [ask\|bypass]` | Show or set whether Jarvis asks for a yes before a risky action or one after outside text; a `strong` action still waits for the confirm key either way. |
+| `jarvis consent [ask\|bypass]` | Show or set whether Jarvis asks for a yes before a risky action or one after outside text; a serious action (a restart, a dangerous command) waits for your yes either way. |
 | `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvis plugins [list\|install\|uninstall\|update]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |

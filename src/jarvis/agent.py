@@ -1038,6 +1038,7 @@ class NoReason(StrEnum):
     SLEPT = "slept"  # the PC slept with the question open
     MIC_LOST = "mic_lost"  # the microphone stopped or was paused
     CLOSED = "closed"  # the window asking was closed
+    TIMED_OUT = "timed_out"  # nobody answered in the chat within `chat.ask_timeout_s`
     STOPPED = "stopped"  # the request was stopped (ACP `session/cancel`) while asking
     CLEARED = "cleared"  # the conversation was cleared (`/clear` in a T3 Code thread) while asking
     EARLIER_NO = "earlier_no"  # not asked: an earlier no in the same request
@@ -1072,10 +1073,11 @@ class Hooks:
     takes long; both run beside the model call and have finished before anything else is said.
     `confirm` asks for a spoken yes and returns `True` for one; a no is `False`, or `Declined`
     when the hook knows why (the PC slept, nothing was heard). `confirm_always`, where `confirm`
-    answers by itself (`jarvis ask --yes`), asks the owner instead about an operation that always
-    asks (`Operation.always_ask`). `confirm_key`, where the channel
+    answers by itself (`jarvis ask --yes`), asks the owner instead about a serious call
+    (`Operation.serious`). `confirm_key`, where the channel
     has one, asks the question and waits for the confirm key bound to the action's hash
-    (`confirmkey`); without it a `strong` action is refused. `cancelled` turning true (Jarvis
+    (`confirmkey`); without it a `strong` action is refused, unless it is serious, which is
+    then asked with `confirm`. `cancelled` turning true (Jarvis
     is stopping, or the owner spoke over it) ends the request.
     With `speak`, the reply is spoken through it, sentence by sentence and while the model is
     still writing; `hush` drops what was passed to `speak` and not yet heard, and `quiet` is
@@ -1324,6 +1326,17 @@ _NO_KEY = Result(
 )
 _DECLINED = Result(
     "The owner did not confirm, so nothing was done.", ok=False, spoken="Okay, I'll leave it."
+)
+_SERIOUS_DECLINED = Result(
+    "The owner did not confirm, so nothing was done. Take the safest course: do not try it again "
+    "or another way round; go on without it, or tell the owner what is left.",
+    ok=False,
+    spoken="Okay, I'll leave it.",
+)
+_SERIOUS_HEARD = Result(
+    "Refused: only the owner's own request can do this, not one heard in PC audio.",
+    ok=False,
+    spoken="Only you can ask me for that one.",
 )
 _REPEATED = Result("Error: this exact call was already made.", ok=False)
 
@@ -3066,17 +3079,10 @@ class Agent:
         prepare), or the call ready to run, with its arguments bound and audited.
         """
         untrusted, private = taint
-        parsed = self._parse_call(call)
-        if isinstance(parsed, Result):
-            return parsed
-        op, args = parsed
-        if (hint := self._not_offered(op, turn)) is not None:
-            return hint
-        asked_for = action_hash(op.name, args)
-        if asked_for in turn.seen:
-            self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
-            return _REPEATED
-        turn.seen.add(asked_for)
+        screened = self._screened(call, turn)
+        if isinstance(screened, Result):
+            return screened
+        op, args, asked_for, serious = screened
         audio_needs_consent = turn.foreign and not (turn.request and turn.request.delegated)
         tainted = untrusted or (audio_needs_consent and self._clock() >= self._grant_until)
         decision = decide(
@@ -3085,9 +3091,9 @@ class Agent:
             self._overrides,
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
-            unasked=self._unasked(op, args),
+            unasked="" if serious else self._unasked(op, args),
         )
-        decision, consent = self._consent(decision, op)
+        decision, consent = self._consent(decision, serious, judged=op.serious is not None)
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
         stopped = _REFUSALS.get(decision.verdict)
@@ -3117,8 +3123,33 @@ class Agent:
         if stopped is not None:
             return stopped
         if not self._allowed(decision.verdict, op, args, digest, (hooks, turn)):
-            return _DECLINED
+            return _SERIOUS_DECLINED if serious else _DECLINED
         return _Ready(op, args, digest)
+
+    def _screened(
+        self, call: dict[str, Any], turn: _Turn
+    ) -> Result | tuple[Operation, dict[str, Any], str, str]:
+        """Parse one call and refuse it before the policy when it may not be weighed at all.
+
+        Returns what to report (unknown, malformed, not offered, repeated, or serious and heard
+        in PC audio), or the operation, its arguments, the call's hash and why it is serious.
+        """
+        parsed = self._parse_call(call)
+        if isinstance(parsed, Result):
+            return parsed
+        op, args = parsed
+        if (hint := self._not_offered(op, turn)) is not None:
+            return hint
+        asked_for = action_hash(op.name, args)
+        if asked_for in turn.seen:
+            self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
+            return _REPEATED
+        turn.seen.add(asked_for)
+        serious = self._serious(op, args)
+        if serious and turn.foreign:
+            self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
+            return _SERIOUS_HEARD
+        return op, args, asked_for, serious
 
     def _finished(self, item: _Ready, outcome: Result | _Failed) -> Result:
         """Audit what a call that ran returned, and give the result to report for it."""
@@ -3190,14 +3221,42 @@ class Agent:
             log.exception("%s could not tell whether to ask; it will ask", op.name)
             return ""
 
-    def _consent(self, decision: Decision, op: Operation) -> tuple[Decision, dict[str, str]]:
-        """Return the decision to act on, and the audit fields of a question that was bypassed.
+    @staticmethod
+    def _serious(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call is serious (`Operation.serious`), or "".
 
-        With consent bypassed, a verdict that would ask for a spoken yes (`confirm`) runs, unless
-        the operation always asks (`Operation.always_ask`). A `strong` one still waits for the
-        confirm key, and `deny` holds (#34, decision 3).
+        The operation's check is code that may fail: a failure makes the call serious, so it is
+        asked about rather than run unasked.
         """
-        if not self._bypass_consent or decision.verdict is not Verdict.CONFIRM or op.always_ask:
+        if op.serious is None:
+            return ""
+        try:
+            return op.serious(args)
+        except Exception:
+            log.exception("%s could not tell whether a call is serious; it will ask", op.name)
+            return "its check failed"
+
+    def _consent(
+        self, decision: Decision, serious: str, *, judged: bool
+    ) -> tuple[Decision, dict[str, str]]:
+        """Return the decision to act on, and the audit fields of a question bypassed or kept.
+
+        With consent bypassed, a `confirm` verdict runs unasked, and so does a `strong` one
+        (the confirm key) where the operation can tell its serious calls (`judged`, ADR 0033).
+        A serious call is asked about whatever the mode, a `safe` one included, and a `strong`
+        one without a serious check keeps the key. `deny` holds.
+        """
+        if serious:
+            if decision.verdict is Verdict.RUN:
+                asked = Decision(
+                    Verdict.CONFIRM, f"{decision.reason}; serious: {serious}", decision.op_class
+                )
+                return asked, {"serious": serious}
+            return decision, {"serious": serious}
+        asks = decision.verdict is Verdict.CONFIRM or (
+            decision.verdict is Verdict.STRONG and judged
+        )
+        if not self._bypass_consent or not asks:
             return decision, {}
         bypassed = Decision(
             Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
@@ -3242,7 +3301,7 @@ class Agent:
             return False
         turn.cues.settle()
         ask = hooks.confirm
-        if op.always_ask and hooks.confirm_always is not None:
+        if hooks.confirm_always is not None and self._serious(op, args):
             ask = hooks.confirm_always
         try:  # wording the question runs the operation's own code, which may fail too
             question = self._question(op, args, turn)
