@@ -385,6 +385,19 @@ def test_a_missing_t3_stays_a_cheap_no_op_however_many_announcements_come(
     assert runner.runs == []
 
 
+def test_t3_code_is_installed_when_its_program_or_its_data_folder_is_there(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("T3CODE_HOME", str(tmp_path / "none"))
+    assert t3push.installed("t3")  # the program is on the path (the fixture)
+
+    monkeypatch.setattr(t3push.shutil, "which", which_nothing)
+    assert not t3push.installed("t3")
+
+    (tmp_path / "none").mkdir()
+    assert t3push.installed("t3")  # only its data folder
+
+
 def test_the_provider_is_looked_up_in_t3_settings_when_the_config_names_none() -> None:
     runner = Runner([thread("t-1", "found")])
     looked_up = T3Push("t3", "", runner, providers=lambda: frozenset({"found"}))

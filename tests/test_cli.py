@@ -615,11 +615,18 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
     assert lines[-1].startswith(f"{total} checks, {failed or 'none'} failed")
 
 
-def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
+def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _t3_absent(monkeypatch)
     cli.main(["doctor"])
-    assert not any("T3" in line for line in _doctor_output(capsys))
+    recommended = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(recommended) == 1
+    assert recommended[0].startswith("note ")
+    assert "not installed" in recommended[0]
+    assert "normal and coding modes" in recommended[0]
+    assert "another device" in recommended[0]
+    assert "https://github.com/pingdotgg/t3code" in recommended[0]
 
     (cli.Path.home() / ".t3").mkdir()
 
@@ -632,10 +639,40 @@ def test_doctor_says_how_to_add_jarvis_to_t3_code_only_where_t3_code_is_set_up(
     said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
     assert len(said) == 1
     assert said[0].startswith("note ")
+    assert "not installed" not in said[0]
     assert "Local ACP command" in said[0]
     assert "/opt/bin/jarvis" in said[0]
     assert "and the argument acp;" in said[0]
     assert said[0].rstrip().endswith("it lists the normal and coding modes as models")
+
+
+def test_doctor_does_not_recommend_t3_code_when_its_program_is_on_the_path(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = shutil.which
+
+    def which(name: str, path: str | None = None) -> str | None:
+        return "/usr/bin/t3" if name == "t3" else real(name, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)
+
+    cli.main(["doctor"])  # no T3 data folder, but the program is there
+
+    assert not any("T3 Code is not installed" in line for line in _doctor_output(capsys))
+
+
+def test_doctor_gives_one_t3_note_when_pushing_is_on_and_t3_code_is_missing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _t3_absent(monkeypatch)
+    config.save(config.Config(acp=config.AcpConfig(push_to_t3=True)))
+
+    cli.main(["doctor"])
+
+    said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
+    assert len(said) == 1  # the problem, which already says to install it
+    assert "push_to_t3" in said[0]
+    assert "https://github.com/pingdotgg/t3code" in said[0]
 
 
 def test_doctor_looks_for_t3_code_where_t3code_home_says(
@@ -698,7 +735,7 @@ def test_doctor_says_t3_is_missing_when_pushing_to_it_is_on(
     assert "set push_to_t3 to false" in said[0]
 
 
-def test_doctor_says_nothing_of_a_missing_t3_while_pushing_to_it_is_off(
+def test_doctor_does_not_call_t3_code_missing_when_its_data_is_here_and_pushing_is_off(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _t3_absent(monkeypatch)
@@ -706,7 +743,8 @@ def test_doctor_says_nothing_of_a_missing_t3_while_pushing_to_it_is_off(
 
     cli.main(["doctor"])
 
-    assert not any("`t3`" in line for line in _doctor_output(capsys))
+    lines = _doctor_output(capsys)
+    assert not any("`t3`" in line or "not installed" in line for line in lines if "T3" in line)
 
 
 def test_doctor_reports_a_missing_t3_in_the_agent_format(

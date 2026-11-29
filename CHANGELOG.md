@@ -418,9 +418,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model calls were paused, by up to 9.8 s. Swapping it out frees little, since quantized weights barely
   compress (2 % under zstd). `jarvis restart` writes it into the unit and restarts the model server
   ([docs/configuration.md](docs/configuration.md#keeping-the-model-in-ram)).
-- With `acp.push_to_t3` on and T3 Code's program (`t3`) not installed, `jarvis doctor` now says
-  announcements cannot be sent into T3 Code and what to do (install T3 Code, set `acp.t3_command`, or
-  turn the setting off), and `jarvis acp` logs one warning at start. With the setting off, nothing is said.
+- T3 Code that is not installed is now said and recommended. `jarvis doctor` prints one quiet note that
+  recommends it (typing to Jarvis in its normal and coding modes, from another device too) with its link.
+  With `acp.push_to_t3` on and its program missing, `jarvis doctor` instead says announcements cannot be
+  sent into T3 Code and what to do, and `jarvis acp` logs one warning at start. `about_jarvis` reports
+  whether T3 Code is installed and whether `push_to_t3` can work, so Jarvis can tell you or recommend it.
 
 ### Fixed
 

@@ -16,7 +16,7 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import __version__, paths, services
+from jarvis import __version__, paths, services, t3push
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import Origin
@@ -158,6 +158,31 @@ def _workspace_fact(config: Config) -> str:
     )
 
 
+def _t3_fact(config: Config) -> str:
+    """Say whether T3 Code is installed and whether `push_to_t3` can work; looks only."""
+    acp = config.acp
+    if not t3push.installed(acp.t3_command):
+        return (
+            "T3 Code (a coding app that talks to Jarvis through `jarvis acp`): not installed; the"
+            " owner can get it at https://github.com/pingdotgg/t3code to type to Jarvis from it,"
+            " in the normal and coding modes, from another device too."
+        )
+    there = t3push.T3Push(acp.t3_command).available()
+    if acp.push_to_t3:
+        state = (
+            "push_to_t3 is on (announcements are sent into its open Jarvis thread; this works)"
+            if there
+            else "push_to_t3 is on, but its `t3` program is not on the path, so pushing cannot work"
+        )
+    else:
+        state = "push_to_t3 is off" + (
+            ""
+            if there
+            else " (and its `t3` program is not on the path, so turning it on would fail)"
+        )
+    return f"T3 Code: installed; {state}."
+
+
 def facts(config: Config, channel: str, limits: Limits) -> str:
     """Return what Jarvis is and how it is set up, one fact per line."""
     audio, bounds, files = config.audio, config.boundaries, config.files
@@ -207,6 +232,7 @@ def facts(config: Config, channel: str, limits: Limits) -> str:
             f"Config file: {paths.config_file()}. State (tokens, audit log; never read):"
             f" {paths.state_dir()}. Models and voices: {config.data_dir}."
         ),
+        _t3_fact(config),
         "Readable with read_jarvis_file: " + ", ".join(jarvis_files(config)) + ".",
     ]
     return "\n".join(lines)
