@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by agentic-setup lint/common. Do not edit; update with: lint.py sync.
+# Managed by lint-standards common. Do not edit; update with: lint.py sync.
 # Helpers for the .lint/check.d/<bundle>.sh scripts. Sourced by .lint/check.sh from the repository
 # root, never run on its own. A check.d script only calls these functions and never exits.
 

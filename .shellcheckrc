@@ -1,4 +1,4 @@
-# Managed by agentic-setup lint/common. Do not edit; a project's exception is a
+# Managed by lint-standards common. Do not edit; a project's exception is a
 # `# shellcheck disable=SCxxxx` directive with its reason, at the line. Update with: lint.py sync.
 # ShellCheck 0.11.0 reads this file as .shellcheckrc from the script's directory upward.
 
