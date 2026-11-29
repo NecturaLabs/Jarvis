@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import __version__, paths
+from jarvis import __version__, paths, t3push
 from jarvis.about import HIDDEN, AboutOps, facts, hide_secrets, jarvis_files, section_of
 from jarvis.agent import Limits
-from jarvis.config import BoundariesConfig, Config, StrataConfig
+from jarvis.config import AcpConfig, BoundariesConfig, Config, StrataConfig
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
 
@@ -217,3 +217,72 @@ def test_something_that_is_not_a_file_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(OperationError, match="not a file"):
         _ops(Config(), {"config": pipe}).read({"file": "config"})
+
+
+def _t3(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, program: bool, data: bool) -> None:
+    home = tmp_path / "t3home"
+    if data:
+        home.mkdir(exist_ok=True)
+    monkeypatch.setenv("T3CODE_HOME", str(home))
+
+    def which(_name: str) -> str | None:
+        return "/usr/bin/t3" if program else None
+
+    monkeypatch.setattr(t3push.shutil, "which", which)
+
+
+def _t3_line(config: Config) -> str:
+    return next(line for line in facts(config, "chat", LIMITS).splitlines() if "T3 Code" in line)
+
+
+def test_it_says_t3_code_is_not_installed_and_where_to_get_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _t3(monkeypatch, tmp_path, program=False, data=False)
+
+    line = _t3_line(Config())
+
+    assert "not installed" in line
+    assert "https://github.com/pingdotgg/t3code" in line
+
+
+def test_it_explains_why_push_cannot_work_when_t3_code_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _t3(monkeypatch, tmp_path, program=False, data=False)
+
+    line = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
+
+    assert "push_to_t3 is on" in line
+    assert "cannot work" in line
+
+
+def test_it_says_whether_pushing_into_t3_code_can_work(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _t3(monkeypatch, tmp_path, program=True, data=True)
+    off = _t3_line(Config())
+    on = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
+    _t3(monkeypatch, tmp_path, program=False, data=True)
+    cannot = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
+
+    assert "installed" in off
+    assert "not installed" not in off
+    assert "push_to_t3 is off" in off
+    assert "push_to_t3 is on" in on
+    assert "a matching open Jarvis thread" in on
+    assert "cannot work" in cannot
+    assert "`t3` program is not on the path" in cannot
+
+
+def test_looking_up_t3_code_runs_no_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _t3(monkeypatch, tmp_path, program=True, data=True)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a program was started")
+
+    monkeypatch.setattr(t3push, "run_t3", refuse)
+
+    assert "T3 Code" in facts(Config(acp=AcpConfig(push_to_t3=True)), "chat", LIMITS)

@@ -269,3 +269,52 @@ def test_an_answer_written_after_a_tool_ran_is_spoken_while_it_is_written() -> N
     assert speaker.words == SENTENCES
     assert speaker.times == pytest.approx([0.6, 1.3, 2.3, 0.2 + FINISHED_S])
     assert speaker.times[0] < model.ended[1]
+
+
+LONG_FIRST = "Here is what I found about the owls in the garden, and they mostly sleep by day."
+
+
+def _long_first(text: str = LONG_FIRST) -> Written:
+    return Written({"role": "assistant", "content": text}, _text_pieces(_words(text), TOKEN_S))
+
+
+def test_a_long_first_sentence_is_spoken_from_its_first_clause() -> None:
+    speaker, model, reply = _run([_long_first()])
+
+    assert reply == LONG_FIRST
+    assert speaker.words == [
+        "Here is what I found about the owls in the garden,",
+        "and they mostly sleep by day.",
+    ]
+    # The clause is whole once the space after its comma arrives, with the next word: the twelfth
+    # word's piece, 0.1 s a word, before the sentence is written.
+    assert speaker.times[0] == pytest.approx(1.2)
+    assert model.ended[0] - speaker.times[0] == pytest.approx(
+        0.5
+    )  # 0.5 s sooner than the whole sentence
+    assert " ".join(speaker.words) == reply
+
+
+def test_only_the_first_piece_of_a_reply_is_cut_at_a_clause() -> None:
+    second = "The owls in the garden sleep by day, and they hunt at night, or so it seems."
+    speaker, _, _ = _run([_long_first(f"Hello there. {second}")])
+
+    assert speaker.words == ["Hello there.", second]
+
+
+def test_a_first_clause_that_says_something_was_done_waits_for_its_sentence() -> None:
+    reply = "I set the volume to thirty for you, and the music is quiet now."
+    counter = Counter()
+    first = Written(_tool_call("pause"), [(0.2, Delta(call=0, name="pause"))])
+
+    speaker, model, _ = _run([first, _long_first(reply)], ops=counter)
+
+    assert counter.runs == [{"op": "pause"}]
+    assert speaker.words == [reply]  # the claim check judges the whole sentence, as before
+    assert speaker.times == pytest.approx([model.ended[1]])
+
+
+def test_a_first_clause_of_a_reply_that_is_not_streamed_changes_nothing() -> None:
+    speaker, _, reply = _run([_long_first()], streaming=False)
+
+    assert speaker.words == [reply]

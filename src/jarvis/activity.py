@@ -521,6 +521,22 @@ def progress_label(doing: str, tokens: int, rate: float) -> str:
     return f"{what} · about {count} tokens{speed}"
 
 
+_THINKING_LABELS = frozenset({"Thinking", "Thinking harder", "Writing"})
+
+
+def spoken_working(label: str | None) -> str:
+    """Return a short line to say aloud for the work in hand, from the working line's `label`.
+
+    None is no event yet. A label that names a tool call's own words ("Running Brand new op")
+    says nothing worth reading aloud, so it becomes a plain "Working on it."
+    """
+    if label is None or label in _THINKING_LABELS:
+        return "Still thinking."
+    if label.startswith("Running "):
+        return "Working on it."
+    return f"{label}."
+
+
 def working_label(entry: dict[str, object]) -> str | None:
     """Return what Jarvis is doing after this event, for the working line; None to keep it."""
     event = entry.get("event")

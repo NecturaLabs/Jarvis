@@ -754,6 +754,7 @@ the playlist ones: everything else works, and adding to a playlist says to run `
 | `listen_when_locked` | `true` | true or false | `false`: while the Omarchy lock screen is up, Jarvis takes no request: not after the wake word, not in the follow-up window, not spoken over a reply (the wake word still stops its speech), and none from PC audio. It asks the shell (`omarchy-shell lock isLocked`) once such a request is heard, and a state it cannot read counts as locked; `jarvis doctor` checks it can be read. `true` lets anyone at a locked PC talk to Jarvis. |
 | `follow_up_s` | `6.0` | 0 to 15 | Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off. The window opens once the reply has finished playing, only after a request in your own voice, and never while Voxtype dictation is recording or transcribing or a Voxtype meeting runs, or while that cannot be read (`voxtype status`, see [Dictation and meetings](#dictation-and-meetings)); with `listen_to_pc` on, speech heard while PC audio also held speech is dropped; speech shorter than 0.3 s (a cough, a click) is ignored and the window listens on; speech in it that cannot be made out is dropped without a word. No window opens while another program plays audio (music, a video, a game, a call), or while PipeWire cannot be read (`pw-dump`), and speech heard in the window is dropped if such audio started meanwhile (see `follow_up_over_audio`). The wake word inside the window starts a request as usual. Background speech in a quiet room can still start a request: if it does, shorten the window or set 0. |
 | `follow_up_over_audio` | `false` | true or false | `true` opens the follow-up window even while another program plays audio. Sung lyrics, a video or a game's voices are then taken as your next request as readily as your own voice. |
+| `working_line_s` | `6.0` | 0 to 60 | Seconds into a request, with nothing said yet, after which Jarvis says what it is doing, once: the tool it is running ("Searching the web.", "Reading a page."), or "Still thinking.", or "Working on it.". It says nothing when words are already on their way, after the line about the model waking up or a question it asked you, while paused or after a hush, for a scheduled request, or for one heard in PC audio. 0 turns it off. |
 | `voice` | `kokoro:bm_george` | text | `kokoro:<name>` for a Kokoro voice, otherwise a Piper voice name. `jarvis voice` lists the 28 English Kokoro voices with their accent, grade and how each sounds, and `jarvis voice af_heart` switches and restarts the voice service (`female` and `male` pick `af_heart` and `am_michael`). Each listed voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. See [models.md](models.md). |
 | `speech_speed` | `1.0` | 0.5 to 3.0 | Speaking speed, for Kokoro and Piper voices: 2.0 says the same words in half the time. `jarvis speed` shows it, and `jarvis speed 1.5` sets it and restarts the voice service. Past about 2.0 words start to blur. |
 | `kokoro_phoneme_map` | `false` | true or false | Kokoro voices only. Rewrite espeak's phonemes into the symbols Kokoro was trained on (`eɪ` to `A`, `aɪ` to `I`, `tʃ` to `ʧ`, `r` to `ɹ`, and the rest of the table in `src/jarvis/phonemes.py`) before they are spoken. Off, Kokoro gets espeak's raw output, as the kokoro-onnx package does. It is off until you have heard it help: set it, run `jarvis restart` and compare a few sentences. |
@@ -1032,7 +1033,7 @@ Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed li
 say: `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
-change its own configuration. `about_jarvis` tells it its version, model and settings without reading a
+change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed without reading a
 file.
 
 The question before a write names the file, how much text, the folders it would make ("making the new
@@ -1294,8 +1295,13 @@ t3_provider = ""     # the provider's id in T3 Code; empty finds it in T3 Code's
 ```
 
 A message that starts with Jarvis's mark but whose tag is not valid is dropped (answered with a fixed refusal, never given
-to the model), whether `push_to_t3` is on or not. Nothing happens, and nothing fails, when `t3` is not installed or no such thread exists: the line then
-waits for the session's next reply. If T3 Code delivers the announcement while the session is busy,
+to the model), whether `push_to_t3` is on or not. Nothing is pushed, and nothing fails, when `t3` is not installed or no such thread exists: the line then
+waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvis acp` logs one startup warning and
+`jarvis doctor` reports that pushing is unavailable. Install T3 Code, point `t3_command` to its program, or turn `push_to_t3` off.
+With it off, `jarvis doctor` still prints one quiet note when T3 Code is not installed (its program is not on the path and `$T3CODE_HOME`, else
+`~/.t3`, is not a folder), recommending it and linking <https://github.com/pingdotgg/t3code>. `about_jarvis` tells the model the same
+facts (whether T3 Code is installed, and whether `push_to_t3` is on and can work) so it can recommend T3 Code when asked.
+These checks do not start T3 Code. If T3 Code delivers the announcement while the session is busy,
 Jarvis shows it after the current reply or at the start of the next one.
 Jarvis reads `userdata/settings.json` under `$T3CODE_HOME` (else `~/.t3`), and in it only
 `providerInstances` (each one's `config.commandPath` and `commandArgs`), to find the providers that run `jarvis acp` or `jarvis acp --coding`

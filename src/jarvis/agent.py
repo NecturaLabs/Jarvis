@@ -60,7 +60,7 @@ from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
-from jarvis.sentences import looped_at, sentence_end
+from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
 if TYPE_CHECKING:
@@ -681,6 +681,20 @@ class _ReplyStream:
             return True
         return looped_at(said) is not None
 
+    def _next_end(self, words: str) -> int | None:
+        """Return where the next piece to speak ends in `words`, or None when it is not whole.
+
+        It is the next sentence. Before anything is said, a long first sentence still being
+        written is spoken from its first clause, unless that clause says something was done:
+        the claim check judges whole sentences, and a sentence that says it waits for the answer.
+        """
+        end = sentence_end(words, len(self.spoken))
+        if end is None and not self.spoken:
+            clause = first_clause_end(words)
+            if clause is not None and not claims_action(words[:clause]):
+                return clause
+        return end
+
     def _speak_ready(self) -> None:
         if self._held:
             return
@@ -692,7 +706,7 @@ class _ReplyStream:
             words = _streamed_words(words)  # what memory's marks put round a reply is not spoken
             if words is None:
                 return  # it may yet turn out to be a note or a wrapper: wait for more
-        while (end := sentence_end(words, len(self.spoken))) is not None:
+        while (end := self._next_end(words)) is not None:
             piece = words[len(self.spoken) : end]
             if self._holds_back(words[:end], piece):
                 self._held = True
@@ -2311,10 +2325,10 @@ class Agent:
             self._cut(stream)  # the request is answered again in the other mode
             return ""
         if any(result.quiet for result in results):
+            hooks.quiet()
             self._cut(stream)  # the owner asked for silence: no reply, not even words before it
             if not turn.played:  # a song asked for in this request still plays, in full
                 hooks.hush()
-            hooks.quiet()
             turn.answered = True
             return ""
         if len(results) == 1 and results[0].ends and results[0].ok and results[0].spoken:
@@ -2517,8 +2531,8 @@ class Agent:
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         self._record(cut, Result(self._cut_note(name), ok=False), turn)
         if any(result.quiet for result in results):
-            hooks.hush()
             hooks.quiet()
+            hooks.hush()
             turn.answered = True
             return ""
         return None

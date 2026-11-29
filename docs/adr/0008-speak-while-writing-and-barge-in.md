@@ -63,8 +63,9 @@ that each of Jarvis's own sentences does not trigger it. The rules, all in code:
   arguments or reasoning. `no_action` is only streamed while the owner's settings let it run.
 - A sentence that says something was done (`claims_action`) is held until the answer is whole, unless an
   action already succeeded in this request; the claim check then decides on the whole reply as before.
-  Sentence ends are a subset of the claim check's, so checking the pieces gives the same answer as checking
-  the whole.
+  While the first sentence is still being written, Jarvis can speak its first clause after checking it
+  for an action claim. The rest streams at sentence boundaries. The full answer still gets the final
+  claim check.
 - Once a tool call follows spoken words, nothing more of that message is spoken and the audit log records
   `spoken_before_tool_call`. Sentences of the message's text already passed on play to their end, because
   they passed the claim check and hushing them cut a word in half; a sentence that says something was done

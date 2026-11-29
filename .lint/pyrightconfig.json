@@ -1,4 +1,4 @@
-// Managed by agentic-setup lint/python. Do not edit; project changes go in the project's pyrightconfig.json (which extends this file). Update with: lint.py sync.
+// Managed by lint-standards python. Do not edit; project changes go in the project's pyrightconfig.json (which extends this file). Update with: lint.py sync.
 // The keys follow https://microsoft.github.io/pyright/#/configuration and were run with pyright 1.1.412.
 {
   "typeCheckingMode": "strict",

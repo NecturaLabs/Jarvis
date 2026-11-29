@@ -481,6 +481,9 @@ class AudioConfig(_Section):
     # Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off.
     follow_up_s: float = Field(default=6.0, ge=0, le=15)
     follow_up_over_audio: bool = False  # open the window while another program plays audio too
+    # Seconds into a request with nothing said yet after which Jarvis says what it is doing, once;
+    # 0 turns it off.
+    working_line_s: float = Field(default=6.0, ge=0, le=60)
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv
