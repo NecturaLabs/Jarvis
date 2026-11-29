@@ -5,15 +5,17 @@ agent-browser is faked (`test_web_browser.FakeAgentBrowser`); nothing is started
 
 from __future__ import annotations
 
+import io
 import json
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from PIL import Image
 from test_agent import Clock, ScriptedModel
 from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timers
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
+from jarvis.app import no_action_operation, preview_page
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import (
@@ -661,3 +663,90 @@ def test_forgetting_the_conversation_closes_the_browser(tmp_path: Path) -> None:
 
     assert not setup.browser.running
     assert setup.fake.calls[-1][0][-1] == "close"
+
+
+def test_the_previews_own_address_opens_in_the_preview_without_a_search(tmp_path: Path) -> None:
+    """Regression: the model's own preview address was refused with "search first"."""
+    setup, previews = _previewing(tmp_path)
+    setup.op("browser_preview").run({"path": "~/Documents/site"})
+
+    setup.op("browser_open").run({"url": f"{PREVIEW}/index.html?selftest=1"})
+
+    assert ["open", f"{PREVIEW}/index.html?selftest=1"] in previews.fake.commands()
+    assert setup.fake.calls == []  # still never the web session
+    assert previews.session.running  # and the preview stays open
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:5555@evil.example/",
+        "http://127.0.0.1:5556/index.html",
+        "https://127.0.0.1:5555/index.html",
+        "http://localhost:5555/index.html",
+    ],
+)
+def test_an_address_only_like_the_previews_still_needs_a_search(tmp_path: Path, url: str) -> None:
+    setup, previews = _previewing(tmp_path)
+    setup.op("browser_preview").run({"path": "~/Documents/site"})
+    before = previews.fake.commands()
+
+    with pytest.raises(OperationError):
+        setup.op("browser_open").run({"url": url})
+
+    assert previews.fake.commands() == before
+    assert setup.fake.calls == []
+
+
+def test_an_address_like_the_previews_with_no_preview_open_still_needs_a_search(
+    tmp_path: Path,
+) -> None:
+    setup = Setup(tmp_path)
+
+    with pytest.raises(OperationError):
+        setup.op("browser_open").run({"url": f"{PREVIEW}/index.html"})
+
+    assert setup.fake.calls == []
+
+
+def test_the_model_sees_the_screenshot_it_shows_the_owner(tmp_path: Path) -> None:
+    """Regression: the screenshot went only to the owner, so the model could not check its work."""
+    setup = Setup(tmp_path, chat=True)
+    _opened(setup)
+    setup.fake.shot = _real_png()
+    result = setup.op("browser_screenshot").run({"part": 1})
+
+    assert result.look is not None
+    assert result.picture
+    assert result.origin is Origin.WEB  # what a page shows stays outside data
+    assert "can't see" not in result.text
+    assert result.look.name == "screen 1"  # Jarvis's own name, never the page's title
+    assert "see it" not in result.text  # the agent says whether the model sees it, once
+
+
+def _real_png() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 48), (20, 120, 200)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("asked", "path", "after"),
+    [
+        ("/p/site/index.html?selftest=1", "/p/site/index.html", "?selftest=1"),
+        ("/p/site/#selftest", "/p/site/", "#selftest"),
+        ("/p/site/index.html?a=1#b", "/p/site/index.html", "?a=1#b"),
+        ("/p/site/index.html", "/p/site/index.html", ""),
+        ("/p/site/x.html?q=a b", "/p/site/x.html", "?q=a%20b"),
+    ],
+)
+def test_a_query_or_hash_after_the_path_goes_to_the_page(asked: str, path: str, after: str) -> None:
+    """Regression: `?selftest=1` and `#selftest` became part of the file name, and a 404."""
+    assert preview_page(asked, lambda _path: False) == (path, after)
+
+
+def test_a_folder_named_with_a_hash_is_a_path_and_not_a_page_hash() -> None:
+    assert preview_page("/p/C#/index.html", {"/p/C#/index.html"}.__contains__) == (
+        "/p/C#/index.html",
+        "",
+    )

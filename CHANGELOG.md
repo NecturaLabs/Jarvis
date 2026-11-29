@@ -409,6 +409,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A switch of modes that only restarted the model server, with no model to load, no longer records
   that restart as the load time, so the next switch no longer promises "about 5 seconds" for a load
   of nearly a minute.
+- Jarvis can check the pages it builds: `browser_screenshot` now gives the model the picture it shows
+  you (as outside data), `browser_open` opens the preview's own address in the preview instead of
+  asking for a web search first, and `browser_preview` passes a `?query` or `#hash` after the path to
+  the page instead of looking for a file with that name.
 
 - The voice service avoids loading the coding model at startup when its idle timer has already expired.
 
