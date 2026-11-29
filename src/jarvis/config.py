@@ -449,6 +449,41 @@ WakeWordName = Annotated[str, StringConstraints(pattern=WAKE_WORD_PATTERN)]
 WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 
 
+class RvcConfig(_Section):
+    """Optional offline voice conversion applied to synthesized speech."""
+
+    directory: SafePath = Path()
+    python: SafePath = Path()  # empty: the RVC checkout's .venv/bin/python
+    model: SafePath = Path()  # empty: conversion is off
+    index: SafePath = Path()
+    index_rate: float = Field(default=0.75, ge=0, le=1)
+    speaker_id: int | None = Field(default=None, ge=0)
+    pitch: int = Field(default=0, ge=-24, le=24)
+    f0_method: Literal["pm", "rmvpe"] = "pm"
+    timeout_s: float = Field(default=20.0, gt=0, le=120)
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> Self:
+        if self.model == Path():
+            return self
+        for name, path in (
+            ("directory", self.directory),
+            ("model", self.model),
+            ("python", self.python),
+            ("index", self.index),
+        ):
+            if (name in {"directory", "model"} or path != Path()) and not path.is_absolute():
+                msg = f"audio.rvc.{name} must be an absolute path"
+                raise ValueError(msg)
+        if self.model.suffix.lower() != ".pth":
+            msg = "audio.rvc.model must be a .pth file"
+            raise ValueError(msg)
+        if self.index != Path() and self.index.suffix.lower() != ".index":
+            msg = "audio.rvc.index must be an added .index file"
+            raise ValueError(msg)
+        return self
+
+
 class AudioConfig(_Section):
     """Microphone, wake word, end-of-speech and voice settings."""
 
@@ -491,6 +526,7 @@ class AudioConfig(_Section):
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
     # Rewrite espeak's phonemes into the symbols Kokoro was trained on; off until heard to help.
     kokoro_phoneme_map: bool = False
+    rvc: RvcConfig = Field(default_factory=RvcConfig)
     transcribe_engine: str = ""
     transcribe_model: str = "small.en"  # measured faster and more accurate than base.en here
     transcribe_threads: int = Field(default=8, ge=1, le=256)

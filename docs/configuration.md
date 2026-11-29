@@ -794,6 +794,23 @@ Only your own spoken request can change it, never PC audio or a scheduled reques
 has read outside text (a search, a page) it asks for your yes first. Set
 `set_voice = "deny"` in `[boundaries.classes]` to turn off voice changes by request.
 
+### RVC
+
+`[audio.rvc]` applies a [local RVC model](models.md#rvc-voice-conversion) to speech after Kokoro
+or Piper synthesizes it. Restart the voice service after changing these settings.
+
+| Key | Default | Range | What it does |
+|---|---|---|---|
+| `directory` | empty | absolute path | RVC checkout containing `infer/cli.py`. Required when a model is set. |
+| `python` | empty | absolute path | Python interpreter with RVC's dependencies. Empty uses `.venv/bin/python` in the RVC checkout. |
+| `model` | empty | absolute `.pth` path | RVC v1 or v2 inference checkpoint. Empty turns conversion off. |
+| `index` | empty | absolute `.index` path | Matching added retrieval index. Empty turns retrieval off. |
+| `index_rate` | `0.75` | 0 to 1 | How much to blend from the index. 0 turns retrieval off. |
+| `speaker_id` | automatic | integer, at least 0 | Choose a speaker in a multi-speaker checkpoint. Omit to use RVC's default speaker. |
+| `pitch` | `0` | integer, −24 to 24 | Raise or lower pitch by this many semitones. |
+| `f0_method` | `"pm"` | `"pm"` or `"rmvpe"` | Pitch detection method. RMVPE needs the additional model file. |
+| `timeout_s` | `20.0` | above 0, up to 120 | Seconds allowed for one conversion before Jarvis uses source speech. |
+
 ### Dictation and meetings
 
 Jarvis follows Voxtype's own status with one long-lived `voxtype status --follow --format json --extended`

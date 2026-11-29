@@ -1919,6 +1919,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
         OwnVoiceCheck,
         Speaker,
     )
+    from jarvis.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - imports jarvis.audio
 
     own_wake = None
     if cfg.audio.barge_in:
@@ -1929,6 +1930,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
     return Speaker(
         _speech_synthesizer(cfg),
         own_wake=own_wake,
+        convert=RvcSpeech(cfg.audio.rvc).convert if cfg.audio.rvc.model != Path() else None,
         record_output=None if recording is None else recording.feed,
     )
 
@@ -2697,6 +2699,7 @@ def _greedy_notes(cfg: config.Config) -> list[str]:
 def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the local checks shared by doctor and the update health check."""
     from jarvis.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.rvc import doctor_checks as rvc_checks  # ruff: ignore[import-outside-top-level] - imports jarvis.audio
     from jarvis.sing.engines import doctor_checks  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as above
 
     config_check = (
@@ -2719,6 +2722,7 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
         key_check,
         *wake_checks,
         *((f.is_file(), f"file {f}", FETCH_MODELS) for f in files),
+        *rvc_checks(cfg.audio.rvc),
         *_whisper_model(cfg),
         *(_model_url(cfg) if local else []),
         *(_model_checks(cfg) if local else []),

@@ -21,7 +21,7 @@ import pytest
 from test_sing_psola import Voice
 
 from jarvis import models
-from jarvis.audio import AudioError, SingerStoppedError
+from jarvis.audio import AudioError, AudioProgramStoppedError
 from jarvis.sing import arpabet, soulx
 from jarvis.sing.budget import Budget, SongStoppedError
 from jarvis.sing.psola import PsolaSinger
@@ -107,7 +107,7 @@ class Runner:
         self.timeouts.append(timeout_s)
         if self.stop:
             msg = "stopped"
-            raise SingerStoppedError(msg)
+            raise AudioProgramStoppedError(msg)
         if self.timeout:
             msg = f"ran past {timeout_s} s"
             raise AudioError(msg)

@@ -72,8 +72,8 @@ class AudioError(Exception):
     """The microphone, transcriber or speaker failed."""
 
 
-class SingerStoppedError(AudioError):
-    """A singing program was ended because the request it sang for was cancelled."""
+class AudioProgramStoppedError(AudioError):
+    """An audio program was ended because its request was cancelled."""
 
 
 class ControlTimeoutError(AudioError):
@@ -1879,50 +1879,52 @@ def make_synthesizer(
     return run
 
 
-SINGER_STDERR_BYTES = 4096  # the end of a singing program's error output kept for the log
-SINGER_POLL_S = 0.05  # how often a running singing program is checked against its cancel signal
-SINGER_END_S = 1.0  # how long the end of a singing program and of its stderr is waited for
+AUDIO_PROGRAM_STDERR_BYTES = 4096  # the end of an audio program's error output kept for the log
+AUDIO_PROGRAM_POLL_S = 0.05  # how often to check for cancellation
+AUDIO_PROGRAM_END_S = 1.0  # how long the end of an audio program and of its stderr is waited for
 
 
 def _keep_end(fd: int, kept: bytearray) -> bool:
-    """Read what `fd` holds now, keeping only its last SINGER_STDERR_BYTES; False at its end."""
+    """Keep the tail of the available stderr; return False at end of stream."""
     try:
         chunk = os.read(fd, 65536)
     except BlockingIOError:
         return True
     kept += chunk
-    del kept[:-SINGER_STDERR_BYTES]
+    del kept[:-AUDIO_PROGRAM_STDERR_BYTES]
     return bool(chunk)
 
 
 def _end_group(proc: subprocess.Popen[bytes], fd: int, kept: bytearray, *, open_: bool) -> None:
-    """Kill a singing program's process group, reap it and read the rest of its stderr.
+    """Kill an audio program's process group, reap it and read the rest of its stderr.
 
     Each wait is bounded: a child that left the group and holds the pipe open, or a program
-    stuck in the kernel, is given SINGER_END_S and then left, never waited for.
+    stuck in the kernel, is given AUDIO_PROGRAM_END_S and then left, never waited for.
     """
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)  # the program and everything it started
     try:
-        proc.wait(timeout=SINGER_END_S)
+        proc.wait(timeout=AUDIO_PROGRAM_END_S)
     except subprocess.TimeoutExpired:
-        log.warning("a singing program (pid %d) did not end after it was killed", proc.pid)
-    ends = time.monotonic() + SINGER_END_S
+        log.warning("an audio program (pid %d) did not end after it was killed", proc.pid)
+    ends = time.monotonic() + AUDIO_PROGRAM_END_S
     while open_ and (left := ends - time.monotonic()) > 0:
         if select.select([fd], [], [], left)[0]:
             open_ = _keep_end(fd, kept)
 
 
-def run_singer(cmd: list[str], timeout_s: float, cancelled: Callable[[], bool]) -> tuple[int, str]:
-    """Run a singing program (`jarvis.sing.soulx`) to its end; return its exit code and stderr.
+def run_audio_program(
+    cmd: list[str], timeout_s: float, cancelled: Callable[[], bool], *, cwd: Path | None = None
+) -> tuple[int, str]:
+    """Run an audio program to its end; return its exit code and stderr.
 
-    It reads nothing and makes no sound itself: it writes a file the speaker then plays. It runs
+    It has no standard input and writes its audio to a file for the speaker. It runs
     in a process group of its own, which is killed when `cancelled()` turns true, after
     `timeout_s`, and once it has exited, so nothing it started outlives it. Only the last
-    `SINGER_STDERR_BYTES` of its stderr are kept, read without blocking.
+    `AUDIO_PROGRAM_STDERR_BYTES` of its stderr are kept, read without blocking.
 
     Raises:
-        SingerStoppedError: `cancelled()` turned true and the program was killed.
+        AudioProgramStoppedError: `cancelled()` turned true and the program was killed.
         AudioError: it could not start, or ran past `timeout_s` and was killed.
     """
     try:
@@ -1932,6 +1934,7 @@ def run_singer(cmd: list[str], timeout_s: float, cancelled: Callable[[], bool]) 
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             start_new_session=True,
+            cwd=cwd,
         )
     except OSError as exc:
         msg = f"could not start {cmd[0]}: {exc}"
@@ -1948,13 +1951,13 @@ def run_singer(cmd: list[str], timeout_s: float, cancelled: Callable[[], bool]) 
         while True:
             if cancelled():
                 msg = f"{Path(cmd[0]).name} was stopped: the request was cancelled"
-                raise SingerStoppedError(msg)
+                raise AudioProgramStoppedError(msg)
             left = ends - time.monotonic()
             if left <= 0:
                 msg = f"{Path(cmd[0]).name} ran past {timeout_s:g} s and was stopped"
                 raise AudioError(msg)
             watched = [pidfd, fd] if open_ else [pidfd]
-            ready = select.select(watched, [], [], min(SINGER_POLL_S, left))[0]
+            ready = select.select(watched, [], [], min(AUDIO_PROGRAM_POLL_S, left))[0]
             if fd in ready:
                 open_ = _keep_end(fd, kept)
             if pidfd in ready:
@@ -2183,6 +2186,7 @@ class Speaker:
         synthesize: Callable[[str], tuple[bytes, int]],
         *,
         player: Callable[[int], list[str]] = pw_play_command,
+        convert: Callable[[bytes, int, Callable[[], bool]], tuple[bytes, int]] | None = None,
         grace_s: float = PLAY_GRACE_S,
         own_wake: Callable[[bytes, int, str], bool] | None = None,
         linger_s: float = LINGER_S,
@@ -2191,11 +2195,13 @@ class Speaker:
     ) -> None:
         """Use `synthesize` for text to speech; `player` builds the playback command for a rate.
 
+        `convert` can change PCM and rate before playback and check for cancellation.
         `own_wake` tells whether a synthesized sentence (its sound, its rate and its text) would
         trigger the wake word itself. `clock` times when each sentence plays (tests).
         """
         super().__init__()
         self._synthesize = synthesize
+        self._convert = convert
         self._player = player
         self._grace_s = grace_s
         self._own_wake = own_wake
@@ -2433,13 +2439,19 @@ class Speaker:
     def _current(self, run: int) -> bool:
         return run == self._run and not self._stopped.is_set()
 
+    def _speech_pcm(self, run: int, text: str) -> tuple[bytes, int]:
+        with self._lock:
+            synthesize = self._synthesize
+        pcm, rate = synthesize(text)
+        if pcm and self._convert is not None and self._current(run):
+            return self._convert(pcm, rate, lambda: not self._current(run))
+        return pcm, rate
+
     def _speak(self, run: int, speech: _Playback) -> None:
         text, sound = speech.text, speech.sound
         if not self._current(run):
             return
-        with self._lock:
-            synthesize = self._synthesize
-        pcm, rate = (sound.pcm, sound.rate) if sound is not None else synthesize(text)
+        pcm, rate = (sound.pcm, sound.rate) if sound is not None else self._speech_pcm(run, text)
         if not self._current(run):
             return
         if self._proc is not None and (rate != self._rate or self._player_run != run):

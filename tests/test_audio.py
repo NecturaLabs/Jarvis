@@ -2337,7 +2337,7 @@ def test_a_wpctl_that_fails_raises_an_audio_error(
 
 
 def test_a_singer_program_runs_to_its_end_and_gives_its_exit_code_and_errors() -> None:
-    code, errors = audio_module.run_singer(
+    code, errors = audio_module.run_audio_program(
         ["sh", "-c", "echo out of memory >&2; exit 3"], 5.0, lambda: False
     )
 
@@ -2351,8 +2351,8 @@ def test_a_singer_is_stopped_at_once_when_the_request_is_cancelled(tmp_path: Pat
     threading.Timer(0.3, stopped.set).start()
     started = time.monotonic()
 
-    with pytest.raises(audio_module.SingerStoppedError):
-        audio_module.run_singer(
+    with pytest.raises(audio_module.AudioProgramStoppedError):
+        audio_module.run_audio_program(
             ["sh", "-c", f"echo $$ > {pid_file}; exec sleep 60"], 30.0, stopped.is_set
         )
 
@@ -2363,17 +2363,17 @@ def test_a_singer_is_stopped_at_once_when_the_request_is_cancelled(tmp_path: Pat
 
 
 def test_a_singer_that_is_already_cancelled_is_not_waited_for() -> None:
-    with pytest.raises(audio_module.SingerStoppedError):
-        audio_module.run_singer(["sleep", "60"], 30.0, lambda: True)
+    with pytest.raises(audio_module.AudioProgramStoppedError):
+        audio_module.run_audio_program(["sleep", "60"], 30.0, lambda: True)
 
 
 def test_a_singer_that_writes_a_flood_to_stderr_keeps_only_the_end_of_it() -> None:
-    code, errors = audio_module.run_singer(
+    code, errors = audio_module.run_audio_program(
         ["sh", "-c", "yes noise | head -c 3000000 >&2; echo the end >&2"], 30.0, lambda: False
     )
 
     assert code == 0
-    assert len(errors) <= audio_module.SINGER_STDERR_BYTES
+    assert len(errors) <= audio_module.AUDIO_PROGRAM_STDERR_BYTES
     assert errors.endswith("the end\n")
 
 
@@ -2381,9 +2381,9 @@ def test_a_singer_that_runs_too_long_is_stopped_and_one_that_cannot_start_is_an_
     tmp_path: Path,
 ) -> None:
     with pytest.raises(AudioError, match="ran past"):
-        audio_module.run_singer(["sleep", "5"], 0.2, lambda: False)
+        audio_module.run_audio_program(["sleep", "5"], 0.2, lambda: False)
     with pytest.raises(AudioError, match="could not start"):
-        audio_module.run_singer([str(tmp_path / "missing")], 1.0, lambda: False)
+        audio_module.run_audio_program([str(tmp_path / "missing")], 1.0, lambda: False)
 
 
 def _gone(pid: int) -> bool:
@@ -2405,12 +2405,12 @@ def _gone(pid: int) -> bool:
 def _singing_in_a_thread(
     cmd: list[str], timeout_s: float, cancelled: Callable[[], bool]
 ) -> tuple[threading.Thread, list[object]]:
-    """Run `run_singer` on a thread; its result or exception lands in the list."""
+    """Run `run_audio_program` on a thread; its result or exception lands in the list."""
     out: list[object] = []
 
     def run() -> None:
         try:
-            out.append(audio_module.run_singer(cmd, timeout_s, cancelled))
+            out.append(audio_module.run_audio_program(cmd, timeout_s, cancelled))
         except AudioError as exc:
             out.append(exc)
 
@@ -2457,7 +2457,7 @@ def test_a_stopped_singer_ends_with_every_process_it_started(tmp_path: Path, how
         assert not thread.is_alive()
         (error,) = out
         assert isinstance(error, AudioError)
-        assert isinstance(error, audio_module.SingerStoppedError) == (how == "cancelled")
+        assert isinstance(error, audio_module.AudioProgramStoppedError) == (how == "cancelled")
         assert _gone(int(pid_file.read_text(encoding="ascii")))
     finally:
         _kill_recorded(pid_file)

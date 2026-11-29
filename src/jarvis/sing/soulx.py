@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from jarvis import models, paths
-from jarvis.audio import AudioError, SingerStoppedError, run_singer
+from jarvis.audio import AudioError, AudioProgramStoppedError, run_audio_program
 from jarvis.sing import arpabet
 from jarvis.sing.budget import SongStoppedError
 from jarvis.sing.score import Kind, Score
@@ -307,7 +307,7 @@ class SoulxSinger:
         *,
         device: int = 0,
         timeout_s: float = TIMEOUT_S,
-        run: Runner = run_singer,
+        run: Runner = run_audio_program,
         check: Callable[[Files], str | None] = verify,
     ) -> None:
         """Sing with the files `found`, the reference sung by `speech`, on GPU `device`.
@@ -351,7 +351,7 @@ class SoulxSinger:
             return reference, RATE
         try:
             return self._sing(reference, sung, left, budget.stopped)
-        except SingerStoppedError as exc:
+        except AudioProgramStoppedError as exc:
             raise SongStoppedError from exc
         except (OSError, ValueError, AudioError) as exc:
             log.warning("SoulX-Singer failed (%s); singing with the speaking voice", exc)

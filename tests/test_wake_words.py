@@ -344,8 +344,11 @@ def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
     def synthesizer(*_args: object, **_kwargs: object) -> object:
         return object()
 
-    def speaker(_synthesizer: object, own_wake: object, record_output: object = None) -> object:
+    def speaker(
+        _synthesizer: object, *, own_wake: object, convert: object, record_output: object
+    ) -> object:
         assert record_output is None
+        assert convert is None
         return own_wake
 
     monkeypatch.setattr(cli, "livekit_wake", livekit_wake)

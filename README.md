@@ -27,6 +27,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   that needs it ([thinking](docs/configuration.md)).
 - **Voice:** Kokoro by default (`kokoro:bm_george`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the new Kokoro voice for its next sentence.
+  You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
   Voice requests get spoken replies, with no desktop notifications.
   Tell Jarvis to be quiet, in any words, and it stops without a word. Say the wake word while it speaks
   to stop it and ask something else.
