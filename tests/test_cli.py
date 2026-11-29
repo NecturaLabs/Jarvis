@@ -690,6 +690,7 @@ def test_doctor_looks_for_t3_code_where_t3code_home_says(
 def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jarvis(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _t3_absent(monkeypatch)
     home = tmp_path / "t3"
     (home / "userdata").mkdir(parents=True)
     settings = {
@@ -704,7 +705,9 @@ def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jar
 
     cli.main(["doctor"])
 
-    said = [line for line in _doctor_output(capsys) if "t3_provider" in line]
+    notes = _doctor_output(capsys)
+    assert any("push_to_t3 is on" in line for line in notes)
+    said = [line for line in notes if "t3_provider" in line]
     assert len(said) == 1
     assert "other" in said[0]
     assert "nothing is pushed" in said[0]

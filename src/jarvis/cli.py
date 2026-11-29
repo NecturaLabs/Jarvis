@@ -2791,7 +2791,7 @@ def _t3_notes(cfg: config.Config) -> list[str]:
         )
     if missing:
         notes.append(f"note {missing}")
-    elif cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
+    if cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
         notes.append(f"note {problem}")
     return notes
 
