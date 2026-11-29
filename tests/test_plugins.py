@@ -183,6 +183,7 @@ def test_the_default_settings_enable_nothing() -> None:
     assert plugins_config.enabled == []
     assert plugins_config.marketplaces == ["NecturaLabs/jarvis-plugins"]
     assert plugins_config.always_on.chat == plugins_config.always_on.voice == []
+    assert plugins_config.always_on.coding == []
     assert plugins_config.always_on_args == {}
 
 
@@ -979,7 +980,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
             update={
                 "plugins": now.plugins.model_copy(
                     update={
-                        "always_on": PluginsAlwaysOn(chat=["far:deep"]),
+                        "always_on": PluginsAlwaysOn(chat=["far:deep"], coding=["far:deep"]),
                         "always_on_args": {"far:deep": "full"},
                     }
                 )
@@ -994,6 +995,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
     after = config.load().plugins
     assert after.enabled == []
     assert after.always_on.chat == []
+    assert after.always_on.coding == []
     assert after.always_on_args == {}
     assert not own.exists()
 
@@ -1525,3 +1527,29 @@ def test_install_that_finds_no_such_marketplace_says_which_it_downloaded_and_aud
         "acme/one",
         "acme/two",
     ]
+
+
+def test_coding_mode_has_its_own_always_on_skills_instead_of_the_chats(data: Path) -> None:
+    """Coding work names its own always-on skills; the chat's (a reply style) stay out of it."""
+    install_market(data, {"skills/build/SKILL.md": skill_text("build", "Build.")})
+    chosen = prompt_config(data, always_on={"chat": ["tidy:style"], "coding": ["tidy:build"]})
+
+    chat = app.system_prompt(chosen, "chat")
+    coding = app.system_prompt(chosen, "chat", coding=True)
+
+    assert "\n# style" in chat
+    assert "\n# build" not in chat
+    assert "\n# build" in coding
+    assert "\n# style" not in coding
+    assert "- tidy:style (third-party):" in coding  # still there to read when needed
+    assert "- tidy:build" not in coding
+
+
+def test_a_stray_file_beside_the_skill_folders_is_passed_over_without_a_note(data: Path) -> None:
+    """Regression: a README.md in skills/ was reported as a skill folder with a bad name."""
+    install_market(data, {"skills/README.md": "Which skills this plugin has."})
+
+    loaded = plugins.load(settings(), data)
+
+    assert [s.name for s in loaded.skills] == ["tidy:style"]
+    assert not any("README" in note for note in loaded.notes)

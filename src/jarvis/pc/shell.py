@@ -24,7 +24,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
-from jarvis.operations import Operation, OperationError, Result, current_request, cut_inert
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationStoppedError,
+    Result,
+    current_request,
+    cut_inert,
+)
 from jarvis.pc.serious import serious_command
 from jarvis.policy import OpClass, Origin
 
@@ -41,6 +48,7 @@ ENV = "/usr/bin/env"
 SH = "/bin/sh"
 PATH = "/usr/local/bin:/usr/bin"
 STOP_WAIT_S = 10.0
+CHECK_S = 0.25  # how often a running command checks whether its request was stopped
 # The longest status line, the note that output was cut and the agent's wrapper around a result.
 HEADROOM = 250
 DESCRIPTION = "Jarvis shell command"  # never the command line, which the journal would keep
@@ -79,7 +87,11 @@ def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran
     Only the first `keep` bytes are kept: the rest is read and dropped, so a command that writes
     without end neither blocks nor fills Jarvis's memory. The pipe is read unbuffered, so it can
     be closed while a reader still waits on it. Whatever happens, the scope is killed (SIGKILL, no
-    grace period) and checked gone.
+    grace period) and checked gone, also as soon as the request it runs for is stopped (Esc,
+    speech over it, `/clear`): then nothing it printed is returned.
+
+    Raises:
+        OperationStoppedError: the request was stopped while the command ran.
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
@@ -96,10 +108,20 @@ def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran
     reader.start()
     status: int | None = None
     ended = False
+    request = current_request()
+    deadline = time.monotonic() + timeout_s
+    stopped = False
     try:
-        status = process.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        status = None
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                status = process.wait(timeout=max(0.0, min(CHECK_S, left)))
+                break
+            except subprocess.TimeoutExpired:
+                stopped = request is not None and request.cancelled()
+                if stopped or left <= CHECK_S:
+                    status = None
+                    break
     finally:
         ended = _end_scope(unit)
         if process.poll() is None:
@@ -108,6 +130,9 @@ def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran
         reader.join(STOP_WAIT_S)
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
+    if stopped:
+        msg = "the command was stopped with the request; everything it started was ended"
+        raise OperationStoppedError(msg)
     return Ran(status, bytes(kept).decode(errors="replace"), ended)
 
 

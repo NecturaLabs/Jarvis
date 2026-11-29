@@ -19,6 +19,7 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationStoppedError,
     Registry,
     Result,
     request_scope,
@@ -704,6 +705,23 @@ def test_a_command_past_its_time_is_killed_and_its_scope_still_ended(
     assert not ran.ended
     assert units == ["jarvis-shell-t"]
     assert time.monotonic() - started < 10
+
+
+def test_a_command_ends_as_soon_as_its_request_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    units = _scope_ends(monkeypatch)
+    started = time.monotonic()
+    stop_at = started + 0.4
+
+    with (
+        request_scope(foreign=False, cancelled=lambda: time.monotonic() > stop_at),
+        pytest.raises(OperationStoppedError, match="stopped with the request"),
+    ):
+        run_in_scope(
+            [sys.executable, "-c", "import time; time.sleep(60)"], "jarvis-shell-s", 30, 4000
+        )
+
+    assert units == ["jarvis-shell-s"]  # the scope was ended all the same
+    assert time.monotonic() - started < 5
 
 
 @dataclass

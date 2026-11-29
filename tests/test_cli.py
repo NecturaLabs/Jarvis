@@ -467,9 +467,9 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
 ) -> None:
     restarts: list[bool] = []
     monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
-    assert main(["pc-audio", "on"]) == 0
-
     assert main(["pc-audio", "--authority", "on"]) == 0
+    assert "authority on, for when listening is on" in capsys.readouterr().out
+    assert main(["pc-audio", "on"]) == 0
 
     audio = config.load().audio
     assert saved_authority(audio, paths.audio_authority_file())
@@ -2699,11 +2699,11 @@ def test_jarvis_ask_with_yes_has_no_confirm_key(
     [(True, "y", True), (True, "n", False), (True, None, False), (False, "y", False)],
     ids=["yes", "no", "eof", "piped-yes"],
 )
-def test_jarvis_ask_with_yes_still_asks_here_about_a_browser_click_or_typing(
+def test_jarvis_ask_with_yes_still_asks_here_about_a_serious_action(
     monkeypatch: pytest.MonkeyPatch, typed: str | None, *, terminal: bool, allowed: bool
 ) -> None:
-    # `--yes` cannot know which element a page will offer: an action that always asks is asked
-    # on the terminal, and with no terminal to answer on it is refused.
+    # `--yes` never answers for a serious action (ADR 0033): it is asked on the terminal, and with
+    # no terminal to answer on it is refused.
     answers: list[object] = []
     asked: list[str] = []
 

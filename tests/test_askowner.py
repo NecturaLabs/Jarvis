@@ -372,9 +372,10 @@ def test_without_an_answer_the_question_closes_at_the_timeout_and_the_model_is_t
     assert notice.kind == "timed_out"
     assert notice.origin is Origin.TOOL_STATUS  # Jarvis's own status text, not the owner's words
     assert notice.text == (
-        'Your question "Pick": No answer to your question after 5 minutes. Go on with what you '
-        "judge best, the recommended option (Bravo) unless something else is better, and say "
-        "what you chose."
+        'Your question "Pick": No answer to your question after 5 minutes. Go on with the best '
+        "course that needs nothing more from the owner: the recommended option (Bravo) unless "
+        "another is safer or better. Leave undone whatever needs the owner's approval or "
+        "decision, and say at the end what you chose and what is left for them."
     )
     assert view.closed[0][1] == "No answer to Pick: going on with Bravo."
     assert not questions.expire()  # nothing is open any more

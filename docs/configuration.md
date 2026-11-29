@@ -104,7 +104,7 @@ grants nothing, since every boundary is in code ([ADR 0027](adr/0027-skill-plugi
 | `marketplaces` | `["NecturaLabs/jarvis-plugins"]` | Where plugins come from: `owner/repo` on GitHub, or an `https://` address of a Git repository on a public host (no address, port or login). Only edited here. |
 | `enabled` | `[]` | Plugins in use, `plugin@marketplace`. `jarvis plugins install` and `uninstall` edit it. **While it is empty nothing is downloaded or fetched**, not by `jarvis setup`, `jarvis update` or its timer. |
 | `auto_update` | `true` | Whether `jarvis update --apply` (and the daily timer) also moves what is enabled to the newest commit. `jarvis plugins update` always does. |
-| `always_on.chat`, `always_on.voice` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). Every other plugin skill is listed with a short description and read with `read_skill`. |
+| `always_on.chat`, `always_on.voice`, `always_on.coding` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). In coding mode every channel (the chat, T3 Code and the voice) uses `coding` instead of its own list, so a reply style for talk stays out of programming work. Every other plugin skill is listed with a short description and read with `read_skill`. |
 | `always_on_args` | `{}` | One line said under an always-on skill's heading, such as `"plugin:skill" = "full"` for a skill with levels (at most 40 characters). |
 
 For example, with [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, by Dietrich Gebert), whose
@@ -231,7 +231,7 @@ The same keys as `[agent]`, with room for longer written work: `max_steps` `30`,
 | `toolbar` | `true` | `true`, `false` | The line under the input with the PC's CPU, GPU, VRAM and RAM use, temperatures, and how full the model's context is. In a narrow window it leaves out the temperatures first, so it stays on one line. |
 | `while_working` | `steer` | `steer`, `queue` | What Enter does while a request runs. `steer`: the words join that request as yours, before the model's next call; words it ended before taking run next. `queue`: they wait and run as the next request. Words sent with a picture or with anything pasted into them, however short, are always queued. Esc still stops the request; queued words then run. `/config` changes it. |
 | `response_format` | `concise` | `concise`, `normal`, `verbose` | How the model writes chat replies: briefly, in a sentence or two with at most one short list or table and no headings; as much as the request needs; or explained in full, with headings for a long answer. In each, the first line is the answer, and several readings of one thing (a status, specs) are one bullet each with a bold label. `/format` and `/config` change it, from the next request on. The voice keeps its own short spoken style. |
-| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a yes-or-no about an action waits before it closes as a no, and seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with what it judges best, the option it marked as recommended unless something else is better. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
+| `ask_timeout_s` | `300` | 0 to 86400 | Seconds a yes-or-no about an action waits before it closes as a no, and seconds a question Jarvis puts to you (`ask_owner`, a picker above the input) waits for an answer before it closes, shows a note, and Jarvis goes on with the best course that needs nothing more from you, the option it marked as recommended unless another is safer or better, and says at the end what it left for you to approve or decide. `0` waits for ever. The countdown shows on the picker and stops while the chat asks you yes or no about an action. `/config` changes it at once, for the next question. See [the todo list and questions](#the-todo-list-and-questions-in-the-chat). |
 | `archive_keep` | `50` | 0 to 1000 | Chat conversations kept in `~/.local/state/jarvis/chat-archive/` (0600) for `/resume` and reading back: each with its full log of requests, steps, results and replies. Older ones are deleted; `0` keeps none, deletes those kept before when the chat opens, and turns `/resume` off; it also keeps no T3 Code sessions (`jarvis acp`). `/forget all` deletes them all, T3 Code's kept sessions too, and forgets the conversation in the window; with `0` there is no archive, and it deletes T3 Code's kept sessions (those kept before) and forgets the conversation in the window, and says so. A conversation is written once it has a request; opening and closing the chat writes no copy of the one it remembers. |
 | `history_size` | `1000` | 0 to 100000 | Typed lines kept for ↑ between sessions, with what was pasted into each, 0600 in `~/.local/state/jarvis/chat-history`; `0` keeps none. |
 
@@ -262,7 +262,8 @@ and can be switched off with `todo_write = "deny"` or `ask_owner = "deny"` under
   - With `wait`, the request pauses on the question. The wait counts against neither the request's time limit nor its
     steps.
   - With no answer in `ask_timeout_s` the question closes with a note in the transcript, and Jarvis is told, as
-    its own status text and not as your words, to go on with what it judges best and say what it chose.
+    its own status text and not as your words, to go on with the best course that needs nothing more from you, leave undone what needs your
+    approval or decision, and say at the end what it chose and what is left for you.
   - **An answer is never a yes.** What you pick, or a timeout, reaches the model as a note; it never answers the
     yes or no that an action asks, which is asked on its own, about that exact action, as always, and the
     countdown stops while it waits. Your pick is not counted among your own words either (a web address in an
@@ -654,9 +655,9 @@ The folder must be one Jarvis may write (`files.write_roots`, `coding.write_root
 workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
 with the limits below: `/usr` and `/etc` read-only; the `tool_paths` read-only and first on `PATH`;
 an empty home and `/tmp` of its own; the project folder the only place it can write; nothing else
-of your home; the network on, but TCP connects only to ports 53, 80 and 443, so it cannot reach this
-PC's own services on loopback (T3 Code, a browser's debugging port, the model server) or other
-ports on your network; an environment of its own with `CI=1`, so tools run headless and ask
+of your home; the network on, but TCP connects only to ports 53, 80 and 443, so it cannot open a
+TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging port, the
+model server) or to other ports on your network (UDP is not fenced); an environment of its own with `CI=1`, so tools run headless and ask
 nothing; commits made in the persona's name. When it ends or runs out of time, everything it
 started is killed, so a server it starts does not stay up (`browser_preview` shows a page).
 
@@ -1063,7 +1064,9 @@ both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_c
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
 work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
-into a shell. A command Jarvis cannot read for certain counts as serious. One heard in PC audio is
+into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
+`sh -c`). A command Jarvis cannot read for certain counts as serious. The list is a safety net: a
+harmful command it does not know runs unasked with questions off. One heard in PC audio is
 refused. With no answer it is a no: a question in the chat closes after `chat.ask_timeout_s`, and the
 model goes on without the action. A `strong` serious action still needs the confirm key, so the chat
 cannot run it.

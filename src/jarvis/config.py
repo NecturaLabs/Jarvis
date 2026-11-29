@@ -210,8 +210,8 @@ class ChatConfig(AgentConfig):
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
     # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
-    # closes and the model goes on with what it judges best, and how long a yes or no about an
-    # action waits before it is a no; 0 waits forever.
+    # closes and the model goes on with the safest course that needs no answer, and how long a
+    # yes or no about an action waits before it is a no; 0 waits forever.
     ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
     history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
@@ -1096,6 +1096,8 @@ class PluginsAlwaysOn(_Section):
 
     chat: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
     voice: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
+    # In coding mode (the chat and T3 Code) these are on instead of the chat's.
+    coding: Annotated[list[SkillRef], Field(max_length=5)] = Field(default_factory=list[str])
 
 
 class PluginsConfig(_Section):

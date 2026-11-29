@@ -94,7 +94,8 @@ quick commands.
     page's text (its turn becomes untrusted), it is named by Jarvis (`screen N`), never by the page's
     title, and it is left out of kept history.
   - `browser_act` clicks an element or types into a text box. It is `confirm`, its lowest class is
-    `confirm`, and it is `always_ask`: the owner is asked even with `boundaries.bypass_consent` on, and
+    `confirm`, and it was `always_ask` (since ADR 0033 it runs unasked with consent bypassed, like any
+    `confirm` action; the rest of this item holds when consent is asked): the owner is asked even with `boundaries.bypass_consent` on, and
     `jarvis ask --yes`, which answers other questions by itself, asks this one on the terminal and refuses
     it when there is no terminal to answer on (`Hooks.confirm_always`). The
     question names the element, its site and the exact words ('Should I type "red shoes" into the

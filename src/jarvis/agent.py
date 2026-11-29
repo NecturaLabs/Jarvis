@@ -1076,8 +1076,8 @@ class Hooks:
     answers by itself (`jarvis ask --yes`), asks the owner instead about a serious call
     (`Operation.serious`). `confirm_key`, where the channel
     has one, asks the question and waits for the confirm key bound to the action's hash
-    (`confirmkey`); without it a `strong` action is refused, unless it is serious, which is
-    then asked with `confirm`. `cancelled` turning true (Jarvis
+    (`confirmkey`); without it a `strong` action is refused, a serious one included.
+    `cancelled` turning true (Jarvis
     is stopping, or the owner spoke over it) ends the request.
     With `speak`, the reply is spoken through it, sentence by sentence and while the model is
     still writing; `hush` drops what was passed to `speak` and not yet heard, and `quiet` is
