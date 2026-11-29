@@ -18,7 +18,7 @@ When the conversation is forgotten (`reset`), so is what its searches returned.
 import re
 import threading
 from collections import OrderedDict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -231,6 +231,28 @@ def _hour_result(
     return Result(text, spoken=spoken)
 
 
+@dataclass(eq=False, slots=True)
+class Found:
+    """What a conversation's searches found and its pages read, shared by every mode of a channel.
+
+    A mode switch keeps the conversation, so the next mode's operations must reach the same
+    results: one `Found` per channel, handed to each mode's `WebOps`. Resetting any of them
+    forgets it for all.
+    """
+
+    # Pages read in this conversation, so a follow-up that reads one again needs no network.
+    read: OrderedDict[str, tuple[float, Page]] = field(
+        default_factory=OrderedDict[str, tuple[float, Page]]
+    )
+    urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    images: dict[str, ImageHit] = field(default_factory=dict[str, ImageHit])
+    image_number: int = 0
+    # Look-ups of one request may run side by side; this guards what they remember.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
+
+
 @dataclass(frozen=True, slots=True)
 class Clients:
     """The services the operations reach."""
@@ -253,10 +275,12 @@ class WebOps:
         local_zone: tzinfo | None = None,
         shown: PictureCache | None = None,
         uptime: Callable[[], float] = boot_clock,
+        found: Found | None = None,
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
         With `shown`, where the chat's pictures are kept, the pictures operations are offered too.
+        With `found`, the results are those of the channel's other modes (`Found`).
         """
         super().__init__()
         self._clock_config = config.clock
@@ -270,26 +294,18 @@ class WebOps:
         self._uptime = uptime
         self._local_zone = local_zone
         self._home: Place | None = None
-        # Pages read in this conversation, so a follow-up that reads one again needs no network.
-        self._read: OrderedDict[str, tuple[float, Page]] = OrderedDict()
         self._finding_home = threading.Lock()  # weather look-ups run side by side: geocode once
-        self._urls: deque[str] = deque(maxlen=REMEMBERED)
-        self._posts: deque[str] = deque(maxlen=REMEMBERED)
         self._shown = shown
-        self._images: dict[str, ImageHit] = {}
-        self._image_number = 0
-        # Look-ups of one request may run side by side; this guards what they remember.
-        self._lock = threading.Lock()
-        self._conversation = 0  # counts forgettings, so a page read meanwhile is not kept
+        self._found = found or Found()
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
-        with self._lock:
-            self._urls.clear()
-            self._posts.clear()
-            self._images.clear()
-            self._read.clear()
-            self._conversation += 1
+        with self._found.lock:
+            self._found.urls.clear()
+            self._found.posts.clear()
+            self._found.images.clear()
+            self._found.read.clear()
+            self._found.conversation += 1
 
     def _page(self, url: str) -> Page:
         """Return the page at `url`, read again only if this conversation has not read it lately.
@@ -297,19 +313,19 @@ class WebOps:
         A `PageError` from the reader says the page could not be read.
         """
         now = self._uptime()
-        with self._lock:
-            kept = self._read.get(url)
+        with self._found.lock:
+            kept = self._found.read.get(url)
             if kept is not None and now - kept[0] <= PAGE_KEPT_S:
-                self._read.move_to_end(url)
+                self._found.read.move_to_end(url)
                 return kept[1]
-            conversation = self._conversation
+            conversation = self._found.conversation
         page = self._pages.read(url)
-        with self._lock:
-            if conversation != self._conversation:
+        with self._found.lock:
+            if conversation != self._found.conversation:
                 return page  # the conversation was forgotten while the page was read
-            self._read[url] = (now, page)
-            while len(self._read) > PAGES_KEPT:
-                self._read.popitem(last=False)
+            self._found.read[url] = (now, page)
+            while len(self._found.read) > PAGES_KEPT:
+                self._found.read.popitem(last=False)
         return page
 
     # --- time -------------------------------------------------------------------------------
@@ -500,7 +516,7 @@ class WebOps:
             return Result("The search found nothing.")
         lines: list[str] = []
         for number, hit in enumerate(hits, 1):
-            self._remember(self._urls, hit.url)
+            self._remember(self._found.urls, hit.url)
             lines.append(
                 f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
                 f"   {hit.snippet}"
@@ -519,7 +535,7 @@ class WebOps:
         Raises:
             OperationError: the address came from no search and not from the owner.
         """
-        if self._knows(self._urls, url):
+        if self._knows(self._found.urls, url):
             return
         if url not in _written(current_request()):
             msg = (
@@ -528,7 +544,7 @@ class WebOps:
             )
             raise OperationError(msg)
         # Known from now on, like a search result, so a follow-up may read it again.
-        self._remember(self._urls, url)
+        self._remember(self._found.urls, url)
 
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a page a recent search returned, or one the owner wrote, and give its main text.
@@ -544,7 +560,7 @@ class WebOps:
         thread = _reddit_thread(url)
         if thread is not None:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
-            self._remember(self._posts, thread[0])
+            self._remember(self._found.posts, thread[0])
             return self.reddit_read({"post_id": thread[0]})
         try:
             page = self._page(url)
@@ -565,12 +581,12 @@ class WebOps:
 
     def _remember_image(self, found: ImageHit) -> str:
         """Return the id a picture is shown by; the oldest are forgotten past `REMEMBERED`."""
-        with self._lock:
-            self._image_number += 1
-            image_id = f"i{self._image_number}"
-            self._images[image_id] = found
-            while len(self._images) > REMEMBERED:
-                del self._images[next(iter(self._images))]
+        with self._found.lock:
+            self._found.image_number += 1
+            image_id = f"i{self._found.image_number}"
+            self._found.images[image_id] = found
+            while len(self._found.images) > REMEMBERED:
+                del self._found.images[next(iter(self._found.images))]
         return image_id
 
     def image_search(self, args: dict[str, Any]) -> Result:
@@ -603,8 +619,8 @@ class WebOps:
                 read or kept.
         """
         image_id = str(args["image_id"]).strip().lower()
-        with self._lock:
-            found = self._images.get(image_id)
+        with self._found.lock:
+            found = self._found.images.get(image_id)
         if found is None or self._shown is None:
             msg = (
                 "Only a picture a recent image_search or web_read returned can be shown; "
@@ -667,7 +683,7 @@ class WebOps:
             archived = {}
         lines: list[str] = []
         for number, (post_id, sub, hit) in enumerate(found, 1):
-            self._remember(self._posts, post_id)
+            self._remember(self._found.posts, post_id)
             post = archived.get(post_id)
             if post is not None:
                 line = (
@@ -686,7 +702,7 @@ class WebOps:
             OperationError: the thread came from no search, or the archive failed or lacks it.
         """
         post_id = str(args["post_id"]).strip().lower()
-        if not self._knows(self._posts, post_id):
+        if not self._knows(self._found.posts, post_id):
             msg = "Only a thread a recent reddit_search returned can be read; search first."
             raise OperationError(msg)
         try:
@@ -708,13 +724,13 @@ class WebOps:
         return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
 
     def _remember(self, seen: deque[str], item: str) -> None:
-        with self._lock:
+        with self._found.lock:
             if item in seen:
                 seen.remove(item)
             seen.append(item)
 
     def _knows(self, seen: deque[str], item: str) -> bool:
-        with self._lock:
+        with self._found.lock:
             return item in seen
 
     # --- the operations ---------------------------------------------------------------------

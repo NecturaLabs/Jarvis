@@ -16,7 +16,7 @@ from jarvis import activity, shared
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation, quiet_operation, shared_turns
 from jarvis.audit import AuditLog
-from jarvis.config import ChannelsConfig, Config
+from jarvis.config import AgentConfig, ChannelsConfig, Config
 from jarvis.memory import Turn
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
@@ -95,6 +95,26 @@ def test_a_window_opened_later_reads_only_the_recent_talk(tmp_path: Path) -> Non
     voice.publish(_turn("just now"))
 
     assert [t.request for t in SharedTurns(path, "chat", clock=clock).take()] == ["just now"]
+
+
+@pytest.mark.parametrize("idle_s", [1800.0, 0.0])
+def test_the_recent_talk_is_as_long_as_the_voice_conversation_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, idle_s: float
+) -> None:
+    # With speech memory kept for 30 minutes (or never forgotten), a turn 20 minutes old is
+    # still part of the talk a chat window opened now should know.
+    path, clock = tmp_path / "shared.jsonl", Clock()
+    monkeypatch.setattr("jarvis.paths.shared_turns_file", lambda: path)
+    monkeypatch.setattr("jarvis.shared._now", clock)
+    config = Config(agent=AgentConfig(memory_idle_s=idle_s))
+    voice = shared_turns(config, "voice", "")
+    assert voice is not None
+    voice.publish(_turn("twenty minutes ago"))
+    clock.now += 1200
+
+    chat = shared_turns(config, "chat", "abc")
+    assert chat is not None
+    assert [t.request for t in chat.take()] == ["twenty minutes ago"]
 
 
 def test_a_removed_file_starts_again_from_its_first_turn(tmp_path: Path) -> None:

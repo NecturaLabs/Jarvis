@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import fcntl
 import io
 import json
 import logging
@@ -1681,8 +1682,43 @@ def _export_folder(cfg: config.Config) -> Path:
     return documents if documents.is_dir() else Path.home()
 
 
+def chat_window_lock() -> int | None:
+    """Take the chat-window lock, or return None if another window holds it.
+
+    Every window saves the one conversation file after each request, so a second would write
+    over the first's. The caller closes the descriptor when the window closes.
+
+    Raises:
+        OSError: the state directory or lock could not be opened or locked.
+    """
+    folder = paths.state_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder / "chat-window.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def cmd_chat(_args: argparse.Namespace) -> int:
     """Open the chat window: typed requests, and everything Jarvis does, live."""
+    lock = chat_window_lock()
+    if lock is None:
+        print("jarvis: a chat window is already open; use that one.", file=sys.stderr)
+        return 1
+    try:
+        return _run_chat_window()
+    finally:
+        os.close(lock)
+
+
+def _run_chat_window() -> int:
+    """Run the chat and its spoken handoff listener with its conversation locked."""
     from jarvis.chat.app import ChatApp, Services
 
     cfg = _load()

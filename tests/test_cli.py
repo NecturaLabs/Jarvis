@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import shutil
 import signal
 import subprocess
@@ -1650,6 +1651,33 @@ def test_chat_opens_the_window_with_typing_off_until_setup_is_done(
     (app,) = opened
     assert app._session is None  # pyright: ignore[reportPrivateUsage] - the chat app's session, held until the first request
     assert "jarvis setup" in app._unavailable  # pyright: ignore[reportPrivateUsage] - why the chat app is unavailable, shown in its window
+
+
+def test_a_second_chat_window_is_not_opened_over_the_first(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Both would save the one conversation file after every request, the last write winning.
+    opened = _opened_chat(monkeypatch)
+    lock = cli.chat_window_lock()
+    assert lock is not None
+
+    try:
+        assert main(["chat"]) == 1
+    finally:
+        os.close(lock)
+
+    assert opened == []
+    assert "already open" in capsys.readouterr().err
+
+
+def test_chat_window_can_reopen_after_the_previous_one_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = _opened_chat(monkeypatch)
+
+    assert main(["chat"]) == 0
+    assert main(["chat"]) == 0
+    assert len(opened) == 2
 
 
 def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
