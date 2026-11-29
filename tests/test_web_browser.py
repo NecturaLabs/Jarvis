@@ -106,6 +106,7 @@ class FakeAgentBrowser:
         self.fail_after: str | None = None  # ... only once this command has run
         self.timeout = False
         self.on: dict[str, Callable[[list[str]], None]] = {}
+        self.shot = b"\x89PNG fake"  # what a screenshot writes
 
     def __call__(
         self, argv: Sequence[str], *, stdin: str, env: Mapping[str, str], cwd: Path, timeout: float
@@ -148,7 +149,7 @@ class FakeAgentBrowser:
         if command[0] == "snapshot":
             return {"refs": page.refs, "snapshot": page.tree(urls="-u" in command)}
         if command[0] == "screenshot":
-            Path(command[1]).write_bytes(b"\x89PNG fake")
+            Path(command[1]).write_bytes(self.shot)
             return {"path": command[1]}
         return {}
 

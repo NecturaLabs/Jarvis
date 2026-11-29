@@ -603,6 +603,7 @@ def preview_starter(
 
     def start(path: str) -> tuple[browser.Browser, str]:
         boundary = files_boundary(config, home)
+        path, after = preview_page(path, lambda raw: _exists(boundary, raw))
         target = boundary.writable(path)
         folder, page = (target, "") if target.is_dir() else (target.parent, target.name)
         try:
@@ -620,9 +621,29 @@ def preview_starter(
             paths.runtime_dir() / "preview",
             idle_close_s=config.browser.idle_close_s,
         )
-        return session, f"{server.origin}/{quote(page)}"
+        return session, f"{server.origin}/{quote(page)}{after}"
 
     return start
+
+
+def preview_page(path: str, exists: Callable[[str], bool]) -> tuple[str, str]:
+    """Split what to preview into its path and the `?query` or `#hash` that goes to the page.
+
+    A path that exists as given is the path, even with `?` or `#` in a folder's name; otherwise
+    it is cut at the first of them. Only the path is checked against the folders Jarvis may
+    write; the rest is passed to the page, quoted so it stays one part of the address.
+    """
+    cut = min((i for i in (path.find("?"), path.find("#")) if i >= 0), default=-1)
+    if cut < 0 or exists(path):
+        return path, ""
+    return path[:cut], quote(path[cut:], safe="?#=&/:+-._~%")
+
+
+def _exists(boundary: Boundary, raw: str) -> bool:
+    try:
+        return boundary.writable(raw).exists()
+    except OperationError:
+        return False
 
 
 def files_boundary(config: Config, home: Path | None = None) -> Boundary:

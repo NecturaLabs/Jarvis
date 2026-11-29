@@ -944,7 +944,10 @@ offered). The tools:
 
 - `browser_open` opens an address a search in the conversation returned or you wrote (the same rule as
   `web_read`), follows a link the open page shows, or reads on in the page. It asks nothing.
-- `browser_screenshot` (the chat only) shows you one screen of the page. It asks nothing.
+- `browser_screenshot` (the chat only) shows you one screen of the page, and the model sees it too, as
+  outside data, so it can check what it built. It asks nothing.
+- `browser_preview` opens what Jarvis built; a `?query` or `#hash` after the path goes to the page,
+  and `browser_open` opens the preview's own address in the preview without a search.
 - `browser_act` clicks something on the page, or types up to 200 characters into a text box (never a
   password field) and presses Enter. It always asks first, naming the element, the site and the words (and
   where a link goes), even with `bypass_consent` on. With `jarvis ask --yes`, browser actions require

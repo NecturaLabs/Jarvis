@@ -375,6 +375,23 @@ def test_a_page_is_previewed_with_its_folder_served_and_the_page_opened_first(ho
         pass  # closing the session stopped the server
 
 
+def test_a_query_after_the_page_reaches_the_page_and_the_page_is_served(home: Path) -> None:
+    """Regression: `index.html?selftest=1` was looked up as a file of that name, a 404."""
+    session, address = _starter(home)(str(home / "Documents" / "site" / "index.html?selftest=1"))
+    session.close()
+    served = FolderServer(home / "Documents" / "site", _boundary(home))
+    served.start()
+    try:
+        page = _get(
+            served.port, _from_proxy(served, b"GET /index.html?selftest=1 HTTP/1.0\r\n\r\n")
+        )
+    finally:
+        served.stop()
+
+    assert address.endswith("/index.html?selftest=1")
+    assert page.endswith(b"<h1>Built</h1>")
+
+
 @pytest.mark.parametrize("where", [".", "Projects/site", "Documents/none/index.html"])
 def test_a_preview_outside_the_write_roots_or_of_nothing_is_refused(home: Path, where: str) -> None:
     (home / "Projects" / "site").mkdir(parents=True, exist_ok=True)

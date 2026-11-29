@@ -44,6 +44,12 @@ _REF = {"type": "string", "minLength": 2, "maxLength": 12}
 _PART = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
 
 
+def _origin(url: str) -> str:
+    """Return an address's scheme and host (with its port), lowercased; "" for none."""
+    parts = urlsplit(url.strip())
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else ""
+
+
 def _ref(value: object) -> str:
     """Return a reference as agent-browser writes it (`e12`), whatever the model put around it.
 
@@ -161,6 +167,7 @@ class BrowserOps:
         self._shown = shown
         self._start_preview = preview
         self._preview: Browser | None = None  # the open preview, while the model works in it
+        self._preview_origin = ""  # its server's scheme and host, while it is open
 
     def reset(self) -> None:
         """Close the browser and any preview: a forgotten conversation leaves no page open."""
@@ -170,6 +177,7 @@ class BrowserOps:
     def _end_preview(self) -> None:
         """Close the open preview, if any, and drive the web session again."""
         preview, self._preview = self._preview, None
+        self._preview_origin = ""
         self._browser = self._web
         if preview is not None:
             preview.close()
@@ -218,6 +226,13 @@ class BrowserOps:
                 msg = "No page is open in the browser; give a url."
                 raise OperationError(msg)
             return self._page(view, part)
+        own = bool(url and self._preview_origin) and _origin(url) == self._preview_origin
+        if own and self._preview is not None:
+            # The preview's own server: its session reaches nothing else, so no search admits it.
+            try:
+                return self._page(self._preview.open(url), part)
+            except BrowserError as exc:
+                raise OperationError(f"Couldn't open that page: {exc}.") from exc
         if url:
             self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
@@ -244,6 +259,7 @@ class BrowserOps:
         session, address = self._start_preview(str(args["path"]))
         self._end_preview()
         self._preview = self._browser = session
+        self._preview_origin = _origin(address)
         try:
             return self._page(session.open(address), int(args.get("part", 1)))
         except BrowserError as exc:
@@ -264,6 +280,9 @@ class BrowserOps:
             data = self._browser.screenshot(part)
             picture = prepare(data, view.title or view.host, max_side=SHOWN_SIDE)
             path = self._shown.keep(picture)
+            # The model checks what it built. Its name is Jarvis's own: a page's title is the
+            # page's words, and the picture's name reaches the model outside any data wrapper.
+            look = prepare(data, f"screen {part}")
         except BrowserError as exc:
             raise OperationError(f"Couldn't take that picture: {exc}.") from exc
         except PictureError as exc:
@@ -272,10 +291,11 @@ class BrowserOps:
             msg = f"That picture couldn't be kept to show: {exc.strerror or type(exc).__name__}."
             raise OperationError(msg) from exc
         return Result(
-            f"Shown to the owner in the chat: screen {part} of {view.host}. You can't see it.",
+            f"Shown to the owner in the chat: screen {part} of {view.host}.",
             Origin.WEB,
             picture=str(path),
             caption=f"{view.title or view.host} · {view.host}",
+            look=look,
         )
 
     # --- acting -----------------------------------------------------------------------------
@@ -383,8 +403,8 @@ class BrowserOps:
                         "browser_preview",
                         "Open what you built (an HTML page, or its folder for index.html) in a "
                         "browser that reaches only that folder, to check it works; then use "
-                        "browser_act and its link refs on it. Never open your own files with "
-                        "file:// in browser_open.",
+                        "browser_act and its link refs on it (a ?query or #hash after a path goes "
+                        "to the page). Never open your own files as file:// in browser_open.",
                         {
                             "type": "object",
                             "properties": {
@@ -431,7 +451,7 @@ class BrowserOps:
                 Operation(
                     "browser_screenshot",
                     "Show the owner a picture of the open page: part 1 is the top, each next "
-                    "part a screen lower. You can't see it.",
+                    "part a screen lower. You see it too when you can read pictures.",
                     {
                         "type": "object",
                         "properties": {"part": _PART},

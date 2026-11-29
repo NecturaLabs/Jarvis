@@ -393,6 +393,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis can check the pages it builds: `browser_screenshot` now gives the model the picture it shows
+  you (as outside data), `browser_open` opens the preview's own address in the preview instead of
+  asking for a web search first, and `browser_preview` passes a `?query` or `#hash` after the path to
+  the page instead of looking for a file with that name.
+
 - The voice service avoids loading the coding model at startup when its idle timer has already expired.
 
 - Memory: a request the model never answered is no longer remembered or shared as a turn; a
