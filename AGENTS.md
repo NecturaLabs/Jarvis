@@ -108,7 +108,7 @@ contributions follow `CONTRIBUTING.md` (DCO sign-off).
 
 - **Never** commit secrets, tokens or the Spotify refresh token; tokens live in `~/.local/state/jarvis/`
   (mode 0600). Never commit audio recordings of the owner except fixtures they approved.
-- Sync managed lint files with `lint.py sync` from lint-standards. Put project overrides in
+- **Never** edit managed lint files by hand. Sync them with `lint.py sync` from lint-standards. Put overrides in
   `ruff.toml` and `pyrightconfig.json`.
 - **Security-sensitive**: the policy engine, confirmation flow, the Spotify OAuth flow, the PC-operation
   tools and the web tools; `.github/CODEOWNERS` lists their files. Changes there get a security pass and a review
