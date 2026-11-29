@@ -500,6 +500,26 @@ _LABELS = {
 }
 
 
+THOUSAND = 1000  # token counts from here on are shown in thousands
+
+
+def progress_label(doing: str, tokens: int, rate: float) -> str:
+    """Return the working line while an answer is written: what, about how much, how fast.
+
+    `doing` is "thinking", "reply" or the tool call being written (`agent.Progress`).
+    """
+    what = (
+        "Thinking"
+        if doing == "thinking"
+        else "Writing the reply"
+        if doing in {"reply", "no_action"}
+        else f"Preparing {_plain(doing.replace('_', ' '))}"
+    )
+    count = f"{tokens / THOUSAND:.1f}k" if tokens >= THOUSAND else str(tokens)
+    speed = f" · {rate:.0f} tok/s" if rate > 0 else ""
+    return f"{what} · about {count} tokens{speed}"
+
+
 def working_label(entry: dict[str, object]) -> str | None:
     """Return what Jarvis is doing after this event, for the working line; None to keep it."""
     event = entry.get("event")

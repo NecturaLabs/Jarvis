@@ -24,7 +24,9 @@ Add `jarvis acp`, a front end to the agent `jarvis chat` already has.
   second model. No sound is made, and the tools that show a picture in the chat window are not offered,
   because the client has no place for them. The todo list (`todo_write`) is offered, and each change goes
   to the client whole as the session's plan (a `plan` session update, every task at medium priority); the
-  chat's picker (`ask_owner`) is not. Jarvis loads no MCP servers, so a session's `mcpServers` and
+  chat's picker (`ask_owner`) is not. While an answer is written, `Pace` sends a thought line
+  (`agent_thought_chunk`) when the work changes and every 15 s meanwhile, such as "Thinking · about 1.2k
+  tokens · 66 tok/s", so a long think never looks stalled; it never carries the thinking's words. Jarvis loads no MCP servers, so a session's `mcpServers` and
   `cwd` are ignored. Requests have the chat's provenance: the owner's own typed words. A picture block is
   decoded under a size limit and checked like any picture, and what it shows counts as outside data.
 - **A small hand-written JSON-RPC 2.0 loop** (`acp.py`), one message a line, for `initialize`,

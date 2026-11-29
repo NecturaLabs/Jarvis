@@ -989,8 +989,10 @@ def test_streamed_thinking_is_passed_on_without_its_words_and_is_not_part_of_the
         MESSAGES, TOOLS, on_delta=pieces.append, thinking=Thinking("low", 192)
     )
 
-    # Each piece of thinking is passed on, without its words, so a stop takes effect at once.
-    assert pieces == [Delta(thinking=True), Delta(text="Paused it.")]
+    # Each piece of thinking is passed on, without its words, so a stop takes effect at once;
+    # only its size goes with it, for the working line's count.
+    thought = len("The owner wants the music paused.")
+    assert pieces == [Delta(thinking=True, thought=thought), Delta(text="Paused it.")]
     assert reply["content"] == "Paused it."
     assert "reasoning_content" not in reply
 

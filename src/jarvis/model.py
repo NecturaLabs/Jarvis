@@ -166,6 +166,7 @@ class Delta:
     name: str = ""
     arguments: str = ""
     thinking: bool = False
+    thought: int = 0  # characters of thinking this piece stands for (never shown)
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,7 +284,7 @@ class _Assembly:
         pieces: list[Delta] = []
         thought = delta.get("reasoning_content")
         if isinstance(thought, str) and thought:
-            pieces.append(Delta(thinking=True))
+            pieces.append(Delta(thinking=True, thought=len(thought)))
         text = delta.get("content")
         if isinstance(text, str) and text:
             self.content += text

@@ -17,7 +17,7 @@ from test_pictures import claimed_png
 
 from jarvis import acp, acpstore, cli, t3push
 from jarvis.acp import AcpServer, StartError
-from jarvis.agent import Declined, Hooks
+from jarvis.agent import Declined, Hooks, Progress
 from jarvis.announce import Announcement
 from jarvis.jsonutil import obj
 from jarvis.paths import strata_key_file
@@ -2353,4 +2353,31 @@ def test_each_call_and_its_result_are_shown_as_thoughts_beside_the_reply() -> No
         "Write file: ~/a.html\n",
         "→ Created\n",
         "→ Browser open failed: not allowed\n",
+    ]
+
+
+def test_a_long_think_is_shown_as_thought_lines_while_it_goes_on() -> None:
+    """Regression: T3 Code showed nothing while the model thought; a long think looked stalled."""
+
+    def script(_words: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1320, 20.0))
+        hooks.progress(Progress("thinking", 1340, 20.0))  # the same work at once: no new line
+        hooks.progress(Progress("write_file", 1280, 20.0))
+        return "Done."
+
+    with Client(FakeAgent(script)) as client:
+        session = client.start()
+        request = client.prompt(session, text("build it"))
+        assert client.response(request)["result"] == {"stopReason": "end_turn"}
+
+    thoughts = [
+        obj(obj(m["params"])["update"])["content"]["text"]
+        for m in client.seen
+        if m.get("method") == "session/update"
+        and obj(obj(m["params"])["update"]).get("sessionUpdate") == "agent_thought_chunk"
+    ]
+    assert thoughts == [
+        "Thinking · about 1.3k tokens · 66 tok/s\n",
+        "Preparing write file · about 1.3k tokens · 64 tok/s\n",
     ]

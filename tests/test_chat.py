@@ -21,7 +21,7 @@ from textual.widgets import Markdown, OptionList, Static
 
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
-from jarvis.agent import Agent, ContextUse, Declined, Hooks, NoReason
+from jarvis.agent import Agent, ContextUse, Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement
 from jarvis.app import no_action_operation
 from jarvis.askowner import Choice, Question, Questions, result_text
@@ -628,6 +628,28 @@ def test_the_working_line_says_what_the_request_is_doing() -> None:
         await _type(pilot, "search")
         await _until(pilot, lambda: "Searching the web" in _plain(working.content))
         assert "esc to interrupt" in _plain(working.content)
+        release.set()
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_the_working_line_says_how_far_a_long_answer_is() -> None:
+    """Regression: a long think showed only "Thinking…", which looked like a stall."""
+    release = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1320, 20.0))
+        release.wait(5)
+        return ""
+
+    app = _app(FakeTail(), FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        await _type(pilot, "build it")
+        await _until(pilot, lambda: "about 1.3k tokens · 66 tok/s" in _plain(working.content))
         release.set()
         await _until(pilot, lambda: not working.display)
 
