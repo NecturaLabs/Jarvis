@@ -74,7 +74,7 @@ IGNORED = (
     ".lsp.json",
     "settings.json",
 )
-CHANNELS = ("chat", "voice")
+CHANNELS = ("chat", "voice", "coding")  # coding: the chat and T3 Code in coding mode
 
 
 class MarketplaceError(ValueError):
@@ -455,6 +455,7 @@ def _skills_of(base: int, plugin: str) -> tuple[list[Skill], list[str]]:
     try:
         with descend(base, "skills") as folder:
             names = sorted(os.listdir(folder))  # ruff: ignore[os-listdir] - opened without a link
+            names = [name for name in names if not _plain_file(folder, name)]  # a README
             reasons = {
                 name: _skill_into(folder, name, plugin, found)
                 for name in names[:MAX_SKILLS_PER_PLUGIN]
@@ -467,6 +468,14 @@ def _skills_of(base: int, plugin: str) -> tuple[list[Skill], list[str]]:
     if len(names) > MAX_SKILLS_PER_PLUGIN:
         notes.append(f"{plugin}: only {MAX_SKILLS_PER_PLUGIN} skills are read")
     return found, notes
+
+
+def _plain_file(folder: int, name: str) -> bool:
+    """Return whether `name` in the skills folder is a plain file, which is never a skill."""
+    try:
+        return stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+    except OSError:
+        return False  # left to _skill_into, which says why
 
 
 def _skill_into(skills_fd: int, name: str, plugin: str, found: list[Skill]) -> str:
