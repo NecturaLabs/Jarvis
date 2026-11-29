@@ -46,9 +46,11 @@ the command's words: raised rights (`sudo`, `su`, `doas`, `pkexec`, `run0`); pow
 mounts (`dd`, `mkfs`, `fdisk`, `mount`…); ending other programs (`kill`, `pkill`, `killall`);
 deleting folders (`rm -r`, `find -delete`); recursive permission changes; `git push`, and git
 commands that throw away work (`clean`, `reset --hard`, `checkout .`); `gh`; publishing a package;
-and a download piped into a shell. Every part of a pipeline or list counts, through wrappers
-(`env`, `nohup`, `timeout`, `xargs`…) and `sh -c`. A command that cannot be parsed is serious.
-This is a safety net, not the boundary.
+and a download run as a script. Every simple command counts: each part of a pipeline or list,
+what runs in `$( )`, backticks and `<( )`, inside `if`, `for` and `{ }` blocks, after a wrapper
+(`env`, `nohup`, `timeout`, `xargs`…) and its options, through `sh -c` (`-lc` too), `eval` and
+`find -exec`, and a git verb after git's own options. A command that cannot be parsed is serious.
+This is a safety net, not the boundary: a harmful command it does not know still runs unasked.
 
 **`run_command`, for coding work.** In coding mode, in the chat (ADR 0023's T3 Code threads
 included), the model gets `run_command`: one shell command in a project folder the file
@@ -87,6 +89,11 @@ default browser (`omarchy-launch-browser`) and file manager (Nautilus) beside Sp
 - The serious list is words, so a harmful command it does not know runs unasked under bypass.
   For `run_command` the sandbox bounds the harm to the project folder and the network; for
   `pc_shell` it is the owner's choice to turn the shell on.
+- `run_command` can write files that run later outside the sandbox: `.git/hooks`, `package.json`
+  scripts, `.envrc`. They run the next time the owner uses git or bun in that folder.
+- The fence covers TCP connects and abstract sockets, not UDP.
+- `pc_power` acts after Jarvis has answered, so a change the system then refuses (an inhibitor
+  holding off a suspend) is not reported.
 - `browser_act` under bypass clicks and types on public pages unasked. The browser is still fenced
   by the proxy (ADR 0016), and typing into a password field is still refused.
 

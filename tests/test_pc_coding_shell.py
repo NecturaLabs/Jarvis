@@ -170,3 +170,32 @@ def test_real_the_fence_refuses_a_loopback_port_and_allows_a_listed_one() -> Non
 
     assert fenced.returncode != 0, fenced.stderr  # EACCES: refused by the fence
     assert listed.returncode == 0, listed.stderr
+
+
+@pytest.mark.local
+def test_real_the_sandbox_writes_only_the_project_and_sees_no_home(tmp_path: Path) -> None:
+    project = tmp_path / "Projects" / "game"
+    project.mkdir(parents=True)
+    (tmp_path / "secret.txt").write_text("keep out", encoding="utf-8")
+    files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path / "Projects")])
+    shell = CodingShell(
+        CodingShellConfig(tool_paths=[]),
+        Boundary.of(files, tmp_path, workspace=False),
+        max_chars=4000,
+    )
+    command = (
+        "echo made > made.txt; "
+        f"(echo x > {tmp_path}/outside.txt) 2>/dev/null; "  # lands in its own /tmp, if anywhere
+        f"cat {tmp_path}/secret.txt 2>/dev/null && echo SECRET-READ; "
+        "(touch /usr/x) 2>/dev/null && echo USR-WRITTEN; "
+        'ls -A "$HOME" | wc -l; echo done'
+    )
+
+    result = _run(shell, command, str(project))
+
+    assert result.ok, result.text
+    assert (project / "made.txt").read_text(encoding="utf-8") == "made\n"
+    assert not (tmp_path / "outside.txt").exists()
+    for leak in ("SECRET-READ", "USR-WRITTEN", "keep out"):
+        assert leak not in result.text
+    assert result.text.rstrip().endswith("0\ndone")  # an empty home of its own

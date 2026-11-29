@@ -3519,6 +3519,21 @@ def test_with_consent_bypassed_a_strong_call_that_is_not_serious_runs_without_th
     assert call["would_need"] == "strong"
 
 
+def test_a_serious_call_is_asked_through_the_hook_that_always_asks() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("Pressed.")])
+    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
+    always: list[str] = []
+
+    agent.handle(
+        "press it",
+        Hooks(confirm=_never_asked, confirm_always=lambda q: always.append(q) or True),
+    )
+
+    assert always == ["Should I press it?"]
+    assert counter.runs == [{"op": "press"}]
+
+
 def test_a_serious_check_that_fails_asks_rather_than_runs() -> None:
     counter = Counter()
 

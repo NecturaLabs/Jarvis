@@ -3687,13 +3687,13 @@ def _follow_journal(cmd: list[str]) -> int:
 
 
 def _pc_audio_summary(audio: config.AudioConfig) -> str:
-    if not audio.listen_to_pc:
-        return "off"
-    apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
     try:
         granted = saved_authority(audio, paths.audio_authority_file())
     except OSError, ValueError, RecursionError:
         granted = False
+    if not audio.listen_to_pc:
+        return "off (authority on, for when listening is on)" if granted else "off"
+    apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
     if granted:
         return f"on ({apps}; authority on: no yes needed until it is turned off)"
     return f"on ({apps}; a yes lasts {audio.pc_audio_grant_s / 60:g} min)"

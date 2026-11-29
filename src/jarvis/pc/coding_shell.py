@@ -12,9 +12,9 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
   which go when it ends; the owner's home, keys and other projects are not there at all;
 - it reaches the network, so `bun add` and `git clone` work, but connects only to TCP ports 53, 80
   and 443 (Landlock, applied by the system's `python3` before the command starts), so it cannot
-  talk to this PC's own services on loopback (T3 Code, a browser's debugging port, a model
-  server); it cannot reach other processes' abstract sockets or signal them either. A kernel
-  without Landlock's network rules (ABI 6, Linux 6.12) runs nothing;
+  open a TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging
+  port, a model server); it cannot reach other processes' abstract sockets or signal them
+  either. A kernel without Landlock's network rules (ABI 6, Linux 6.12) runs nothing;
 - every process it started is killed when it ends: nothing is left running.
 
 The folder must be one the file operations may write (`Boundary.writable`), never a write root
