@@ -268,6 +268,20 @@ class T3Push:
         """Whether the program is there to run."""
         return shutil.which(self._command) is not None
 
+    def missing_problem(self) -> str | None:
+        """Say that nothing can be pushed when pushing is on and the T3 Code program is not there.
+
+        Only looks the program up on the path (no program is run), so it is cheap to ask.
+        """
+        if not self._enabled or self.available():
+            return None
+        return (
+            f"acp.push_to_t3 is on but T3 Code's program `{self._command}` is not installed "
+            "(not found on the path), so announcements are not sent into T3 Code and wait for "
+            "your next message there: install T3 Code (or set acp.t3_command to its program), "
+            "or set push_to_t3 to false"
+        )
+
     def _wanted(self) -> frozenset[str]:
         """The providers to push into: those T3 Code runs as `jarvis acp`, or the one picked."""
         runs_jarvis = self._providers()

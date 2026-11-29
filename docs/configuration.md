@@ -1294,8 +1294,10 @@ t3_provider = ""     # the provider's id in T3 Code; empty finds it in T3 Code's
 ```
 
 A message that starts with Jarvis's mark but whose tag is not valid is dropped (answered with a fixed refusal, never given
-to the model), whether `push_to_t3` is on or not. Nothing happens, and nothing fails, when `t3` is not installed or no such thread exists: the line then
-waits for the session's next reply. If T3 Code delivers the announcement while the session is busy,
+to the model), whether `push_to_t3` is on or not. Nothing is pushed, and nothing fails, when `t3` is not installed or no such thread exists: the line then
+waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvis acp` logs one warning when it
+starts and `jarvis doctor` prints a note that says to install T3 Code (or set `t3_command` to its program) or turn `push_to_t3` off;
+with it off, a missing `t3` is not mentioned. Looking for the program only searches the path: it starts nothing. If T3 Code delivers the announcement while the session is busy,
 Jarvis shows it after the current reply or at the start of the next one.
 Jarvis reads `userdata/settings.json` under `$T3CODE_HOME` (else `~/.t3`), and in it only
 `providerInstances` (each one's `config.commandPath` and `commandArgs`), to find the providers that run `jarvis acp` or `jarvis acp --coding`

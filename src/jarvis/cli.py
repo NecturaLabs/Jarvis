@@ -1639,6 +1639,8 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
     # Also made when nothing is pushed: it tells a forged message from a real one.
     pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    if problem := pusher.missing_problem():
+        log.warning("%s", problem)  # once, here; announcements then skip the push quietly
     source, out = _claim_stdio()
     return acp.serve(
         source,
@@ -2762,9 +2764,15 @@ class DoctorReport:
 
 
 def _t3_notes(cfg: config.Config) -> list[str]:
-    """Say how to add Jarvis to T3 Code when T3 Code is set up on this PC, and what is off."""
+    """Say how to add Jarvis to T3 Code when T3 Code is set up on this PC, and what is off.
+
+    A T3 Code program that is not installed is only said while `push_to_t3` is on: then the
+    pushes the owner asked for cannot happen. With it off nothing is lost, so nothing is said.
+    """
+    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
+    missing = pusher.missing_problem()
     if not t3push.t3_home().is_dir():
-        return []
+        return [f"note {missing}"] if missing else []
     program = shutil.which("jarvis") or "jarvis"
     where = "Settings, Providers, Add provider"
     head = (
@@ -2776,8 +2784,9 @@ def _t3_notes(cfg: config.Config) -> list[str]:
             "it lists the normal and coding modes as models"
         )
     ]
-    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider)
-    if cfg.acp.push_to_t3 and (problem := pusher.provider_problem()):
+    if missing:
+        notes.append(f"note {missing}")
+    elif cfg.acp.push_to_t3 and (problem := pusher.provider_problem()):
         notes.append(f"note {problem}")
     return notes
 
