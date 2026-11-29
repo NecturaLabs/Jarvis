@@ -60,8 +60,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
 from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, prune
-from jarvis.activity import call_target, describe
-from jarvis.agent import Declined, Hooks, NoReason
+from jarvis.activity import call_target, describe, progress_label
+from jarvis.agent import Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement
 from jarvis.config import EFFORTS
 from jarvis.files import write_atomic
@@ -255,6 +255,37 @@ class _Run:
     sent: str = ""  # the draft as last written
     total: str = ""  # everything written for this request
     error: str = ""  # the kind of failure, when it failed
+
+
+PACE_EVERY_S = 15.0  # how often a long answer in progress says so in the client
+
+
+class Pace:
+    """Turn the answer's progress into a few thought lines for the client.
+
+    One line when what is written changes, and one every PACE_EVERY_S while it goes on, so a
+    long think never looks stalled.
+    """
+
+    def __init__(
+        self, say: Callable[[str], None], clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        """Say each line with `say`."""
+        super().__init__()
+        self._say = say
+        self._clock = clock
+        self._doing = ""
+        self._said: float | None = None
+
+    def heard(self, progress: Progress) -> None:
+        """Take the latest progress; say a line when the work changed or a while has passed."""
+        now = self._clock()
+        changed = progress.doing != self._doing
+        if not changed and self._said is not None and now - self._said < PACE_EVERY_S:
+            return
+        self._doing = progress.doing
+        self._said = now
+        self._say(progress_label(progress.doing, progress.tokens, progress.rate))
 
 
 @dataclass(slots=True)
@@ -1158,6 +1189,7 @@ class AcpServer:
             draft=lambda draft: self._draft(session, run, draft),
             condensed=lambda note: self._note(session, run, note),
             recorded=lambda entry: self._step(session, run, entry),
+            progress=Pace(lambda line: self._note(session, run, line + "\n")).heard,
         )
         try:
             reply = self._answer(session, hooks, text, pictures)

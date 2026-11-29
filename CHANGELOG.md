@@ -16,7 +16,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis start` and `jarvis model normal|coding` show a progress line while the model loads: the step
   Strata reports, a bar, and the seconds against the last measured load. `jarvis start` waits for the
   model; Ctrl+C ends only the wait.
-
+- While the model writes, the chat's working line says what it is writing and how far it is
+  ("Thinking · about 1.2k tokens · 66 tok/s", "Preparing write file · about 512 tokens"), so a long
+  think no longer looks stalled. T3 Code gets a thought line when the work changes and every 15 s
+  meanwhile. The figures are estimated from the text's length while it streams.
 - `strata.resident_experts` runs Strata in its resident mode: RAM holds only the experts the card
   does not, as many as fit with `strata.min_free_ram_mib` left free, and the rest are read from the
   model file. The memory check then lets the model start beside a game that leaves too little room for

@@ -35,6 +35,7 @@ from jarvis.memory import (
     tokens,
 )
 from jarvis.model import (
+    Delta,
     ModelContextError,
     ModelMemoryError,
     ModelMissingError,
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.config import AgentConfig
-    from jarvis.model import ChatModel, Delta
+    from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
     from jarvis.shared import SharedTurns
 
@@ -503,6 +504,76 @@ def partial_reply(arguments: str) -> str | None:
         return str(json.loads(f'"{_complete_prefix(arguments[found.end() :])}"'))
     except ValueError:
         return None
+
+
+PROGRESS_EVERY_S = 0.5  # the most often the working line hears how an answer is going
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How the answer being written is going, for a working line that never looks stalled.
+
+    `doing` is "thinking", "reply", or the name of the tool call being written. `tokens` counts,
+    roughly, everything the model wrote in this answer so far, its thinking included; `seconds`
+    is the time since the answer's first piece.
+    """
+
+    doing: str
+    tokens: int
+    seconds: float
+
+    @property
+    def rate(self) -> float:
+        """Tokens a second so far (0 before a second of writing)."""
+        return self.tokens / self.seconds if self.seconds >= 1 else 0.0
+
+
+class _Meter:
+    """Count an answer's streamed pieces and pass `Progress` on, at most every PROGRESS_EVERY_S."""
+
+    def __init__(self, tell: Callable[[Progress], None], clock: Callable[[], float]) -> None:
+        super().__init__()
+        self._tell = tell
+        self._clock = clock
+        self._chars = 0
+        self._first: float | None = None
+        self._last = -PROGRESS_EVERY_S
+        self._names: dict[int, str] = {}
+
+    def feed(self, piece: Delta) -> None:
+        now = self._clock()
+        if self._first is None:
+            self._first = now
+        self._chars += piece.thought + len(piece.text) + len(piece.name) + len(piece.arguments)
+        if piece.call is not None and piece.name:
+            self._names[piece.call] = piece.name
+        doing = (
+            "thinking"
+            if piece.thinking
+            else self._names.get(piece.call, "a tool call")
+            if piece.call is not None
+            else "reply"
+        )
+        if now - self._last < PROGRESS_EVERY_S:
+            return
+        self._last = now
+        tokens = round(self._chars / CHARS_PER_TOKEN)
+        try:
+            self._tell(Progress(doing, tokens, now - self._first))
+        except Exception:
+            log.exception("could not show how the answer is going")
+
+
+def _both(
+    first: Callable[[Delta], None], second: Callable[[Delta], None]
+) -> Callable[[Delta], None]:
+    """Return one listener that passes each piece to `first`, then to `second`."""
+
+    def feed(piece: Delta) -> None:
+        first(piece)
+        second(piece)
+
+    return feed
 
 
 class _Stopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
@@ -1027,7 +1098,8 @@ class Hooks:
     meanwhile (`Request.hushed`, `Request.making_sound`). `finished` is told how the request
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     `heard_reply` waits for the voice channel to finish playback and returns the part heard
-    if it was interrupted by a new request.
+    if it was interrupted by a new request. `progress` hears how each answer is being written
+    (`Progress`), so a window can show it is not stalled.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1052,6 +1124,7 @@ class Hooks:
     # its own (a coding app) shows the calls made and their results with it.
     recorded: Callable[[dict[str, object]], None] | None = None
     finished: Callable[[Outcome], None] = lambda _outcome: None
+    progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
 
@@ -2020,6 +2093,16 @@ class Agent:
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
         )
 
+    def _listener(
+        self, stream: _ReplyStream | None, hooks: Hooks
+    ) -> Callable[[Delta], None] | None:
+        """Return what hears each piece of the next answer: its reply stream and its progress."""
+        shown = None if stream is None else stream.feed
+        if hooks.progress is None:
+            return shown
+        meter = _Meter(hooks.progress, self._clock).feed
+        return meter if shown is None else _both(shown, meter)
+
     def _reply_allowed(self) -> bool:
         """Whether `no_action`, the call that carries a reply, runs even with outside text in."""
         op = self._registry.get(NO_ACTION)
@@ -2139,6 +2222,7 @@ class Agent:
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
+        on_delta = self._listener(stream, hooks)
         began = self._clock()
         try:
             message = self._model.chat(
@@ -2149,7 +2233,7 @@ class Agent:
                     AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
                     turn.limit_s - (began - turn.started),
                 ),
-                on_delta=None if stream is None else stream.feed,
+                on_delta=on_delta,
                 max_tokens=self._limits.reply_tokens,
                 load_s=COLD_LOAD_S if turn.cold else 0.0,
                 thinking=turn.thinking,
