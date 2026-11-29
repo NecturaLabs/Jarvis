@@ -505,7 +505,7 @@ terms. Jarvis ships no RVC files and uses no hosted inference. Setup downloads a
 on the RVC environment and weights you choose.
 
 [rvc-setup]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/docs/en/README.en.md
-[rvc-cli]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/docs/en/cli.md#offline-inference-cli-singlemulti-speaker
+[rvc-cli]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/docs/en/cli.md#offline-inference-cli
 [rvc-license]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/LICENSE
 
 ## Singing
