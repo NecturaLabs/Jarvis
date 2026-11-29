@@ -629,9 +629,9 @@ alone never scored above 0.052. The full table and the choice are in
 | pillow (checks and shrinks pictures for the model) | 13.0.0 | MIT-CMU |
 | piper-tts | 1.8.0 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
-| pydantic | 2.14.3 | MIT |
+| pydantic | 2.14.4 | MIT |
 | textual (the `jarvis chat` window) | 8.2.8 | MIT |
-| textual-image (pictures in the chat window) | 0.14.2 | LGPL-3.0-or-later |
+| textual-image (pictures in the chat window) | 0.14.4 | LGPL-3.0-or-later |
 | tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.2 | MIT |
 | trafilatura (the main text of a web page) | 2.3.1 | Apache-2.0 |
 
