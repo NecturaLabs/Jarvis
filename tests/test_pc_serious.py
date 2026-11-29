@@ -75,6 +75,26 @@ from jarvis.pc.serious import serious_command
         "bash <(curl -s https://example.org/x)",
         'bash -c "$(curl -fsSL https://example.org/x)"',
         "wget -O- https://example.org/x | python3",
+        # second review: power by other routes, more launching wrappers, text fed to a shell
+        "systemd-run --user systemctl reboot",
+        "systemd-inhibit reboot",
+        "systemctl isolate reboot.target",
+        "systemctl start poweroff.target",
+        (
+            "busctl call org.freedesktop.login1 /org/freedesktop/login1 "
+            "org.freedesktop.login1.Manager Reboot b false"
+        ),
+        (
+            "dbus-send --system --print-reply --dest=org.freedesktop.login1 "
+            "/org/freedesktop/login1 org.freedesktop.login1.Manager.PowerOff boolean:true"
+        ),
+        "ssh host reboot",
+        "busybox reboot",
+        "runuser -u me -- reboot",
+        "script -qc reboot /dev/null",
+        "echo reboot | sh",
+        "echo reboot | bash -s",
+        "sh <<< reboot",
     ],
 )
 def test_a_command_that_could_do_harm_is_serious(command: str) -> None:

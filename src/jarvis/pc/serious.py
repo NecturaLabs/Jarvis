@@ -18,7 +18,9 @@ from pathlib import PurePosixPath
 # Words that start the real command after them; their own options and values are skipped.
 _WRAPPERS = frozenset({
     "env", "command", "builtin", "exec", "nohup", "nice", "ionice", "time", "timeout", "xargs",
-    "stdbuf", "setsid", "chrt", "taskset", "flock", "watch", "unbuffer",
+    "stdbuf", "setsid", "chrt", "taskset", "flock", "watch", "unbuffer", "systemd-run",
+    "systemd-inhibit", "ssh", "busybox", "setpriv", "runuser", "nsenter", "chroot", "unshare",
+    "script", "strace", "ltrace", "firejail", "bwrap",
 })  # fmt: skip
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "fish", "ksh"})
 _RUNNERS = _SHELLS | {"python", "python3", "perl", "ruby", "node", "bun", "deno", "php"}
@@ -31,6 +33,12 @@ _FETCH = re.compile(r"\b(?:curl|wget)\b")
 _INTO_RUNNER = re.compile(
     r"\|\s*(?:sudo\s+)?(?:env\s+)?(?:\S*/)?(?:" + "|".join(sorted(_RUNNERS)) + r")\b"
 )
+# A shell reading its commands from a pipe or a here-string, not from `-c` or a script file.
+_INTO_SHELL = re.compile(
+    r"\|\s*(?:sudo\s+)?(?:env\s+)?(?:\S*/)?(?:"
+    + "|".join(sorted(_SHELLS))
+    + r")(?:\s+-s)?\s*(?:$|[;&|)])"
+)
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec …
 _PUNCTUATION = frozenset("();<>|&")
@@ -39,6 +47,11 @@ _REDIRECT = frozenset("<>&")
 _RIGHTS = frozenset({"sudo", "su", "doas", "pkexec", "run0"})
 _POWER = frozenset({"shutdown", "reboot", "poweroff", "halt", "init", "telinit"})
 _POWER_VERBS = frozenset({"poweroff", "reboot", "suspend", "hibernate", "halt", "kexec"})
+_POWER_WORDS = re.compile(
+    r"(?:reboot|poweroff|halt|kexec|suspend|hibernate)(?:\.target)?$|^(?:Reboot|PowerOff|Halt|"
+    r"Suspend|Hibernate)$"
+)
+_BUSES = frozenset({"busctl", "dbus-send", "gdbus", "qdbus"})
 _SESSION_VERBS = ("terminate", "kill", "lock")
 _DISKS = frozenset(
     {"dd", "mkfs", "fdisk", "sfdisk", "parted", "wipefs", "shred", "mount", "umount"}
@@ -52,10 +65,8 @@ _UNREADABLE = "it could not be read for certain"
 
 def serious_command(command: str) -> str:
     """Return why `command` is serious, in a few words, or "" when it is not."""
-    if _FETCH.search(command) and (
-        _INTO_RUNNER.search(command) or "<(" in command or "$(" in command or "`" in command
-    ):
-        return "it runs a download as a script"
+    if why := _scripted(command):
+        return why
     inner = _substitutions(command)
     if inner is None:
         return _UNREADABLE
@@ -69,6 +80,17 @@ def serious_command(command: str) -> str:
     for words in _simple_commands(tokens):
         if why := _serious_words(words):
             return why
+    return ""
+
+
+def _scripted(command: str) -> str:
+    """Return why `command` runs text as a script: a download, or text fed into a shell."""
+    if _FETCH.search(command) and (
+        _INTO_RUNNER.search(command) or "<(" in command or "$(" in command or "`" in command
+    ):
+        return "it runs a download as a script"
+    if _INTO_SHELL.search(command) or "<<<" in command:
+        return "it feeds a shell text it cannot read for certain"
     return ""
 
 
@@ -161,11 +183,7 @@ def _system(name: str, rest: list[str]) -> str:
     """Return why a command acts on the system itself: rights, power, sessions, disks."""
     if name in _RIGHTS:
         return "it asks for raised rights"
-    if (
-        name in _POWER
-        or (name in {"systemctl", "loginctl"} and _POWER_VERBS & set(rest))
-        or (name == "hyprctl" and "exit" in rest)
-    ):
+    if _powers(name, rest):
         return "it powers off, restarts or suspends the PC, or logs out"
     if (name == "loginctl" and any(word.startswith(_SESSION_VERBS) for word in rest)) or (
         name == "uwsm" and "stop" in rest
@@ -176,6 +194,19 @@ def _system(name: str, rest: list[str]) -> str:
     if name in _ENDS:
         return "it ends other programs"
     return ""
+
+
+def _powers(name: str, rest: list[str]) -> bool:
+    """Whether a command powers off, restarts or suspends the PC, or logs out."""
+    if name in _POWER:
+        return True
+    if name in {"systemctl", "loginctl"} and _POWER_VERBS & set(rest):
+        return True
+    if name == "systemctl" and any(_POWER_WORDS.search(word) for word in rest):
+        return True
+    if name in _BUSES:
+        return any(_POWER_WORDS.search(word.rsplit(".", 1)[-1]) for word in rest)
+    return name == "hyprctl" and "exit" in rest
 
 
 def _files(name: str, rest: list[str]) -> str:
