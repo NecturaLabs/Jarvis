@@ -57,7 +57,9 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   is never refused for its group, and a refused call is no action tried: the model may still ask for the group,
   call the tool or switch modes. Loading never lowers a check: a request heard from PC audio that
   loads `apps` still gets the same verdict for `stop_process` as before. Without `use_tools` in the registry,
-  `routed` offers everything.
+  `routed` offers everything. In every mode, a call to a tool whose `Operation.offered` says no right now
+  (`chat_hand_off` with no chat window open) is not run either: the model is told there is no tool with that
+  name, and the refusal is audited the same way (amended 2026-12-01).
 - **Argument type.** The tool's `groups` is the first array argument: `validate_args` accepts a list of
   scalars checked against `items` and `maxItems`.
 

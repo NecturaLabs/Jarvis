@@ -465,6 +465,63 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   for the log's lock; after that it goes to the service log, as any event that cannot be written does.
 - The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
   waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
+- Asking to move the music to "the bedroom" when there is a "Bedroom 1" and a "Bedroom 2" (or to add a song to
+  "road trip" when there are two such playlists) now asks which one, instead of taking whichever Spotify listed first.
+  A name said in full still goes to that device or playlist at once, even when another name differs by one character.
+- Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
+  hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
+- A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
+  until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
+  date is read as that date instead of one second, and a long wait is told in minutes or hours.
+- A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
+  says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
+  tried less and less often, up to the normal refresh period, instead of every minute for ever.
+- After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
+  refresh period, re-sends all four requests on every play): it is asked again a minute later.
+- A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
+  asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
+  words could set a repeating request that then acted on its own. Reminders are not affected.
+- A forecast with no chance of rain for a day or hour no longer says "0 percent chance of rain", and a
+  week missing any day's chance no longer says "little rain expected".
+- A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
+- A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
+  be run by naming it; the model is told there is no such tool.
+- The project folder a coding app opens a conversation in now reaches the model as the app's data, so
+  an odd folder name cannot pass for Jarvis's own instructions.
+- Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
+  on: the extra question could outlast the ten seconds before the change. Every change is still asked.
+- A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is
+  waiting; calling it off now also clears what such a change left behind.
+- A question that opened while you were being asked about an action no longer gets extra time for the
+  part of that wait before it opened.
+- A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
+  `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
+  is still in coding mode and switches it back, or answers with why it cannot.
+- Pressing Esc in the chat while `/model` waits for a request to end now stops a switch that has not begun
+  yet instead of switching the model anyway afterwards, and the chat says "Stopped." (the request is checked
+  once, under the locks, so a switch already under way finishes).
+- A call that starts while a request has let its mark go for its own mode switch (the prompt read ahead, a
+  summary) now takes the mark itself and waits for the switch, instead of counting as holding it and having
+  the model server restarted under it.
+- A switch to coding or normal mode no longer says "loaded in N seconds" when the model was not loaded:
+  it says "still loading" when the server was still loading it, and "model server restarted" when the
+  model was left unloaded, and it keeps a load time only when the server reported the model loaded.
+- A coding-mode switch that fails now puts the old model back in memory when it was loaded before, and keeps
+  its note until the old server answers again, so a restart systemd accepted but the server skipped is
+  made whole by the next switch instead of being forgotten. A model server that stops answering right after
+  its load counts as not back, instead of "still loading".
+- Waking the model at start no longer sends a load into memory a game took while it waited to retry.
+- The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
+  screenshot: under the owner's grant it can, as the docs for that grant already said.
+- Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player
+  the system listed first, and the owner could only refuse it.
+- A screen watch for a freeze says that the window's picture has not changed for so long and that the
+  program may be frozen, not that it is: an idle program that shows the same picture looks the same.
+- A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
+  slept between two checks: time asleep does not count as waiting.
+- Asking how the CPU is doing again later gives its load right now, not an average since you last asked
+  (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
+  Jarvis call an idle CPU overloaded.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop

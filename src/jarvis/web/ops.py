@@ -198,8 +198,13 @@ def _unit(forecast: Forecast) -> str:
     return _UNIT_WORDS.get(forecast.temperature_unit, "degrees")
 
 
-def _with_rain(chance: int, *, details: bool) -> str:
-    """Return ", N percent chance of rain" when the chance is worth saying or was asked for."""
+def _with_rain(chance: int | None, *, details: bool) -> str:
+    """Return ", N percent chance of rain" when the chance is worth saying or was asked for.
+
+    Nothing when the service gave no chance: an unknown chance is not a dry day.
+    """
+    if chance is None:
+        return ""
     return f", {chance} percent chance of rain" if details or chance >= WORTH_RAIN else ""
 
 
@@ -231,10 +236,15 @@ def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
     """Return the week for the model: a one-line summary, then a line for each day."""
     sign = _unit(forecast)
     days = forecast.days
-    wet = [f"{date.fromisoformat(d.date):%A}" for d in days if d.rain_chance >= WORTH_RAIN]
-    rain = f"rain likely on {_and(wet)}" if wet else "little rain expected"
+    wet = [
+        f"{date.fromisoformat(d.date):%A}"
+        for d in days
+        if d.rain_chance is not None and d.rain_chance >= WORTH_RAIN
+    ]
+    known = all(d.rain_chance is not None for d in days)  # a day without one: no dry claim
+    rain = f"rain likely on {_and(wet)}" if wet else "little rain expected" if known else ""
     low, high = _round(min(d.low for d in days)), _round(max(d.high for d in days))
-    summary = f"Week in {where}: {low} to {high} {sign}, {rain}."
+    summary = f"Week in {where}: {low} to {high} {sign}{f', {rain}' if rain else ''}."
     lines = [
         _day_line(day, f"{date.fromisoformat(day.date):%A}", sign, details=details) for day in days
     ]

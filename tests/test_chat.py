@@ -1468,7 +1468,7 @@ def test_effort_refuses_a_level_it_does_not_know() -> None:
 def test_model_shows_the_mode_and_each_modes_model() -> None:
     services = Services(
         model_report=lambda: ["mode: normal", "* normal: flash", "  coding: flash-coder"],
-        switch_model=lambda _to, _say: "",
+        switch_model=lambda _to, _say, _only_if: "",
     )
     app = _app(session=FakeSession(), services=services)
 
@@ -1484,7 +1484,7 @@ def test_the_model_menu_shows_each_models_name_and_use_whole_in_80_columns() -> 
     named = {"normal": "Qwen3.8 Flash Next", "coding": longest}
     services = Services(
         model_report=list,
-        switch_model=lambda _to, _say: "",
+        switch_model=lambda _to, _say, _only_if: "",
         model_choices=lambda: {mode: (named[mode], modes.PURPOSE[mode]) for mode in modes.MODES},
     )
     app = _app(session=FakeSession(), services=services)
@@ -1508,7 +1508,7 @@ def test_the_model_menu_shows_each_models_name_and_use_whole_in_80_columns() -> 
 def test_model_switches_the_mode_and_says_what_is_loading() -> None:
     asked: list[str] = []
 
-    def switch(to: str, say: Callable[[str], None]) -> str:
+    def switch(to: str, say: Callable[[str], None], _only_if: Callable[[], bool]) -> str:
         asked.append(to)
         say("Switching to the coding model, Flash Coder. It takes about 20 seconds.")
         return "Now in coding mode: flash-coder, loaded in 21 s."
@@ -1525,9 +1525,37 @@ def test_model_switches_the_mode_and_says_what_is_loading() -> None:
     assert asked == ["coding"]
 
 
+def test_esc_stops_a_model_switch_that_has_not_begun() -> None:
+    # The switch waits for the mode lock (a request in another process); Esc while it waits means
+    # the owner no longer wants it, and it asks the chat again once it holds every lock.
+    waiting = threading.Event()
+    released = threading.Event()
+    wanted: list[bool] = []
+
+    def switch(_to: str, _say: Callable[[str], None], only_if: Callable[[], bool]) -> str:
+        waiting.set()
+        released.wait(5.0)
+        wanted.append(only_if())
+        return ""
+
+    app = _app(session=FakeSession(), services=Services(model_report=list, switch_model=switch))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/model coding")
+        await _until(pilot, waiting.is_set)
+        await pilot.press("escape")
+        released.set()
+        await _until(pilot, lambda: _has(app, "Stopped."))
+
+    _run(test, app)
+    assert wanted == [False]
+
+
 def test_model_refuses_a_mode_it_does_not_know() -> None:
     asked: list[str] = []
-    services = Services(model_report=list, switch_model=lambda to, _say: asked.append(to) or "")
+    services = Services(
+        model_report=list, switch_model=lambda to, _say, _only_if: asked.append(to) or ""
+    )
     app = _app(session=FakeSession(), services=services)
 
     async def test(pilot: Pilot[None]) -> None:

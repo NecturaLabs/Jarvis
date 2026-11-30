@@ -107,7 +107,7 @@ class Day:
     condition: str
     high: float
     low: float
-    rain_chance: int
+    rain_chance: int | None  # None: the service gave no chance, so none is said
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +117,7 @@ class Hour:
     time: str
     condition: str
     temperature: float
-    rain_chance: int
+    rain_chance: int | None  # None: the service gave no chance, so none is said
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +134,11 @@ class Forecast:
     wind_unit: str
     hours: tuple[Hour, ...] = ()
     local_now: str = ""
+
+
+def _chance(value: object) -> int | None:
+    """Return a chance of rain in percent, or None when the service gave none (not 0)."""
+    return None if value is None else int(_number(value))
 
 
 def _number(value: object) -> float:
@@ -180,7 +185,7 @@ def _hours(hourly: dict[str, Any]) -> tuple[Hour, ...]:
                     time,
                     _condition(code),
                     _number(temperature),
-                    int(_number(chance)) if chance is not None else 0,
+                    _chance(chance),
                 )
             )
         except WeatherUnavailableError:
@@ -346,7 +351,7 @@ class OpenMeteo:
                     _condition(code),
                     _number(high),
                     _number(low),
-                    int(_number(chance)) if chance is not None else 0,
+                    _chance(chance),
                 )
             )
         local_now = current.get("time")

@@ -2,8 +2,10 @@
 
 Every call is serious (ADR 0033): it is asked about even with consent bypassed, refused for a
 request heard in PC audio or a scheduled one, and no answer is a no. The change runs ten seconds
-after the yes, from a user timer (`systemd-run --user --on-active`), so Jarvis can answer first
-and the owner can still call it off (`cancel`). Restart and shut down are `systemctl reboot` and
+after the yes, from a user timer (`systemd-run --user --on-active --collect`, so a change the
+system refused leaves no failed unit behind), so Jarvis can answer first and the owner can still
+call it off (`cancel`), which is never asked about: it only makes things safer, and a question
+could outlast the ten seconds. Restart and shut down are `systemctl reboot` and
 `systemctl poweroff`, suspend `systemctl suspend`, and log out `uwsm stop`, the way Omarchy's
 own menu does them; logind decides whether the owner's session may.
 """
@@ -13,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -94,17 +97,10 @@ def command_of(action: str) -> list[str]:
 class PowerOps:
     """`pc_power`, over a launcher that runs fixed commands (`run` by default)."""
 
-    def __init__(
-        self, launch: Callable[[Sequence[str]], Ran] = run, *, bypass_consent: bool = True
-    ) -> None:
-        """Start the timer and stop it through `launch`.
-
-        `bypass_consent` is `boundaries.bypass_consent`: it decides what the description says
-        about asking (cancelling a change is the one action that then runs unasked).
-        """
+    def __init__(self, launch: Callable[[Sequence[str]], Ran] = run) -> None:
+        """Start the timer and stop it through `launch`."""
         super().__init__()
         self._launch = launch
-        self._bypass_consent = bypass_consent
 
     @staticmethod
     def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
@@ -130,6 +126,7 @@ class PowerOps:
             f"--unit={UNIT}",
             f"--on-active={DELAY_S}",
             "--timer-property=AccuracySec=1s",
+            "--collect",  # a refused change must not leave a failed unit that blocks the next
             f"--description=Jarvis: {_WORDS[action]}",
             "--",
             *command_of(action),
@@ -149,10 +146,23 @@ class PowerOps:
         )
 
     def _cancel(self) -> Result:
-        ran = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.timer", f"{UNIT}.service"])
-        if ran.status != 0:
-            return Result("No power change was waiting, so nothing changed.")
-        return Result("The power change was called off.", acted=True)
+        """Stop the timer, then the service, each on its own, and clear a failed service.
+
+        One `stop` of both fails whole when the timer is gone, which left a failed service (from
+        a change the system refused) in place for good.
+        """
+        timer = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.timer"])
+        service = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.service"])
+        failed = self._started([SYSTEMCTL, "--user", "reset-failed", f"{UNIT}.service"])
+        if timer.status == 0:
+            return Result("The power change was called off.", acted=True)
+        if service.status == 0 and failed.status != 0:  # it was there and had not failed: running
+            text = wording.line(
+                wording.UNCERTAIN,
+                "the power change had already begun; it was asked to stop, but it may be too late",
+            )
+            return Result(text, ok=False, acted=True)
+        return Result("No power change was waiting, so nothing changed.")
 
     def _started(self, argv: list[str]) -> Ran:
         try:
@@ -165,17 +175,14 @@ class PowerOps:
             msg = "the power change could not be set. Tell the owner in a few words."
             raise OperationError(msg) from exc
 
-    def _asking(self) -> str:
-        """Say, as the setting has it, when the owner is asked: a change always, a cancel maybe."""
-        if self._bypass_consent:
-            return (
-                "The owner is always asked before a change; cancelling one runs without a question."
-            )
-        return "The owner is always asked first."
-
     @staticmethod
     def _serious(args: dict[str, Any]) -> str:
         return "" if args.get("action") == "cancel" else "it changes the PC's power"
+
+    @staticmethod
+    def _unasked(args: dict[str, Any]) -> str:
+        """A cancel needs no question: it only calls a change off (`_set` does nothing else)."""
+        return "it only calls off a waiting power change" if args.get("action") == "cancel" else ""
 
     def operations(self) -> list[Operation]:
         """Return `pc_power`."""
@@ -183,7 +190,8 @@ class PowerOps:
             Operation(
                 "pc_power",
                 "Suspend, restart or shut down the PC, or log the owner out, only when the "
-                f"owner asks; or cancel one that is waiting. {self._asking()} "
+                "owner asks; or cancel one that is waiting. The owner is always asked before a "
+                "change; cancelling one runs without a question. "
                 f"A change happens {_SPOKEN_DELAY} after the yes.",
                 {
                     "type": "object",
@@ -193,9 +201,12 @@ class PowerOps:
                 },
                 self._set,
                 default_class=OpClass.CONFIRM,
-                lowest_class=OpClass.CONFIRM,
+                # Safe only so a cancel can run unasked (`unasked`): every change is serious,
+                # so it is asked about whatever class the owner gives the operation.
+                lowest_class=OpClass.SAFE,
                 spoken_summary=lambda a: _WORDS.get(str(a.get("action")), "change the power"),
                 prepare=self._owner_only,
                 serious=self._serious,
+                unasked=self._unasked,
             ),
         ]
