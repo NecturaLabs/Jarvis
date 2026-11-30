@@ -32,6 +32,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
   it back, from a terminal; it lasts until you change it, as the spoken grant does.
 - `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+- Jarvis can list your Spotify playlists by name and size (`spotify_playlists`), so it can say what
+  you have and pick the one you meant when the name you said does not match one. Asked for a
+  genre or mood ("some rock"), Jarvis now plays a playlist, not an artist that happens to be
+  named after it.
 
 - `[plugins.always_on] coding` names the skills always on in coding mode, which every channel uses
   instead of its own, so a reply style meant for talk stays out of programming work. The `craft` plugin in

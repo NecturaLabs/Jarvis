@@ -571,6 +571,33 @@ def test_my_playlist_accepts_a_loose_spelling_of_the_owners_own(tmp_path: Path) 
     assert fake.played == [{"context_uri": "spotify:playlist:mine"}]
 
 
+def test_the_owners_playlists_are_listed_so_a_loose_name_can_reach_one(tmp_path: Path) -> None:
+    # #79: the model said it could not list the owner's playlists, so it never chose one.
+    fake = FakeSpotify(
+        playlists=[
+            {"name": "Rock Classics", "uri": "spotify:playlist:rock", "tracks": {"total": 120}},
+            {"name": "Chill", "uri": "spotify:playlist:chill", "items": {"total": 1}},
+        ]
+    )
+    ops = build_ops(fake, tmp_path)
+
+    listed = ops.playlists({})
+
+    assert listed.ok
+    assert listed.origin is Origin.SPOTIFY
+    assert listed.text == "Your playlists (2): Rock Classics (120 songs); Chill (1 song)."
+    ops.play({"query": "Rock Classics", "kind": "playlist", "mine": True})
+    assert fake.played == [{"context_uri": "spotify:playlist:rock"}]
+
+
+def test_listing_playlists_changes_nothing_and_says_when_there_are_none(tmp_path: Path) -> None:
+    ops = build_ops(FakeSpotify(), tmp_path)
+    (operation,) = [op for op in ops.operations() if op.name == "spotify_playlists"]
+
+    assert not operation.side_effect
+    assert ops.playlists({}).text == "You have no playlists."
+
+
 def test_liked_songs_play_the_owners_saved_tracks_shuffled(tmp_path: Path) -> None:
     saved = [_track(f"Song {i}", "Night Circuit", f"spotify:track:{i}") for i in range(30)]
     fake = FakeSpotify(saved=saved)
@@ -2319,6 +2346,12 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
         },
     ),
     (
+        "spotify_playlists",
+        "safe",
+        False,
+        {"additionalProperties": False, "properties": {}, "type": "object"},
+    ),
+    (
         "spotify_now_playing",
         "safe",
         False,
@@ -2357,6 +2390,7 @@ SUMMARIES: list[tuple[str, dict[str, Any], str]] = [
         {"uri": "u", "name": "Low Tide by Glass Harbor"},
         "save Low Tide by Glass Harbor to your library",
     ),
+    ("spotify_playlists", {}, "list your playlists"),
     ("spotify_now_playing", {}, "check what's playing"),
 ]
 
