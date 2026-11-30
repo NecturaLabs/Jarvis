@@ -1628,10 +1628,11 @@ class VoiceLoop:
             self._work_wake_at = 0.0
             self._end_speaking()
 
-    def _take_due(self) -> list[Due]:
-        """Return the jobs whose time came, how late each is now.
+    def _take_due(self) -> list[tuple[Due, float]]:
+        """Return the jobs whose time came, each with when it was taken (`clock`).
 
-        While the owner dictates or a meeting runs, they are held and given once it is over.
+        While the owner dictates or a meeting runs, they are held and given once it is over; a
+        repeating job that comes due again meanwhile is held once, at its latest time.
         """
         try:
             taken = self._due()
@@ -1643,11 +1644,13 @@ class VoiceLoop:
         else:
             self._due_failed = False
         now = self._clock()
-        self._held.extend((item, now) for item in taken)
+        for item in taken:
+            self._held = [(held, at) for held, at in self._held if held.job.id != item.job.id]
+            self._held.append((item, now))
         if not self._held or self._dictating() is True or self._meeting():
             return []
         held, self._held = self._held, []
-        return [replace(item, late_s=item.late_s + now - at) for item, at in held]
+        return held
 
     def _served_due(self) -> bool:
         """Serve each job whose time came, and each notice of the service; return whether any.
@@ -1665,8 +1668,8 @@ class VoiceLoop:
             for text in notices:
                 self._serve(functools.partial(self._say_notice, text))
             due = self._take_due()
-            for item in due:
-                self._serve(functools.partial(self._run_due, item))
+            for item, taken_at in due:
+                self._serve(functools.partial(self._run_due, item, taken_at))
         if not due and not notices:
             return False
         self._mic.drain()
@@ -1810,14 +1813,16 @@ class VoiceLoop:
         self._chime()
         self._say(text)
 
-    def _run_due(self, due: Due) -> None:
+    def _run_due(self, due: Due, taken_at: float) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
         heard there, with the outside text its request had seen counted as in the
         conversation, so what needed a yes then needs one now. One that came too late is not
-        done, only audited as missed.
+        done, only audited as missed: how late is counted now, as jobs served before it took
+        time since it was taken at `taken_at`.
         """
+        due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
         fields = {
             "id": job.id,
@@ -1844,7 +1849,8 @@ class VoiceLoop:
                 announce.publish(words, announce.REMINDER)  # a text front end shows it too
                 self._chime()
                 self._say(words)
-                outcome = "stopped" if self._silent() else "completed"
+                # A stop (the service ending) drops what the speaker had not played.
+                outcome = "stopped" if self._silent() or self._should_stop() else "completed"
                 return
             origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
             self._outcome = None

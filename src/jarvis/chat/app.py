@@ -39,7 +39,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList, Static
 
-from jarvis.acpstore import forget_kept
+from jarvis.acpstore import ForgetError, forget_kept
 from jarvis.activity import (
     VOICE_VIA,
     Shown,
@@ -446,6 +446,11 @@ def _segments(request: str) -> list[tuple[str, str]]:
 def _joined(*parts: str) -> str:
     """Return the parts that say something, between dots."""
     return " · ".join(part for part in parts if part)
+
+
+def _count(number: int, noun: str) -> str:
+    """Return `3 sessions`, `1 session`."""
+    return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
 class ChatApp(App[None]):
@@ -1875,7 +1880,15 @@ class ChatApp(App[None]):
         kept = acp_sessions_dir()
         try:
             t3 = forget_kept(kept)  # T3 Code's sessions are archived too; first, so a failure
-        except OSError as exc:  # leaves everything in place
+        except ForgetError as exc:  # before anything was deleted leaves everything in place
+            self._note(
+                f"Couldn't delete all of T3 Code's kept sessions ({type(exc.cause).__name__}); "
+                f"deleted so far: {_count(exc.gone, 'kept T3 Code session')}. The archive was left "
+                f"as it was. Their folder is {kept}.",
+                "error",
+            )
+            return
+        except OSError as exc:
             self._note(
                 f"Couldn't delete T3 Code's kept sessions ({type(exc).__name__}); nothing was "
                 f"forgotten. Their folder is {kept}.",
@@ -1887,9 +1900,25 @@ class ChatApp(App[None]):
             try:
                 gone += archive.forget()
             except OSError as exc:
+                partial = exc.gone if isinstance(exc, ForgetError) else 0
+                cause = exc.cause if isinstance(exc, ForgetError) else exc
+                deleted = [
+                    _count(n, what)
+                    for n, what in (
+                        (t3, "kept T3 Code session"),
+                        (partial, "archived conversation"),
+                    )
+                    if n
+                ]
                 self._note(
-                    f"Couldn't delete the archive ({type(exc).__name__}); nothing was forgotten. "
-                    f"Its folder is {archive.folder}.",
+                    f"Couldn't delete the archive ({type(cause).__name__}); "
+                    + (
+                        f"deleted so far: {' and '.join(deleted)}. This conversation was not "
+                        "forgotten"
+                        if deleted
+                        else "nothing was forgotten"
+                    )
+                    + f". Its folder is {archive.folder}.",
                     "error",
                 )
                 return

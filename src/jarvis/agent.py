@@ -1380,8 +1380,17 @@ class _Caught:
         return self.outcome
 
 
-def _caught(run: Callable[[dict[str, Any]], Result], args: dict[str, Any]) -> _Caught:
-    """Run an operation in a worker thread and keep its outcome for the agent's own thread."""
+def _caught(
+    run: Callable[[dict[str, Any]], Result],
+    args: dict[str, Any],
+    cancelled: Callable[[], bool] = lambda: False,
+) -> _Caught:
+    """Run an operation in a worker thread and keep its outcome for the agent's own thread.
+
+    A look-up still waiting for a worker when the request is stopped does not start.
+    """
+    if cancelled():
+        return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False))
     try:
         return _Caught(run(args))
     except Exception as exc:  # ruff: ignore[blind-except] - raised again in the agent's thread
@@ -2975,7 +2984,13 @@ class Agent:
             with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
                 # Each run gets its own copy of the request's context (`current_request`).
                 futures = {
-                    n: pool.submit(contextvars.copy_context().run, _caught, item.op.run, item.args)
+                    n: pool.submit(
+                        contextvars.copy_context().run,
+                        _caught,
+                        item.op.run,
+                        item.args,
+                        hooks.cancelled,
+                    )
                     for n, item in ready.items()
                 }
                 caught = {n: future.result() for n, future in futures.items()}
@@ -3174,6 +3189,8 @@ class Agent:
         item = self._admitted(call, hooks, turn, taint=taint)
         if isinstance(item, Result):
             return item
+        if hooks.cancelled():  # stopped after the yes, before the action started
+            return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
         outcome = self._run_counted(item.op, item.args, item.digest)
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
