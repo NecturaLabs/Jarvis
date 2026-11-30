@@ -167,6 +167,14 @@ CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
 UNDONE = "That was not done."
+MAYBE_DONE = "I'm not sure that went through."
+MAYBE_FIRST = "What I tried may or may not have gone through."
+ACTED_FIRST = "I made a change first."
+NOT_CLEAN = "It ran, but it did not finish cleanly."
+CONTEXT_FULL_AFTER = (
+    "The rest didn't fit in what my model can read at once, so I stopped there and made room by "
+    "forgetting the oldest part of our conversation."
+)
 NO_ANSWER = "I couldn't find an answer to that."
 # What a request stopped before its answer leaves in the conversation, after what it did.
 STOPPED = "(The owner stopped the request here.)"
@@ -208,6 +216,12 @@ FAILED_REMINDER = (
     "System check: no action in this request succeeded, so nothing has changed. Say plainly "
     "what went wrong, without saying that anything was done. The owner has not seen your last "
     "reply, so give your answer in full."
+)
+UNCERTAIN_REMINDER = (
+    "System check: an action in this request may or may not have gone through, so what it did "
+    "is unknown. Tell the owner plainly that it may or may not have worked; don't say it was "
+    "done, and don't say that nothing changed. The owner has not seen your last reply, so give "
+    "your answer in full."
 )
 NO_SOUND = (
     "Nothing was played: this channel has no sound, so a song can only be sung when the owner"
@@ -491,10 +505,27 @@ def _model_failure(error: Exception) -> str:
 def _out_of_time(turn: _Turn) -> str:
     """Say that the request ran out of time, and what it did first if it acted."""
     if not turn.succeeded:
-        return TOO_LONG
-    if turn.done:
-        return f"{turn.done[-1]} {RAN_OUT}"
-    return ACTED_THEN_TOO_LONG
+        said = TOO_LONG
+    elif turn.done:
+        said = f"{turn.done[-1]} {RAN_OUT}"
+    else:
+        said = ACTED_THEN_TOO_LONG
+    return f"{said} {MAYBE_FIRST}" if turn.uncertain else said
+
+
+def _nothing_said(turn: _Turn) -> str:
+    """Say what the owner hears when the model had no words after a request's work."""
+    if turn.clean:
+        return "Done."
+    if turn.succeeded:
+        return NOT_CLEAN
+    return MAYBE_DONE if turn.uncertain else NO_ANSWER
+
+
+def _after_acting(turn: _Turn, said: str) -> str:
+    """Put what an action already did, or may have done, before `said`: it is not asked twice."""
+    first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
+    return " ".join([*first, *([MAYBE_FIRST] if turn.uncertain else []), said])
 
 
 def _whole_sentences(text: str) -> str:
@@ -528,6 +559,8 @@ def _outcome(result: Result) -> str:
     """Say how a call ended, for the note of what a request did."""
     if result.ok:
         return "ok"
+    if result.uncertain:
+        return "uncertain"
     return "done, not cleanly" if result.acted else "not done"
 
 
@@ -1376,6 +1409,8 @@ class _Turn:
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
+    clean: bool = False  # an action's result was `ok` (`succeeded` also holds one that ran, not ok)
+    uncertain: bool = False  # an action may or may not have gone through (`Result.uncertain`)
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
@@ -2580,7 +2615,7 @@ class Agent:
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
-            return TOO_MANY_STEPS if turn.last else "Done." if turn.succeeded else NO_ANSWER
+            return TOO_MANY_STEPS if turn.last else _nothing_said(turn)
         turn.wordless = True
         turn.messages.append({"role": "user", "content": reminder})
         return None
@@ -2682,9 +2717,14 @@ class Agent:
         if isinstance(exc, ModelContextError):
             log.warning("the request did not fit the model's context: %s", exc)
             self._overflowed(turn, exc.prompt_tokens)
-            return CONTEXT_FULL
+            # After an action, "ask again" would have it done twice.
+            return (
+                _after_acting(turn, CONTEXT_FULL_AFTER)
+                if turn.succeeded or turn.uncertain
+                else CONTEXT_FULL
+            )
         log.warning("the model did not answer: %s", exc)
-        return _model_failure(exc)
+        return _after_acting(turn, _model_failure(exc))
 
     def _calibrate(self, counted: int | None, estimated: int) -> None:
         """Take the server's count of a call's prompt as how dense the text is against the estimate.
@@ -2873,15 +2913,16 @@ class Agent:
     def _wordless(turn: _Turn) -> str | None:
         """Return what to say for an answer without words, or None after asking for words once.
 
-        After an action that succeeded it is "Done."; after look-ups alone the model is asked
-        once to answer in words, then the owner hears that there is no answer.
+        After an action whose result was `ok` it is "Done."; otherwise the model is asked once to
+        answer in words, then the owner hears `_nothing_said` (an action that ran but did not
+        finish is never "Done.").
         """
         if turn.last:
             return TOO_MANY_STEPS
-        if turn.succeeded:
+        if turn.clean:
             return "Done."
         if turn.wordless:
-            return NO_ANSWER
+            return _nothing_said(turn)
         turn.wordless = True
         turn.messages.extend(
             ({"role": "assistant", "content": ""}, {"role": "user", "content": WORDS_REMINDER})
@@ -2910,10 +2951,12 @@ class Agent:
             return reply
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
-            return UNDONE
+            return MAYBE_DONE if turn.uncertain else UNDONE
         turn.nudged = True
         self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
-        if turn.tried:
+        if turn.uncertain:
+            reminder = UNCERTAIN_REMINDER
+        elif turn.tried:
             reminder = FAILED_REMINDER
         elif any(not action.startswith(NO_ACTION) for action in turn.actions):
             reminder = LOOKED_REMINDER
@@ -3022,8 +3065,10 @@ class Agent:
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
         if tried and not going_on and (op is None or op.side_effect):
             self._note_tried(turn)
+            turn.uncertain = turn.uncertain or result.uncertain
             if op is not None and (result.ok or result.acted):
                 turn.succeeded = True
+                turn.clean = turn.clean or result.ok
                 if result.spoken:
                     turn.done.append(result.spoken)
         text = self._with_look(result, turn)
@@ -3748,7 +3793,7 @@ class Agent:
         except UncertainOutcomeError as exc:
             self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
             log.warning("%s may or may not have gone through: %s", op.name, exc)
-            return _Failed(Result(_uncertain(op, args), ok=False))
+            return _Failed(Result(_uncertain(op, args), ok=False, uncertain=True))
         except OperationStoppedError as exc:
             self._audit.record(
                 "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]

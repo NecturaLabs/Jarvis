@@ -5850,3 +5850,171 @@ def test_a_call_that_ran_is_an_action_even_if_it_stops_being_offered_while_it_ru
 
     assert not any(e["event"] == "tool_not_offered" for e in audit.events)
     assert model.seen[2][2]["content"].startswith("[actions taken: chat_hand_off -> ok]")
+
+
+# --- an outcome that is not known, and one that ran but did not finish (AG-3, AG-2, AG-7) ------
+
+
+def _fails_from_the_second_call(model: ScriptedModel, error: Exception) -> None:
+    """Make `model` answer its first call and fail every one after it."""
+
+    def during() -> None:
+        if len(model.seen) > 1:
+            model.error = error
+
+    model.during = during
+
+
+def test_an_uncertain_outcome_is_remembered_and_shared_as_uncertain() -> None:
+    model = ScriptedModel([_call("send"), _say("It may not have gone through.")])
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    agent.handle("send it", NO_CONFIRM)
+
+    assert agent.memory.turns[-1].actions == "send -> uncertain"
+
+
+def test_a_claim_after_an_uncertain_outcome_is_challenged_as_unknown_not_as_nothing_changed() -> (
+    None
+):
+    model = ScriptedModel(
+        [_call("send"), _say("Sent."), _say("It may or may not have gone through.")]
+    )
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    reply = agent.handle("send it", NO_CONFIRM)
+
+    assert model.seen[2][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
+    assert model.seen[2][-1]["content"] != FAILED_REMINDER
+    assert "nothing has changed" not in agent_module.UNCERTAIN_REMINDER
+    assert reply == "It may or may not have gone through."
+
+
+def test_a_claim_made_again_after_an_uncertain_outcome_is_replaced_by_not_knowing() -> None:
+    model = ScriptedModel([_call("send"), _say("Sent."), _say("Sent, really.")])
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    assert agent.handle("send it", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_an_uncertain_outcome_counts_as_an_action_tried() -> None:
+    tried: list[bool] = []
+
+    def peek(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        tried.append(request is not None and request.acted)
+        return Result("peeked")
+
+    peeker = Operation(
+        "peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False
+    )
+    model = ScriptedModel([_call("send"), _call("peek", call_id="c2"), _say("Unsure.")])
+    send = Counter().op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [send, peeker])
+
+    agent.handle("send it", NO_CONFIRM)
+
+    assert tried == [True]
+
+
+def test_running_out_of_time_after_an_uncertain_outcome_does_not_say_nothing_was_done() -> None:
+    clock = Clock()
+    moved = Counter().op(
+        "send",
+        error=UncertainOutcomeError("timeout"),
+        then=lambda: setattr(clock, "now", clock.now + MAX_SECONDS + 1),
+    )
+    agent, _ = _agent(ScriptedModel([_call("send"), _say("unused")]), [moved], clock=clock)
+
+    reply = agent.handle("send it", NO_CONFIRM)
+
+    assert reply == f"{TOO_LONG} {agent_module.MAYBE_FIRST}"
+
+
+def test_the_model_failing_after_an_action_says_what_was_done_first() -> None:
+    model = ScriptedModel([_call("send")])
+    _fails_from_the_second_call(model, ModelError("timed out"))
+    counter = Counter()
+    agent, _ = _agent(model, [counter.op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send the message", NO_CONFIRM)
+
+    assert reply == f"Sent it. {MODEL_DOWN}"
+    assert counter.runs == [{"op": "send"}]
+
+
+def test_the_model_failing_after_an_action_with_no_sentence_still_says_a_change_was_made() -> None:
+    model = ScriptedModel([_call("send")])
+    _fails_from_the_second_call(model, ModelError("timed out"))
+    agent, _ = _agent(model, [Counter().op("send")])
+
+    assert agent.handle("send it", NO_CONFIRM) == f"{agent_module.ACTED_FIRST} {MODEL_DOWN}"
+
+
+def test_a_model_failing_before_any_action_is_said_as_before() -> None:
+    agent, _ = _agent(ScriptedModel([], error=ModelError("down")), [Counter().op("send")])
+
+    assert agent.handle("send it", NO_CONFIRM) == MODEL_DOWN
+
+
+def test_a_context_overflow_after_an_action_does_not_ask_for_it_again() -> None:
+    model = ScriptedModel([_call("send", {"q": "hello"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=20000))
+    agent, _ = _agent(model, [Counter().op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send hello", NO_CONFIRM)
+
+    assert reply.startswith("Sent it. ")
+    assert "ask again" not in reply
+    assert reply != CONTEXT_FULL
+
+
+def _ran_but_failed(name: str = "run_command") -> Operation:
+    return Operation(
+        name,
+        name,
+        {"type": "object", "properties": {}},
+        lambda _args: Result("Exit status 1: tests failed.", ok=False, acted=True),
+    )
+
+
+def test_an_action_that_ran_but_did_not_finish_is_never_answered_done() -> None:
+    model = ScriptedModel([_call("run_command"), _say(""), _say("")])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    reply = agent.handle("run the tests", NO_CONFIRM)
+
+    assert reply == agent_module.NOT_CLEAN == "It ran, but it did not finish cleanly."
+    assert model.seen[2][-1]["content"] == WORDS_REMINDER  # asked for words once first
+
+
+def test_a_wordless_answer_after_an_action_that_ran_but_failed_can_still_be_worded() -> None:
+    model = ScriptedModel([_call("run_command"), _say(""), _say("The tests failed.")])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    assert agent.handle("run the tests", NO_CONFIRM) == "The tests failed."
+
+
+def test_a_wordless_reply_call_after_an_action_that_ran_but_failed_is_not_done_either() -> None:
+    empty = _call("no_action", {"reply": ""}, call_id="c2")
+    model = ScriptedModel([_call("run_command"), empty, {**empty}])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    assert agent.handle("run the tests", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_wordless_answer_after_a_clean_action_is_still_done() -> None:
+    model = ScriptedModel([_call("pause"), _say("")])
+    agent, _ = _agent(model, [Counter().op("pause")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Done."
+
+
+def test_a_wordless_answer_after_an_uncertain_outcome_does_not_say_done() -> None:
+    model = ScriptedModel([_call("send"), _say(""), _say("")])
+    agent, _ = _agent(model, [Counter().op("send", error=UncertainOutcomeError("timeout"))])
+
+    assert agent.handle("send it", NO_CONFIRM) == agent_module.MAYBE_DONE

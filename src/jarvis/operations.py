@@ -314,6 +314,9 @@ class Result:
     the call ran alone in its message (`chat_hand_off`: the work went to the chat). `note` is
     Jarvis's own word to the model about the result (how to read on, what to try next): it
     follows the data wrapper when `text` is outside text, so it is never read as data.
+    `uncertain` marks a result for a call that may or may not have taken effect
+    (`UncertainOutcomeError`): the agent remembers and shares it as "uncertain", counts it as an
+    action tried, and never tells the model that nothing changed.
     """
 
     text: str
@@ -333,6 +336,7 @@ class Result:
     look: Picture | None = None
     delivered: Callable[[str], None] | None = None
     note: str = ""
+    uncertain: bool = False
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""

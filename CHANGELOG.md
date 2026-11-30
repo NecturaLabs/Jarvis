@@ -455,6 +455,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When the model stops answering, or the request runs out of room, after Jarvis already did something, the
+  reply says what was done first, so you do not repeat a message already sent.
+- A step that may or may not have gone through (a timeout after sending) is remembered as "uncertain", not
+  as "not done", and Jarvis no longer tells itself that nothing changed or answers that it was not done: it
+  says it is not sure.
+- After a command that ran but did not finish cleanly (a failing test run), a reply without words is no
+  longer "Done."; Jarvis asks for words, then says "It ran, but it did not finish cleanly."
 - Jarvis can read something, change it and read it again to check the change in the same request; the
   second read was refused as a repeat, so it answered without having seen the result.
 - A tool call that was cut off for being too long, and so never ran, no longer counts as an action tried: it
