@@ -824,12 +824,24 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return _setup_local(args, updated, current)
 
 
+def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
+    """Render what a local setup writes, so nothing is saved that it cannot write.
+
+    A `ConfigError` from any of them says why `updated` cannot be served.
+    """
+    for mode in modes.MODES:  # the other mode's profile too: the switch writes it later
+        services.strata_profile(modes.effective(updated, mode))
+    services.due_expert_seed(modes.effective(updated, modes.current()))
+    if args.coding_run_config is not None:
+        services.due_expert_seed(modes.effective(updated, "coding"))
+    services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
+    services.jarvis_unit()
+
+
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
-    if args.coding_run_config is not None and updated.strata.run_config != Path():
-        coding = modes.effective(updated, "coding")
-        try:  # a coding run config that cannot be served is refused before anything is saved
-            services.strata_profile(coding)
-            services.due_expert_seed(coding)
+    if updated.strata.run_config != Path():
+        try:  # a run config that cannot be served is refused before anything is saved
+            _check_setup_files(args, updated)
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
@@ -844,9 +856,6 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         )
         return 2 if args.enable else 0
     try:
-        services.strata_profile(
-            modes.effective(updated, "coding")
-        )  # a change of the usual one can break it too
         with modes.locked():  # not in the middle of a switch of modes, which writes them too
             served, profile = _write_mode_profiles(updated)
             units = services.write_units(served, strata_key_file())

@@ -1668,6 +1668,39 @@ def test_setup_refuses_a_coding_model_whose_expert_profile_cannot_start_before_s
     assert not services.strata_profile_file().exists()
 
 
+def test_setup_refuses_a_run_config_that_cannot_be_served_before_saving(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub_subprocess(monkeypatch)
+    run = engine_run_config(home)
+    install_engine(home / "data")
+    config.save(config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=12000)))
+    before = paths.config_file().read_text(encoding="utf-8")
+
+    assert main(["setup", "--run-config", str(home / "missing.json")]) == 2
+
+    assert "missing.json" in capsys.readouterr().err
+    assert paths.config_file().read_text(encoding="utf-8") == before
+    assert not services.strata_profile_file().exists()
+
+
+def test_setup_refuses_a_change_that_breaks_the_saved_coding_model_before_saving(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub_subprocess(monkeypatch)
+    run = engine_run_config(home)
+    install_engine(home / "data")
+    gone = home / "gone.json"  # a coding run config saved earlier, since deleted
+    strata = config.StrataConfig(run_config=run, coding_run_config=gone, vram_reserve_mib=12000)
+    config.save(config.Config(strata=strata))
+    before = paths.config_file().read_text(encoding="utf-8")
+
+    assert main(["setup", "--update-branch", "dev"]) == 2
+
+    assert "gone.json" in capsys.readouterr().err
+    assert paths.config_file().read_text(encoding="utf-8") == before
+
+
 def test_setup_goes_on_when_only_the_other_modes_expert_profile_cannot_start(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
