@@ -43,8 +43,10 @@ from jarvis.pc.processes import (
     PidfdStopper,
     ProcessOps,
     Window,
+    WindowsUnreadableError,
     hyprland_windows,
 )
+from jarvis.pc.spawned import CallerSpawns, WindowId
 from jarvis.pictures import Picture
 from jarvis.policy import OpClass, Origin, action_hash
 
@@ -177,14 +179,16 @@ def _ops(
     proc: FakeProc,
     stopper: FakeStopper | None = None,
     windows: list[Window] | None = None,
+    *,
     sleep: Callable[[float], None] = lambda _s: None,
     cpus: int = 1,
+    reader: Callable[[], list[Window]] | None = None,
 ) -> ProcessOps:
     return ProcessOps(
         proc=proc.root,
         uid=OWNER,
         self_pid=SELF,
-        windows=lambda: list(windows or []),
+        windows=reader or (lambda: list(windows or [])),
         stopper=stopper or FakeStopper(),
         clock=lambda: NOW,
         ticks_per_s=TICKS,
@@ -1511,14 +1515,22 @@ def test_windows_are_read_from_hyprlands_socket(monkeypatch: pytest.MonkeyPatch)
     windows = hyprland_windows()
 
     thread.join(5)
-    assert windows == [Window(4242, "The Orbit", "steam_app_1")]
+    # An odd field takes a default: a fullscreen window is never dropped for one.
+    assert windows == [
+        Window(4242, "The Orbit", "steam_app_1"),
+        Window(0, "", ""),
+        Window(0, "no pid", ""),
+    ]
     assert asked == [b"j/clients"]
 
 
-def test_no_hyprland_socket_means_no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hyprland_socket_nobody_answers_is_an_unreadable_window_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _hypr_dir(monkeypatch)
 
-    assert hyprland_windows() == []
+    with pytest.raises(WindowsUnreadableError):
+        hyprland_windows()
 
 
 @pytest.mark.parametrize("signature", ["", "../../etc", "a/b"])
@@ -1551,18 +1563,21 @@ def test_a_slow_hyprland_socket_gives_up_quickly(monkeypatch: pytest.MonkeyPatch
     release = threading.Event()
     thread, _ = _serve(path, b"[]", delay=release)
 
-    windows = hyprland_windows(timeout_s=0.1)
+    with pytest.raises(WindowsUnreadableError):
+        hyprland_windows(timeout_s=0.1)
 
     release.set()
     thread.join(5)
-    assert windows == []
 
 
-def test_an_answer_that_is_not_json_means_no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_answer_that_is_not_json_is_an_unreadable_window_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path = _hypr_dir(monkeypatch)
     thread, _ = _serve(path, b"not json")
 
-    assert hyprland_windows() == []
+    with pytest.raises(WindowsUnreadableError):
+        hyprland_windows()
     thread.join(5)
 
 
@@ -1574,10 +1589,10 @@ def test_an_oversized_hyprland_answer_is_not_read(monkeypatch: pytest.MonkeyPatc
     assert len(answer) > 100
     thread, _ = _serve(path, answer)
 
-    windows = hyprland_windows()
+    with pytest.raises(WindowsUnreadableError):
+        hyprland_windows()
 
     thread.join(5)
-    assert windows == []
 
 
 def test_the_real_stopper_stops_a_child_this_test_started(
@@ -1861,3 +1876,300 @@ def test_the_listing_hints_are_beside_the_data_not_in_it(proc: FakeProc) -> None
 
     assert "stop_process" not in result.text
     assert "stop_process takes one PID" in result.note
+
+
+# --- what a request heard in PC audio may stop, and what is spared (PCD-1, PCD-6, PCD-14) ---
+
+
+def _with_spawns(proc: FakeProc, spawns: CallerSpawns, stopper: FakeStopper) -> ProcessOps:
+    return ProcessOps(
+        proc=proc.root,
+        uid=OWNER,
+        self_pid=SELF,
+        windows=list,
+        stopper=stopper,
+        clock=lambda: NOW,
+        ticks_per_s=TICKS,
+        sleep=lambda _s: None,
+        page_size=PAGE,
+        cpus=1,
+        spawns=spawns,
+    )
+
+
+def test_a_call_may_not_stop_the_owners_program_that_got_the_pid_its_own_had(
+    proc: FakeProc,
+) -> None:
+    # The call opened a program as PID 4242 that has ended; the owner's own program has it now.
+    spawns = CallerSpawns(started=lambda _pid: 100, now=lambda: 0)
+    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=0)
+    proc.add(4242, "bigsavegame", start=900_000)
+    stopper = FakeStopper()
+    ops = _with_spawns(proc, spawns, stopper)
+
+    with request_scope(foreign=True, delegated=True):
+        _find(ops, "bigsavegame")
+        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
+            _bind(ops, 4242)
+
+    assert stopper.sent == []
+
+
+def test_a_call_may_stop_the_program_it_opened(proc: FakeProc) -> None:
+    proc.add(4242, "orbit", start=900_000)
+    spawns = CallerSpawns(started=lambda _pid: 900_000, now=lambda: 899_990)
+    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
+    stopper = FakeStopper()
+    ops = _with_spawns(proc, spawns, stopper)
+
+    with request_scope(foreign=True, delegated=True):
+        _find(ops, "orbit")
+        result = ops.stop(_bind(ops, 4242))
+
+    assert result.ok
+    assert stopper.sent == [(4242, signal.SIGTERM)]
+
+
+def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: FakeProc) -> None:
+    # A single-instance program (a tray app) only showed a window: its process is the owner's.
+    proc.add(4242, "orbit", start=500_000)
+    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 899_990)
+    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
+    ops = _with_spawns(proc, spawns, FakeStopper())
+
+    with request_scope(foreign=True, delegated=True):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
+            _bind(ops, 4242)
+
+    assert spawns.opened_window(WindowId("0xaa", "aa", "orbit", 4242))  # its window is the call's
+
+
+def test_stop_refuses_a_program_with_a_window_beside_a_fullscreen_game(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    proc.add(5000, "game")
+    stopper = FakeStopper()
+    windows = [
+        Window(4242, "orbit chat", "orbit", "3"),
+        Window(5000, "The Game", "game", "3", fullscreen=True),
+    ]
+    ops = _ops(proc, stopper, windows=windows)
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="beside the fullscreen game"):
+            _bind(ops, 4242)
+
+    assert stopper.sent == []
+
+
+def test_stop_refuses_a_child_whose_parent_has_a_window_beside_a_fullscreen_game(
+    proc: FakeProc,
+) -> None:
+    proc.add(4242, "orbit")
+    proc.add(4243, "orbit-helper", ppid=4242)
+    proc.add(5000, "game")
+    windows = [
+        Window(4243, "orbit chat", "orbit", "3"),
+        Window(5000, "The Game", "game", "3", fullscreen=True),
+    ]
+    ops = _ops(proc, windows=windows)
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="beside the fullscreen game"):
+            _bind(ops, 4242)
+
+
+def test_stop_may_stop_the_fullscreen_program_itself(proc: FakeProc) -> None:
+    # A frozen fullscreen game is a reason to stop it; the strong question names it.
+    proc.add(5000, "quake")
+    stopper = FakeStopper()
+    ops = _ops(proc, stopper, windows=[Window(5000, "Quake", "quake", "3", fullscreen=True)])
+
+    with request_scope(foreign=False):
+        _find(ops, "quake")
+        result = ops.stop(_bind(ops, 5000))
+
+    assert result.ok
+    assert stopper.sent == [(5000, signal.SIGTERM)]
+
+
+def _hypr_answers(monkeypatch: pytest.MonkeyPatch, clients: list[dict[str, object]]) -> None:
+    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/nonexistent/hypr.sock"))
+
+    def answer(_request: bytes, _timeout: float = 0.0) -> list[dict[str, object]]:
+        return clients
+
+    monkeypatch.setattr(hyprland, "listing", answer)
+
+
+def _unreadable() -> list[Window]:
+    raise WindowsUnreadableError
+
+
+def test_stop_refuses_when_hyprland_does_not_answer(proc: FakeProc) -> None:
+    # Unknown is not "no fullscreen window": a game may be there behind a silent compositor.
+    proc.add(4242, "orbit")
+    stopper = FakeStopper()
+    ops = _ops(proc, stopper, reader=_unreadable)
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        with pytest.raises(OperationError, match="window list could not be read") as raised:
+            _bind(ops, 4242)
+
+    assert "nothing was stopped" in str(raised.value)
+    assert stopper.sent == []
+
+
+def test_stop_refuses_when_the_window_list_fails_in_any_way(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+
+    def broken() -> list[Window]:
+        raise ValueError
+
+    ops = _ops(proc, reader=broken)
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        with pytest.raises(OperationError, match="window list could not be read"):
+            _bind(ops, 4242)
+
+
+def test_stop_goes_on_when_there_is_no_hyprland_session(proc: FakeProc) -> None:
+    # No compositor, so nothing can be fullscreen.
+    proc.add(4242, "orbit")
+    stopper = FakeStopper()
+    ops = _ops(proc, stopper, windows=[])
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        assert ops.stop(_bind(ops, 4242)).ok
+
+    assert stopper.sent == [(4242, signal.SIGTERM)]
+
+
+def test_finding_a_program_does_not_need_the_window_list(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc, reader=_unreadable)
+
+    with request_scope(foreign=False):
+        assert "PID 4242" in _find(ops, "orbit")
+
+
+def test_a_hyprland_that_does_not_answer_is_an_unreadable_window_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/nonexistent/hypr.sock"))
+
+    def silent(_request: bytes, _timeout: float = 0.0) -> None:
+        return None
+
+    monkeypatch.setattr(hyprland, "listing", silent)
+
+    with pytest.raises(WindowsUnreadableError):
+        hyprland_windows()
+
+
+def test_no_hyprland_session_is_an_empty_window_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hyprland, "socket_path", lambda: None)
+
+    assert hyprland_windows() == []
+
+
+def test_a_fullscreen_window_without_a_workspace_name_is_not_ignored(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    proc.add(5000, "game")
+    stopper = FakeStopper()
+    windows = [
+        Window(4242, "orbit chat", "orbit", "3"),
+        Window(5000, "The Game", "game", "", fullscreen=True),
+    ]
+    ops = _ops(proc, stopper, windows=windows)
+
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="beside the fullscreen game"):
+            _bind(ops, 4242)
+
+    assert stopper.sent == []
+
+
+def test_a_fullscreen_window_with_an_odd_pid_is_still_a_game_to_spare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clients: list[dict[str, object]] = [
+        {"pid": "x", "title": 3, "class": None, "workspace": {"name": "3"}, "fullscreen": 2},
+        {"title": "no pid"},
+    ]
+    _hypr_answers(monkeypatch, clients)
+
+    windows = hyprland_windows()
+
+    assert Window(0, "", "", "3", fullscreen=True) in windows
+    assert Window(0, "no pid", "") in windows
+
+
+def test_hyprland_windows_carry_their_workspace_and_fullscreen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clients: list[dict[str, object]] = [
+        {
+            "pid": 5000,
+            "title": "The Game",
+            "class": "game",
+            "workspace": {"name": "3"},
+            "fullscreen": 2,
+        },
+        {
+            "pid": 4242,
+            "title": "chat",
+            "class": "orbit",
+            "workspace": {"name": "3"},
+            "fullscreen": 0,
+            "fullscreenClient": 0,
+        },
+    ]
+    _hypr_answers(monkeypatch, clients)
+
+    assert hyprland_windows() == [
+        Window(5000, "The Game", "game", "3", fullscreen=True),
+        Window(4242, "chat", "orbit", "3", fullscreen=False),
+    ]
+
+
+def test_a_process_whose_entry_cannot_be_read_is_a_failed_check_not_an_exit(
+    proc: FakeProc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+    real = Path.read_text
+
+    def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
+        if path.parent.name == "4242":
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+
+    with pytest.raises(PermissionError):
+        ops.state_of(4242, 500_000)
+
+
+def test_a_process_that_exits_while_it_is_read_has_exited(
+    proc: FakeProc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+    real = Path.read_text
+
+    def exiting(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
+        if path.parent.name == "4242":
+            raise ProcessLookupError(3, "No such process")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", exiting)
+
+    assert ops.state_of(4242, 500_000) is None
+    assert ops.sample(4242, 500_000) is None  # a freeze watch sees an exit, not a failed check

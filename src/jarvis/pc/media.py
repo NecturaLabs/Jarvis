@@ -63,10 +63,16 @@ class MediaOps:
             players.append((name, status if status in _STATUSES else "Unknown"))
         return players
 
-    def _targets(self, action: str, *, everything: bool) -> list[str]:
-        """Return the players `action` is for: the first that fits, or every playing one."""
+    def _targets(self, action: str, *, everything: bool, player: str = "") -> list[str]:
+        """Return the players `action` is for: the first that fits, or every playing one.
+
+        `player` limits it to the players of that plain name ("firefox"), whatever its case.
+        """
         mine = [
-            (n, s) for n, s in self._players() if everything or n.split(".", 1)[0] not in _OWN_TOOLS
+            (n, s)
+            for n, s in self._players()
+            if (everything or n.split(".", 1)[0] not in _OWN_TOOLS)
+            and (not player or n.split(".", 1)[0].lower() == player.lower())
         ]
         wanted = "Paused" if action == "play" else "Playing"
         targets = [n for n, s in mine if s == wanted]
@@ -82,7 +88,11 @@ class MediaOps:
             return args
         return {
             **args,
-            "players": self._targets(args["action"], everything=bool(args.get("everything"))),
+            "players": self._targets(
+                args["action"],
+                everything=bool(args.get("everything")),
+                player=str(args.get("player", "")).strip(),
+            ),
         }
 
     def run(self, args: dict[str, Any]) -> Result:
@@ -109,7 +119,12 @@ class MediaOps:
         prepared = args if "players" in args else self.prepare(args)
         targets = [str(name) for name in prepared["players"]]
         if not targets:
-            said = "Nothing is paused." if action == "play" else "Nothing is playing."
+            what = "paused" if action == "play" else "playing"
+            said = (
+                f"No player of that name is {what}."
+                if prepared.get("player")
+                else f"Nothing is {what}."
+            )
             return Result(said, spoken=said)
         for name in targets:
             try:
@@ -153,12 +168,14 @@ class MediaOps:
             Operation(
                 "pc_media",
                 "Play, pause or skip in other media players (a video in the browser, VLC), or "
-                "say what plays. Spotify has its own tools; everything: true also pauses Spotify.",
+                "say what plays. Spotify has its own tools; everything: true also pauses Spotify. "
+                "player: a name pc_media said (firefox, vlc), to pick one when several are open.",
                 {
                     "type": "object",
                     "properties": {
                         "action": {"type": "string", "enum": list(ACTIONS)},
                         "everything": {"type": "boolean"},
+                        "player": {"type": "string", "maxLength": 24},
                     },
                     "required": ["action"],
                     "additionalProperties": False,
