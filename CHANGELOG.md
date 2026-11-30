@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Starting the model server no longer gets your terminal, browser or game killed. The server now runs in
+  `background.slice`: loading the model page-locks tens of GiB, and in `app.slice` that counted as the apps'
+  memory pressure, so systemd-oomd killed whichever app was reclaiming hardest. `jarvis restart` or
+  `jarvis setup` rewrites the unit.
 - Jarvis's instructions are true to its tools again: the research guide no longer has a fixed year to
   search with (it takes today's from the clock), the files guide teaches the `edit` mode and file search,
   and the chat's answer is no longer called spoken.

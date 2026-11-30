@@ -171,6 +171,7 @@ MemoryMax=44G
 LimitMEMLOCK=infinity
 MemorySwapMax=0
 CPUWeight=50
+Slice=background.slice
 TimeoutStopSec=45
 NoNewPrivileges=yes
 LockPersonality=yes

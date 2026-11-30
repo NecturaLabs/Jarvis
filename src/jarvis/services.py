@@ -800,6 +800,10 @@ def strata_unit(config: Config, key_file: Path) -> str:
         else ("PartOf=graphical-session.target\nAfter=graphical-session.target\n")
     )
     target = "default.target" if s.mode == "backend" else "graphical-session.target"
+    # `background.slice`, not `app.slice`: loading the model page-locks tens of GiB, and the
+    # reclaim that takes counted as the apps' memory pressure there, so systemd-oomd (which
+    # watches `app.slice`) killed the terminal, browser or game reclaiming hardest beside it. The
+    # slice's own lower CPU weight also leaves a game the bigger share of a CPU contest.
     return f"""[Unit]
 Description=Strata model server for Jarvis
 {session}{_START_LIMIT}{condition}
@@ -820,6 +824,7 @@ RestartMaxDelaySec=120
 MemoryHigh={memory}
 MemoryMax={limit}
 {in_ram}CPUWeight={_CPU_WEIGHT}
+Slice=background.slice
 TimeoutStopSec=45
 {_HARDENING}{_HARDENING_STRATA}
 [Install]
