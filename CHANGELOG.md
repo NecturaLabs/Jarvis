@@ -778,7 +778,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   skill answers in a short list or table in the chat and the two or three numbers asked for when spoken.
   Rules the skills repeated from the main prompt are gone.
 - Omarchy's guides are described in Jarvis's own words, not by their "REQUIRED for ..." headlines. Every part
-  of a guide now starts with a note that it is reference text: Jarvis explains the steps and gives you the
+  of a guide now comes with a note, after the guide's text where the guide cannot imitate it, that it is
+  reference text: Jarvis explains the steps and gives you the
   change and the command, never says it ran, reads the settings it may and never changes them, and uses
   `schedule_add`, `pc_screenshot`, `pc_power` and `open_app` where a guide names those jobs. Part 1 of a long guide lists
   its headings with their part numbers. The crash guide is left out of voice and, in the chat, asks you to run

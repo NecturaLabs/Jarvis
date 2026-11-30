@@ -337,19 +337,19 @@ def test_a_skill_longer_than_a_tool_result_is_read_on_with_part(mine: Path) -> N
     _write(mine, "long-one.md", f"---\ndescription: A long one.\n---\n# Long\n\n{body}")
     op = skills.skill_operation(skills.available(mine), max_chars=1000)
 
-    first = op.run(validate_args(op, {"name": "long-one"})).text
-    count = int(first.rsplit("of ", 1)[1].split(";", 1)[0])
-    texts = [
-        op.run(validate_args(op, {"name": "long-one", "part": part})).text
+    first = op.run(validate_args(op, {"name": "long-one"}))
+    count = int(first.note.rsplit("of ", 1)[1].split(";", 1)[0])
+    results = [
+        op.run(validate_args(op, {"name": "long-one", "part": part}))
         for part in range(1, count + 1)
     ]
 
+    # The part line is Jarvis's own note, given after the text (`Result.note`).
     assert count > 1
-    assert f"(Part 1 of {count}; read on with part 2.)" in first
-    assert texts[-1].endswith(f"(Part {count} of {count}.)")
-    assert all(len(text) <= 1000 for text in texts)
-    joined = "".join(text.rsplit("(Part ", 1)[0] for text in texts)
-    assert joined == f"# Long\n\n{body}"
+    assert first.note == f"(Part 1 of {count}; read on with part 2.)"
+    assert results[-1].note == f"(Part {count} of {count}.)"
+    assert all(len(r.text) + 1 + len(r.note) <= 1000 for r in results)
+    assert "".join(r.text for r in results) == f"# Long\n\n{body}"
     assert count <= op.parameters["properties"]["part"]["maximum"]
     with pytest.raises(OperationError, match=f"only {count} parts"):
         op.run({"name": "long-one", "part": count + 1})

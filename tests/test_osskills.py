@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from jarvis import osskills
-from jarvis.operations import ArgumentError, OperationError, validate_args
+from jarvis.operations import ArgumentError, OperationError, Result, validate_args
 from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin
 
 SKILL = """---
@@ -30,9 +30,14 @@ def _version(text: str) -> str:
     return text.rsplit("version ", 1)[1].rstrip(".)") if "\n(Continued in part " in text else ""
 
 
-def _body(text: str, max_chars: int, skill: str = "omarchy") -> str:
-    """Return a part's guide text: after its title line and Jarvis's note."""
-    return text.split("\n", 1)[1].removeprefix(osskills.note(skill, max_chars))
+def _body(text: str) -> str:
+    """Return a part's guide text: after its title line (Jarvis's note is `Result.note`)."""
+    return text.split("\n", 1)[1]
+
+
+def _given(result: Result) -> int:
+    """Return how long a result is once the agent puts its note after it."""
+    return len(result.text) + 1 + len(result.note)
 
 
 def _installed(root: Path) -> tuple[osskills.OsSkill, ...]:
@@ -191,10 +196,8 @@ def test_reads_one_listed_file_whole_as_os_skill_text(root: Path) -> None:
 
     result = op.run(validate_args(op, {"file": "omarchy/theming.md"}))
 
-    assert result.text == (
-        f"omarchy/theming.md (part 1 of 1):\n{osskills.note('omarchy', 3000)}"
-        "# theming.md\n\nMore about omarchy.\n"
-    )
+    assert result.text == "omarchy/theming.md (part 1 of 1):\n# theming.md\n\nMore about omarchy.\n"
+    assert result.note == osskills.note("omarchy", 3000)
     assert result.origin is Origin.OS_SKILL
     assert op.side_effect is False
     assert op.default_class is OpClass.SAFE
@@ -212,9 +215,9 @@ def test_a_long_file_is_read_in_parts_that_together_are_the_whole_file(root: Pat
     bodies: list[str] = []
     for part in range(1, count + 1):
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
-        assert len(result.text) <= 1000
+        assert _given(result) <= 1000
         title = result.text.partition("\n")[0]
-        body = _body(result.text, 1000)
+        body = _body(result.text)
         assert title == f"omarchy/theming.md (part {part} of {count}):"
         more = f"\n(Continued in part {part + 1}, version {_version(first.text)}.)"
         if part < count:
@@ -362,8 +365,8 @@ def test_parts_at_the_lowest_cap_rejoin_into_the_file_and_stay_within_the_schema
     bodies: list[str] = []
     for part in range(1, count + 1):
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
-        assert len(result.text) <= low
-        body = _body(result.text, low)
+        assert _given(result) <= low
+        body = _body(result.text)
         more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"
         bodies.append(body.removesuffix(more))
     assert "".join(bodies) == text
@@ -392,8 +395,8 @@ def test_every_part_of_a_guide_of_brackets_fits_its_room_once_wrapped(
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
         brackets = result.text.count("<") + result.text.count(">")
         wrapped = len(result.text) + 3 * brackets + len('<data origin="os_skill"></data>')
-        assert wrapped <= low  # so the agent never cuts the line naming the next part
-        body = _body(result.text, low)
+        assert wrapped + 1 + len(result.note) <= low  # the agent never cuts the next part's line
+        body = _body(result.text)
         more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"
         if part < count:
             assert body.endswith(more)
@@ -447,14 +450,17 @@ def test_a_guide_changed_between_parts_is_read_again_from_the_start(root: Path) 
         op.run(validate_args(op, {"file": "omarchy/theming.md", "part": 2, "version": version}))
 
 
-def test_every_part_of_every_guide_starts_with_the_read_only_note_and_its_tool_map(
+def test_every_part_of_every_guide_comes_with_the_read_only_note_and_its_tool_map(
     root: Path,
 ) -> None:
+    # Changed on purpose: the note was the guide text's first line, inside the data wrapper,
+    # where a guide's own words could pass for it; it is now the result's note, after it.
     op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
 
-    text = op.run(validate_args(op, {"file": "omarchy/theming.md"})).text
+    result = op.run(validate_args(op, {"file": "omarchy/theming.md"}))
 
-    note = text.split("\n", 2)[1]
+    note = result.note
+    assert "Jarvis's note" not in result.text
     assert note.startswith("Jarvis's note on this guide")
     for said in (
         "cannot run its commands or change a file",
@@ -468,7 +474,7 @@ def test_every_part_of_every_guide_starts_with_the_read_only_note_and_its_tool_m
         assert said in note
 
 
-def test_the_note_is_in_front_of_part_two_as_well_and_a_short_cap_gets_the_short_note(
+def test_the_note_comes_with_part_two_as_well_and_a_short_cap_gets_the_short_note(
     root: Path,
 ) -> None:
     text = "".join(f"Line {n} of the guide.\n" for n in range(300))
@@ -476,13 +482,13 @@ def test_the_note_is_in_front_of_part_two_as_well_and_a_short_cap_gets_the_short
     long = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
     short = osskills.os_skill_operation(_installed(root), max_chars=1000, root=root, owner=ME)
 
-    second = long.run(validate_args(long, {"file": "omarchy/theming.md", "part": 2})).text
-    brief = short.run(validate_args(short, {"file": "omarchy/theming.md", "part": 2})).text
+    second = long.run(validate_args(long, {"file": "omarchy/theming.md", "part": 2})).note
+    brief = short.run(validate_args(short, {"file": "omarchy/theming.md", "part": 2})).note
 
-    assert second.split("\n", 2)[1].startswith("Jarvis's note on this guide")
-    assert osskills.note("omarchy", 3000) in second
-    assert osskills.note("omarchy", 1000) == f"{osskills.SHORT_NOTE}\n"
-    assert osskills.note("omarchy", 1000) in brief
+    assert second.startswith("Jarvis's note on this guide")
+    assert second == osskills.note("omarchy", 3000)
+    assert osskills.note("omarchy", 1000) == osskills.SHORT_NOTE
+    assert brief == osskills.SHORT_NOTE
     assert len(osskills.SHORT_NOTE) < len(osskills.NOTE)
 
 
@@ -491,20 +497,20 @@ def test_the_crash_guide_tells_the_model_to_have_the_owner_run_two_commands_and_
 ) -> None:
     op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
 
-    text = op.run(validate_args(op, {"file": "diagnose-crash/SKILL.md"})).text
+    note = op.run(validate_args(op, {"file": "diagnose-crash/SKILL.md"})).note
 
-    assert "coredumpctl info" in text
-    assert "coredumpctl list" in text
-    assert "paste" in text
-    assert "Never offer to mute notifications or send a report" in text
-    assert "~/Work" not in text.split("\n", 2)[1]
+    assert "coredumpctl info" in note
+    assert "coredumpctl list" in note
+    assert "paste" in note
+    assert "Never offer to mute notifications or send a report" in note
+    assert "~/Work" not in note
 
 
 def test_the_app_guide_has_its_own_note_about_the_workspace_and_packages(root: Path) -> None:
     _skill(root, "omarchy-app")
     op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
 
-    note = op.run(validate_args(op, {"file": "omarchy-app/SKILL.md"})).text.split("\n", 2)[1]
+    note = op.run(validate_args(op, {"file": "omarchy-app/SKILL.md"})).note
 
     assert "not ~/Work" in note
     assert "Never install a package" in note
@@ -528,7 +534,7 @@ def test_part_one_of_a_long_guide_lists_its_headings_with_their_part_numbers(roo
     assert "# not a heading" not in line
     assert len(line) <= osskills.INDEX_CHARS
     assert osskills.INDEX_LEAD not in last
-    assert len(first) <= 3000
+    assert len(first) + 1 + len(osskills.note("omarchy", 3000)) <= 3000
 
 
 def test_every_part_of_a_guide_with_a_list_of_headings_still_joins_into_the_file(
@@ -543,8 +549,8 @@ def test_every_part_of_a_guide_with_a_list_of_headings_still_joins_into_the_file
 
     for part in range(1, count + 1):
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
-        assert len(result.text) <= 3000
-        body = _body(result.text, 3000)
+        assert _given(result) <= 3000
+        body = _body(result.text)
         if part == 1:
             body = body.split("\n", 1)[1]  # the line of headings
         more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"

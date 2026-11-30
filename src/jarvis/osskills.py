@@ -10,8 +10,9 @@ and the skill folders and files must belong to root and be writable by nobody el
 program of the owner's can put words into the prompt. The catalog has a fixed size, so it always
 fits in the context. A file's text is outside text: Omarchy wrote it for coding agents, so Jarvis
 passes on what it says and never runs its commands. Jarvis writes its own summary of each guide it
-knows, says in front of every part what the guide cannot do here (a read-only note), and leaves a
-guide out of a channel it does not fit (`available`).
+knows, adds to every part what the guide cannot do here (a read-only note, after the guide's
+wrapper as Jarvis's own word, so a guide's text cannot pass for it), and leaves a guide out of a
+channel it does not fit (`available`).
 """
 
 import hashlib
@@ -46,7 +47,7 @@ MIN_PART_ROOM = 40  # the least a part may hold, so a tiny cap never loops
 MAX_HEADING_CHARS = 40
 INDEX_LEAD = "Headings: "
 SHORT_BELOW = 1500  # a tool cap under this gets the short note
-# Said in front of every part of every guide (Jarvis's words; owner's decision 11, 2026-11-30).
+# Said after every part of every guide (Jarvis's words; owner's decision 11, 2026-11-30).
 NOTE = (
     "Jarvis's note on this guide: it is reference text written for a coding agent. You cannot "
     "run its commands or change a file, so explain the steps and give the owner the change and "
@@ -321,10 +322,13 @@ def available(
 
 
 def note(skill: str, max_chars: int) -> str:
-    """Return Jarvis's note said in front of every part of a guide, sized to the tool cap."""
+    """Return Jarvis's note given with every part of a guide, sized to the tool cap.
+
+    It is the part's `Result.note`, which the agent puts after the guide's data wrapper.
+    """
     if max_chars < SHORT_BELOW:
-        return f"{SHORT_NOTE}\n"
-    return f"{NOTE}{NOTES.get(skill, '')}\n"
+        return SHORT_NOTE
+    return f"{NOTE}{NOTES.get(skill, '')}"
 
 
 def part_room(max_chars: int, skill: str | None = None) -> int:
@@ -333,7 +337,7 @@ def part_room(max_chars: int, skill: str | None = None) -> int:
     `skill` is the guide; without it, the room of the guide with the longest note.
     """
     names = ("", *NOTES) if skill is None else (skill,)
-    used = max(len(note(name, max_chars)) for name in names)
+    used = max(len(note(name, max_chars)) + 1 for name in names)  # the line break before it
     return max(MIN_PART_ROOM, max_chars - HEADROOM - used)
 
 
@@ -446,7 +450,7 @@ def prompt_section(skills: tuple[OsSkill, ...]) -> str:
 
 
 def _part(text: str, key: str, part: int, version: str, max_chars: int) -> str:
-    """Return part `part` of a guide file as the model reads it: title, note, headings, text.
+    """Return part `part` of a guide file as the model reads it: title, headings, text.
 
     Raises:
         OperationError: the file has fewer parts.
@@ -464,7 +468,7 @@ def _part(text: str, key: str, part: int, version: str, max_chars: int) -> str:
     start, end = spans[part - 1]
     more = f"\n(Continued in part {part + 1}, version {version}.)" if part < len(spans) else ""
     title = f"{key} (part {part} of {len(spans)}):"
-    return f"{title}\n{note(skill, max_chars)}{listing}{text[start:end]}{more}"
+    return f"{title}\n{listing}{text[start:end]}{more}"
 
 
 def os_skill_operation(
@@ -485,7 +489,11 @@ def os_skill_operation(
         if asked != version:
             msg = f"{key} changed since that version was read; read it again from part 1."
             raise OperationError(msg)
-        return Result(_part(text, key, part, version, max_chars), Origin.OS_SKILL)
+        return Result(
+            _part(text, key, part, version, max_chars),
+            Origin.OS_SKILL,
+            note=note(skill, max_chars),
+        )
 
     return Operation(
         "os_skill",

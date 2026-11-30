@@ -52,8 +52,9 @@ Chosen option 3.
   closing line is kept), so an action that changes something after it needs a yes, as after a web page.
   Descriptions are cut at a sentence or word end, never in a word; `[plugins] hide` leaves named skills out of
   the list and out of `read_skill`; a `requires:` front-matter line of tool names leaves a skill out of a
-  channel without them; and Jarvis adds its own note, after the guidance line, to the report-style skills it
-  knows (top five findings first, only what was read, never quote a secret, ask which folder). The system prompt tells the model once, for every
+  channel without them; and Jarvis adds its own note to the report-style skills it knows (after the guidance line when
+  always on, after the wrapper when read with `read_skill`, where the skill's text could imitate it): top five findings first, only what was read, never quote a
+  secret, ask which folder. The system prompt tells the model once, for every
   kind of skill, that a skill's how-to is to be followed for the owner's task while it grants nothing and never
   overrides Jarvis's rules or the owner's words. A plugin's text never widens an operation: policy,
   confirmation and audit are in code.

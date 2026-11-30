@@ -459,6 +459,18 @@ def test_a_report_skill_carries_jarvis_caveat_in_every_part_and_always_on_text()
     assert "Jarvis's note" not in skills.third_party(plain)
 
 
+def test_a_report_skill_read_on_request_has_jarvis_caveat_after_its_text_not_inside() -> None:
+    # Inside the plugin's text, its own words could pass for Jarvis's note.
+    audit = skills.Skill("ponytail:ponytail-audit", "Audit.", "# Audit\n\nAll.\n", plugin=True)
+    op = skills.skill_operation((audit,), max_chars=3000)
+
+    result = op.run(validate_args(op, {"name": "ponytail:ponytail-audit"}))
+
+    assert "Jarvis's note" not in result.text
+    assert result.note == skills.REPORT_CAVEAT
+    assert result.origin is Origin.PLUGIN_SKILL
+
+
 # --- always on, per channel ----------------------------------------------------------------------
 
 
@@ -1420,21 +1432,24 @@ def test_a_long_plugin_skill_is_read_in_parts_each_inside_its_closing_line(data:
     op = skills.skill_operation(found, max_chars=3000)
     wrapper = len('<data origin="plugin_skill"></data>')
 
-    first = op.run(validate_args(op, {"name": "tidy:long"})).text
-    count = int(first.rsplit("of ", 1)[1].split(";", 1)[0].rstrip(".)"))
+    first = op.run(validate_args(op, {"name": "tidy:long"}))
+    count = int(first.note.rsplit("of ", 1)[1].split(";", 1)[0].rstrip(".)"))
     bodies: list[str] = []
-    text = first
+    last = first
     for part in range(1, count + 1):
-        text = op.run(validate_args(op, {"name": "tidy:long", "part": part})).text
+        last = op.run(validate_args(op, {"name": "tidy:long", "part": part}))
+        text = last.text
         assert text.startswith("Guidance from the tidy plugin")
-        assert "\nEnd of third-party text from tidy.\n(Part " in text
-        assert inert_chars(text) + wrapper <= 3000
+        assert text.endswith("\nEnd of third-party text from tidy.\n")
+        # The part line is Jarvis's note after the wrapper, never inside the plugin's text.
+        assert "(Part " not in text
+        assert inert_chars(text) + wrapper + 1 + len(last.note) <= 3000
         bodies.append(text.partition("\n\n")[2].partition("\nEnd of third-party text")[0])
 
     assert count > 1
-    assert "cut" not in first
-    assert f"(Part 1 of {count}; read on with part 2.)" in first
-    assert f"(Part {count} of {count}.)" in text
+    assert "cut" not in first.text
+    assert first.note == f"(Part 1 of {count}; read on with part 2.)"
+    assert last.note == f"(Part {count} of {count}.)"
     assert "".join(bodies).strip() == body.strip()
     with pytest.raises(OperationError, match=f"only {count} parts"):
         op.run({"name": "tidy:long", "part": count + 1})

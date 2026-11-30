@@ -62,7 +62,8 @@ WRAPPER_CHARS = 60  # the `<data origin="...">` lines the agent puts round a res
 PART_NOTE_CHARS = 90  # the line that says which part this is and how to read on
 MIN_PART_ROOM = 40  # the least a part may hold, so a tiny cap never loops
 # Jarvis's own words about a plugin skill that is not meant for it as written, by the skill's
-# name: said after the guidance line, wherever the skill's text is given (ADR 0027).
+# name: after the guidance line of an always-on skill, and after the wrapper of one read with
+# `read_skill`, where text inside it could pass for Jarvis's (ADR 0027).
 REPORT_CAVEAT = (
     "Jarvis's note on this report: give the top five findings first, then offer the rest. "
     "Report only what you read in this request, never what you assume. Never quote a key, "
@@ -127,20 +128,20 @@ def cut_at_word(text: str, limit: int) -> str:
 
 
 def third_party(
-    skill: Skill, argument: str = "", *, body: str | None = None, note: str = ""
+    skill: Skill, argument: str = "", *, body: str | None = None, caveat: bool = True
 ) -> str:
     """Return a plugin skill's text between the lines Jarvis writes (`GUIDANCE`, `CLOSING`).
 
     `argument` is the owner's one line for the skill, said under the heading. `body` is the part
-    of the text to give (all of it by default); `note` follows the closing line, as Jarvis's own
-    word about how to read on.
+    of the text to give (all of it by default). Without `caveat`, Jarvis's note on the skill
+    (`CAVEATS`) is left for the caller to give outside the text.
     """
     plugin = skill.name.partition(":")[0]
     said = f"\n{skill.name} active: {argument}" if argument else ""
-    caveat = f"\n{CAVEATS[skill.name]}" if skill.name in CAVEATS else ""
-    head = f"{GUIDANCE.format(plugin=plugin)}{caveat}{said}\n\n"
+    words = f"\n{CAVEATS[skill.name]}" if caveat and skill.name in CAVEATS else ""
+    head = f"{GUIDANCE.format(plugin=plugin)}{words}{said}\n\n"
     tail = f"\n{CLOSING.format(plugin=plugin)}\n"
-    return f"{head}{skill.body if body is None else body}{tail}{note}"
+    return f"{head}{skill.body if body is None else body}{tail}"
 
 
 def _parsed(name: str, text: str, *, owner: bool = False) -> Skill | None:
@@ -421,7 +422,14 @@ def skill_operation(
     `values` fills the shipped skills' `{name}` places (`values_for`).
     """
     by_name = {skill.name: skill for skill in skills}
-    frame = max((inert_chars(third_party(s, body="")) for s in skills if s.plugin), default=0)
+    frame = max(
+        (
+            inert_chars(third_party(s, body="", caveat=False)) + len(CAVEATS.get(s.name, "")) + 1
+            for s in skills
+            if s.plugin
+        ),
+        default=0,
+    )
     room = (
         None
         if max_chars is None
@@ -445,7 +453,9 @@ def skill_operation(
                 max_chars
                 - PART_NOTE_CHARS
                 - WRAPPER_CHARS
-                - inert_chars(third_party(skill, body=""))
+                - inert_chars(third_party(skill, body="", caveat=False))
+                - len(CAVEATS.get(skill.name, ""))
+                - 1
             )
             spans = bounds(text, max(MIN_PART_ROOM, own))
         else:
@@ -459,9 +469,13 @@ def skill_operation(
             more = f"; read on with part {part + 1}" if part < len(spans) else ""
             note = f"(Part {part} of {len(spans)}{more}.)"
         if skill.plugin:  # outside text: what it says never counts as the owner's word
-            return Result(third_party(skill, body=text[start:end], note=note), Origin.PLUGIN_SKILL)
-        chunk = text[start:end]
-        return Result(chunk + ("" if chunk.endswith("\n") or not note else "\n") + note)
+            words = "\n".join(n for n in (CAVEATS.get(skill.name, ""), note) if n)
+            return Result(
+                third_party(skill, body=text[start:end], caveat=False),
+                Origin.PLUGIN_SKILL,
+                note=words,
+            )
+        return Result(text[start:end], note=note)
 
     return Operation(
         "read_skill",
