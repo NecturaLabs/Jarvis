@@ -182,7 +182,7 @@ def test_a_refusal_says_what_the_request_was_and_that_the_owner_can_ask() -> Non
 
     assert "was heard in PC audio" in str(heard.value)
     assert "was scheduled earlier" in str(scheduled.value)
-    assert "Tell the owner they can ask for it themselves." in str(heard.value)
+    assert "Say that only the owner can ask for this." in str(heard.value)
 
 
 def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner() -> None:

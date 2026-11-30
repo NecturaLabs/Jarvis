@@ -21,5 +21,5 @@ def test_a_reason_that_ends_its_own_sentence_keeps_one_mark() -> None:
 def test_owner_only_says_why_and_that_the_owner_can_ask() -> None:
     assert wording.owner_only("change the voice", wording.HEARD) == (
         "only the owner's own request can change the voice, and this request was heard in PC "
-        "audio. Tell the owner they can ask for it themselves."
+        "audio. Say that only the owner can ask for this."
     )

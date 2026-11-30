@@ -495,7 +495,7 @@ _LABELS = {
     "reddit_read": "Reading a Reddit thread",
     "weather": "Checking the weather",
     "time_now": "Checking the time",
-    "read_skill": "Reading its notes",
+    "read_skill": "Reading a skill",
     "os_skill": "Reading Omarchy's guide",
     "no_action": "Writing",
     "think_harder": "Thinking harder",

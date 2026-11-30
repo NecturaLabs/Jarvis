@@ -460,18 +460,19 @@ def announcement(config: Config, to: Mode, *, restart: bool) -> str:
     that is known.
     """
     if config.strata.mode == "remote":
-        return f"Switching to {to} mode on this client. The remote model stays the same."
+        return f"Switching to {to} mode. The model on the other computer stays the same."
     name = "coding" if to == "coding" else "usual"
     if not restart:
         return f"Switching to {'coding' if to == 'coding' else 'normal'} mode."
     waited = read_state().load_s.get(to)
-    model = model_name(config, to)
+    title = services.model_title(effective(config, to))
+    model = f", {title}" if title else ""
     wait = (
         f"It takes about {max(5, round(waited / 5) * 5):.0f} seconds"
         if waited
         else "It can take a minute or two"
     )
-    return f"Switching to the {name} model, {model}. {wait}."
+    return f"Switching to the {name} model{model}. {wait}."
 
 
 class Switcher:
@@ -750,5 +751,5 @@ class Switcher:
         self._audit.record("mode_switch_failed", to=to, was=state.mode)
         return (
             f"The model server did not come back in {to} mode, so Jarvis stays in {state.mode} "
-            "mode. See jarvis doctor and jarvis logs."
+            "mode. The model server's log says why."
         )

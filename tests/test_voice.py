@@ -29,7 +29,7 @@ from jarvis.model import Delta, StrataModel
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import OpClass, Origin
-from jarvis.schedule import Due, Job, Outcome
+from jarvis.schedule import LATE_S, Due, Job, Outcome
 from jarvis.shared import SharedTurns
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
@@ -4452,7 +4452,10 @@ def test_a_job_that_came_too_late_is_not_done_but_audited_as_missed() -> None:
     _run(_loop(agent, Mic(SILENCE), speaker, audit=audit, due=jobs))
 
     assert agent.calls == []
-    assert speaker.said == []
+    # The request is owed an answer: it is said, not run. The late reminder is past its use.
+    assert speaker.said == [
+        "A scheduled request came too late to run, so it was not done: pause the music"
+    ]
     assert [(e["event"], e["id"], e["late_s"]) for e in audit.events] == [
         ("schedule_missed", 4, 3600),
         ("schedule_missed", 5, 7 * 3600),
@@ -5297,3 +5300,55 @@ def test_a_pc_stream_that_starts_during_a_confirmation_counts_as_pc_speech() -> 
     loop._watch_sessions(lambda: False)  # pyright: ignore[reportPrivateUsage]
 
     assert loop._pc_speech == before + 1  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_repeating_job_held_through_dictation_is_given_once() -> None:
+    speaker = Speaker()
+    dictating = threading.Event()
+    dictating.set()
+    every = replace(_job(5, "remind", "stretch"), repeat="every", every=5)
+    takes = [[Due(every, 0.0)], [Due(every, 0.0)], [Due(every, 0.0)]]
+
+    def due() -> list[Due]:
+        return takes.pop(0) if takes else []
+
+    mic = Mic(*[SILENCE] * 3, dictating.clear, *[SILENCE] * 3)
+
+    _run(_loop(Agent(), mic, speaker, dictating=dictating.is_set, due=due))
+
+    assert speaker.said == ["Reminder: stretch"]
+
+
+def test_how_late_a_due_request_is_counts_from_when_it_is_run() -> None:
+    clock = Clock()
+    agent = Agent(lambda _t, _h, _o: clock.advance(LATE_S)() or "Done.")
+    audit = AuditLog(None)
+    due = DueJobs([Due(_job(1, "do", "first"), 1.0), Due(_job(2, "do", "second"), 1.0)])
+
+    _run(_loop(agent, Mic(SILENCE), Speaker(), clock=clock, audit=audit, due=due))
+
+    (asked,) = agent.calls  # the second came too late once the first had run
+    assert asked[0].endswith(" first")
+    assert [
+        (e["event"], e["id"]) for e in audit.events if str(e["event"]).startswith("schedule")
+    ] == [
+        ("schedule_due", 1),
+        ("schedule_missed", 2),
+    ]
+
+
+def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = Runs()
+    due = DueJobs([Due(_job(3, "remind", "stretch"), 1.0)])
+    loop = _loop(Agent(), Mic(SILENCE), Speaker(), due=due, ran=runs)
+    stop = threading.Event()
+    real_say = loop._say  # pyright: ignore[reportPrivateUsage] - the stop lands as it is said
+
+    def say(words: str) -> None:
+        stop.set()
+        real_say(words)
+
+    monkeypatch.setattr(loop, "_say", say)
+    loop.run(stop.is_set)
+
+    assert runs.kept == [(3, "started"), (3, "stopped")]

@@ -5,10 +5,10 @@ description: How to find, read and write the owner's files on this PC.
 
 1. Start every path with `~/`: `~/Documents/notes.md`. {workspace_rule}
 2. You may read {read_folders} and write in {write_folders}. {settings_rule}
-3. When you don't know where a file is, list_dir the likely folder, with a pattern such as `*.md`
+3. When you don't know where a file is, call list_dir on the likely folder, with a pattern such as `*.md`
    or `*invoice*` to narrow it. List a subfolder rather than guessing a path.
-4. To find which file mentions something, search_files the folder for the words (a glob such
-   as `*.md` narrows it) instead of reading file after file; read_file the one it names.
+4. To find which file mentions something, call search_files on the folder with the words (a glob such
+   as `*.md` narrows it) instead of reading file after file; then call read_file on the one it names.
 5. read_file gives a long file in parts. When the note after its text says "More follows",
    read on with the from_line (and from_char) it names, only if the part you need is further
    down. Such notes after the closing </data> are the tool's own, not the file's.

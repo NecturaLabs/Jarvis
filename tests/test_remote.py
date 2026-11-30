@@ -576,7 +576,7 @@ def test_remote_coding_changes_client_limits_without_touching_strata(
     cfg = _remote(context=4096)
     config.save(cfg)
     assert cli.main(["model", "coding"]) == 0
-    assert "remote model stays the same" in capsys.readouterr().out.lower()
+    assert "model on the other computer stays the same" in capsys.readouterr().out.lower()
     assert modes.current() == "coding"
     assert modes.effective(cfg, "coding").chat.max_steps == cfg.coding.chat.max_steps
     assert modes.effective(cfg, "coding").strata.context == 4096

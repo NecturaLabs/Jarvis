@@ -5,6 +5,9 @@ import os
 import stat
 from typing import TYPE_CHECKING
 
+import pytest
+
+from jarvis.acpstore import ForgetError
 from jarvis.chat.archive import ChatArchive
 from jarvis.memory import Conversation, Turn
 
@@ -275,3 +278,30 @@ def test_files_no_conversation_owns_are_deleted_once_they_are_old(tmp_path: Path
     assert not stale.exists()
     assert fresh.exists()
     assert len(archive.listed()) == 1
+
+
+def test_forget_deletes_the_copies_of_conversations_that_could_not_be_read(tmp_path: Path) -> None:
+    archive = ChatArchive(tmp_path / "a", keep=10)
+    archive.save(_talk(archive, "request"))
+    archive.start()
+    for name in ("abc.memory.json.unreadable-20261130T101010", "abc.json.unreadable-20261130T1"):
+        (tmp_path / "a" / name).write_text("{", encoding="utf-8")
+
+    archive.forget()
+
+    assert list((tmp_path / "a").iterdir()) == []
+
+
+def test_a_forget_that_fails_part_way_says_how_many_conversations_it_deleted(
+    tmp_path: Path,
+) -> None:
+    archive = ChatArchive(tmp_path / "a", keep=10)
+    for number in range(2):
+        archive.save(_talk(archive, f"request {number}"))
+        archive.start()
+    (tmp_path / "a" / "zzz.json").mkdir()  # a folder: it cannot be unlinked
+
+    with pytest.raises(ForgetError) as caught:
+        archive.forget()
+
+    assert caught.value.gone == 2

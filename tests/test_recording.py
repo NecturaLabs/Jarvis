@@ -146,7 +146,7 @@ def test_a_refused_recording_says_what_the_request_was_in_the_one_shape(tmp_path
 
     assert str(heard.value) == (
         "only the owner's own request can start or stop a voice recording, and this request "
-        "was heard in PC audio. Tell the owner they can ask for it themselves."
+        "was heard in PC audio. Say that only the owner can ask for this."
     )
 
 

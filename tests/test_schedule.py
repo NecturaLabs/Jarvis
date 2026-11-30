@@ -844,3 +844,99 @@ def test_a_time_the_model_got_wrong_ends_with_how_to_go_on(tmp_path: Path) -> No
         _run(ops, "schedule_add", text="tea")
 
     assert str(caught.value).endswith("Call it again with that corrected.")
+
+
+def test_a_jobs_file_that_cannot_be_read_is_never_written_over(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    store.add({"text": "milk", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    path.chmod(0o644)  # a restore or a copy left it readable by others
+    kept = path.read_text(encoding="utf-8")
+
+    with pytest.raises(OperationError, match="could not be read"):
+        store.add({"text": "stretch", "in_minutes": 5})
+    assert store.cancel(None) == []
+    assert path.read_text(encoding="utf-8") == kept
+    path.chmod(0o600)
+    assert [job.text for job in store.jobs()] == ["tea", "milk"]
+
+
+def test_a_damaged_jobs_file_is_kept_aside_before_it_is_replaced(tmp_path: Path) -> None:
+    store, _ = _store(tmp_path)
+    path = tmp_path / "state" / "schedule.json"
+    path.parent.mkdir(mode=0o700)
+    path.write_text("not json", encoding="utf-8")
+    path.chmod(0o600)
+
+    store.add({"text": "tea", "in_minutes": 5})
+
+    assert [job.text for job in store.jobs()] == ["tea"]
+    aside = path.with_name("schedule.json.damaged")
+    assert aside.read_text(encoding="utf-8") == "not json"
+    assert stat.S_IMODE(aside.stat().st_mode) == 0o600
+
+
+def test_a_job_taken_when_due_is_marked_started_in_the_same_write(tmp_path: Path) -> None:
+    # Taking it removes a one-off job: were Jarvis killed before it is said, the list still
+    # tells of it.
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="tea", in_minutes=5)
+    clock.now += 5 * 60
+
+    (due,) = store.take_due()
+    reloaded = JobStore(tmp_path / "state" / "schedule.json", clock)
+
+    lines = ScheduleOps(reloaded, clock=clock).list_jobs({}).text.splitlines()
+    assert due.job.text == "tea"
+    assert lines[1] == (
+        '1. reminder "tea". Its last run was today at 10:05 AM, and it started and is not known '
+        "to have finished yet."
+    )
+
+
+def test_a_clock_set_back_does_not_blind_the_jobs_file(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    assert store.take_due() == []
+    clock.now -= 3600  # the wall clock was stepped back an hour
+    other = JobStore(tmp_path / "state" / "schedule.json", clock)
+    other.add({"text": "tea", "in_minutes": 1})
+
+    clock.now += 2 * 60
+
+    assert [item.job.text for item in store.take_due()] == ["tea"]
+
+
+@pytest.mark.parametrize("which", ["²", "①", "٣"])
+def test_a_job_number_in_other_digits_is_refused_as_not_a_number(
+    tmp_path: Path, which: str
+) -> None:
+    ops, _ = _ops(tmp_path)
+
+    with pytest.raises(OperationError, match="id must be a job's number"):
+        ops.cancel({"id": which})
+
+
+def test_a_job_whose_time_passed_while_jarvis_was_down_is_listed_as_overdue(
+    tmp_path: Path,
+) -> None:
+    ops, _, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="tea", at="09:00", day="tomorrow")
+    _run(ops, "schedule_add", text="milk", in_minutes=5)
+    _run(ops, "schedule_add", text="water", repeat="every", every_minutes=30)
+    clock.now = _at(2026, 11, 22, 12, 0)  # Sunday: nothing took them meanwhile
+
+    assert _run(ops, "schedule_list").text.splitlines() == [
+        '2. reminder "milk", overdue since Friday 20 November at 10:05 AM.',
+        '3. reminder "water", every 30 minutes, overdue since Friday 20 November at 10:30 AM.',
+        '1. reminder "tea", overdue since yesterday at 9:00 AM.',
+    ]
+
+
+@pytest.mark.parametrize(("day", "weekday"), [("tomorrow", "Saturday 21"), ("today", "Friday 20")])
+def test_a_weekly_job_from_tomorrow_or_today_repeats_on_that_weekday(
+    day: str, weekday: str
+) -> None:
+    job = _plan(at="18:00", repeat="weekly", day=day)
+
+    assert _local(job.next).strftime("%A %d") == weekday

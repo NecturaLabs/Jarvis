@@ -31,8 +31,8 @@ SKIP_RETRY_S = 60.0  # how often a start skipped for short memory is tried again
 HEALTHY_S = 600.0  # running this long in a row ends a run of failed tries
 SKIP_AUDIT_EVERY = 60  # a skip that goes on is audited once, then every this many tries
 GAVE_UP = (
-    "The model server keeps failing to start, so I stopped trying. "
-    "jarvis doctor and jarvis logs say why; jarvis start tries again."
+    "The model server keeps failing to start, so I stopped trying. Its log says why, and "
+    "starting Jarvis again tries again."
 )
 
 

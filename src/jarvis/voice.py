@@ -43,7 +43,7 @@ from jarvis.audio import (
 from jarvis.confirmkey import boot_clock
 from jarvis.levels import levels
 from jarvis.policy import Origin, is_yes
-from jarvis.schedule import reminder_words, scheduled_request
+from jarvis.schedule import missed_words, reminder_words, scheduled_request
 from jarvis.sentences import MAX_SPOKEN_CHARS, split_sentences
 
 if TYPE_CHECKING:
@@ -294,14 +294,13 @@ SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speec
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
 PAUSED_POLL_S = 1.0  # how often a paused PC-audio watcher looks whether Jarvis was resumed
 SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
-SORRY_INTERNAL = "Sorry, something went wrong on my side."
+SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
 WAKING = "One moment, waking up."
-STILL_WAITING = "Still waking up, nearly there."
-PRESS_KEY = "Press the confirm key to allow it."
-KEY_HELD_OFF = (
-    "The confirm key was pressed too early, so I'll leave it. Ask me again in half a minute."
-)
+STILL_WAITING = "Still loading the model."
+PRESS_KEY = "Only the confirm key allows it, not a spoken yes."
+# The key takes no wait while another question waits for it or a stray press held it off.
+KEY_HELD_OFF = "The confirm key isn't ready, so nothing was done. Ask again in half a minute."
 
 
 class State(StrEnum):
@@ -323,12 +322,10 @@ class State(StrEnum):
 PC_GREETINGS = (
     "Yes?",
     "Hi.",
-    "Hey there.",
     "I'm listening.",
-    "What's up?",
     "Go ahead.",
-    "Hey, what's up?",
-    "Yeah?",
+    "Listening.",
+    "Yes, go ahead.",
     "Here. What do you need?",
     "Hi, I'm listening.",
 )
@@ -1147,7 +1144,7 @@ class VoiceLoop:
             log.info("PC audio held speech while waiting for the answer; not counting it")
             self._try_say(
                 f"I heard speech from {self._cfg.pc_audio_source} over your answer,"
-                " so I didn't count it."
+                " so nothing was done."
             )
             return Declined(NoReason.PC_SPEECH)
         return True
@@ -1501,7 +1498,7 @@ class VoiceLoop:
         except AudioError as exc:
             log.warning("transcription failed: %s", exc)
             if origin is Origin.OWNER_SPEECH and not follow_up:
-                self._say("Sorry, I couldn't make that out.")
+                self._say("I couldn't make that out.")
                 self._answered = True
             return
         stt_s = time.perf_counter() - started
@@ -1515,7 +1512,7 @@ class VoiceLoop:
             return
         if not text:
             if not follow_up:
-                self._say("Sorry, I didn't catch that.")
+                self._say("I didn't catch that.")
                 self._answered = True
             return
         log.info("heard (%s): %r", origin.value, text)
@@ -1633,10 +1630,11 @@ class VoiceLoop:
             self._work_wake_at = 0.0
             self._end_speaking()
 
-    def _take_due(self) -> list[Due]:
-        """Return the jobs whose time came, how late each is now.
+    def _take_due(self) -> list[tuple[Due, float]]:
+        """Return the jobs whose time came, each with when it was taken (`clock`).
 
-        While the owner dictates or a meeting runs, they are held and given once it is over.
+        While the owner dictates or a meeting runs, they are held and given once it is over; a
+        repeating job that comes due again meanwhile is held once, at its latest time.
         """
         try:
             taken = self._due()
@@ -1648,11 +1646,13 @@ class VoiceLoop:
         else:
             self._due_failed = False
         now = self._clock()
-        self._held.extend((item, now) for item in taken)
+        for item in taken:
+            self._held = [(held, at) for held, at in self._held if held.job.id != item.job.id]
+            self._held.append((item, now))
         if not self._held or self._dictating() is True or self._meeting():
             return []
         held, self._held = self._held, []
-        return [replace(item, late_s=item.late_s + now - at) for item, at in held]
+        return held
 
     def _served_due(self) -> bool:
         """Serve each job whose time came, and each notice of the service; return whether any.
@@ -1670,8 +1670,8 @@ class VoiceLoop:
             for text in notices:
                 self._serve(functools.partial(self._say_notice, text))
             due = self._take_due()
-            for item in due:
-                self._serve(functools.partial(self._run_due, item))
+            for item, taken_at in due:
+                self._serve(functools.partial(self._run_due, item, taken_at))
         if not due and not notices:
             return False
         self._mic.drain()
@@ -1822,14 +1822,17 @@ class VoiceLoop:
         self._chime()
         self._say(text)
 
-    def _run_due(self, due: Due) -> None:
+    def _run_due(self, due: Due, taken_at: float) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
         heard there, with the outside text its request had seen counted as in the
         conversation, so what needed a yes then needs one now. One that came too late is not
-        done, only audited as missed.
+        done but audited as missed, and a request so missed is said, so the owner knows it did
+        not run: how late is counted now, as jobs served before it took time since it was taken
+        at `taken_at`.
         """
+        due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
         fields = {
             "id": job.id,
@@ -1843,6 +1846,12 @@ class VoiceLoop:
             if self._audit is not None:
                 self._audit.record("schedule_missed", **fields)
             self._note_run(job, "missed")
+            if job.action != "remind":  # a late reminder is past its use; a request is still owed
+                self.state = State.SPEAK
+                words = missed_words(job)
+                announce.publish(words, announce.SCHEDULE)
+                self._chime()
+                self._say(words)
             return
         log.info("job %d is due (%s)", job.id, job.action)
         if self._audit is not None:
@@ -1856,7 +1865,8 @@ class VoiceLoop:
                 announce.publish(words, announce.REMINDER)  # a text front end shows it too
                 self._chime()
                 self._say(words)
-                outcome = "stopped" if self._silent() else "completed"
+                # A stop (the service ending) drops what the speaker had not played.
+                outcome = "stopped" if self._silent() or self._should_stop() else "completed"
                 return
             origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
             self._outcome = None

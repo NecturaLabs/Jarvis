@@ -90,7 +90,19 @@ class VolumeOps:
             target = _clamp(int(args["percent"]))
         self._wpctl(["set-volume", SINK, f"{target / 100:.2f}"])
         said = f"The PC's volume is now {target} percent."
+        if self._still_muted():
+            said = f"The PC's volume is now {target} percent, but it is still muted."
         return Result(said, spoken=said, acted=True)
+
+    def _still_muted(self) -> bool:
+        """Whether the output is muted after a change: a new level does not lift the mute.
+
+        A mute that cannot be read back counts as none; the level was set either way.
+        """
+        try:
+            return self._read()[1]
+        except OperationError:
+            return False
 
     @staticmethod
     def summary(args: dict[str, Any]) -> str:

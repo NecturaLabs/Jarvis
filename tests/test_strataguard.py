@@ -148,7 +148,8 @@ def test_a_server_that_keeps_failing_is_reported_once_and_left() -> None:
 
     assert units.starts == GIVE_UP_AFTER
     assert len(told.lines) == 1
-    assert "jarvis logs" in told.lines[0]
+    assert "log says why" in told.lines[0]
+    assert "jarvis " not in told.lines[0]  # it is said aloud: it names no command (I16)
 
 
 def test_a_server_that_ran_a_while_is_tried_again_after_a_later_failure() -> None:

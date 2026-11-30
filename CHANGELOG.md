@@ -454,6 +454,31 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A screen watch's alert now shows in the chat window and T3 Code as well as being said, as a
   reminder does, written with the program's PID and the exact seconds the spoken line leaves out.
+- Setting the PC's volume while its sound is muted says it is still muted, instead of only the new level.
+- An announcement pushed into T3 Code whose `t3 thread send` answered too late is no longer sent again in the
+  next reply; it may already have been delivered, so it is kept as sent.
+- Reminders: a reminders file that cannot be read (left readable by others after a restore, say) is no
+  longer read as empty and then written over by the next reminder; Jarvis says it could not be read and leaves
+  it as it is. A damaged file is kept beside the new one as `schedule.json.damaged`. A job whose time passed
+  while the voice service was down is listed as overdue, not as an upcoming time. A weekly job set to start
+  "tomorrow" repeats on tomorrow's weekday, not today's. A job number in other digits ("²") is refused as not a
+  number instead of failing. Setting the clock back no longer stops Jarvis from seeing new or due jobs for that
+  long.
+- A due job is marked started in the same write that takes it from the file, so one Jarvis is stopped before
+  saying is still listed. A repeating job that comes due again while you dictate or a meeting runs is said
+  once afterwards, not once per time it came due; how late a held job is counts up to when it runs, so one kept
+  waiting behind another too long is missed rather than run late. A reminder due just as Jarvis stops is kept as
+  stopped, not done.
+- `/forget all` in the chat no longer races a T3 Code session being opened at the same moment: the session
+  could come back with turns that were about to be deleted and write them back. It also deletes the copies
+  Jarvis sets aside when it cannot read a conversation, and when it fails part way it says what it already
+  deleted instead of "nothing was forgotten".
+- In T3 Code, a message sent while a stopped request was still ending is no longer run on a session you
+  closed and reopened in the meantime. At most three messages wait for a stopped request; the next is told
+  Jarvis is busy. Closing the connection waits one shared limit for them, not ten seconds for each.
+- A stop that comes after you said yes to an action but before it began now cancels it; the action no
+  longer runs once the request was stopped. A look-up that was still waiting for its turn when you stopped
+  does not start either. Work already running keeps its real outcome.
 - With PC audio on, an idle Jarvis no longer starts `pw-dump` every two seconds: one long-lived `pw-dump
   --monitor` follows PipeWire's graph and Jarvis waits for it to change. An app stream that holds no sound
   (a paused tab, a call between voices) is no longer recorded, which started and stopped a recorder every few
@@ -872,7 +897,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   middle of a reply, a sentence with a figure or a quote, and a reply that is nothing else are kept as written.
   Speech still starts at the first clause. With a local Strata, the model is also made a little less likely to
   open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
-- Spotify tells the model and you less noise. Playing your liked songs no longer counts as outside text (only
+- Spotify's results are shorter and plainer, for the model and for you. Playing your liked songs no longer counts as outside text (only
   a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
   and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
   is at 40 percent.", "Skipped to the next track."); questions read as sentences ("Should I queue 3 different
@@ -901,7 +926,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   name when it has one. `no_action`'s result says the reply was given, so a call beside it does not invite a
   second answer, and `repeat` is capped at 100 times. The speech-to-text hint is Jarvis's name and your
   artist names, without tool names such as "list dir".
-- Smaller tools read as plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
+- `ask_owner`, `todo_write`, the voice list and `calculate` answer in plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
   answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
   talks about you in the third person. `todo_write` tells the model where the list stands and that you already
   see it, instead of echoing `[x]` and `[>]` marks. Every voice has a plain name ("Heart", "Emma") used in the
@@ -949,18 +974,31 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   request already was, and a chat reply reaches the voice without its Markdown, so neither copies the other's
   way of answering.
 - Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
+- Jarvis's own spoken lines fit an assistant, not a help desk: no "Sorry" before "I didn't catch that", no
+  "Hey there" or "What's up?" among the greetings for a wake word heard in PC audio, and "Still loading the
+  model" instead of a promise that it is nearly there. The confirm key's question says a spoken yes does not
+  count, and when the key cannot take a question (another one waits, or a stray press held it off) Jarvis says
+  nothing was done instead of blaming an early press. A switch of modes names the model by its short name; a
+  model server that keeps failing, or a mode switch it did not survive, says its log tells why instead of
+  reading out commands. A refusal for a request heard in PC audio tells the model to say only you can ask for
+  it, and is said as "Only the owner can ask me for that."
+- A scheduled request that came too late to run (Jarvis was off, or held it through dictation) is now said
+  when Jarvis is next idle, and shown in the chat, instead of only being written to the audit log. A late
+  reminder is still dropped. `schedule_list` says a job that started and is not known to have finished as just
+  that, which also fits a job taken and waiting for dictation to end; a reminders file Jarvis cannot read, or
+  one from a newer version, is reported without its path or error text.
 - The system prompt ends with today's date, so the model knows the year for a search without asking for the
   time; Strata keeps everything before that line read, so a new day costs one line, not the whole prompt.
 - The shell, coding-shell and power tools tell the model what is actually asked: with questions off,
   `pc_shell` says an everyday command runs at once and only a serious one waits for your yes, and
   `pc_power` says cancelling a change runs without a question (before, both claimed the owner is always
-  asked). Their failures follow the one shape and no longer hand the model unit names, OS error text or a
+  asked). Their failures use the shape above (Refused, Failed and the rest) and no longer hand the model unit names, OS error text or a
   "you" that meant you; the confirmation question for `run_command` reads the command out word for
   word, as `pc_shell`'s does, and names the folder by its name; and `run_command` no longer tells the
   model to prefer one package manager.
 - A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
   armed, so the model no longer sets it a second time.
-- The window, app, screenshot, screen-watch and process tools follow the one shape too, and keep other
+- The window, app, screenshot, screen-watch and process tools use that shape too, and keep other
   programs' words out of Jarvis's own text: a window title, a program's class or an installed program's
   name reaches the model as process data with Jarvis's next step beside it, never inside it, and a
   refusal after a title changed no longer repeats the title. `pc_window` describes each action and

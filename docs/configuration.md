@@ -1308,7 +1308,9 @@ said up to six hours late, and says how late; a scheduled request or a repeating
 minutes late (the PC slept, Jarvis was stopped or paused) is not done but shown as missed, and a repeating one
 moves on to its next time. The jobs live in `~/.local/state/jarvis/schedule.json` ([privacy](privacy.md)); at
 most 50, 200 characters each. A file written by a newer version of Jarvis is left as it is: this one sees no
-jobs in it and refuses to add one, rather than writing over the newer jobs. Why it works this way is in
+jobs in it and refuses to add one, rather than writing over the newer jobs; so is one it cannot read (not
+private, say), until you fix it. A damaged file is kept as `schedule.json.damaged` when the next job is added.
+A job whose time passed while the voice service was down is listed as overdue. Why it works this way is in
 [ADR 0011](adr/0011-reminders-and-scheduled-requests.md).
 
 ## `[acp]`: Jarvis in T3 Code

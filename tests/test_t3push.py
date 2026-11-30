@@ -467,3 +467,22 @@ def test_the_environment_names_t3_codes_home_before_the_default(
 
 def test_the_announcement_kinds_include_the_scheduled_reply() -> None:
     assert announce.SCHEDULE in announce.KINDS
+
+
+def test_a_send_that_timed_out_is_kept_as_sent_so_it_is_not_shown_twice() -> None:
+    # `t3 thread send` can deliver and still answer too late: sending it again would show it twice.
+    slow = Runner([thread("t-1")], send_code=t3push.TIMED_OUT)
+    assert pusher(slow).push(item(), ["/p"]) == {"/p"}
+
+    again = Runner([thread("t-1")])
+    assert pusher(again).push(item(), ["/p"]) == {"/p"}
+    assert again.sent() == []  # the claim was kept
+
+
+def test_a_run_of_the_real_program_that_times_out_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(args: list[str], **_kwargs: object) -> object:
+        raise subprocess.TimeoutExpired(args, t3push.TIMEOUT_S)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert t3push.run_t3(["t3", "thread", "send", "t-1", "-"], "words") == Ran(t3push.TIMED_OUT, "")

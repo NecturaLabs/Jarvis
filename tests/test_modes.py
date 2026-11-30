@@ -335,7 +335,7 @@ def test_a_switch_serves_the_coding_model_restarts_the_server_and_is_audited(
     assert units.restarts == 1
     assert server.loads == 1
     assert modes.current() == "coding"
-    assert said == ["Switching to the coding model, flash-coder. It can take a minute or two."]
+    assert said == ["Switching to the coding model, Flash Coder. It can take a minute or two."]
     event, fields = audit.events[-1]
     assert event == "mode_switched"
     assert (fields["to"], fields["was"], fields["by"]) == ("coding", "normal", "owner")
@@ -364,7 +364,7 @@ def test_the_next_switch_says_how_long_the_model_took_to_load(tmp_path: Path) ->
 
     switcher.switch("coding", "owner", said.append)
 
-    assert said == ["Switching to the coding model, flash-coder. It takes about 20 seconds."]
+    assert said == ["Switching to the coding model, Flash Coder. It takes about 20 seconds."]
 
 
 def test_a_switch_that_loads_no_model_keeps_the_measured_load_time(tmp_path: Path) -> None:
@@ -386,7 +386,7 @@ def test_a_switch_that_loads_no_model_keeps_the_measured_load_time(tmp_path: Pat
     switcher.switch("normal", "owner", said.append)
 
     assert said == [
-        "Switching to the usual model, flash-q4. It takes about 20 seconds.",
+        "Switching to the usual model, Flash. It takes about 20 seconds.",
     ]
 
 

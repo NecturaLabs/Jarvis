@@ -680,5 +680,5 @@ def test_a_refusal_for_a_request_heard_in_pc_audio_says_so_and_who_can_ask(
 
     assert str(caught.value) == (
         "only the owner's own request can change a window, and this request was heard in PC "
-        "audio. Tell the owner they can ask for it themselves."
+        "audio. Say that only the owner can ask for this."
     )
