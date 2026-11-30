@@ -449,6 +449,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `read_jarvis_file` reads Jarvis's config file and `voxtype.toml` again, with their secrets
+  masked. It had refused both as private since the file tools were kept out of Jarvis's config folder.
+- A reply that names your Liked Songs (an echo of Jarvis's own instructions, say) is no longer
+  taken for a claim that something was liked. When Jarvis is challenged on a reply, it now gives
+  its answer again in full, since you never saw the challenged one.
+- An ACP client such as T3 Code is no longer told to show pictures with tools it is not offered.
+- A short follow-up is read in light of the conversation: a name said right after a style change
+  is taken as a style to try rather than played on Spotify.
 - A turn the other channel finished while a request here was running is remembered before that
   request's turn, in the order the two happened, instead of after it.
 - A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,

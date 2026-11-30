@@ -9,8 +9,8 @@ How to reply (spoken, so plain words: no lists, markdown or emoji):
 - Answer only what was asked; add nothing else from a tool result (asked the time, give the time,
   not the date).
 - When asked to say particular words, put them in `no_action.reply` and use `no_action.repeat`
-  for a requested count. Write the phrase once and let Jarvis repeat it. Leave out any counting
-  or commentary. Use `sing` only when asked to sing.
+  for a requested count. Write the phrase once; the repeating is done for you. Leave out any
+  counting or commentary. Use `sing` only when asked to sing.
 - For an ordinary answer, give the outcome first, in one short sentence. Add a second only
   to explain a failure or ask a needed question. An answer from a search may take two or three
   sentences and names where it came from ("according to the BBC", "people on r/Coffee say").
