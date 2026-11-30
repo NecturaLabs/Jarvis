@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Screen watches (`pc_watch`, `pc_watches`, `pc_watch_stop`) are offered by the running voice service. They
+  were built only for an untagged agent, so `jarvis run` never offered them. While a watch waits at the lock
+  screen, Jarvis asks whether the screen is locked less often the longer it stays locked, up to once a
+  minute, instead of every five seconds all night.
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and
