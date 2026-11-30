@@ -144,7 +144,8 @@ A session in coding mode is built in coding mode
 `coding.write_roots`, as the chat gets in coding mode. The first request reloads the configuration and compares
 the resolved run-config paths. If coding has its own run config, the request uses the same switch as
 `/model coding` and reports the result. If the switch fails, Jarvis reports the failure and tries again
-on the next request. Cancellation while waiting for either switch lock skips it. With a shared run
+on the next request. Every request checks that the server is still in coding mode and switches it back when
+the owner or the idle return moved it (amended 2026-11-30). Cancellation while waiting for either switch lock skips it. With a shared run
 config, the provider keeps the shared mode and budgets for the normal Strata context on local setups.
 
 A coding-mode session holds the shared answering lock while handling a request and resets the idle timer

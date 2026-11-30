@@ -57,8 +57,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one once you press the confirm key. It
   protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
-  audio needs an explicit authority grant and your confirm key to stop a program, and may stop or
-  close only what a request from PC audio opened; it never changes the volume
+  audio needs an explicit authority grant and your confirm key to stop a program, and may stop, close
+  or change (focus, move, float, fullscreen) only what a request from PC audio opened; it never changes the volume
   ([Stopping a program](docs/configuration.md#stopping-a-program)). Jarvis opens any installed
   program you name, on the workspace you say.
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default), after
@@ -70,9 +70,11 @@ Jarvis is pre-1.0 software; see [Status](#status).
   It can read, set, turn up or down and mute the PC's own volume, and play, pause or skip a video or
   another media player (`playerctl` needed), leaving Spotify to its own tools unless you mean everything.
   It can list your open windows, show one, move it to another workspace, make it fullscreen or float,
-  and close it the way its close button does (asking first). It never moves, resizes, closes or opens
-  anything beside a fullscreen window, nor the fullscreen window itself, since a fullscreen game can crash
-  when that happens. A screenshot of the
+  and close it the way its close button does (asking first). The window tools never move, resize, close or open
+  anything beside a fullscreen window, and leave the fullscreen window itself alone apart from focusing it
+  or taking it out of fullscreen, since a fullscreen game can crash when that happens. Stopping a
+  fullscreen program (a frozen game) is a different request: it is still yours to make, after your confirm
+  key, but a program with a window beside a fullscreen one is not stopped. A screenshot of the
   screen, a workspace or one window is saved where Omarchy keeps screenshots and copied to the
   clipboard, and Jarvis looks at it too when its model can see pictures. A workspace or window that is
   not on screen is captured without switching to it (`grim` needed). Ask it to tell you when

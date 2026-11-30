@@ -19,11 +19,13 @@ from jarvis.operations import (
     UncertainOutcomeError,
     request_scope,
 )
+from jarvis.pc import power
 from jarvis.pc.power import DELAY_S, SYSTEMCTL, SYSTEMD_RUN, UNIT, PowerOps, Ran
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
 
 def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -190,7 +192,13 @@ def test_a_refusal_says_what_the_request_was_and_that_the_owner_can_ask() -> Non
     assert "Say that only the owner can ask for this." in str(heard.value)
 
 
-def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner() -> None:
+def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uwsm = tmp_path / "uwsm"
+    uwsm.touch()
+    monkeypatch.setattr(power, "UWSM", str(uwsm))  # log_out exists only where uwsm is installed
+
     said = _set(PowerOps(Launcher()), {"action": "log_out"})
 
     assert "log the owner out" in said

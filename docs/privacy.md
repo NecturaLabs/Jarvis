@@ -47,7 +47,8 @@ you ask Jarvis to forget the conversation, and when Jarvis stops ([ADR 0003](adr
 Under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)), what people heard in PC audio ask for runs as
 your own request would, with three exceptions that are refused for them in code: changing the volume (the
 PC's or Spotify's; asking what it is still works), a serious action such as shutting down the PC, and
-closing a window or stopping a program that a request heard in PC audio did not open.
+closing a window or stopping a program that a request heard in PC audio did not open (it may also focus, move,
+float or fullscreen only a window it opened).
 `JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there
 (mode 0600) for debugging. Output recordings are independent of this setting.
 

@@ -644,7 +644,19 @@ def _motion(rig: Rig) -> None:
 
 def _frozen_for(seconds: int) -> list[str]:
     said = {60: "about a minute", 70: "about a minute", 180: "about 3 minutes"}[seconds]
-    return [f"Heads up: worker seems frozen. Its picture has not changed for {said}."]
+    return [f"Heads up: worker's picture has not changed for {said}, so it may be frozen."]
+
+
+def test_a_freeze_line_says_what_was_seen_and_not_that_the_program_is_hung(rig: Rig) -> None:
+    _freeze_start(rig, every_s=10)
+    _motion(rig)
+    _window_process(rig, ticks=20_000)
+    assert rig.tick(90) == []
+    assert rig.tick(90) == _frozen_for(180)
+
+    assert rig.watch.written_lines == [
+        "Heads up: worker's picture has not changed for 180 seconds, so it may be frozen."
+    ]
 
 
 @pytest.mark.parametrize("changes", [0, 1])
