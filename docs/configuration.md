@@ -934,14 +934,18 @@ be spoken over.
 
 | Key | Default | What it does |
 |---|---|---|
-| `name` | `Jarvis` | What the assistant calls itself, up to 40 characters. It is also dropped from the start or end of a request ("Jarvis, pause") and leads the speech-to-text hint. The wake phrase is fixed by the wake word model and does not follow the name. |
-| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 300 characters: the prompt opens "You are {name}, {personality}." |
-| `traits` | composed and unflappable; polite and a little formal; a dry, understated wit, used sparingly; precise; candid; loyal to the owner's interests and boundaries | How it comes across: up to 8 traits of up to 100 characters each. They shape only how it says things: the prompt's rules on what it does and how long it answers come first. |
-| `address` | empty | How it addresses you now and then, such as `sir`, up to 30 characters; never in every sentence. Empty uses no form of address. |
+| `name` | `Jarvis` | What the assistant calls itself, up to 40 characters. `jarvis setup --name` and the chat's `/config` set it. It is also dropped from the start or end of a request ("Jarvis, pause") and leads the speech-to-text hint. The wake phrase is fixed by the wake word model and does not follow the name. |
+| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 300 characters: the prompt opens "You are {name}, {personality}." `--personality` and `/config`. |
+| `traits` | composed and unflappable; polite and a little formal; a dry, understated wit, used sparingly; precise; candid; loyal to the owner's interests and boundaries | How it comes across: up to 8 traits of up to 100 characters each. They shape only how it says things: the prompt's rules on what it does and how long it answers come first. `--traits` and `/config` take them in one line, separated by semicolons (the defaults hold commas). |
+| `address` | empty | How it addresses you now and then, such as `sir`, up to 30 characters; never in every sentence. Empty uses no form of address. `--address` and `/config`. |
 | `tone` | empty | The setting before `traits`: still read as one more trait, and `jarvis doctor` says to move it into `traits`. |
 | `addendum` | empty | Your own extra instructions, added to the system prompt. |
 
-Every value is one line of printable text. A style you ask for by voice ("talk like a pirate", `set_persona`)
+Every value is one line of printable text. `jarvis setup` writes only the flags it is given and refuses a value over
+its limit, naming the key; the chat's `/config` has a Persona tab where Enter opens a value for typing, Enter saves,
+Esc keeps the old one, and a value over its limit is refused on the row in plain words with nothing saved. A change
+reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
+A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line.
 
 ## `[sing]`: how Jarvis sings

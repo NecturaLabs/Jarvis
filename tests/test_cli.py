@@ -3121,6 +3121,148 @@ def test_setup_without_a_run_config_saves_the_config_and_says_what_comes_next(
     assert calls == []
 
 
+@pytest.mark.usefixtures("home")
+def test_setup_flags_write_the_persona(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_subprocess(monkeypatch)
+
+    assert (
+        main(
+            [
+                "setup",
+                "--name",
+                "Friday",
+                "--personality",
+                "a calm assistant for the owner's PC",
+                "--traits",
+                "warm, but brief; patient",
+                "--address",
+                "boss",
+            ]
+        )
+        == 0
+    )
+
+    persona = config.load().persona
+    assert persona.name == "Friday"
+    assert persona.personality == "a calm assistant for the owner's PC"
+    assert persona.traits == ("warm, but brief", "patient")  # split on semicolons, not commas
+    assert persona.address == "boss"
+
+
+@pytest.mark.usefixtures("home")
+def test_setup_with_persona_flags_still_answers_an_agent_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub_subprocess(monkeypatch)
+
+    assert main(["setup", "--agent", "--name", "Friday"]) == 0
+
+    answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (answer["command"], answer["ok"], answer["exit"]) == ("setup", True, 0)
+    assert config.load().persona.name == "Friday"
+
+
+@pytest.mark.usefixtures("home")
+def test_setup_leaves_the_persona_alone_without_its_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_subprocess(monkeypatch)
+    config.save(config.Config(persona=config.PersonaConfig(name="Friday", address="boss")))
+
+    assert main(["setup", "--address", ""]) == 0  # an empty value clears it
+
+    persona = config.load().persona
+    assert (persona.name, persona.address) == ("Friday", "")
+    assert persona.traits == config.PERSONA_TRAITS
+
+
+@pytest.mark.parametrize(
+    ("flags", "said"),
+    [
+        (["--name", "  "], "name must not be empty"),
+        (["--name", "n" * 41], "persona.name must be one line of at most 40"),
+        (["--personality", "p\x07q"], "persona.personality must be one line"),
+        (["--traits", ";".join(["trait"] * 9)], "at most 8 traits"),
+        (["--address", "a" * 31], "persona.address must be one line of at most 30"),
+    ],
+)
+def test_setup_refuses_an_invalid_persona_and_writes_nothing(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+    said: str,
+) -> None:
+    calls = _stub_subprocess(monkeypatch)
+
+    assert main(["setup", *flags]) == 2
+
+    err = capsys.readouterr().err
+    assert said in err
+    assert "Value error" not in err  # the message alone, not pydantic's wrapping
+    assert calls == []
+    assert not (home / "config").exists()
+
+
+def test_the_chat_sets_the_persona_as_text_and_audits_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+
+    cli._set_shared("persona.name", "  Friday ")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli._set_shared("persona.traits", "calm; precise ;; warm, but brief")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli._set_shared("persona.address", "")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+
+    persona = config.load().persona
+    assert persona.name == "Friday"
+    assert persona.traits == ("calm", "precise", "warm, but brief")
+    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    assert shown["persona.name"].value == "Friday"
+    assert shown["persona.traits"].value == "calm; precise; warm, but brief"
+    assert shown["persona.name"].text
+    assert shown["persona.name"].section == "Persona"
+    assert shown["persona.name"].values == ()
+    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
+    assert [(e["event"], e["setting"]) for e in events] == [
+        ("setting_changed", "persona.name"),
+        ("setting_changed", "persona.traits"),
+        ("setting_changed", "persona.address"),
+    ]
+
+
+def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+
+    cli._set_shared("persona.traits", str(shown["persona.traits"].value))  # pyright: ignore[reportPrivateUsage] - the chat's hook
+
+    assert config.load().persona.traits == config.PERSONA_TRAITS
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "said"),
+    [
+        ("persona.name", "", "The name must not be empty"),
+        ("persona.personality", "x" * 301, "The personality must be one line of at most 300"),
+        ("persona.traits", ";".join(["t"] * 9), "The traits list holds at most 8 traits"),
+        ("persona.traits", "t" * 101, "Each trait must be one line of at most 100"),
+        ("persona.address", "a\x07", "The form of address must be one line of at most 30"),
+    ],
+)
+def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
+    monkeypatch: pytest.MonkeyPatch, key: str, value: str, said: str
+) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    before = paths.config_file().read_text(encoding="utf-8")
+
+    with pytest.raises(config.ConfigError, match=f"^{said}"):
+        cli._set_shared(key, value)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+
+    assert paths.config_file().read_text(encoding="utf-8") == before
+    assert not paths.audit_file().exists()
+
+
 def test_doctor_fails_a_run_config_it_cannot_use_and_says_how_to_fix_it(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

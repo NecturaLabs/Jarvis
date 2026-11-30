@@ -17,7 +17,7 @@ from rich.text import Text
 from test_pictures import claimed_png
 from textual import events
 from textual.containers import VerticalScroll
-from textual.widgets import Markdown, OptionList, Static
+from textual.widgets import Input, Markdown, OptionList, Static
 
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
@@ -45,7 +45,7 @@ from jarvis.chat.widgets import (
     Request,
     todo_panel,
 )
-from jarvis.config import ChatConfig, FilesConfig
+from jarvis.config import ChatConfig, ConfigError, FilesConfig
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
 from jarvis.operations import Notice, Registry
 from jarvis.paths import acp_sessions_dir
@@ -1676,6 +1676,159 @@ def test_esc_or_moving_away_leaves_a_risky_setting_off() -> None:
 
     _run(test, app)
     assert values["boundaries.bypass_consent"] is False
+
+
+def _persona_services(
+    values: dict[str, object], *, refuse: str = "", changes: list[tuple[str, object]] | None = None
+) -> Services:
+    """The persona's text settings: `refuse` is what saving says, as the config's check does."""
+    from jarvis.chat.app import SharedSetting  # ruff: ignore[import-outside-top-level] - only these tests
+
+    def shared() -> list[SharedSetting]:
+        return [
+            SharedSetting(
+                "persona.name",
+                "Name",
+                (),
+                values["persona.name"],
+                "Persona",
+                "What it calls itself.",
+            ),
+            SharedSetting(
+                "persona.address",
+                "Form of address",
+                (),
+                values["persona.address"],
+                "Persona",
+                "How it addresses you.",
+                zero="none",
+            ),
+        ]
+
+    def change(key: str, value: object) -> None:
+        if refuse:
+            raise ConfigError(refuse)
+        values[key] = value
+        if changes is not None:
+            changes.append((key, value))
+
+    return Services(shared=shared, set_shared=change, apply=lambda: None)
+
+
+async def _open_persona(pilot: Pilot[None], app: ChatApp) -> None:
+    await _type(pilot, "/config")
+    await _until(pilot, lambda: app.query_one("#settings").display)
+    await _open_tab(pilot, "Persona")
+
+
+def _editing(app: ChatApp) -> bool:
+    return bool(app.query_one("#settings-edit").display)
+
+
+def test_a_text_setting_is_edited_in_place_and_saved_on_enter() -> None:
+    values: dict[str, object] = {"persona.name": "Jarvis", "persona.address": ""}
+    app = _app(session=FakeSession(), services=_persona_services(values))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_persona(pilot, app)
+        assert "Jarvis" in _settings_text(app)
+        assert "none" in _settings_text(app)  # an empty form of address is said as none
+        await pilot.press("enter")
+        await _until(pilot, lambda: _editing(app))
+        edit = app.query_one("#settings-edit", Input)
+        assert edit.value == "Jarvis"  # the value in force, to change
+        assert "Applies to the voice when you close settings" in _settings_text(app)
+        for _ in "Jarvis":
+            await pilot.press("backspace")
+        await pilot.press(*"Friday")
+        await pilot.press("enter")
+        await _until(pilot, lambda: values["persona.name"] == "Friday")
+        await _until(pilot, lambda: not _editing(app))
+        assert "Friday" in _settings_text(app)
+        assert "restarts when you close settings" in _settings_text(app)
+        await pilot.press("down", "enter")  # the form of address starts empty
+        await _until(pilot, lambda: _editing(app))
+        assert not app.query_one("#settings-edit", Input).value
+        await pilot.press(*"sir")
+        await pilot.press("enter")
+        await _until(pilot, lambda: values["persona.address"] == "sir")
+
+    _run(test, app)
+
+
+def test_esc_keeps_the_old_text_and_enter_on_the_same_text_saves_nothing() -> None:
+    values: dict[str, object] = {"persona.name": "Jarvis", "persona.address": ""}
+    changes: list[tuple[str, object]] = []
+    app = _app(session=FakeSession(), services=_persona_services(values, changes=changes))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_persona(pilot, app)
+        await pilot.press("enter")
+        await _until(pilot, lambda: _editing(app))
+        await pilot.press(*"xyz")
+        await pilot.press("escape")  # leaves the edit, not the screen
+        await _until(pilot, lambda: not _editing(app))
+        assert app.query_one("#settings").display
+        assert changes == []
+        assert "Jarvis" in _settings_text(app)
+        assert "xyz" not in _settings_text(app)
+        await pilot.press("enter")
+        await _until(pilot, lambda: _editing(app))
+        await pilot.press("enter")  # unchanged: nothing to save
+        await _until(pilot, lambda: not _editing(app))
+        assert changes == []
+        await pilot.press("escape")
+        await _until(pilot, lambda: app.query_one("#prompt").display)
+
+    _run(test, app)
+
+
+def test_a_refused_text_says_why_on_the_row_and_keeps_the_edit_open_and_saves_nothing() -> None:
+    values: dict[str, object] = {"persona.name": "Jarvis", "persona.address": ""}
+    changes: list[tuple[str, object]] = []
+    app = _app(
+        session=FakeSession(),
+        services=_persona_services(values, refuse="The name must not be empty.", changes=changes),
+    )
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_persona(pilot, app)
+        await pilot.press("enter")
+        await _until(pilot, lambda: _editing(app))
+        for _ in "Jarvis":
+            await pilot.press("backspace")
+        await pilot.press("enter")
+        await _until(pilot, lambda: "The name must not be empty." in _settings_text(app))
+        assert _editing(app)  # still open, with what was typed, to correct
+        assert changes == []
+        assert values["persona.name"] == "Jarvis"
+        assert "restarts when you close settings" not in _settings_text(app)  # nothing changed
+        await pilot.press("x")  # typing clears the message
+        await _until(pilot, lambda: "must not be empty" not in _settings_text(app))
+        await pilot.press("escape")
+        await _until(pilot, lambda: not _editing(app))
+        assert "Jarvis" in _settings_text(app)
+        assert "must not be empty" not in _settings_text(app)
+
+    _run(test, app)
+
+
+def test_typing_in_a_text_setting_never_searches_or_runs_a_key_of_the_screen() -> None:
+    values: dict[str, object] = {"persona.name": "Jarvis", "persona.address": ""}
+    app = _app(session=FakeSession(), services=_persona_services(values))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_persona(pilot, app)
+        await pilot.press("enter")
+        await _until(pilot, lambda: _editing(app))
+        await pilot.press("a", "space", "b")  # a space and letters belong to the text
+        panel = app.query_one("#settings", SettingsPanel)
+        assert not panel.searched
+        typed = app.query_one("#settings-edit", Input).value
+        assert typed == "a b"  # typing replaced the selected text
+        assert "esc keep the old value" in panel.hint[0]
+
+    _run(test, app)
 
 
 def test_config_shows_sections_and_what_each_setting_does_and_left_steps_back() -> None:

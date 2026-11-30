@@ -20,11 +20,11 @@ from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
-from textual import events  # ruff: ignore[typing-only-third-party-import] - Textual reads handler annotations
+from textual import events, on
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.message import Message
-from textual.widgets import OptionList, Static
+from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from jarvis.chat.widgets import ACCENT, CHEVRON
@@ -47,11 +47,16 @@ NOW = "now"  # when a change takes effect: at once
 NEXT_CHAT = "next chat"  # ... when the chat opens again
 ON_CLOSE = "on close"  # ... when the screen closes (the voice service restarts)
 NOW_AND_ON_CLOSE = "now, on close"  # ... in this chat at once, and for the voice on close
+NEXT_CHAT_AND_ON_CLOSE = (
+    "next chat, on close"  # ... for the voice on close, for the chat on reopening
+)
 APPLIES = {
     NOW: "Applies at once.",
     NEXT_CHAT: "Applies the next time the chat opens.",
     ON_CLOSE: "Applies to the voice when you close settings.",
     NOW_AND_ON_CLOSE: "Applies at once, and to the voice when you close settings.",
+    NEXT_CHAT_AND_ON_CLOSE: "Applies to the voice when you close settings, and to the chat the "
+    "next time it opens.",
 }
 RESTART_NOTE = "The voice service restarts when you close settings."
 RESTART_NOTE_SHORT = "Restarts when you close settings."
@@ -65,6 +70,7 @@ HINTS = (
     "↑↓ · enter · tab · esc",
 )
 TAB_HINTS = ("←→ section · ↓ settings · type to search · esc close", "←→ section · esc close")
+EDIT_HINTS = ("enter save · esc keep the old value", "enter · esc")
 PICKER_HINTS = ("↑↓ choose · enter pick · esc back", "↑↓ · enter · esc")
 SEARCH_HINTS = (
     "↑↓ select · enter change · backspace erases · esc clears the search",
@@ -88,13 +94,13 @@ def _duration(seconds: float) -> str:
 def shown(value: object, unit: str = "", zero: str = "") -> str:
     """Return a value as the settings show it: on and off for a yes or no, a length of time short.
 
-    A `unit` of "seconds" is shown as 30 s, 10 min or 4 h, and `zero` is the word for 0 in a
-    setting where 0 means something ("never", "none").
+    A `unit` of "seconds" is shown as 30 s, 10 min or 4 h, and `zero` is the word for 0, or for
+    empty text, in a setting where that means something ("never", "none").
     """
     named = {True: "on", False: "off"}
     if isinstance(value, bool):
         return named[value]
-    if zero and value == 0:
+    if zero and value in {0, ""}:
         return zero
     if unit == "seconds" and isinstance(value, int | float):
         return _duration(value)
@@ -107,7 +113,9 @@ class Row:
 
     `risky` is what turning it on means, said before it is turned on; while it is on, the row is
     marked. `unit` and `zero` say how a number is shown (`shown`). A `tool` row has no choices of
-    its own: Enter moves it to the next stricter setting, and `note` is what is said after it.
+    its own: Enter moves it to the next stricter setting, and `note` is what is said after it. An
+    `edit` row holds text typed in place of a pick: Enter opens it for typing, Enter saves, Esc
+    keeps the old text.
     """
 
     id: str
@@ -121,6 +129,7 @@ class Row:
     zero: str = ""
     tool: bool = False
     note: str = ""
+    edit: bool = False
 
     @property
     def toggle(self) -> bool:
@@ -147,6 +156,8 @@ class Row:
 
     def step(self, by: int) -> object:
         """Return the value `by` places on from the one in force, round the choices."""
+        if not self.choices:
+            return self.value
         if self.value not in self.choices:
             return self.choices[0]
         return self.choices[(self.choices.index(self.value) + by) % len(self.choices)]
@@ -331,6 +342,15 @@ class SettingsPanel(Vertical):
             super().__init__()
             self.row_id = row_id
 
+    class Edited(Message):
+        """Enter on a text setting being edited: `text` was typed, to be checked and saved."""
+
+        def __init__(self, row_id: str, text: str) -> None:
+            """Say that the setting `row_id` was typed `text`."""
+            super().__init__()
+            self.row_id = row_id
+            self.text = text
+
     class Redrawn(Message):
         """The panel drew again: its keys may have changed (a search, a picker, the tab row)."""
 
@@ -343,6 +363,8 @@ class SettingsPanel(Vertical):
         self._tabs_focus = False  # the keyboard is on the tab row
         self._picking: Row | None = None
         self._pending: Pending | None = None
+        self._editing: Row | None = None
+        self._refusal = ""  # why the text typed was refused, said in the footer until it changes
         self._restart = False
         self._pointed: int | None = None
         self._label_width = 0
@@ -353,6 +375,9 @@ class SettingsPanel(Vertical):
         yield Static("", id="settings-tabs", markup=False)
         yield Static("", id="settings-search", markup=False)
         yield SettingList(id="settings-list")
+        field = Input(id="settings-edit")
+        field.display = False
+        yield field
         yield Static("", id="settings-footer", markup=False)
 
     @property
@@ -392,11 +417,13 @@ class SettingsPanel(Vertical):
     def row(self) -> Row | None:
         """The setting the keyboard is on."""
         found = self._row_at(self.options.highlighted)
-        return None if self._picking is not None else found
+        return None if self._picking is not None or self._editing is not None else found
 
     @property
     def hint(self) -> tuple[str, ...]:
         """The keys that work now, from the longest wording to the shortest."""
+        if self._editing is not None:
+            return EDIT_HINTS
         if self._picking is not None:
             return PICKER_HINTS
         if self._tabs_focus:
@@ -411,6 +438,7 @@ class SettingsPanel(Vertical):
         self._picking = None
         self._pending = None
         self._restart = False
+        self._stop_editing()
 
     def show(
         self,
@@ -421,6 +449,8 @@ class SettingsPanel(Vertical):
         restart: bool = False,
     ) -> None:
         """List `sections`, pointing at the setting `highlighted` (else the first of the tab)."""
+        if self._editing is not None:  # what was typed is saved, or this is not the edit's screen
+            self._stop_editing()
         self._sections = tuple(sections)
         self._tab = min(self._tab, max(0, len(self._sections) - 1))
         self._pending = pending
@@ -432,8 +462,54 @@ class SettingsPanel(Vertical):
         self._picking = row
         self._draw(None)
 
+    def _edit(self, row: Row) -> None:
+        """Open the text of `row` for typing, with the text in force to change."""
+        self._editing = row
+        self._refusal = ""
+        field = self.query_one("#settings-edit", Input)
+        field.value = str(row.value)
+        field.display = True
+        field.focus()
+        self._redraw_edit()
+
+    def refuse(self, why: str) -> None:
+        """Say in the footer why the text typed was not saved; the field stays open to correct."""
+        self._refusal = why
+        self._redraw_edit()
+
+    def _stop_editing(self) -> None:
+        """Close the field and put the keys back on the list."""
+        self._editing = None
+        self._refusal = ""
+        self.query_one("#settings-edit", Input).display = False
+        self.options.focus()
+
+    def _redraw_edit(self) -> None:
+        self._redraw_header()
+        self._redraw_footer()
+        self.post_message(self.Redrawn())
+
+    @on(Input.Changed, "#settings-edit")
+    def _typed(self, event: Input.Changed) -> None:
+        """Typing again takes back a refusal: it was about the text before."""
+        event.stop()
+        if self._refusal:
+            self._refusal = ""
+            self._redraw_footer()
+
+    @on(Input.Submitted, "#settings-edit")
+    def _sent(self, event: Input.Submitted) -> None:
+        """Enter in the field: the text is sent to be checked and saved."""
+        event.stop()
+        if self._editing is not None:
+            self.post_message(self.Edited(self._editing.id, event.value))
+
     def escape(self) -> bool:
-        """Esc: close a picker, else clear the search; whether it did either."""
+        """Esc: leave a text as it was, else close a picker or clear the search; whether it did."""
+        if self._editing is not None:
+            self._stop_editing()
+            self._redraw_edit()
+            return True
         if self._picking is not None:
             row, self._picking = self._picking, None
             self._draw(row.id)
@@ -512,7 +588,9 @@ class SettingsPanel(Vertical):
         row = next((r for r in self.rows if r.id == row_id), None)
         if row is None:
             return
-        if row.tool or row.toggle or self._pending is not None:
+        if row.edit:
+            self._edit(row)
+        elif row.tool or row.toggle or self._pending is not None:
             self.post_message(self.Activated(row.id))
         else:
             self.pick_from(row)
@@ -680,7 +758,10 @@ class SettingsPanel(Vertical):
             tabs.append(f" {MORE_AFTER}", style=DIM)
         self.query_one("#settings-tabs", Static).update(tabs)
         search = Text(no_wrap=True, overflow="ellipsis")
-        if self._picking is not None:
+        if self._editing is not None:
+            search.append(self._editing.name, style="bold")
+            search.append("  type the text", style=DIM)
+        elif self._picking is not None:
             search.append(self._picking.name, style="bold")
             search.append("  choose a value", style=DIM)
         elif self._search:
@@ -705,7 +786,13 @@ class SettingsPanel(Vertical):
         tail: list[Text] = []
         row = self.row
         picking = self._picking
-        if picking is not None:
+        editing = self._editing
+        if editing is not None:
+            head.append(editing.about, style=DIM)
+            if self._refusal:
+                tail.append(Text(self._refusal, style=DANGER))
+            tail.append(Text(APPLIES[editing.applies], style=DIM))
+        elif picking is not None:
             head.append(picking.about, style=DIM)
             tail.append(Text(APPLIES[picking.applies], style=DIM))
         elif row is not None:

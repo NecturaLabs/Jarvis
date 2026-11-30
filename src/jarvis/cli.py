@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO, cast
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
+
 from jarvis import (
     __version__,
     acp,
@@ -464,6 +466,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Strata's run config for coding mode's own model (an empty value unsets it)",
     )
     setup.add_argument(
+        "--name", default=None, metavar="NAME", help="what the assistant calls itself (persona)"
+    )
+    setup.add_argument(
+        "--personality",
+        default=None,
+        metavar="TEXT",
+        help='what it is, in one line (persona; the prompt opens "You are <name>, <TEXT>.")',
+    )
+    setup.add_argument(
+        "--traits",
+        default=None,
+        metavar="TRAITS",
+        help=f"how it comes across, up to 8 traits separated by {TRAIT_SEPARATOR!r} (persona)",
+    )
+    setup.add_argument(
+        "--address",
+        default=None,
+        metavar="WORD",
+        help="how it addresses you now and then, such as sir (persona; empty for none)",
+    )
+    setup.add_argument(
         "--mic",
         default=None,
         metavar="NODE",
@@ -728,6 +751,28 @@ def _remote_setup_settings(
     return updates
 
 
+def _setup_persona(args: argparse.Namespace, current: config.PersonaConfig) -> config.PersonaConfig:
+    """Return `[persona]` with the flags given set; the rest stays as it is.
+
+    Raises:
+        ConfigError: a value is refused; the message names the key and the limit.
+    """
+    given: dict[str, object] = {
+        key: value
+        for key, value in {
+            "name": args.name,
+            "personality": args.personality,
+            "traits": None if args.traits is None else _traits_of(args.traits),
+            "address": args.address,
+        }.items()
+        if value is not None
+    }
+    try:
+        return config.PersonaConfig.model_validate(current.model_dump() | given)
+    except ValidationError as exc:
+        raise config.ConfigError(_refused(exc)) from exc
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """Write the config, key and units for the selected role."""
     current = _load()
@@ -735,6 +780,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         return int(current.strata.mode == "local" and current.strata.run_config == Path())
     try:
         role = _setup_role(args, current)
+        persona = _setup_persona(args, current.persona)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
@@ -758,6 +804,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "spotify": spotify,
             "strata": current.strata.model_copy(update=strata_updates | role),
             "audio": audio,
+            "persona": persona,
             "model": current.model.model_copy(update={"base_url": ""})
             if role["mode"] != "local"
             else current.model,
@@ -1131,6 +1178,17 @@ def _chat_details(cfg: config.Config) -> list[tuple[str, str]]:
     ]
 
 
+PERSONA = "Persona"  # the /config tab the persona's text settings are under
+_PERSONA_WORDS = (  # how /config names each `[persona]` key in a refusal, longest key first
+    ("each of persona.traits", "Each trait"),
+    ("persona.personality", "The personality"),
+    ("persona.traits", "The traits list"),
+    ("persona.address", "The form of address"),
+    ("persona.name", "The name"),
+)
+TRAIT_SEPARATOR = ";"  # between traits in one text field: the default traits hold commas
+
+
 @dataclass(frozen=True, slots=True)
 class _Shared:
     """One of Jarvis's own settings the chat's /config shows beside its own."""
@@ -1143,7 +1201,7 @@ class _Shared:
     about: str
     risky: str = ""  # what turning it on means, said before it is turned on
     unit: str = ""  # "seconds": shown as 30 s, 10 min, 4 h
-    zero: str = ""  # the word /config shows for 0, where 0 means something
+    zero: str = ""  # the word /config shows for 0 (or for empty text), where it means something
 
 
 SHARED_SETTINGS: tuple[_Shared, ...] = (
@@ -1239,6 +1297,41 @@ SHARED_SETTINGS: tuple[_Shared, ...] = (
         "Spoken requests that are programming work will switch the mode by themselves, and "
         "Jarvis is silent while a separate coding model loads.",
     ),
+    _Shared(
+        "persona",
+        "name",
+        "Name",
+        (),
+        PERSONA,
+        "What the assistant calls itself, up to 40 characters. The wake word does not follow it.",
+    ),
+    _Shared(
+        "persona",
+        "personality",
+        "Personality",
+        (),
+        PERSONA,
+        'What it is, in one line of up to 300 characters: the prompt opens "You are <name>, '
+        '<personality>."',
+    ),
+    _Shared(
+        "persona",
+        "traits",
+        "Traits",
+        (),
+        PERSONA,
+        "How it comes across: up to 8 traits of up to 100 characters, separated by semicolons. "
+        "They shape only its wording.",
+    ),
+    _Shared(
+        "persona",
+        "address",
+        "Form of address",
+        (),
+        PERSONA,
+        "How it addresses you now and then, such as sir, up to 30 characters; empty uses none.",
+        zero="none",
+    ),
 )
 
 
@@ -1270,7 +1363,7 @@ def _shared_settings() -> list[SharedSetting]:
             f"{item.section}.{item.key}",
             item.label,
             item.values,
-            getattr(_section(cfg, item.section), item.key),
+            _text_of(getattr(_section(cfg, item.section), item.key)),
             item.heading,
             item.about,
             item.risky,
@@ -1281,22 +1374,57 @@ def _shared_settings() -> list[SharedSetting]:
     ]
 
 
+def _text_of(value: object) -> object:
+    """Return a setting's value as /config shows it: the traits as one text, the rest as is."""
+    if isinstance(value, tuple):
+        return f"{TRAIT_SEPARATOR} ".join(str(part) for part in cast("tuple[object, ...]", value))
+    return value
+
+
+def _traits_of(text: str) -> tuple[str, ...]:
+    """Return the traits one text holds: the parts between semicolons, none of them empty."""
+    return tuple(part for part in (part.strip() for part in text.split(TRAIT_SEPARATOR)) if part)
+
+
+def _refused(exc: ValidationError) -> str:
+    """Return what a refused config value says: the first problem, without pydantic's wrapping."""
+    return str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+
+
+def _plain_refusal(exc: ValidationError) -> str:
+    """Return `_refused` in plain words ("The name must not be empty."), not by the config key."""
+    message = _refused(exc)
+    for key, words in _PERSONA_WORDS:
+        if message.startswith(key):
+            return f"{words}{message.removeprefix(key)}."
+    return f"{message}."
+
+
 def _set_shared(key: str, value: object) -> None:
     """Write one shared setting from the chat into the config on disk and audit it.
 
     The voice service is restarted once, when the chat's settings close (`_apply_from_chat`).
 
     Raises:
-        ConfigError: no shared setting has that key, or the value is not one of its choices.
+        ConfigError: no shared setting has that key, the value is not one of its choices, or a
+            text setting is refused (nothing is written; the message is for the owner).
     """
     found = next((s for s in SHARED_SETTINGS if f"{s.section}.{s.key}" == key), None)
-    if found is None or value not in found.values:
+    text = found is not None and not found.values and isinstance(value, str)
+    if found is None or not (text or value in found.values):
         msg = f"the chat cannot set {key} to {value!r}"
         raise config.ConfigError(msg)
     cfg = config.load()
-    was = getattr(_section(cfg, found.section), found.key)
+    was = _text_of(getattr(_section(cfg, found.section), found.key))
+    if text:
+        value = _traits_of(str(value)) if found.key == "traits" else str(value)
     changed = _with_setting(cfg, found.section, found.key, value)
-    config.save(config.Config.model_validate(changed.model_dump()))
+    try:
+        valid = config.Config.model_validate(changed.model_dump())
+    except ValidationError as exc:
+        raise config.ConfigError(_plain_refusal(exc)) from exc
+    config.save(valid)
+    value = _text_of(value)
     audit = AuditLog(paths.audit_file())
     if key == "boundaries.bypass_consent":  # recorded as `jarvis consent` records it
         audit.record("consent_changed", bypass_consent=value, source="chat")
