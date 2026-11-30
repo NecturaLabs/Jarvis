@@ -475,6 +475,48 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   not fit (a game is running), the Strata update waits for the next apply, says so, and `jarvis doctor` names
   the wait. Before, the test start loaded the model outside Jarvis's memory check, which is how a terminal was
   killed beside a game.
+- A plain "Victoria" in the time or weather tools is looked up as a city, not answered as the Australian state
+  (the state is offered beside it, as for Georgia); "Victoria, Australia" still means the state.
+- The preview server drops a connection that does not finish its request in 10 seconds and serves at most 48 at
+  once, so a program on this PC that opens many half-finished connections cannot hold a thread for each.
+- A web page that sends its answer a byte at a time is dropped when the 15 seconds for the whole read are up,
+  headers included, instead of holding the request (and one of the eight connections) for as long as it likes.
+- A web page that names a charset that is not text (`hex`, `zlib`, `idna`) is read as UTF-8 instead of failing,
+  and an address httpx cannot request (a control character, a bad internationalised name) is refused as a page
+  that cannot be read instead of failing as an internal error. The IPv4-translated form of a private address
+  (`::ffff:0:a00:1`) is refused like its IPv4 address. A compressed answer from the weather or Reddit service is
+  cut at its 1 MB cap while it is inflated, not after.
+- The calculator reads a decimal from the digits you gave it: `123456789012345678.5 - 123456789012345678` is
+  0.5 and `1.00000000000000000001 - 1` is 1e-20, not 2 and 0. `sin(pi)` and `cos(radians(90))` are 0, not
+  1.2e-16; `tan` at 90 degrees is undefined instead of a huge number. `17 mod sqrt(4)` and `17 % pi` are remainders,
+  `.5%` is a percentage, and `7%-3` is refused as unclear (write `7 % -3` or `7% - 3`).
+- Singing refuses a word that is not in Latin letters, with the reason (singing is in English), so the model
+  writes it as it sounds instead of the singer reading out the names of its characters. Fullwidth letters are
+  treated as plain ones; accented Latin letters are still sung.
+- A file Jarvis writes in parts now comes out as written: `append` no longer adds a line break to the
+  end of each part, so a part cut in the middle of a line joins the next one, and `replace` with nothing
+  leaves an empty file instead of one line break. Editing or replacing a file under your home that has a
+  second name on disk (a hard link) is refused, as reading and adding to it already were.
+- A search with a regular expression that has a conditional group, such as `(x)?(?(1)a|b)`, no longer fails
+  with an internal error, and the helper process it starts is stopped even if it cannot be reached.
+- Showing one of Jarvis's own configuration files hides more secrets: names run together (`secretkey`,
+  `accesstoken`), a singular or plural name (`credential`, `keys`, `passphrase`, `auth`), several assignments
+  on one `Environment=` line, values in an inline table or in JSON on one line, the value after
+  `--api-key`, and values that run over several lines. Private files now create every folder above them as
+  private, not only the last, and one that is not text is reported as a file error, not a crash.
+- Commands from `run_command` and `pc_shell` are now read the way bash reads them, so Jarvis asks
+  first even with consent bypassed. Before, a `#` inside a word hid the rest of the command, as did
+  a second `find -exec`, a command name held in a variable, a command passed to a wrapper as one
+  string (`watch 'sudo reboot'`), a shell reading from a pipe, and `python -c`. Any command Jarvis
+  cannot read for certain now needs your yes. Missing system, git and publishing commands were
+  added. In coding mode, a command asked for after Jarvis read a page, file or issue is asked
+  about, not run. Inside the sandbox, git's settings and hooks are read-only, so a command cannot
+  plant something that runs at your next `git status`. A scheduled job can no longer run a
+  `pc_shell` command.
+- Screen watches (`pc_watch`, `pc_watches`, `pc_watch_stop`) are offered by the running voice service. They
+  were built only for an untagged agent, so `jarvis run` never offered them. While a watch waits at the lock
+  screen, Jarvis asks whether the screen is locked less often the longer it stays locked, up to once a
+  minute, instead of every five seconds all night.
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and

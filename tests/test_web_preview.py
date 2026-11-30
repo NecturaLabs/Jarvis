@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import os
 import socket
+import time
 from errno import EBADF
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from jarvis.app import preview_starter
 from jarvis.config import Config, FilesConfig
 from jarvis.operations import OperationError
 from jarvis.pc.files import Boundary, FileRefusalError
+from jarvis.web import preview
 from jarvis.web.browser import Browser, BrowserError
 from jarvis.web.preview import FolderServer, preview_browser
 from jarvis.web.proxy import EgressProxy
@@ -220,6 +222,53 @@ def test_the_root_descriptor_closes_if_setting_up_the_server_fails(
             os.fstat(fd)
     finally:
         served.stop()
+
+
+def _closed_by_the_server(client: socket.socket, within: float) -> bool:
+    """Return whether the server closes `client`'s connection (an empty read) within `within`."""
+    client.settimeout(within)
+    try:
+        return client.recv(1) == b""
+    except TimeoutError:
+        return False
+
+
+def test_a_connection_that_never_finishes_its_request_is_dropped(
+    served: FolderServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = preview._PreviewHandler  # pyright: ignore[reportPrivateUsage]
+    assert handler.timeout == preview.READ_TIMEOUT_S  # set at all: the standard library's is None
+    monkeypatch.setattr(handler, "timeout", 0.3)
+    with socket.create_connection(("127.0.0.1", served.port)) as client:
+        client.sendall(b"GET / HT")  # no end of line, and no token needed to hold a thread
+
+        assert _closed_by_the_server(client, within=3)
+
+
+def test_connections_past_the_cap_are_closed_at_once_and_a_slot_comes_back(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preview, "MAX_CONNECTIONS", 3)
+    server = FolderServer(home / "Documents" / "site", _boundary(home))
+    server.start()
+    held: list[socket.socket] = []
+    try:
+        for _ in range(3):
+            held.append(socket.create_connection(("127.0.0.1", server.port)))
+            held[-1].sendall(b"GET / HT")
+        time.sleep(0.3)  # let the three handler threads take their slots
+
+        with socket.create_connection(("127.0.0.1", server.port)) as over:
+            assert _closed_by_the_server(over, within=3)
+
+        held.pop().close()  # one slot is free again
+        time.sleep(0.3)
+        page = _get(server.port, _from_proxy(server, b"GET / HTTP/1.0\r\n\r\n"))
+        assert page.endswith(b"<h1>Built</h1>")
+    finally:
+        for client in held:
+            client.close()
+        server.stop()
 
 
 def test_a_directory_without_its_slash_redirects_and_serves_html(

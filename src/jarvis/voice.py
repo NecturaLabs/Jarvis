@@ -292,6 +292,7 @@ RESUME_AFTER_S = 2.0
 PC_ECHO_WAIT_S = 2 * FRAME_S  # give the PC wake detector two frames to catch up to the mic
 SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speech or a line
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
+SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
 SORRY_INTERNAL = "Sorry, something went wrong on my side."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
 WAKING = "One moment, waking up."
@@ -422,6 +423,7 @@ class _Screens:
     active_at: float = -math.inf  # when the last of them happened (the loop's clock)
     locked_at: float = -math.inf  # when the screen lock was last asked about, and what it said
     locked: bool = False
+    locked_for: float = SCREEN_LOCK_CACHE_S  # how long that answer is kept
 
 
 class _Speaker(Protocol):
@@ -1657,10 +1659,19 @@ class VoiceLoop:
             screens.active_at = self._clock()
 
     def _screen_locked(self, screens: _Screens) -> bool:
-        """Whether the screen is locked, asked at most every few seconds (it starts a program)."""
+        """Whether the screen is locked, asked at most every few seconds (it starts a program).
+
+        While the answer stays "locked" it is kept twice as long each time, up to a minute, so a
+        watch waiting through a night at the lock screen starts the query about once a minute.
+        """
         now = self._clock()
-        if now - screens.locked_at >= SCREEN_LOCK_CACHE_S:
+        if now - screens.locked_at >= screens.locked_for:
+            was = screens.locked
             screens.locked, screens.locked_at = self._locked(), now
+            stays = was and screens.locked
+            screens.locked_for = (
+                min(screens.locked_for * 2, SCREEN_LOCK_MAX_S) if stays else SCREEN_LOCK_CACHE_S
+            )
         return screens.locked
 
     def _screen_quiet(self, screens: _Screens, *, grace: bool) -> bool:

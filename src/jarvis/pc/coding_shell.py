@@ -9,17 +9,26 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
 - the system (`/usr`, `/etc`) is read-only, and the tools `[coding.shell] tool_paths` names (bun
   and node installs) are read-only and on `PATH`;
 - the project folder is the only place it can write, besides its own empty `/tmp` and home,
-  which go when it ends; the owner's home, keys and other projects are not there at all;
+  which go when it ends; the owner's home, keys and other projects are not there at all. Inside
+  it, git's own executable configuration is read-only: the repository's `config` and
+  `config.worktree`, its `hooks` and `info` (and the same for its submodules and worktrees), so a
+  command can commit and fetch but cannot plant a hook, an alias or `core.fsmonitor` for the
+  owner's next `git status` outside the sandbox. A repository the command makes itself is not
+  covered;
 - it reaches the network, so `bun add` and `git clone` work, but connects only to TCP ports 53, 80
   and 443 (Landlock, applied by the system's `python3` before the command starts), so it cannot
-  open a TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging
+  open a TCP connection to this PC's own services on other ports (T3 Code, a browser's debugging
   port, a model server); it cannot reach other processes' abstract sockets or signal them
-  either. A kernel without Landlock's network rules (ABI 6, Linux 6.12) runs nothing;
+  either. The fence is by port, not by address: the home network and the tailnet are reachable
+  on those three ports, which the web tools refuse. A kernel without Landlock's network rules
+  (ABI 6, Linux 6.12) runs nothing;
 - every process it started is killed when it ends: nothing is left running.
 
 The folder must be one the file operations may write (`Boundary.writable`), never a write root
 itself or the workspace root. A command is `confirm`: with consent bypassed it runs unasked,
-unless it is serious (`jarvis.pc.serious`), which is always asked. Its output is other
+unless it is serious (`jarvis.pc.serious`), which is always asked. A command in a request that
+outside text came into (a page, a file, an issue) is serious too, so an injected command is never
+run unasked. Its output is other
 programs' words, kept as data (`Origin.SHELL`).
 """
 
@@ -57,6 +66,10 @@ PYTHON = "/usr/bin/python3"
 NET_PORTS = (53, 80, 443)  # the TCP ports a command may connect to: DNS, HTTP and HTTPS
 LANDLOCK_ABI = 6  # network rules (4) and scoping of abstract sockets and signals (6)
 FENCED = 126  # the exit status when the fence could not be put up: nothing ran
+OUTSIDE_TEXT = "outside text came into this request"
+# What in a git folder can make git run a program: read-only inside the sandbox.
+GIT_FILES = ("config", "config.worktree")
+GIT_FOLDERS = ("hooks", "info")
 # Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command: a
 # Landlock domain that allows TCP connects only to `NET_PORTS` and keeps abstract Unix sockets
 # and signals inside, then the shell. Binding stays open, so a project's own server can listen.
@@ -161,6 +174,7 @@ class CodingShell:
             *(part for tool in tools for part in ("--ro-bind", str(tool), str(tool))),
             *("--dir", SANDBOX_HOME),
             *("--bind", str(folder), str(folder)),
+            *_git_guard(folder),
             *("--chdir", str(folder)),
         ]
         environment = {
@@ -231,7 +245,14 @@ class CodingShell:
 
     @staticmethod
     def serious(args: dict[str, Any]) -> str:
-        """Return why this command is serious (`jarvis.pc.serious`), or ""."""
+        """Return why this command is serious (`jarvis.pc.serious`), or "".
+
+        A command in a request that outside text came into is serious whatever it says: the
+        text may have asked for it.
+        """
+        request = current_request()
+        if request is not None and request.outside:
+            return OUTSIDE_TEXT
         return serious_command(str(args.get("command", "")))
 
     def run(self, args: dict[str, Any]) -> Result:
@@ -316,3 +337,53 @@ class CodingShell:
                 audit_text=False,
             ),
         ]
+
+
+def _git_guard(folder: Path) -> list[str]:
+    """Return bwrap's mounts that keep git's executable configuration in `folder` read-only.
+
+    The project's `.git` folder is bound onto itself, so it cannot be renamed or replaced, and
+    its `config`, `config.worktree`, `hooks` and `info` are bound read-only over it; the same for
+    each submodule's and worktree's git folder. A `hooks` or `info` folder that is missing gets
+    an empty read-only one, so a command cannot make it. Objects, refs and the index stay
+    writable: commits and fetches work.
+    """
+    top = folder / ".git"
+    if top.is_symlink() or not top.is_dir():
+        return []  # none, or a worktree's `.git` file pointing outside the project
+    mounts = ["--bind", str(top), str(top)]
+    for gitdir in [top, *_inner_git_dirs(top)]:
+        for name in GIT_FILES:
+            path = gitdir / name
+            if path.is_file() and not path.is_symlink():
+                mounts += ["--ro-bind", str(path), str(path)]
+        for name in GIT_FOLDERS:
+            path = gitdir / name
+            if path.is_dir() and not path.is_symlink():
+                mounts += ["--ro-bind", str(path), str(path)]
+            elif gitdir == top and not path.exists() and not path.is_symlink():
+                mounts += ["--tmpfs", str(path), "--remount-ro", str(path)]
+    return mounts
+
+
+def _inner_git_dirs(gitdir: Path) -> list[Path]:
+    """Return the git folders inside `gitdir`: its worktrees' and its submodules' at any depth."""
+    found: list[Path] = []
+    worktrees = gitdir / "worktrees"
+    if worktrees.is_dir() and not worktrees.is_symlink():
+        found += [path for path in sorted(worktrees.iterdir()) if _is_git_dir(path)]
+    waiting = [gitdir / "modules"]  # a submodule's name may hold slashes: modules/a/b
+    while waiting:
+        holder = waiting.pop()
+        if not holder.is_dir() or holder.is_symlink():
+            continue
+        for path in sorted(holder.iterdir()):
+            if _is_git_dir(path):
+                found += [path, *_inner_git_dirs(path)]
+            elif path.is_dir() and not path.is_symlink():
+                waiting.append(path)
+    return found
+
+
+def _is_git_dir(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink() and (path / "HEAD").is_file()

@@ -411,6 +411,18 @@ def test_plain_georgia_is_the_country_and_georgia_state_the_us_state() -> None:
     assert state.text == "Time in Georgia state (US, at Atlanta): 8:35 AM."
 
 
+def test_plain_victoria_is_the_geocoders_place_and_the_state_follows() -> None:
+    net = Net()
+
+    result = _run(
+        _ops(net, now=datetime(2026, 11, 24, 13, 35, tzinfo=UTC)), "time_now", place="Victoria"
+    )
+
+    assert net.hosts() == ["geocoding-api.open-meteo.com"]  # not answered as the state at once
+    assert "If the Australian state was meant" in result.text
+    assert "(at Melbourne)" in result.text
+
+
 def test_a_home_named_like_a_region_is_looked_up_as_the_place_it_names() -> None:
     # A configured home is a place the owner lives in: "Victoria" there is the city, not the state.
     net = Net()

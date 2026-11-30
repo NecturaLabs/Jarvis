@@ -9,6 +9,7 @@ the lines come from `search_files`, after its boundary checks. Past the deadline
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import select
@@ -63,7 +64,11 @@ class RegexWorker:
             encoding="utf-8",
             errors="replace",
         )
-        self._send({"pattern": pattern, "fold": fold})
+        try:
+            self._send({"pattern": pattern, "fold": fold})
+        except BaseException:
+            self.close()  # the child is started: it must not outlive a first message that failed
+            raise
 
     def search(self, lines: list[str], room: int, deadline: float) -> list[tuple[int, int]]:
         """Return (line number, match start) of the lines that match, at most `room` of them.
@@ -94,7 +99,8 @@ class RegexWorker:
         self._process.wait()
         for stream in (self._process.stdin, self._process.stdout):
             if stream is not None:
-                stream.close()
+                with contextlib.suppress(OSError):  # closing a broken pipe flushes into it
+                    stream.close()
 
     def _send(self, message: dict[str, object]) -> None:
         stdin = self._pipe(self._process.stdin)
