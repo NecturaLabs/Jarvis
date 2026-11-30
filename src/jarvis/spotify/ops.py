@@ -1182,8 +1182,8 @@ class SpotifyOps:
                 "Play a track, album, artist or playlist on Spotify (query says which), or "
                 "kind=liked for the owner's saved songs (shuffled; no query). Use kind=playlist "
                 "for the owner's playlists, "
-                'with mine=true when they said "my" playlist. For "the song X by Y" set '
-                "query=X and artist=Y.",
+                'with mine=true when they said "my" playlist, and for a genre or mood ("some '
+                'rock") rather than an artist. For "the song X by Y" set query=X and artist=Y.',
                 {
                     "type": "object",
                     "properties": {
