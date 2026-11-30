@@ -5,10 +5,15 @@ The chat's `/forget all` deletes what is kept here, so these helpers sit apart f
 
 A `jarvis acp` that runs while the kept sessions are forgotten still holds its sessions' turns in
 memory. So forgetting writes the time to `FORGOTTEN`, and a session opened before it neither
-writes its files back nor goes on from what it remembered (`forgotten_at`).
+writes its files back nor goes on from what it remembered (`forgotten_at`). Forgetting holds
+`locked` from writing the time to deleting the files, and a session reads its kept files under the
+same lock, so none opens between the two and goes on from turns that are about to be deleted.
 """
 
+import contextlib
+import fcntl
 import logging
+import os
 import re
 import time
 from typing import TYPE_CHECKING
@@ -16,6 +21,7 @@ from typing import TYPE_CHECKING
 from jarvis.files import write_atomic
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -28,6 +34,16 @@ STALE_TEMP_S = 3600.0  # a temp file this old is no writer's: `write_atomic` ren
 _TEMP = re.compile(rf"\.(?:jarvis-[0-9a-f]{{12}}\..+|{FORGOTTEN})\.[a-z0-9_]{{8}}\.tmp")
 
 
+class ForgetError(OSError):
+    """A forget that deleted `gone` conversations before a file could not be deleted (`cause`)."""
+
+    def __init__(self, gone: int, cause: OSError) -> None:
+        """Keep how many were deleted and the error that stopped the rest."""
+        super().__init__(cause.errno, cause.strerror, cause.filename)
+        self.gone = gone
+        self.cause = cause
+
+
 def forgotten_at(store: Path) -> float:
     """Return when the kept sessions in `store` were last forgotten (`forget_kept`); 0 if never."""
     try:
@@ -36,26 +52,46 @@ def forgotten_at(store: Path) -> float:
         return 0.0
 
 
+@contextlib.contextmanager
+def locked(store: Path) -> Generator[None]:
+    """Hold the store's lock: one process forgets or reads the kept sessions at a time.
+
+    An `OSError` passes when the folder cannot be made or opened.
+    """
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)  # the folder is the lock
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def forget_kept(store: Path) -> int:
     """Delete every session kept in `store`; return how many there were (an `OSError` passes).
 
     The time is written first, so a session writing meanwhile sees that its conversation was
-    forgotten. When the deletion fails the earlier time is put back: nothing was forgotten.
+    forgotten. When the deletion fails before anything was deleted, the earlier time is put back:
+    nothing was forgotten. When it fails after some files were deleted, the new time stays, as
+    those sessions are forgotten, and the error says how many.
 
     Raises:
+        ForgetError: a file could not be deleted after others were.
         OSError: the folder, the time or a file could not be written or deleted.
     """
-    earlier = forgotten_at(store)
-    store.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_atomic(store / FORGOTTEN, repr(time.time()), mode=0o600)
-    try:
-        return _delete_kept(store)
-    except OSError:
-        if earlier:
-            write_atomic(store / FORGOTTEN, repr(earlier), mode=0o600)
-        else:
-            (store / FORGOTTEN).unlink(missing_ok=True)
-        raise
+    with locked(store):
+        earlier = forgotten_at(store)
+        write_atomic(store / FORGOTTEN, repr(time.time()), mode=0o600)
+        try:
+            return _delete_kept(store)
+        except ForgetError:
+            raise
+        except OSError:
+            if earlier:
+                write_atomic(store / FORGOTTEN, repr(earlier), mode=0o600)
+            else:
+                (store / FORGOTTEN).unlink(missing_ok=True)
+            raise
 
 
 def forget_session(store: Path, session_id: str) -> None:
@@ -65,12 +101,18 @@ def forget_session(store: Path, session_id: str) -> None:
 
 
 def _delete_kept(store: Path) -> int:
-    gone = 0
-    for path in store.glob("jarvis-*"):
-        if SESSION_ID.fullmatch(path.name.split(".", 1)[0]):
-            gone += path.name.count(".") == 1  # the meta file, one per session
-            path.unlink(missing_ok=True)
-    _remove_temps(store, None)
+    gone = files = 0
+    try:
+        for path in sorted(store.glob("jarvis-*")):
+            if SESSION_ID.fullmatch(path.name.split(".", 1)[0]):
+                path.unlink(missing_ok=True)
+                files += 1
+                gone += path.name.count(".") == 1  # the meta file, one per session
+        _remove_temps(store, None)
+    except OSError as exc:
+        if files:
+            raise ForgetError(gone, exc) from exc
+        raise
     return gone
 
 

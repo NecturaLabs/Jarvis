@@ -2325,6 +2325,41 @@ def test_a_session_open_when_the_kept_ones_were_forgotten_starts_afresh_and_keep
     assert kept == [["again", "reply to again"]]
 
 
+def test_a_session_loaded_while_the_kept_sessions_are_being_forgotten_does_not_replay_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "acp"
+    with Client(KeptAgent(), store=store) as first:
+        session = first.start()
+        _finished(first, first.prompt(session, text("secret")))
+    marked = threading.Event()
+    go = threading.Event()
+    deleting = acpstore._delete_kept  # pyright: ignore[reportPrivateUsage] - pause between the steps
+
+    def paused(store_: Path) -> int:
+        marked.set()  # the time is written; nothing is deleted yet
+        go.wait(WAIT_S)
+        return deleting(store_)
+
+    monkeypatch.setattr(acpstore, "_delete_kept", paused)
+    forgetting = threading.Thread(target=acpstore.forget_kept, args=(store,))
+    later = KeptAgent()
+    with Client(later, store=store) as second:
+        second.ask("initialize", {"protocolVersion": 1})
+        forgetting.start()
+        assert marked.wait(WAIT_S)
+        opening = second.call("session/load", {"sessionId": session, "cwd": "/", "mcpServers": []})
+        time.sleep(0.3)  # a load that is not held back reads the files now
+        go.set()
+        forgetting.join(WAIT_S)
+        assert "result" in second.response(opening)
+        _finished(second, second.prompt(session, text("again")))
+    assert "secret" not in second.said()
+    assert later.turns == [("again", "reply to again")]
+    kept = json.loads((store / f"{session}.chat.memory.json").read_text(encoding="utf-8"))
+    assert kept == [["again", "reply to again"]]
+
+
 def test_a_reply_that_began_before_the_kept_sessions_were_forgotten_is_not_written_back(
     tmp_path: Path,
 ) -> None:

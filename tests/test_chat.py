@@ -3134,6 +3134,31 @@ def test_forget_all_with_the_archive_off_that_cannot_delete_forgets_nothing() ->
     assert len(session.memory.turns) == 1
 
 
+def test_forget_all_that_fails_after_deleting_some_says_what_was_deleted(tmp_path: Path) -> None:
+    kept = acp_sessions_dir()
+    kept.mkdir(parents=True)
+    (kept / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
+    archive = ChatArchive(tmp_path / "archive", keep=10)
+    memory = Conversation(budget=1000)
+    archive.record({"event": "request", "text": "hello"})
+    memory.add(Turn("hello", "Hi.", "", "", 1.0))
+    archive.save(memory)
+    archive.start()
+    (tmp_path / "archive" / "zzz.json").mkdir(parents=True)  # a folder: it cannot be unlinked
+    session = FakeSession()
+    session.memory.add(Turn("keep me", "Kept.", "", "", 1.0))
+    app = _app(session=session, services=Services(archive=archive))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "deleted so far"))
+        assert _has(app, "1 kept T3 Code session and 1 archived conversation")
+        assert _has(app, "This conversation was not forgotten")
+
+    _run(test, app)
+    assert len(session.memory.turns) == 1
+
+
 def test_forget_without_all_says_what_it_does_even_with_the_archive_off() -> None:
     app = _app(session=FakeSession())
 

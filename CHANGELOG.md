@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `/forget all` in the chat no longer races a T3 Code session being opened at the same moment: the session
+  could come back with turns that were about to be deleted and write them back. It also deletes the copies
+  Jarvis sets aside when it cannot read a conversation, and when it fails part way it says what it already
+  deleted instead of "nothing was forgotten".
 - In T3 Code, a message sent while a stopped request was still ending is no longer run on a session you
   closed and reopened in the meantime. At most three messages wait for a stopped request; the next is told
   Jarvis is busy. Closing the connection waits one shared limit for them, not ten seconds for each.

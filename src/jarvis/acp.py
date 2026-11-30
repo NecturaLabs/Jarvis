@@ -49,6 +49,7 @@ new request.
 import base64
 import binascii
 import collections
+import contextlib
 import functools
 import json
 import logging
@@ -59,7 +60,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
-from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, prune
+from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis.activity import call_target, describe, progress_label
 from jarvis.agent import Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement
@@ -72,7 +73,7 @@ from jarvis.secretfile import read_private
 from jarvis.t3push import Delivery
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
     from pathlib import Path
 
     from jarvis.todos import Todo
@@ -762,6 +763,17 @@ class AcpServer:
         except OSError, ValueError, RecursionError, TypeError:
             return {}
 
+    @contextlib.contextmanager
+    def _kept_locked(self) -> Generator[None]:
+        """Hold the store's lock (`acpstore.locked`); one that cannot be locked is read as it is."""
+        with contextlib.ExitStack() as stack:
+            if self._store is not None:
+                try:
+                    stack.enter_context(locked(self._store))
+                except OSError as exc:
+                    log.warning("the kept sessions could not be locked: %s", exc)
+            yield
+
     def _load_session(self, params: dict[str, Any]) -> dict[str, Any]:
         """Reopen a session a run before made: its mode, effort and remembered turns.
 
@@ -778,13 +790,14 @@ class AcpServer:
         full = len(self._sessions) >= MAX_SESSIONS
         if full and all(session.run is not None for session in self._sessions.values()):
             raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
-        opened = time.time()  # before the kept files are read: a forget after it is seen
-        meta = self._kept_meta(self._store, session_id) if self._store is not None else {}
-        choice = next((m for m in self._models if m.id == meta.get("model")), None)
-        choice = choice or (self._models[0] if self._models else None)
-        model = choice.id if choice is not None else ""
-        folder = _folder(params)
-        agent = self._agent_for(session_id, model, folder)
+        with self._kept_locked():  # a `/forget all` is wholly before or wholly after this read
+            opened = time.time()  # before the kept files are read: a forget after it is seen
+            meta = self._kept_meta(self._store, session_id) if self._store is not None else {}
+            choice = next((m for m in self._models if m.id == meta.get("model")), None)
+            choice = choice or (self._models[0] if self._models else None)
+            model = choice.id if choice is not None else ""
+            folder = _folder(params)
+            agent = self._agent_for(session_id, model, folder)
         effort = meta.get("effort")
         effort = effort if effort in EFFORTS else (choice.effort if choice is not None else "")
         if effort:

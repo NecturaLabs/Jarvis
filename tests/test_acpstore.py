@@ -134,3 +134,30 @@ def test_a_first_forget_that_failed_leaves_no_stamp(tmp_path: Path) -> None:
 
     assert not acpstore.forgotten_at(store)
     assert not (store / acpstore.FORGOTTEN).exists()
+
+
+def test_forget_kept_deletes_the_copies_set_aside_as_unreadable(tmp_path: Path) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    aside = store / "jarvis-0123456789ab.chat.memory.json.unreadable-20261130T101010"
+    aside.write_text("{", encoding="utf-8")
+
+    acpstore.forget_kept(store)
+
+    assert not aside.exists()
+
+
+def test_a_forget_that_failed_after_deleting_some_keeps_the_new_stamp_and_counts_them(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    (store / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
+    (store / "jarvis-ba9876543210.json").mkdir()  # a folder: it cannot be unlinked, and sorts last
+
+    with pytest.raises(acpstore.ForgetError) as caught:
+        acpstore.forget_kept(store)
+
+    assert caught.value.gone == 1
+    assert isinstance(caught.value.cause, IsADirectoryError)
+    assert acpstore.forgotten_at(store)  # what was deleted stays forgotten

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from jarvis.acpstore import ForgetError
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.secretfile import read_private
@@ -40,6 +41,7 @@ FIRST_VERSION = 1  # the log inside the meta file: read, and moved to its own fi
 MAX_NAME = 60  # characters of a name, given or taken from the first request
 MEMORY_SUFFIX = ".memory.json"
 LOG_SUFFIX = ".log.jsonl"
+UNREADABLE = ".unreadable-"  # what `memory.py` adds to a conversation file it cannot read
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,13 +295,35 @@ class ChatArchive:
             return True
 
     def forget(self) -> int:
-        """Delete every kept conversation and begin a new one; return how many there were."""
+        """Delete every kept conversation and begin a new one; return how many there were.
+
+        The copies of a conversation that could not be read (`memory.py` sets them aside as
+        `<file>.unreadable-<time>`) go too.
+
+        Raises:
+            ForgetError: a file could not be deleted after others were; it says how many
+                conversations are gone, and no new one begins.
+            OSError: the first file could not be deleted.
+        """
         with self._lock:
-            gone = 0
+            gone = files = 0
             if self._folder.is_dir():
-                for path in [*self._folder.glob("*.json"), *self._folder.glob(f"*{LOG_SUFFIX}")]:
-                    path.unlink(missing_ok=True)
-                    gone += path.suffix == ".json" and not path.name.endswith(MEMORY_SUFFIX)
+                paths = sorted(
+                    [
+                        *self._folder.glob("*.json"),
+                        *self._folder.glob(f"*{LOG_SUFFIX}"),
+                        *self._folder.glob(f"*.json{UNREADABLE}*"),
+                    ]
+                )
+                try:
+                    for path in paths:
+                        path.unlink(missing_ok=True)
+                        files += 1
+                        gone += path.suffix == ".json" and not path.name.endswith(MEMORY_SUFFIX)
+                except OSError as exc:
+                    if files:
+                        raise ForgetError(gone, exc) from exc
+                    raise
             self._begin()
             return gone
 
