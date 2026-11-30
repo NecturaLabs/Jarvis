@@ -33,8 +33,9 @@ Chosen option 3, with these parts.
 - **`chat_hand_off`** is a typed operation of the voice channel, class `safe`, refused while no chat window
   answers on its socket. (Amended 2026-12-01: it was offered only while a window answered, so the voice agent's
   tool list changed as a window opened or closed and the next request read the whole prompt again, 5 to 8 s.
-  It is now always offered, and the call says no window is open.) Its description says when to use it: the owner asks for something to be done in or added
-  to the chat's ongoing work or conversation. The model decides from that description; Jarvis has no phrase list.
+  It is now always offered, and the call says no window is open.) Its description says when to use it: the owner
+  asks for something to be done in or added to the chat's ongoing work or conversation. The model decides from
+  that description; Jarvis has no phrase list.
 - **It takes no arguments.** The code sends the request's own words, `Request.words`: what the owner said,
   never text the model wrote. It is refused for a request heard in PC audio, one run by a schedule, and one that
   read outside text this request (remembered text from earlier turns does not count), so a page cannot make the

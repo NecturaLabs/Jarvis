@@ -72,6 +72,45 @@ def test_play_resumes_the_first_paused_player() -> None:
     assert result.spoken == "Asked vlc to play again."
 
 
+def test_play_resumes_the_player_the_owner_names() -> None:
+    fake = FakePlayerctl({"vlc": "Paused", "firefox.instance_2": "Paused", "mpv": "Paused"})
+
+    result = _run(fake, {"action": "play", "player": "firefox"})
+
+    assert fake.sent == [("firefox.instance_2", "play")]
+    assert result.spoken == "Asked firefox to play again."
+
+
+def test_a_named_player_that_is_not_paused_is_said_and_nothing_is_sent() -> None:
+    fake = FakePlayerctl({"vlc": "Paused", "mpv": "Playing"})
+
+    result = _run(fake, {"action": "play", "player": "mpv"})
+
+    assert fake.sent == []
+    assert result.spoken == "No player of that name is paused."
+    assert not result.acted
+
+
+def test_a_named_player_limits_a_pause_and_a_skip_too() -> None:
+    fake = FakePlayerctl({"vlc": "Playing", "mpv": "Playing"})
+
+    _run(fake, {"action": "pause", "player": "mpv"})
+    _run(fake, {"action": "next", "player": "MPV"})  # the name is matched whatever its case
+
+    assert fake.sent == [("mpv", "pause"), ("mpv", "next")]
+
+
+def test_the_question_names_the_player_a_yes_is_bound_to() -> None:
+    fake = FakePlayerctl({"vlc": "Paused", "mpv": "Paused"})
+    (op,) = MediaOps(fake).operations()
+    assert op.prepare is not None
+
+    bound = op.prepare(validate_args(op, {"action": "play", "player": "mpv"}))
+
+    assert bound["players"] == ["mpv"]
+    assert MediaOps.summary(bound) == "play mpv again"
+
+
 @pytest.mark.parametrize("action", ["next", "previous"])
 def test_a_skip_goes_to_the_player_that_plays(action: str) -> None:
     fake = FakePlayerctl({"vlc": "Paused", "mpv": "Playing"})
@@ -123,7 +162,15 @@ def test_a_player_name_is_cut_to_plain_letters() -> None:
     assert result.spoken == "Asked a player to pause."
 
 
-@pytest.mark.parametrize("args", [{}, {"action": "stop"}, {"action": "pause", "player": "vlc"}])
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"action": "stop"},
+        {"action": "pause", "track": "vlc"},  # `player` is the one argument that picks a player
+        {"action": "pause", "player": "x" * 25},
+    ],
+)
 def test_arguments_out_of_bounds_are_refused(args: dict[str, Any]) -> None:
     (op,) = MediaOps(FakePlayerctl({})).operations()
     with pytest.raises(ArgumentError):

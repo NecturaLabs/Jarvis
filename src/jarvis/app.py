@@ -900,7 +900,7 @@ def pc_operations(
             if config.apps.installed
             else None,
         ).operations(),
-        *PowerOps(bypass_consent=config.boundaries.bypass_consent).operations(),
+        *PowerOps().operations(),
         *ShellOps(
             config.shell,
             home or Path.home(),

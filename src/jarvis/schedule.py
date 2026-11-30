@@ -656,6 +656,21 @@ _TEXT = {
 }
 
 
+def _serious_add(args: dict[str, Any]) -> str:
+    """Say why adding this job is serious: a request to run later, asked for beside outside text.
+
+    Words from a page, a file or PC audio could set a request that acts again and again on its
+    own, so it is asked about once, as it is added, whatever the consent setting (ADR 0033); a
+    reminder only says words. Outside a request nothing says whose words they are, so it is asked.
+    """
+    if args.get("action") != "do":
+        return ""
+    request = current_request()
+    if request is None or request.foreign or request.outside:
+        return "it sets a request to act later on its own, beside words not the owner's"
+    return ""
+
+
 class ScheduleOps:
     """`schedule_add`, `schedule_list` and `schedule_cancel` over one jobs file."""
 
@@ -781,7 +796,8 @@ class ScheduleOps:
         text = " ".join(str(args.get("text", "")).split())
         if args.get("action", "remind") == "remind":
             return f'set a reminder{when} saying "{text}"'
-        return f'run your request "{text}"{when}'
+        whose = "the" if _serious_add(args) else "your"  # words from outside are not the owner's
+        return f'run {whose} request "{text}"{when}'
 
     def cancel_summary(self, args: dict[str, Any]) -> str:
         """The words of a question about cancelling: which job, by what it says."""
@@ -831,6 +847,7 @@ class ScheduleOps:
                 },
                 self.add,
                 spoken_summary=self.add_summary,
+                serious=_serious_add,
             ),
             Operation(
                 "schedule_list",
