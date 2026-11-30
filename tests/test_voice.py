@@ -4104,7 +4104,10 @@ def test_a_spoken_no_says_why(
 ) -> None:
     answers: list[bool | Declined] = []
 
-    _run(_loop(Agent(_answering(answers)), Mic(*REQUEST, *after), Speaker(), answer=answer))
+    # The wake watcher can read during THINK. A spoken answer starts after the question.
+    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *after)
+    loop = _loop(Agent(_answering(answers)), mic, Speaker(), answer=answer)
+    _run(loop)
 
     assert answers == [Declined(reason)]
 
