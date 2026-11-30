@@ -151,7 +151,7 @@ WATCH_NOTE = (
 )
 WATCH_ANSWER_TOKENS = 32  # `{"reply": "YES"}` and a little spare
 WATCH_CHECK_S = 15.0
-_YES = re.compile(r"\s*yes\b", re.IGNORECASE)
+_YES = re.compile(r"[\s\"'*_`]*yes\b", re.IGNORECASE)  # quotes or bold around it: still a yes
 TOO_LONG = "That took too long, so I stopped."
 RAN_OUT = "Then I ran out of time."
 ACTED_THEN_TOO_LONG = "I made a change, then ran out of time before I could finish."
@@ -1625,9 +1625,11 @@ class Agent:
         repo") are about that folder. Whether Jarvis may read or write there is still the file
         boundary's to decide.
         """
+        # The path is the coding app's (ACP's cwd), not the owner's words: data, made inert.
         self._folder = (
-            f"\n\nThis conversation was opened in the project folder {folder}: requests about "
-            "the project, its code or its files mean that folder unless they name another."
+            f'\n\nThis conversation was opened in the project folder <data origin="client">'
+            f"{inert(folder)}</data>: requests about the project, its code or its files mean "
+            "that folder unless they name another."
             if folder
             else ""
         )
@@ -1691,7 +1693,9 @@ class Agent:
         self._call.clear()
         self._reset_operations()
         self._last_used = 0
-        if self._shared is not None:  # one conversation: the other channel forgets it too
+        # One conversation: the shared turns go too, so the other channel reads none of them again;
+        # what it already took stays until it forgets or its idle time runs out (ADR 0030).
+        if self._shared is not None:
             try:
                 self._shared.clear()
             except OSError as exc:
@@ -3162,11 +3166,15 @@ class Agent:
         return [g for g in cast("list[object]", groups) if isinstance(g, str)]
 
     def _unoffered(self, op: Operation, turn: _Turn) -> bool:
-        """Whether `op` is a tool the model was not offered in its last call (routed only).
+        """Whether `op` is a tool the model was not offered in its last call.
 
-        A tool runs when its group is core or was loaded before the model call that wrote the
-        call. A plain command matched in code (`_shortcut`) is the owner's own and never refused.
+        One whose `offered` says no now (`chat_hand_off` without a chat window) is never offered.
+        Routed, a tool runs when its group is core or was loaded before the model call that wrote
+        the call. A plain command matched in code (`_shortcut`) is the owner's own and never
+        refused for its group.
         """
+        if op.offered is not None and not op.offered():
+            return True
         if not self._routed or turn.plain:
             return False
         group = group_name(op.name)
@@ -3181,7 +3189,7 @@ class Agent:
             return None
         group = group_name(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
-        if group is None:
+        if group is None or (op.offered is not None and not op.offered()):
             return Result(
                 "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
             )

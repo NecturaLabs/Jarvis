@@ -3505,6 +3505,10 @@ def _answer(text: str) -> dict[str, Any]:
         ("I think YES", False),
         ("", False),
         ("no, yes", False),
+        ('"YES"', True),  # PCD-7: quoted or marked up, it is still a leading yes
+        ("**YES**", True),
+        ("'yes' - a dialog", True),
+        ('"no" yes', False),
     ],
 )
 def test_a_glance_is_a_yes_only_when_the_answer_starts_with_one(answer: str, shows: bool) -> None:
@@ -5686,3 +5690,25 @@ def test_the_mark_of_a_stopped_request_copied_into_a_reply_is_never_said() -> No
     agent, _ = _agent(model, [])
 
     assert agent.handle("capital of Portugal?", NO_CONFIRM) == "Lisbon is the capital."
+
+
+def test_a_call_to_an_operation_that_is_not_offered_now_is_not_run() -> None:
+    # AG-8: chat_hand_off is hidden while no chat is open; naming it must not run it.
+    ran: list[str] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        ran.append("x")
+        return Result("did it")
+
+    op = Operation(
+        "chat_hand_off", "x", {"type": "object", "properties": {}}, run, offered=lambda: False
+    )
+    model = ScriptedModel([_call("chat_hand_off"), _say("Done.")])
+    agent, audit = _agent(model, [op])
+
+    agent.handle("hand off", NO_CONFIRM)
+
+    assert ran == []
+    assert any(e["event"] == "tool_not_offered" for e in audit.events)
+    result = next(m for m in model.seen[1] if m.get("role") == "tool")
+    assert "no tool with that name" in str(result["content"])

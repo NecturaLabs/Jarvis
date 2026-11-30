@@ -339,7 +339,8 @@ characters in all and Jarvis asks first (`boundaries.bypass_consent = false`): t
 as data, and in that request, and while the conversation remembers it, an action the model chooses needs
 your yes. Several short pastes count together, and the same text pasted twice counts twice. Shorter
 pastes and what you type stay your own words. With consent bypassed a paste is your own words whatever
-its length. If you edit a paste in the box and the pastes together are long, the whole request counts.
+its length, and turning asking back on does not mark again what the conversation already remembers:
+forget the conversation (ask Jarvis to) to drop such a paste. If you edit a paste in the box and the pastes together are long, the whole request counts.
 A request brought back with ↑ keeps what was pasted into it, so a long paste sent again still counts.
 
 When a question is about writing a file, the chat shows the first three lines of the new text under it;

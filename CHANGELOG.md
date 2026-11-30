@@ -455,6 +455,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A screen watch no longer misses its alert when the model answers with a quoted or bold YES.
+- A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
+  be run by naming it; the model is told there is no such tool.
+- The project folder a coding app opens a conversation in now reaches the model as the app's data, so
+  an odd folder name cannot pass for Jarvis's own instructions.
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.

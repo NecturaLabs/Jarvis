@@ -266,7 +266,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `StrataModel.chat` with the system prompt, the remembered conversation (its newest turns that fit,
    when it is over its budget; it is summarized after the reply, not inside the request) and the tool
    schemas.
-5. Each call goes through `Agent._run_call`:
+5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `_attempt`):
    - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
      argument is refused and audited.
    - **The policy decides** here: `policy.decide` returns run, confirm, strong or deny from the
@@ -290,7 +290,9 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      `strong` call instead goes to `Hooks.confirm_key`: `VoiceLoop._await_key` speaks the question,
      arms `ConfirmKey` with the digest and waits for `jarvis confirm` through the control socket,
      while still reading the mic so the wake word can say no. A channel without the hook (the chat,
-     `jarvis ask`) refuses the call, and `boundaries.bypass_consent` never skips it.
+     `jarvis ask`) refuses the call. `boundaries.bypass_consent` skips the key only for a `strong` call
+     of an operation that judges its calls serious (`Operation.serious`) and found this one not serious
+     (ADR 0033); a serious call is always asked.
    - **The audit entry is written**: `tool_call` (with the verdict and digest, and an operation's
      `hashed` arguments, such as a write's content, as a SHA-256 and a length) before the call runs,
      then `confirmation` and `tool_result`, `tool_failed`, or `tool_stopped` for an operation stopped part way (a song still being made when the owner spoke over Jarvis or hushed it). A `confirmation` that is not a yes
