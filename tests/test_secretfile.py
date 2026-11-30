@@ -38,6 +38,38 @@ def test_a_rewrite_replaces_the_file_and_leaves_no_temporary_file(tmp_path: Path
     assert [p.name for p in tmp_path.iterdir()] == ["key"]
 
 
+def test_every_folder_made_for_a_secret_is_private(tmp_path: Path) -> None:
+    """Regression: only the last folder was 0700; the ones above it got the default mode."""
+    previous = os.umask(0o022)
+    try:
+        write_private(tmp_path / "one" / "two" / "token", "secret")
+    finally:
+        os.umask(previous)
+
+    for folder in (tmp_path / "one", tmp_path / "one" / "two"):
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_a_folder_that_was_there_is_left_as_it_is(tmp_path: Path) -> None:
+    (tmp_path / "state").mkdir(mode=0o755)
+    (tmp_path / "state").chmod(0o755)
+
+    write_private(tmp_path / "state" / "deeper" / "token", "secret")
+
+    assert stat.S_IMODE((tmp_path / "state").stat().st_mode) == 0o755
+    assert stat.S_IMODE((tmp_path / "state" / "deeper").stat().st_mode) == 0o700
+
+
+def test_a_secret_that_is_not_text_is_an_error_of_the_documented_kind(tmp_path: Path) -> None:
+    """Regression: a UnicodeDecodeError escaped a function documented to raise OSError."""
+    path = tmp_path / "token"
+    write_private(path, "secret")
+    path.write_bytes(b"\xff\xfe not utf-8")
+
+    with pytest.raises(OSError, match="not text"):
+        read_private(path)
+
+
 def test_a_missing_secret_reads_as_none(tmp_path: Path) -> None:
     assert read_private(tmp_path / "nothing") is None
 

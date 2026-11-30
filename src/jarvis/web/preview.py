@@ -34,6 +34,11 @@ if TYPE_CHECKING:
     from jarvis.web.browser import Runner
 
 MAX_FILE_BYTES = 20_000_000
+# A request must arrive within this long, and no more than this many are served at once (as the
+# proxy in front limits its own): a program on this PC needs no token to open a connection and
+# send half a line, and each connection takes a thread.
+READ_TIMEOUT_S = 10.0
+MAX_CONNECTIONS = 48
 INDEX = "index.html"
 HEADER = "X-Jarvis-Preview"  # carries the server's token, added by its proxy alone
 _UNKNOWN_TYPE = "application/octet-stream"  # never sniffed into a page
@@ -140,6 +145,7 @@ class FolderServer:
 
         class Handler(_PreviewHandler):
             folder = server
+            slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 
         with self._lock:
             if self._server is None:
@@ -188,6 +194,17 @@ class FolderServer:
 
 class _PreviewHandler(http.server.BaseHTTPRequestHandler):
     folder: ClassVar[FolderServer]
+    slots: ClassVar[threading.BoundedSemaphore]
+    timeout = READ_TIMEOUT_S  # applied to every read of the request
+
+    @override
+    def handle(self) -> None:
+        if not self.slots.acquire(blocking=False):
+            return  # all are taken: the connection is closed unanswered
+        try:
+            super().handle()
+        finally:
+            self.slots.release()
 
     @override
     def log_message(self, format: str, *args: object) -> None:

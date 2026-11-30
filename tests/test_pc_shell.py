@@ -371,6 +371,19 @@ def test_a_request_that_went_on_alone_after_a_question_runs_nothing(noted: str) 
     assert runner.calls == []
 
 
+def test_a_scheduled_request_runs_nothing() -> None:
+    # A job that fell due is not the owner asking now: `run_command` refuses it, so does the shell.
+    runner = FakeRunner()
+
+    with (
+        request_scope(foreign=False, scheduled=True),
+        pytest.raises(OperationError, match="owner's own request"),
+    ):
+        _op(_ops(runner)).run({"command": "ls -la"})
+
+    assert runner.calls == []
+
+
 def test_a_request_begun_from_the_owners_answer_runs_the_command() -> None:
     runner = FakeRunner()
 

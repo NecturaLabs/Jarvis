@@ -6,9 +6,10 @@ is answered here instead, at its main city (the centre of its largest metropolit
 that city's time zone, so its time needs nothing from the network and its weather is the forecast
 for that city. A region with several time zones gets its main city's.
 
-Three names are a region only with a word that says so ("Georgia state", "Georgia, US",
-"Washington state", "the province of Quebec"): plain "Georgia" is the country, and plain
-"Washington" and "Quebec" are left to the geocoder, which finds the capital and Quebec City.
+Four names are a region only with a word that says so ("Georgia state", "Georgia, US",
+"Washington state", "the province of Quebec", "Victoria, Australia"): plain "Georgia" is the
+country, and plain "Washington", "Quebec" and "Victoria" are left to the geocoder, which finds
+the capital, Quebec City and a city called Victoria.
 """
 
 import re
@@ -110,9 +111,9 @@ _COUNTRY_WORDS = {
     "CA": ("canada",),
     "AU": ("australia",),
 }
-# Said alone, these name something else first: the country Georgia, the capital Washington and
-# Quebec City.
-_NEEDS_A_WORD = frozenset({"georgia", "washington", "quebec"})
+# Said alone, these name something else first: the country Georgia, the capital Washington, Quebec
+# City and the cities called Victoria (British Columbia's capital, the Seychelles' capital).
+_NEEDS_A_WORD = frozenset({"georgia", "washington", "quebec", "victoria"})
 _OF = re.compile(r"^(?:state|province|territory) of ")
 _KIND = re.compile(
     r"^(?:(?:state|province|territory) of )?(?P<name>.+?)(?: (?:state|province|territory))?$"

@@ -13,6 +13,7 @@ yes, and so does text sent off the PC. Both operations are read-only.
 import os
 import re
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +30,41 @@ if TYPE_CHECKING:
 
 MAX_FILE_BYTES = 256 * 1024
 HIDDEN = "(hidden)"
-# A setting (`name = value`, `"name": value`, `Name=value`) and an `Environment=NAME=value` line.
-_SETTING = re.compile(r"""^(?P<lead>\s*["']?(?P<name>[\w.-]+)["']?\s*[=:]\s*)(?P<value>\S.*)$""")
-# One argument of a JSON list on its own line: `"--api-key",`.
-_FLAG = re.compile(r"""^\s*["']?(?P<name>--[\w-]+)["']?,?\s*$""")
-_VARIABLE = re.compile(r"""^["']?(?P<name>\w+)=""")
-_SECRET_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "passwd", "credentials"})
+# One assignment anywhere in a line (`name = value`, `"name": value`, `NAME=value` inside an
+# `Environment=` line, one in an inline table or in JSON on one line), or a flag and its value
+# (`--api-key value`).
+_ITEM = re.compile(
+    r"""(?P<name>[\w.-]+)["']?\s*[=:]\s*"""
+    r"""|(?<![\w-])(?P<flag>--[\w-]+)["']?(?:,?\s+)""",
+)
+# A secret's flag at the end of a line (also in a list of arguments): its value is the next line.
+_FLAG_LAST = re.compile(r"""(?<![\w-])(?P<name>--[\w-]+)["']?[,\s\\]*$""")
+_SECRET_WORDS = frozenset(
+    {
+        "key",
+        "keys",
+        "apikey",
+        "token",
+        "secret",
+        "secrets",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "passphrases",
+        "credential",
+        "credentials",
+        "auth",
+        "authorization",
+        "bearer",
+    }
+)
+# A name written without separators (`secretkey`, `accesstoken`) is a prefix and one of these words.
+_SECRET_ENDINGS = ("key", "token", "secret", "password", "passwd", "passphrase", "credential")
+_SECRET_PREFIXES = frozenset(
+    {"api", "access", "auth", "secret", "private", "client", "refresh", "bearer", "session"}
+    | {"master", "encryption", "signing", "ssh", "app", "bot", "webhook", "license", "db", "user"}
+)
 _SECTION = re.compile(r"^\s*\[([^\]\n]+)\]\s*$", re.MULTILINE)
 # What a remembered request keeps, as `facts` says it.
 _DETAIL = {
@@ -62,35 +92,117 @@ def jarvis_files(config: Config) -> dict[str, Path]:
 
 
 def _secret_name(name: str) -> bool:
-    """Whether a setting's name says it holds a secret (`api_key`, `refresh-token`, `apiKey`)."""
-    words = re.split(r"[_.-]|(?<=[a-z])(?=[A-Z])", name)
-    return any(word.casefold() in _SECRET_WORDS for word in words)
+    """Whether a setting's name says it holds a secret (`api_key`, `refresh-token`, `secretkey`)."""
+    words = re.split(r"[_.-]|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", name)
+    for word in (w.casefold() for w in words):
+        if word in _SECRET_WORDS:
+            return True
+        for ending in _SECRET_ENDINGS:
+            if word.endswith(ending) and word[: -len(ending)] in _SECRET_PREFIXES:
+                return True
+    return False
 
 
-def _holds_secret(setting: re.Match[str]) -> bool:
-    if _secret_name(setting.group("name")):
-        return True
-    variable = _VARIABLE.match(setting.group("value"))
-    return (
-        setting.group("name").casefold() == "environment"
-        and variable is not None
-        and _secret_name(variable.group("name"))
-    )
+@dataclass(frozen=True, slots=True)
+class _Open:
+    """What a hidden value leaves open at the end of a line: it goes on in the next one."""
+
+    triple: str = ""  # the quotes that close a long string
+    depth: int = 0  # brackets not yet closed
+    joined: bool = False  # the line ended in a backslash
+
+    def __bool__(self) -> bool:
+        return bool(self.triple or self.depth or self.joined)
+
+
+def _quote_end(text: str, at: int) -> int:
+    """Return where the quoted string that starts at `at` ends (the line's end if it does not)."""
+    quote, end = text[at], at + 1
+    while end < len(text):
+        if text[end] == "\\" and quote == '"':
+            end += 2
+            continue
+        if text[end] == quote:
+            return end + 1
+        end += 1
+    return len(text)
+
+
+def _value_end(text: str, at: int, held: _Open, *, to_end: bool) -> tuple[int, _Open]:
+    """Return where the value that starts at `at` ends, and what it leaves open.
+
+    A value is a quoted string, a long string, a list or table (over as many lines as it takes),
+    or plain text: up to a space, comma or closing bracket, or with `to_end` to the line's end.
+    With `held` the value goes on from a line before, and `at` is 0.
+    """
+    end, triple, depth = at, held.triple, held.depth
+    if held.joined:
+        return len(text), _Open(joined=text.rstrip().endswith("\\"))
+    if not triple and not depth:
+        if text.startswith(('"""', "'''"), at):
+            triple, end = text[at : at + 3], at + 3
+        elif text[at : at + 1] in {'"', "'"}:
+            return _quote_end(text, at), _Open()
+        elif text[at : at + 1] not in {"{", "["}:
+            stop = re.compile(r"[^\s,}\]\"']*").match(text, at)
+            end = len(text) if to_end or stop is None else stop.end()
+            return end, _Open(joined=end == len(text) and text.rstrip().endswith("\\"))
+    while end < len(text):
+        if triple:
+            close = text.find(triple, end)
+            return (len(text), _Open(triple=triple)) if close < 0 else (close + 3, _Open())
+        char = text[end]
+        if char in {'"', "'"}:
+            end = _quote_end(text, end)
+            continue
+        depth += (char in "{[") - (char in "}]")
+        end += 1
+        if char in "}]" and depth <= 0:
+            return end, _Open()
+    return end, _Open(triple=triple, depth=depth)
+
+
+def _hide_line(line: str) -> tuple[str, _Open]:
+    """Return the line with every secret's value hidden, and what is still open at its end."""
+    kept: list[str] = []
+    at = 0
+    for item in _ITEM.finditer(line):
+        name = item.group("name") or item.group("flag")
+        if item.start() < at or not _secret_name(name) or item.end() >= len(line):
+            continue
+        if item.group("flag") and (
+            line[item.end() : item.end() + 2] == "--" or line[item.end() :].strip() == "\\"
+        ):
+            continue  # a flag with no value of its own on this line (`_FLAG_LAST` takes the next)
+        # A value that starts the line may hold spaces: it is hidden to the line's end.
+        first = not item.group("flag") and not line[: item.start()].strip("\"' \t")
+        end, held = _value_end(line, item.end(), _Open(), to_end=first)
+        kept += [line[at : item.end()], HIDDEN]
+        at = end
+        if held:
+            return "".join(kept), held
+    kept.append(line[at:])
+    return "".join(kept), _Open()
 
 
 def hide_secrets(text: str) -> str:
     """Return `text` with the value of every setting whose name looks like a secret's hidden."""
     lines: list[str] = []
-    after_flag = False  # the line before was a secret's flag in a list of arguments
+    held = _Open()
+    after_flag = False  # the line before ended with a secret's flag: its value is on this one
     for line in text.split("\n"):
-        found = _SETTING.match(line)
-        shown = line
-        if after_flag and line.strip():
-            shown = line[: len(line) - len(line.lstrip())] + HIDDEN
-        elif found is not None and _holds_secret(found):
-            shown = found.group("lead") + HIDDEN
-        flag = _FLAG.match(line)
-        after_flag = flag is not None and _secret_name(flag.group("name"))
+        rest = line
+        if held:
+            end, held = _value_end(line, 0, held, to_end=True)
+            rest = line[end:]
+            if not rest.strip():
+                continue
+        if after_flag and rest.strip():
+            shown = rest[: len(rest) - len(rest.lstrip())] + HIDDEN
+        else:
+            shown, held = _hide_line(rest)
+        flag = _FLAG_LAST.search(line)
+        after_flag = flag is not None and _secret_name(flag.group("name")) and not held
         lines.append(shown)
     return "\n".join(lines)
 

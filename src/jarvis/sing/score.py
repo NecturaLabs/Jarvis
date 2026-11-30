@@ -10,6 +10,7 @@ range of pitches all have caps.
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
@@ -168,9 +169,14 @@ def beats(text: str) -> float:
 def _syllable(text: str) -> tuple[str, bool, bool]:
     """Return a syllable's letters, whether a hyphen joins it to the note before, and to the next.
 
+    Fullwidth letters are folded to plain ones. Singing is in English, so the letters must be
+    Latin ones (accents allowed): the singer reads any other script out as the names of its letters.
+
     Raises:
-        ScoreError: it holds anything but letters and apostrophes (a digit, a symbol).
+        ScoreError: it holds anything but Latin letters and apostrophes (a digit, a symbol, a
+            letter of another script).
     """
+    text = unicodedata.normalize("NFKC", text)
     joins_before = text.startswith("-")
     joins_after = text.endswith("-")
     letters = _DROPPED.sub("", text.strip("-"))
@@ -178,6 +184,12 @@ def _syllable(text: str) -> tuple[str, bool, bool]:
         msg = f"{text!r} cannot be sung: a note's text is one word or syllable, in letters"
         if any(ch.isdigit() for ch in text):
             msg += " (write numbers as words)"
+        raise ScoreError(msg)
+    if any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN") for ch in letters):
+        msg = (
+            f"{text!r} cannot be sung: singing is in English, so write the word in Latin letters, "
+            "as it sounds"
+        )
         raise ScoreError(msg)
     if len(letters) > MAX_SYLLABLE_CHARS:
         msg = f"{text!r} is too long for one note: give each syllable its own note"

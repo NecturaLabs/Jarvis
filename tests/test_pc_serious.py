@@ -133,3 +133,131 @@ def test_a_command_that_could_do_harm_is_serious(command: str) -> None:
 )
 def test_everyday_project_work_is_not_serious(command: str) -> None:
     assert not serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # a `#` inside a word is no comment to the shell
+        "echo a#b; sudo reboot",
+        "ls x#; rm -rf ~",
+        "echo $#; sudo reboot",
+        # every -exec of find, and a backslash-newline joining one command
+        r"find . -exec echo {} \; -exec sudo reboot {} \;",
+        "rm \\\n-rf ~",
+        # a command word that is not a literal
+        "c=rm; $c -rf ~",
+        "$'rm' -rf ~",
+        "$(echo rm) -rf ~",
+        "/usr/bin/r? -rf ~",
+        "timeout 5 $cmd",
+        "systemctl $verb",
+        "git $verb origin",
+        'python3 "$script"',
+        'bash -c "$x"',
+        'npm "$verb"',
+        "echo x | xargs git push",
+        # a keyword is one only where a command starts
+        "rm do -rf ~",
+        # wrappers that take their command as one string
+        "watch 'sudo reboot'",
+        "watch -n1 'sudo reboot'",
+        "flock x -c 'sudo reboot'",
+        "env -S 'sudo reboot'",
+        "ssh h 'rm -rf ~'",
+        "su -c reboot",
+        "trap 'sudo reboot' EXIT",
+        "coproc reboot",
+        # shells and interpreters reading code they were handed
+        "echo 'sudo reboot' | bash -x",
+        "echo reboot | bash -",
+        "echo reboot | sh",
+        "bash <(echo reboot)",
+        "source <(echo reboot)",
+        "xargs sh -c 'echo {}'",
+        "echo reboot | xargs systemctl",
+        "python -c 'import os'",
+        "python3 -c 'print(1)'",
+        "perl -e 'system(1)'",
+        "ruby -e 1",
+        "node -e 1",
+        "bun -e 1",
+        "php -r 1",
+        "echo 'import os' | python3",
+        "awk 'BEGIN { system(\"reboot\") }'",
+        "awk '{ print | \"sh\" }' f",
+        "cat <<EOF\nreboot\nEOF",
+        # names that were missing
+        "systemctl hybrid-sleep",
+        "systemctl suspend-then-hibernate",
+        "systemctl isolate rescue.target",
+        "systemctl kill foo.service",
+        "omarchy-system-factory-reset",
+        "omarchy-pkg-remove firefox",
+        "fuser -k 8080/tcp",
+        "hyprctl dispatch killactive",
+        "git branch -d -f old",
+        "git branch -fd old",
+        "git branch --delete --force old",
+        "npm unpublish pkg",
+        "uv publish",
+        "twine upload dist/x.whl",
+        "docker push me/x",
+        "podman push me/x",
+        "rm *",
+        "rm -f ./*",
+        "find . -fprint out.txt",
+        # git's own executable configuration (MA-1)
+        "git config core.fsmonitor x",
+        "git config core.hooksPath .githooks",
+        "git config core.sshCommand 'sh -c id'",
+        "git config alias.st '!sh -c id'",
+        "git config --add include.path x",
+        "printf x > .git/hooks/post-checkout",
+        "chmod +x .git/hooks/pre-commit",
+        "cp x .git/hooks/pre-commit",
+        "cd .git && echo x >> config",
+        "git init --template=t",
+        "git clone -c core.fsmonitor=x https://example.org/r.git r",
+    ],
+)
+def test_a_command_it_cannot_read_for_certain_is_serious(command: str) -> None:
+    # Found by the logic audit: each of these ran unasked under bypass.
+    assert serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -n 'foo$' src/app.py",
+        "echo a#b",
+        "echo hi # a comment; sudo reboot",
+        "git config --get user.name",
+        "git config -l",
+        "git config --list --show-origin",
+        "bash scripts/test.sh",
+        "python3 scripts/build.py --out dist",
+        "python3 -m pytest -q",
+        "uv run pytest -q",
+        "npm test",
+        "node index.js",
+        "bun run build",
+        'for f in *.py; do wc -l "$f"; done',
+        "awk '{print $1}' data.txt",
+        "git branch -d merged",
+        "git branch feature/x",
+        "rm -f build/app.o",
+        "ls .github/workflows",
+        "cat .gitignore",
+        "echo done",
+        r"find . -name '*.py' -exec grep -l TODO {} \; -print",
+        'git commit -m "$(cat msg.txt)"',
+        "ls 2>/dev/null",
+        "[ -d build ] || mkdir build",
+        'for f in src/*.py; do python3 -m py_compile "$f"; done',
+        'bash scripts/check.sh "$f"',
+        'npm run "$script"',
+    ],
+)
+def test_everyday_work_the_stricter_reading_keeps(command: str) -> None:
+    assert not serious_command(command)

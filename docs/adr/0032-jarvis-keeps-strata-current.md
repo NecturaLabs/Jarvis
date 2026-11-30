@@ -15,7 +15,7 @@ gigabytes each.
 ## Decision
 
 `jarvis doctor` asks Strata whether its engine or Control is behind (`strata update --check
---json`, which reads only Strata's signed update feed) and warns with the versions when it is.
+--json`, which reads only Strata's signed update feed) and warns with the versions when it is. The doctor on a backend-only machine asks too; a remote client has no local Strata to ask about.
 
 `jarvis update --apply`, and so the daily timer once the owner turns it on, runs `strata update --yes
 --json` before Jarvis's own update, then removes the old versions. `jarvis update` without `--apply`
@@ -23,8 +23,16 @@ only says whether Strata is behind. The update:
 
 - runs only while no request is being answered (the mode and request locks, as for Jarvis's own
   update); a busy Jarvis defers it;
+- checks the model of the test start against the free memory first (ADR 0029): before anything stops,
+  and again once the services are down, right before Strata starts. A model that does not fit
+  (`strata.allow_low_ram` off) holds the update off: it is audited (`ram_refused` from `strata update`, and
+  `strata-update` as `waiting`), said once on stderr, and noted by `jarvis doctor`; Jarvis's own update goes
+  ahead. The check cannot run between Strata's download and its test start, which are one command;
 - stops the voice and Strata services while Strata installs, and starts again only those that
-  were running;
+  were running, each on its own (a failed Strata start does not skip the voice start). The update counts
+  only once the model server answers (the same `ready` check Jarvis's own update ends with), because a start
+  the unit's memory check skips still exits 0; if it does not answer, the old versions stay and the
+  failure is audited as `strata-update` `not running`;
 - lets Strata test-start the new engine with a copy of Jarvis's served profile, so the test keeps
   Jarvis's VRAM reserve beside a running game; the copy writes no learned expert profile;
 - rewrites the served profile afterwards, because Strata's run configs name versioned folders.
@@ -34,7 +42,11 @@ only says whether Strata is behind. The update:
 Removal goes through `strata components remove`, which refuses the engine in use, a running engine
 and a pinned choice; Jarvis also keeps the newest engine of each family. An engine Strata installed
 without a full test start keeps the engine before it, which Strata falls back to if the new one
-fails. Old Control folders are deleted when no process runs from them. A failed Strata update is
+fails; Jarvis remembers such an engine (`strata-unproven.json` in its state folder) across applies until
+a later apply finds it running. Old Control folders are deleted when no process runs from them. Before
+it removes any engine or Control folder, Jarvis reads the run configs of both modes
+(`strata.run_config` and `strata.coding_run_config`): a folder that one still names a file in, which the
+Control or engine in use does not have, stays, and Jarvis says so. A failed Strata update is
 reported and audited (`strata-update`) and leaves Jarvis's own update in place.
 
 Nothing runs for a Strata on another machine (`strata.mode = "remote"`) or a PC without a Strata
