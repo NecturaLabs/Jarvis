@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Jarvis contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Every confirmation question of the PC tools reads as a sentence, spoken: "Should I <summary>?".
+
+No symbol, PID, path or size a voice would read out as characters.
+"""
+
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from jarvis.audit import AuditLog
+from jarvis.config import AudioConfig, CodingShellConfig, FilesConfig, ShellConfig
+from jarvis.pc.coding_shell import CodingShell
+from jarvis.pc.files import Boundary, FileOps
+from jarvis.pc.hearing import PcAudioAuthority
+from jarvis.pc.media import MediaOps
+from jarvis.pc.power import PowerOps
+from jarvis.pc.processes import _stop_summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
+from jarvis.pc.shell import ShellOps
+from jarvis.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
+from jarvis.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name] # pyright: ignore[reportPrivateUsage]
+from jarvis.recording import OutputRecorder
+
+if TYPE_CHECKING:
+    from jarvis.operations import Operation
+
+HOME = Path("/home/owner")
+SYMBOLS = re.compile(r"[~/\\`%°#@$&=<>(){}\[\]|*_]|\bPID\b|\b0x[0-9a-f]+\b|\d\s?(?:KB|MB|GB|B)\b")
+
+
+def _asked(summary: str) -> str:
+    """The question the agent builds around a summary."""
+    return f"Should I {summary}?"
+
+
+def _ops(tmp_path: Path) -> dict[str, Operation]:
+    files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path)])
+    boundary = Boundary.of(files, tmp_path, workspace=False)
+    audit = AuditLog(None)
+    found: dict[str, Operation] = {}
+    for ops in (
+        PowerOps().operations(),
+        ShellOps(ShellConfig(enabled=True), HOME, max_chars=100).operations(),
+        CodingShell(CodingShellConfig(), boundary, max_chars=100, bwrap="/bin/true").operations(),
+        FileOps(boundary, max_chars=100).operations(),
+        MediaOps(lambda _a: "").operations(),
+        [PcAudioAuthority(AudioConfig(), tmp_path / "a.json", audit).operation()],
+        [OutputRecorder(tmp_path / "r").operation()],
+        WindowOps().operations(),
+    ):
+        found.update({op.name: op for op in ops})
+    return found
+
+
+CASES: list[tuple[str, dict[str, Any]]] = [
+    ("pc_power", {"action": "shut_down"}),
+    ("pc_power", {"action": "cancel"}),
+    ("pc_shell", {"command": "ls -la ~/Documents", "start": str(HOME)}),
+    ("run_command", {"command": "git status", "folder": "/home/owner/Projects/app"}),
+    ("pc_media", {"action": "pause", "players": ["vlc"]}),
+    ("pc_audio_authority", {"action": "grant"}),
+    ("pc_audio_authority", {"action": "revoke"}),
+    ("voice_record", {"action": "start"}),
+    ("voice_record", {"action": "stop"}),
+    ("pc_window", {"action": "fullscreen_off", "app": "kitty", "title": "a title"}),
+    ("pc_window", {"action": "move", "workspace": "3", "app": "kitty"}),
+    ("pc_window_close", {"app": "firefox", "title": "Some page"}),
+    (
+        "write_file",
+        {"path": "/home/owner/Documents/work/plan.md", "content": "x", "mode": "append"},
+    ),
+    ("write_file", {"path": "/home/owner/Documents/plan.md", "content": "x", "mode": "edit"}),
+]
+
+
+@pytest.mark.parametrize(("name", "args"), CASES)
+def test_a_question_is_a_sentence_with_no_symbol_pid_path_or_size(
+    tmp_path: Path, name: str, args: dict[str, Any]
+) -> None:
+    ops = _ops(tmp_path)
+    args = {
+        k: (v.replace("/home/owner", str(tmp_path)) if isinstance(v, str) else v)
+        for k, v in args.items()
+    }
+
+    said = _asked(ops[name].spoken_summary(args))
+
+    assert not SYMBOLS.search(said.replace(str(tmp_path), "")), said
+    assert "owner-level" not in said
+    assert "my output" not in said
+
+
+def test_the_watch_and_process_questions_have_no_pid_and_no_cost() -> None:
+    for args in (
+        {"of": "process", "pid": 4242, "program": "worker"},
+        {"of": "window", "window": 1, "frozen": True, "program": "worker", "repeat": False},
+        {"of": "screen", "condition": "a dialog", "say": "the build is done"},
+    ):
+        said = _asked(watch_summary(args))
+        assert not SYMBOLS.search(said), said
+        assert "model call" not in said
+        assert "capture and a hash" not in said
+    assert not SYMBOLS.search(
+        _asked(_stop_summary({"pid": 4242, "program": "worker", "force": True}))
+    )
+    assert not SYMBOLS.search(_asked(_summary({"action": "float_on", "app": "kitty"})))

@@ -11,12 +11,11 @@ from test_pc_processes import OWNER, TICKS, FakeProc
 from test_pc_screenshot import Grim
 from test_pc_windows import FakeDesktop, make_window, seen
 
-from jarvis.agent import PICTURES_OFF
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis.pc.processes import ProcessOps
 from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, ScreenWatch
+from jarvis.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, ScreenWatch, about
 from jarvis.pc.windows import WindowOps
 
 if TYPE_CHECKING:
@@ -132,8 +131,9 @@ def test_a_watch_on_a_listed_window_starts_and_says_what_it_costs(rig: Rig) -> N
 
     assert "the kitty window" in result.text
     assert "the build finished" in result.text
-    assert "20 s" in result.text
-    assert "model call with a picture" in result.text
+    assert 'It will say "Heads up: the build finished."' in result.text
+    assert "every 20 seconds for 120 minutes" in result.note  # Jarvis's own word, beside the data
+    assert "pc_watch_stop" in result.note
     assert rig.events() == ["watch_started"]
     assert rig.desktop.ran == []
 
@@ -151,11 +151,11 @@ def test_the_window_must_come_from_a_listing_the_model_read(rig: Rig) -> None:
 @pytest.mark.parametrize(
     ("args", "refusal"),
     [
-        ({"of": "process"}, "Say which process"),
-        ({"of": "window", "condition": "x"}, "Say which window"),
+        ({"of": "process"}, "needs a PID"),
+        ({"of": "window", "condition": "x"}, "needs a number"),
         ({"of": "window", "window": 1, "condition": "x"}, "not listed"),
-        ({"of": "workspace", "condition": "x"}, "Say which workspace"),
-        ({"of": "screen", "condition": "..."}, "Say what to look for"),
+        ({"of": "workspace", "condition": "x"}, "needs a workspace"),
+        ({"of": "screen", "condition": "..."}, "needs something to look for"),
     ],
 )
 def test_a_watch_that_would_be_refused_is_refused_before_the_question(
@@ -194,7 +194,7 @@ def test_the_screen_and_a_workspace_need_no_listing(rig: Rig) -> None:
         assert "the screen" in rig.start(of="screen", condition="a dialog").text
         assert "workspace 2" in rig.start(of="workspace", workspace="2", condition="x").text
         rig.stop()
-        with pytest.raises(OperationError, match="which workspace"):
+        with pytest.raises(OperationError, match="needs a workspace"):
             rig.start(of="workspace", condition="x")
 
 
@@ -202,12 +202,12 @@ def test_at_most_two_watches_run_at_once(rig: Rig) -> None:
     with request_scope(foreign=False):
         for _ in range(MAX_WATCHES):
             rig.start(of="screen", condition="x")
-        with pytest.raises(OperationError, match="Two watches"):
+        with pytest.raises(OperationError, match="two watches"):
             rig.start(of="screen", condition="y")
 
 
 def test_a_request_heard_in_pc_audio_sets_no_watch(rig: Rig) -> None:
-    with request_scope(foreign=True), pytest.raises(OperationError, match="never from PC audio"):
+    with request_scope(foreign=True), pytest.raises(OperationError, match="heard in PC audio"):
         rig.start(of="screen", condition="x")
     assert rig.watch.ready() is False
 
@@ -219,7 +219,8 @@ def test_a_model_that_cannot_see_pictures_gets_no_watch(rig: Rig) -> None:
         rig.start(of="screen", condition="x")
 
     assert str(refused.value) == NEEDS_PICTURES
-    assert PICTURES_OFF in NEEDS_PICTURES
+    assert "picture reader is off" in NEEDS_PICTURES
+    assert "strata" not in NEEDS_PICTURES.lower()  # no config key for the model to say aloud
 
 
 def test_the_limits_are_in_the_schema() -> None:
@@ -410,7 +411,7 @@ def test_the_watches_are_listed_and_stopped_by_number_or_all(rig: Rig) -> None:
         rig.start(of="screen", condition="a login", for_min=30, repeat=False)
 
     listing = rig.watch.list_watches({}).text
-    assert "1. the screen for: a dialog (every 60 s" in listing
+    assert "1. the screen for: a dialog (every 60 seconds" in listing
     assert "2. the screen for: a login" in listing
     assert rig.stop(watch=1).text == "Stopped watch 1."
     assert rig.stop(watch=1).ok is False
@@ -449,7 +450,7 @@ def test_the_operations_are_safe_and_the_listing_is_a_pure_read(rig: Rig) -> Non
     }
     assert ops["pc_watches"].side_effect is False
     assert all(not op.shortcuts for op in ops.values())
-    assert "model call with a picture" in ops["pc_watch"].description
+    assert "picture reader" in ops["pc_watch"].description
 
 
 def test_a_cool_down_still_ends_a_watch_whose_window_closed_or_time_ran_out(rig: Rig) -> None:
@@ -642,7 +643,8 @@ def _motion(rig: Rig) -> None:
 
 
 def _frozen_for(seconds: int) -> list[str]:
-    return [f"Heads up: worker seems frozen: its picture has not changed for {seconds} seconds."]
+    said = {60: "about a minute", 70: "about a minute", 180: "about 3 minutes"}[seconds]
+    return [f"Heads up: worker seems frozen. Its picture has not changed for {said}."]
 
 
 @pytest.mark.parametrize("changes", [0, 1])
@@ -755,12 +757,14 @@ def test_process_facts_take_precedence_over_a_freeze_on_the_same_streak(
         rig.desktop.open = []  # process exit takes precedence even if its window is gone
 
     (line,) = rig.tick()
-    assert line.startswith("Heads up: worker (PID 4242)")
+    assert line.startswith("Heads up: worker ")
+    assert "PID" not in line  # spoken: no number
+    assert "(PID 4242)" in rig.watch.written_lines[0]  # a screen keeps it
     assert fact in line
     assert rig.tick() == []
     if state != "Z":
         _window_process(rig)
-        assert rig.tick() == ["worker (PID 4242) is running again."]
+        assert rig.tick() == ["worker is running again."]
         assert rig.tick(180) == []  # first sample after recovery
         assert rig.tick(180) == []  # the same streak was already explained
         assert rig.tick(10, frame=3) == []
@@ -798,8 +802,7 @@ def test_a_freeze_only_watch_needs_no_picture_reader_and_explains_its_cost(rig: 
     rig.judge.sight = False
     result = _freeze_start(rig)
     assert "freeze" in result.text
-    assert "capture and a hash" in result.text
-    assert "no model call" in result.text
+    assert "model" not in result.text  # nothing about what it costs
     assert "freeze" in rig.watch.list_watches({}).text
     assert rig.watch.check_due() == []
     assert len(rig.grim.calls) == 1
@@ -876,7 +879,7 @@ def test_freeze_watches_share_the_screen_watch_cap(rig: Rig) -> None:
     _freeze_start(rig)
     with request_scope(foreign=False):
         rig.start(of="screen", condition="a dialog")
-        with pytest.raises(OperationError, match="Two watches"):
+        with pytest.raises(OperationError, match="two watches"):
             rig.start(of="screen", condition="a login")
 
 
@@ -927,12 +930,9 @@ def test_an_unreadable_proc_sample_does_not_claim_the_process_exited(
     assert len(rig.grim.calls) == 1
 
 
-@pytest.mark.parametrize(
-    ("condition", "cost"),
-    [("", "capture and a hash"), ("a dialog", "a model call with a picture only when")],
-)
-def test_a_freeze_watch_discloses_its_cost_in_the_question_and_list(
-    rig: Rig, condition: str, cost: str
+@pytest.mark.parametrize("condition", ["", "a dialog"])
+def test_a_freeze_watch_question_is_a_plain_sentence_and_the_list_says_what_it_does(
+    rig: Rig, condition: str
 ) -> None:
     _freeze_target(rig)
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
@@ -941,10 +941,11 @@ def test_a_freeze_watch_discloses_its_cost_in_the_question_and_list(
     with request_scope(foreign=False):
         seen(rig.windows)
         bound = rig.prepare(of="window", window=1, frozen=True, repeat=False, **args)
-        assert cost in op.spoken_summary(bound)
+        said = op.spoken_summary(bound)
+        assert said.startswith("watch the worker window for a freeze")
+        assert "(" not in said  # no cost in brackets, no model call or hash to read aloud
         op.run(bound)
     listing = rig.watch.list_watches({}).text
-    assert cost in listing
     assert ("once" in listing) is bool(condition)
 
 
@@ -956,7 +957,7 @@ def test_a_process_recovery_does_not_hide_a_combined_watch_condition_edge(rig: R
     _window_process(rig, state="T")
     assert "is stopped" in rig.tick(10)[0]
     _window_process(rig)
-    assert rig.tick(10, frame=1) == ["worker (PID 4242) is running again."]
+    assert rig.tick(10, frame=1) == ["worker is running again."]
     assert rig.tick(10, frame=0) == []
     assert rig.tick(30) == ["Heads up: a dialog."]
     assert len(rig.judge.shown) == 3
@@ -990,4 +991,44 @@ def test_a_missed_proc_read_breaks_an_unconfirmed_disk_wait(
     assert rig.tick() == []  # first confirmed wait after the missed read
     assert rig.tick() == []  # 20 seconds since that first read
     (line,) = rig.tick()
-    assert "stuck for 40 seconds" in line
+    assert "stuck for 40 seconds" in rig.watch.written_lines[0]
+    assert "stuck for about 40 seconds" in line
+
+
+@pytest.mark.parametrize(
+    ("seconds", "said"),
+    [
+        (12, "about 10 seconds"),
+        (33, "about 30 seconds"),
+        (60, "about a minute"),
+        (89, "about a minute"),
+        (180, "about 3 minutes"),
+        (600, "about 10 minutes"),
+    ],
+)
+def test_a_time_is_said_roughly_never_in_exact_seconds(seconds: float, said: str) -> None:
+    assert about(seconds) == said
+
+
+def test_a_line_is_said_one_way_and_written_another() -> None:
+    line = Line("Heads up: worker is stopped.", "Heads up: worker (PID 4242) is stopped.")
+
+    assert line.spoken == "Heads up: worker is stopped."
+    assert line.written == "Heads up: worker (PID 4242) is stopped."
+    assert Line.plain("Done.") == Line("Done.", "Done.")
+
+
+def test_the_process_question_names_the_program_and_no_pid(rig: Rig) -> None:
+    op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
+    assert op.spoken_summary is not None
+
+    said = op.spoken_summary({"of": "process", "pid": 4242, "program": "worker"})
+
+    assert said == "watch worker and say if it exits, stops or gets stuck"
+
+
+def test_the_results_speak_to_the_model_with_no_first_person(rig: Rig) -> None:
+    result = _listed_start(rig)
+
+    assert " I " not in f" {result.text} {result.note} "
+    assert "I'll" not in result.text

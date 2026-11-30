@@ -2,7 +2,8 @@
 
 A video in the browser, VLC or mpv answers to it. Spotify has its own tools, through its Web API,
 so it is left alone unless the owner means everything. Only a player's plain name is ever said
-or returned, never a title: a browser's title is a web page's text.
+or returned, never a title: a browser's title is a web page's text. A player's name is another
+program's word, so a result that names one carries the `process` origin.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from jarvis.operations import Operation, OperationError, Result, UncertainOutcomeError
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -45,7 +47,7 @@ class MediaOps:
         try:
             names = [line.strip() for line in self._playerctl(["-l"]).splitlines() if line.strip()]
         except UncertainOutcomeError as exc:
-            msg = "the media players did not answer in time"
+            msg = "the media players did not answer in time."
             raise OperationError(msg) from exc
         except OperationError as exc:
             if _NO_PLAYERS in str(exc):
@@ -96,8 +98,16 @@ class MediaOps:
             if not players:
                 said = "No media player is open."
             else:
-                said = "; ".join(f"{_said(n)} is {s.lower()}" for n, s in players) + "."
-            return Result(said, spoken=said)
+                said = (
+                    "; ".join(
+                        f"{_said(n)} is {s.lower()}"
+                        if s != "Unknown"
+                        else f"{_said(n)} did not say what it is doing"
+                        for n, s in players
+                    )
+                    + "."
+                )
+            return Result(said, Origin.PROCESS, spoken=said)
         prepared = args if "players" in args else self.prepare(args)
         targets = [str(name) for name in prepared["players"]]
         if not targets:
@@ -109,19 +119,20 @@ class MediaOps:
             except UncertainOutcomeError:
                 if action in {"next", "previous"}:
                     raise  # a skip may have gone through: never sent twice
-                msg = f"{_said(name)} did not answer in time"
-                raise OperationError(msg) from None
+                msg = f"{_said(name)} did not answer in time."
+                raise OperationError(msg, origin=Origin.PROCESS) from None
             except OperationError:
-                msg = f"{_said(name)} refused that"  # never the player's own words
-                raise OperationError(msg) from None
+                msg = f"{_said(name)} did not take that command."  # never the player's own words
+                raise OperationError(msg, origin=Origin.PROCESS) from None
         names = " and ".join(dict.fromkeys(_said(name) for name in targets))
+        # The command was sent and taken; what the player then did is not read back.
         said = {
-            "play": f"Playing {names} again.",
-            "pause": f"Paused {names}.",
-            "next": f"Skipped ahead in {names}.",
-            "previous": f"Went back in {names}.",
+            "play": f"Asked {names} to play again.",
+            "pause": f"Asked {names} to pause.",
+            "next": f"Asked {names} to skip to the next track.",
+            "previous": f"Asked {names} to go back a track.",
         }[action]
-        return Result(said, spoken=said, acted=True)
+        return Result(said, Origin.PROCESS, spoken=said, acted=True)
 
     @staticmethod
     def summary(args: dict[str, Any]) -> str:

@@ -26,6 +26,7 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationRefusedError,
     Registry,
     Result,
     current_request,
@@ -339,7 +340,10 @@ def test_no_match_is_said_plainly_and_the_model_is_told_not_to_widen(proc: FakeP
     result = op.run({"name": "orbit"})
 
     assert "4242" not in result.text
-    assert "do not search again with a wider name" in result.text
+    assert (
+        "do not search again with a wider name" in result.note
+    )  # Jarvis's own word, beside the data
+    assert "do not search" not in result.text
 
 
 @pytest.mark.usefixtures("owner_request")
@@ -361,7 +365,7 @@ def test_more_than_one_match_tells_the_model_to_ask_which(proc: FakeProc) -> Non
 
     assert "PID 4242" in text
     assert "PID 4243" in text
-    assert "read these to the owner and ask which one" in text
+    assert "read these to the owner" not in text  # the hint is beside the data, not in it
     assert "1 match" not in text
 
 
@@ -479,7 +483,7 @@ def test_a_title_only_match_binds_the_title_into_the_question(proc: FakeProc) ->
 
     assert bound["window"] == "Twitch - Firefox"
     assert _op(ops, "stop_process").spoken_summary(bound) == (
-        'stop firefox (PID 4600), all its windows, including the one titled "Twitch - Firefox"'
+        "stop firefox, with all its windows, including the one called Twitch - Firefox"
     )
     plain = {**bound, "window": ""}
     assert action_hash("stop_process", bound) != action_hash("stop_process", plain)
@@ -852,8 +856,8 @@ def test_stop_binds_the_pid_program_and_start_time(proc: FakeProc) -> None:
         "window": "",
     }
     stop = _op(ops, "stop_process")
-    assert stop.spoken_summary(bound) == "stop Orbit (PID 4242)"
-    assert stop.spoken_summary({**bound, "force": True}) == "force-stop Orbit (PID 4242)"
+    assert stop.spoken_summary(bound) == "stop Orbit"
+    assert stop.spoken_summary({**bound, "force": True}) == "force stop Orbit"
 
 
 @pytest.mark.usefixtures("owner_request")
@@ -1069,8 +1073,9 @@ def test_a_process_still_running_after_the_wait_is_reported(proc: FakeProc) -> N
 
     assert not result.ok
     assert result.acted  # the signal was sent
+    assert result.text.startswith("Failed: ")
     assert "still running" in result.text
-    assert "force" in result.text
+    assert "force=true" in result.note
 
 
 @pytest.mark.parametrize(
@@ -1250,7 +1255,7 @@ def test_the_agent_stops_a_found_process_after_the_confirm_key(proc: FakeProc) -
     agent.handle("kill the orbit process", Hooks(confirm=_never, confirm_key=key))
 
     bound = {"pid": 4242, "force": False, "program": "Orbit", "started": 777, "window": ""}
-    assert key.asked == [("Should I stop Orbit (PID 4242)?", action_hash("stop_process", bound))]
+    assert key.asked == [("Should I stop Orbit?", action_hash("stop_process", bound))]
     assert stopper.sent == [(4242, signal.SIGTERM)]
     assert any(e["event"] == "tool_result" and e["op"] == "stop_process" for e in audit.events)
 
@@ -1795,3 +1800,63 @@ def test_a_program_from_the_listing_cannot_be_watched_by_its_pid(
 
     with pytest.raises(OperationError, match="find_processes"):
         ops.watched(3100)
+
+
+def test_a_refusal_says_what_the_request_was_in_the_one_shape(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+    stop = _op(ops, "stop_process")
+    assert stop.prepare is not None
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError) as heard:
+        stop.prepare({"pid": 4242, "force": False})
+    with request_scope(foreign=False) as request:
+        request.saw("web")
+        with pytest.raises(OperationRefusedError) as read:
+            stop.prepare({"pid": 4242, "force": False})
+
+    assert str(heard.value) == (
+        "only the owner's own request can stop a process, and this request was heard in PC "
+        "audio. Tell the owner they can ask for it themselves."
+    )
+    assert "read outside text" in str(read.value)
+    assert "Jarvis" not in str(heard.value) + str(read.value)
+
+
+@pytest.mark.usefixtures("owner_request")
+def test_a_program_that_ended_reaches_the_model_as_process_data(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+    _find(ops, "orbit")
+    bound = _bind(ops, 4242)
+    proc.remove(4242)
+
+    with pytest.raises(OperationError) as caught:
+        _stop(ops, bound)
+
+    assert caught.value.origin is Origin.PROCESS  # a program name is another program's word
+
+
+@pytest.mark.usefixtures("owner_request")
+def test_a_stopped_program_is_named_without_its_pid_and_as_process_data(
+    proc: FakeProc,
+) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+    _find(ops, "orbit")
+
+    result = _op(ops, "stop_process").run(_bind(ops, 4242))
+
+    assert result.text == "orbit has ended."
+    assert result.origin is Origin.PROCESS
+
+
+@pytest.mark.usefixtures("owner_request")
+def test_the_listing_hints_are_beside_the_data_not_in_it(proc: FakeProc) -> None:
+    proc.add(4242, "orbit")
+    ops = _ops(proc)
+
+    result = _op(ops, "find_processes").run({"name": "orbit"})
+
+    assert "stop_process" not in result.text
+    assert "stop_process takes one PID" in result.note

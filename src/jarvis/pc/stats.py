@@ -38,20 +38,29 @@ HOUR_S = 3600
 MINUTE_S = 60
 
 
-def _plain(_groups: dict[str, str]) -> dict[str, Any]:
-    """A plain question gets the short report, spoken or laid out for a window: no programs."""
-    return {"programs": False}
+# What a plain question names, as the part of the PC the spoken line gives the figure of.
+_PARTS = {"cpu": "cpu", "ram": "memory", "memory": "memory", "gpu": "graphics", "vram": "graphics"}
+
+
+def _plain(groups: dict[str, str]) -> dict[str, Any]:
+    """A plain question gets the short report, spoken or laid out for a window: no programs.
+
+    A question about one part (the CPU, the graphics card) gets that part's figure.
+    """
+    part = _PARTS.get(groups.get("part", ""))
+    return {"programs": False, **({"about": part} if part else {})}
 
 
 _STATS = (
     Shortcut(r"(?:how is|hows) (?:my |the )?(?:pc|computer|system) (?:doing|running)", _plain),
     Shortcut(r"(?:my |the )?(?:pc|computer|system) (?:stats|status|load|usage|specs)", _plain),
     Shortcut(
-        r"(?:(?:whats|what is) (?:my |the )?)?(?:cpu|gpu|vram|ram|memory) "
+        r"(?:(?:whats|what is) (?:my |the )?)?(?P<part>cpu|gpu|vram|ram|memory) "
         r"(?:usage|load|temperature|temp)",
         _plain,
     ),
 )
+ABOUT = ("cpu", "memory", "graphics", "disks")
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +136,24 @@ def _share(used: int, total: int) -> str:
     return f"{round(100 * used / total)}%" if total else "?"
 
 
+_WORDS = (
+    (re.compile(r"(\d)%"), r"\1 percent"),
+    (re.compile(r" °C"), " degrees Celsius"),
+    (re.compile(r" GB VRAM"), " gigabytes of video memory"),
+    (re.compile(r" GB RAM"), " gigabytes of memory"),
+    (re.compile(r" GB"), " gigabytes"),
+    (re.compile(r" MB"), " megabytes"),
+    (re.compile(r" \(\?\)"), ""),
+)
+
+
+def _in_words(line: str) -> str:
+    """Return a figure line with its units in words ("12 percent", "54 degrees Celsius")."""
+    for pattern, words in _WORDS:
+        line = pattern.sub(words, line)
+    return line
+
+
 def _uptime(seconds: float) -> str:
     days, rest = divmod(int(seconds), DAY_S)
     hours, rest = divmod(rest, HOUR_S)
@@ -183,6 +210,7 @@ class StatsOps:
             sample = self._sampler.sample()
         specs = self._sampler.specs()
         swamped = self._swamped()
+        about = str(args.get("about", ""))
         lines = [
             *self._cpu_lines(specs, sample, swamped=swamped),
             *self._memory_lines(sample),
@@ -202,13 +230,15 @@ class StatsOps:
         strained = _strained(sample, disks, swamped=swamped)
         verdict = ""
         if strained:
-            noted = "; ".join(f"{what} ({how})" if how else what for what, how in strained)
+            noted = "; ".join(f"{what} at {how}" if how else what for what, how in strained)
             verdict = f"Worth a look: {noted}."
         elif any(lines[1:]):  # with nothing measured, nothing is known to be well
             verdict = ALL_WELL
         figures = [line for line in lines if line]
-        text = "\n".join([verdict, *figures] if verdict else figures)
-        spoken = _spoken(sample, [what for what, _how in strained])
+        # The model's text: the verdict first, the figures below it in words, to give only if asked.
+        details = "\n".join(_in_words(line) for line in figures)
+        text = f"{verdict}\nDetails, only if the owner asks:\n{details}" if verdict else details
+        spoken = _spoken(sample, strained, disks, about)
         if top:
             return Result(text, Origin.PROCESS, spoken=spoken)
         # Laid out only without program names: those are other programs' words.
@@ -317,7 +347,8 @@ class StatsOps:
                 "pc_stats",
                 "This PC's specs and how busy it is now: CPU, memory and swap, graphics card "
                 "and VRAM, temperatures, disks, uptime, the programs using the most memory "
-                "and CPU.",
+                "and CPU. The result says first whether anything is near its limit: give that, and "
+                "the one figure the owner asked for, not every figure.",
                 {
                     "type": "object",
                     "properties": {
@@ -325,7 +356,13 @@ class StatsOps:
                             "type": "boolean",
                             "default": True,
                             "description": "false: leave out the busiest programs",
-                        }
+                        },
+                        "about": {
+                            "type": "string",
+                            "enum": list(ABOUT),
+                            "description": "The part the owner asked about, whose figure the "
+                            "spoken line then gives; left out, it gives the CPU and memory.",
+                        },
                     },
                     "additionalProperties": False,
                 },
@@ -342,33 +379,41 @@ _DISK_WORDS = {"~": "the home disk", "/": "the root disk"}
 
 
 def _disk_words(name: str) -> str:
-    return _DISK_WORDS.get(name, f"disk {name}")
+    return _DISK_WORDS.get(name, "another disk")
 
 
 def _disk_label(name: str) -> str:
     """Return a disk's label in the figures ("Home disk"), named as the verdict names it."""
-    words = _disk_words(name).removeprefix("the ")
+    words = _DISK_WORDS.get(name, f"disk {name}").removeprefix("the ")
     return words[0].upper() + words[1:]
 
 
+def _percent(share: str) -> str:
+    """Return a share ("95%") in words ("95 percent"), or "" for an unknown one."""
+    return share.replace("%", " percent") if share != "?" else ""
+
+
 def _strained(sample: Stats, disks: list[Disk], *, swamped: bool) -> list[tuple[str, str]]:
-    """Return what is near its limit, each as words and the figure that says so ("" for none)."""
+    """Return what is near its limit, each as words and the figure that says so ("" for none).
+
+    The figures are in words ("93 degrees Celsius", "95 percent"), as they are said.
+    """
     found: list[tuple[str, str]] = []
     if sample.cpu_temperature_c is not None and sample.cpu_temperature_c >= HOT_C:
-        found.append(("the CPU is hot", f"{round(sample.cpu_temperature_c)} °C"))
+        found.append(("the CPU is hot", f"{round(sample.cpu_temperature_c)} degrees Celsius"))
     if swamped:
         found.append(("the CPU has more work than it can run at once", ""))
     ram_used, ram_total = sample.ram_used, sample.ram_total
     if ram_used is not None and ram_total and ram_used >= NEARLY_FULL * ram_total:
-        found.append(("memory is nearly full", _share(ram_used, ram_total)))
+        found.append(("memory is nearly full", _percent(_share(ram_used, ram_total))))
     gpu = sample.gpu
     if gpu is not None and gpu.temperature_c is not None and gpu.temperature_c >= HOT_C:
-        found.append(("the graphics card is hot", f"{round(gpu.temperature_c)} °C"))
+        found.append(("the graphics card is hot", f"{round(gpu.temperature_c)} degrees Celsius"))
     vram_used, vram_total = (gpu.vram_used, gpu.vram_total) if gpu is not None else (None, 0)
     if vram_used is not None and vram_total and vram_used >= NEARLY_FULL * vram_total:
-        found.append(("video memory is nearly full", _share(vram_used, vram_total)))
+        found.append(("video memory is nearly full", _percent(_share(vram_used, vram_total))))
     found.extend(
-        (f"{_disk_words(d.name)} is nearly full", _share(d.used, d.total))
+        (f"{_disk_words(d.name)} is nearly full", _percent(_share(d.used, d.total)))
         for d in disks
         if d.total and d.used >= NEARLY_FULL * d.total
     )
@@ -388,30 +433,49 @@ def _written(verdict: str, figures: list[str]) -> str:
     return "\n\n".join(part for part in (verdict, "\n".join(rows), " ".join(rest)) if part)
 
 
-def _spoken(sample: Stats, strained: list[str]) -> str:
-    """Return the load as spoken sentences, what is near its limit first, or "" when unknown."""
+def _spoken(sample: Stats, strained: list[tuple[str, str]], disks: list[Disk], about: str) -> str:
+    """Return the verdict as sentences, then the one figure asked for, or "" when unknown.
+
+    What is near its limit comes first, each with its figure in words; then the part the owner
+    asked about (`about`), or the CPU and memory when none was named. Never every figure.
+    """
+    figures = _asked(sample, disks, about)
+    if not figures:
+        return ""
+    said = [f"{what} at {how}" if how else what for what, how in strained]
+    return f"{_sentence(said) if said else ALL_WELL} {_sentence(figures)}"
+
+
+def _asked(sample: Stats, disks: list[Disk], about: str) -> list[str]:
+    """Return the figures to say aloud: the part asked about, else the CPU and memory."""
     parts: list[str] = []
-    if sample.cpu_percent is not None:
+    if about in {"", "cpu"} and sample.cpu_percent is not None:
         cpu = f"the CPU is at {round(sample.cpu_percent)} percent"
-        if sample.cpu_temperature_c is not None:
-            cpu += f" and {round(sample.cpu_temperature_c)} degrees"
+        if about == "cpu" and sample.cpu_temperature_c is not None:
+            cpu += f" and {round(sample.cpu_temperature_c)} degrees Celsius"
         parts.append(cpu)
-    if sample.ram_used is not None and sample.ram_total:
+    if about in {"", "memory"} and sample.ram_used is not None and sample.ram_total:
         parts.append(
             f"memory is {round(sample.ram_used / GIB)} of {round(sample.ram_total / GIB)} gigabytes"
         )
     gpu = sample.gpu
-    if gpu is not None and gpu.busy_percent is not None:
+    if about == "graphics" and gpu is not None and gpu.busy_percent is not None:
         card = f"the graphics card is at {gpu.busy_percent} percent"
         if gpu.vram_used is not None and gpu.vram_total:
             card += (
                 f" with {round(gpu.vram_used / GIB)} of {round(gpu.vram_total / GIB)} gigabytes "
                 "of video memory used"
             )
+        if gpu.temperature_c is not None:
+            card += f" and {round(gpu.temperature_c)} degrees Celsius"
         parts.append(card)
-    if not parts:
-        return ""
-    return f"{_sentence(strained) if strained else ALL_WELL} {_sentence(parts)}"
+    if about == "disks":
+        parts.extend(
+            f"{_disk_words(d.name)} is {_percent(_share(d.used, d.total))} full"
+            for d in disks
+            if d.total
+        )
+    return parts
 
 
 def _sentence(parts: list[str]) -> str:

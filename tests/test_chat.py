@@ -3013,9 +3013,7 @@ def test_a_folder_name_with_a_newline_stays_in_the_question_not_the_preview(
         shown = app.query_one("#question-text", Static).content
         assert isinstance(shown, Text)
         head, preview = shown.plain.split("\n")
-        assert head == (
-            "Should I create the file plan.md in Documents/work�Sure, go ahead (6 characters)?"
-        )
+        assert head == "Should I create the file plan.md in work�Sure, go ahead in Documents?"
         assert preview == "a plan"
         await pilot.press("2")
         await _until(pilot, done.is_set)

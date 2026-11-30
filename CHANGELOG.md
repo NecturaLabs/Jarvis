@@ -848,6 +848,38 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
 - The system prompt ends with today's date, so the model knows the year for a search without asking for the
   time; Strata keeps everything before that line read, so a new day costs one line, not the whole prompt.
+- The shell, coding-shell and power tools tell the model what is actually asked: with questions off,
+  `pc_shell` says an everyday command runs at once and only a serious one waits for your yes, and
+  `pc_power` says cancelling a change runs without a question (before, both claimed the owner is always
+  asked). Their failures follow the one shape and no longer hand the model unit names, OS error text or a
+  "you" that meant you; the confirmation question for `run_command` reads the command out word for
+  word, as `pc_shell`'s does, and names the folder by its name; and `run_command` no longer tells the
+  model to prefer one package manager.
+- A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
+  armed, so the model no longer sets it a second time.
+- The window, app, screenshot, screen-watch and process tools follow the one shape too, and keep other
+  programs' words out of Jarvis's own text: a window title, a program's class or an installed program's
+  name reaches the model as process data with Jarvis's next step beside it, never inside it, and a
+  refusal after a title changed no longer repeats the title. `pc_window` describes each action and
+  gains `fullscreen_off`, so a fullscreen window can be taken out of fullscreen (before, only focus was
+  allowed and nothing could undo it). `pc_screenshot` no longer claims the model sees the picture
+  (the agent says whether it does), keeps the file path out of what the model repeats, and names no
+  tool or error text. `pc_watch` describes its condition, `say`, `every_s`, `for_min` and `repeat`.
+- A watch alert is said by program name, with times rounded (about a minute, not 64 seconds) and no
+  PID; the written form keeps both. The confirmation questions for a watch, a process stop and a
+  window close read as sentences, with no PID, brackets or cost.
+- `pc_stats` now gives the model the verdict first, with its figures in words (percent, degrees Celsius,
+  gigabytes) and the rest under a "details, only if asked" line; the spoken answer is the verdict and
+  the one figure asked for (a question about the CPU or the graphics card gets that part, with the
+  temperature's scale), not every figure. The PC media tool says it asked a player to pause or skip,
+  not that the player did, and a player's name comes as process data.
+- Files: the tools' own hints (where to read on, what to narrow, the file's full path) sit beside
+  the file text, not inside it; a read shows the file's name, its size in words and a plain date;
+  a write is announced and asked about by the file's name and folder, with no path, count or size; and
+  refusals say what was refused without "I", config keys or the system's own error text.
+- Recording, PC-audio listening and its authority, and the sound and media commands follow the one
+  shape: they say what the request was instead of the owner's own, never offer to be asked again, and
+  keep the sound server's and `playerctl`'s own words in the log.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

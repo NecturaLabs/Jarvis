@@ -235,6 +235,7 @@ def source_found(objects: object, source: str) -> bool:
 
 
 CONTROL_TIMEOUT_S = 5.0
+NO_PLAYERS = "No players found"  # what `playerctl` says with no media player open
 
 
 def _control(program: str, args: Sequence[str], who: str) -> str:
@@ -252,10 +253,14 @@ def _control(program: str, args: Sequence[str], who: str) -> str:
         msg = f"{who} did not answer in time"
         raise ControlTimeoutError(msg) from exc
     except OSError as exc:
-        msg = f"{who} did not answer ({type(exc).__name__})"
+        log.warning("%s could not be run: %s", who, exc)
+        msg = f"{who} did not answer"
         raise AudioError(msg) from exc
     if done.returncode != 0:
-        msg = f"{who} refused that ({done.stderr.strip()[:200] or done.returncode})"
+        said = done.stderr.strip()
+        log.warning("%s refused a command: %s", who, said[:200] or done.returncode)
+        # The program's own words stay in the log; `playerctl` finding no player is told apart.
+        msg = NO_PLAYERS if NO_PLAYERS in said else f"{who} refused that"
         raise AudioError(msg)
     return done.stdout
 

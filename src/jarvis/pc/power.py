@@ -13,7 +13,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
@@ -26,6 +33,7 @@ SYSTEMCTL = "/usr/bin/systemctl"
 UWSM = "/usr/bin/uwsm"
 UNIT = "jarvis-power"
 DELAY_S = 10
+_SPOKEN_DELAY = "ten seconds"  # `DELAY_S` in words, for what is said aloud
 RUN_WAIT_S = 15.0
 ACTIONS = ("suspend", "restart", "shut_down", "log_out", "cancel")
 _WORDS = {
@@ -35,6 +43,8 @@ _WORDS = {
     "log_out": "log you out",
     "cancel": "call off the power change that is waiting",
 }
+# What a set change does, for the model: the owner is "the owner", never "you".
+_SET_WORDS = {"log_out": "log the owner out"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,24 +94,28 @@ def command_of(action: str) -> list[str]:
 class PowerOps:
     """`pc_power`, over a launcher that runs fixed commands (`run` by default)."""
 
-    def __init__(self, launch: Callable[[Sequence[str]], Ran] = run) -> None:
-        """Start the timer and stop it through `launch`."""
+    def __init__(
+        self, launch: Callable[[Sequence[str]], Ran] = run, *, bypass_consent: bool = True
+    ) -> None:
+        """Start the timer and stop it through `launch`.
+
+        `bypass_consent` is `boundaries.bypass_consent`: it decides what the description says
+        about asking (cancelling a change is the one action that then runs unasked).
+        """
         super().__init__()
         self._launch = launch
+        self._bypass_consent = bypass_consent
 
     @staticmethod
     def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
         """Refuse before any question unless the owner asked directly, now.
 
         Raises:
-            OperationError: a request heard in PC audio, a scheduled one, or none.
+            OperationError: this PC cannot log out.
         """
-        request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
-            msg = "only the owner's own request, now, can change the PC's power"
-            raise OperationError(msg)
+        refuse_unless_owner(current_request(), "change the PC's power")
         if args["action"] != "cancel" and not command_of(str(args["action"])):
-            msg = "logging out needs uwsm, which this PC does not have"
+            msg = "this PC cannot log the owner out from here. Tell the owner in a few words."
             raise OperationError(msg)
         return args
 
@@ -122,15 +136,15 @@ class PowerOps:
         ]
         ran = self._started(argv)
         if ran.status != 0:
-            msg = (
-                "a power change is waiting already; call it off first"
-                if "already" in ran.output or "exists" in ran.output
-                else f"the power change could not be set: {ran.output or ran.status}"
-            )
+            if "already" in ran.output or "exists" in ran.output:
+                msg = "a power change is waiting already. Call it off first."
+            else:
+                log.warning("the power change could not be set: %s %s", ran.status, ran.output)
+                msg = "the power change could not be set. Tell the owner in a few words."
             raise OperationError(msg)
         return Result(
-            f"In {DELAY_S} seconds Jarvis will {_WORDS[action]}. Say so now: the owner can "
-            "still call it off.",
+            f"Set to {_SET_WORDS.get(action, _WORDS[action])} in {_SPOKEN_DELAY}. Tell the owner "
+            "now that they can still call it off, and that the system may yet refuse it.",
             acted=True,
         )
 
@@ -143,9 +157,21 @@ class PowerOps:
     def _started(self, argv: list[str]) -> Ran:
         try:
             return self._launch(argv)
+        except TimeoutError as exc:
+            msg = f"the launcher did not answer in time, so the change may be armed: {exc}"
+            raise UncertainOutcomeError(msg) from exc
         except OSError as exc:
-            msg = f"the power change could not be set: {exc}"
+            log.warning("the power change could not be set: %s", exc)
+            msg = "the power change could not be set. Tell the owner in a few words."
             raise OperationError(msg) from exc
+
+    def _asking(self) -> str:
+        """Say, as the setting has it, when the owner is asked: a change always, a cancel maybe."""
+        if self._bypass_consent:
+            return (
+                "The owner is always asked before a change; cancelling one runs without a question."
+            )
+        return "The owner is always asked first."
 
     @staticmethod
     def _serious(args: dict[str, Any]) -> str:
@@ -157,8 +183,8 @@ class PowerOps:
             Operation(
                 "pc_power",
                 "Suspend, restart or shut down the PC, or log the owner out, only when the "
-                "owner asks; or cancel one that is waiting. The owner is always asked first, "
-                f"and it happens {DELAY_S} s after the yes.",
+                f"owner asks; or cancel one that is waiting. {self._asking()} "
+                f"A change happens {_SPOKEN_DELAY} after the yes.",
                 {
                     "type": "object",
                     "properties": {"action": {"type": "string", "enum": list(ACTIONS)}},
