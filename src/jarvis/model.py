@@ -8,7 +8,7 @@ import re
 import ssl
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
@@ -746,11 +746,14 @@ class StrataModel:
         httpx's timeouts restart with every byte, so a server that is slow to connect, or sends
         its headers or a whole answer a byte at a time, would otherwise hold the call past its
         time; the streamed lines have their own check besides (`_lines_until`). The pieces of a
-        streamed answer are passed on here, on the caller's thread. A call given up on leaves its
-        thread to end with its connection; an error the listener raises ends the stream there.
+        streamed answer are passed on here, on the caller's thread. A call given up on (its time
+        ran out, or the listener raised) closes its response and client at once, so its thread
+        ends at the server's next byte, or at httpx's read timeout if none comes.
         """
         out: queue.Queue[tuple[str, Any]] = queue.Queue()
         stop = threading.Event()
+        ended = threading.Event()  # the thread has its answer or its error
+        held: list[httpx.Client | httpx.Response] = []  # what to close when the call is given up
 
         def piece(delta: Delta) -> None:
             if stop.is_set():
@@ -760,10 +763,14 @@ class StrataModel:
 
         def run() -> None:
             try:
-                answer = self._request(body, deadline, piece if on_delta else None, passed_on)
+                answer = self._request(
+                    body, deadline, piece if on_delta else None, passed_on, held.append
+                )
             except BaseException as exc:  # ruff: ignore[blind-except] - raised on the caller's thread
+                ended.set()
                 out.put(("error", exc))
             else:
+                ended.set()
                 out.put(("done", answer))
 
         threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
@@ -771,6 +778,10 @@ class StrataModel:
             return self._awaited(out, deadline, on_delta)
         finally:
             stop.set()
+            if not ended.is_set():
+                for thing in reversed(held):  # the response first, then its client
+                    with suppress(Exception):
+                        thing.close()
 
     def _request(
         self,
@@ -778,14 +789,20 @@ class StrataModel:
         deadline: float,
         piece: Callable[[Delta], None] | None,
         passed_on: list[Delta],
+        hold: Callable[[httpx.Client | httpx.Response], None],
     ) -> dict[str, Any]:
-        """Send one request and read its answer, streamed to `piece` when given."""
+        """Send one request and read its answer, streamed to `piece` when given.
+
+        `hold` is told of the client and the response, so a call given up on can close them.
+        """
         with self._client(max(1.0, deadline - self.clock())) as client:
+            hold(client)
             if piece is None:
                 return self._answer(client.post("/chat/completions", json=body))
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
             with client.stream("POST", "/chat/completions", json=body) as response:
+                hold(response)
                 return self._streamed(response, deadline, piece, passed_on)
 
     def _awaited(

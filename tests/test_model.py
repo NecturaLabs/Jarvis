@@ -562,6 +562,44 @@ def test_an_error_raised_by_the_listener_ends_the_stream_and_is_raised() -> None
         _model(transport).chat(MESSAGES, TOOLS, on_delta=stop)
 
 
+class _Held(httpx.SyncByteStream):
+    """A response body that sends one piece, then holds until `release`; notes when closed."""
+
+    def __init__(self, release: threading.Event, closed: threading.Event) -> None:
+        super().__init__()
+        self._release = release
+        self._closed = closed
+
+    @override
+    def __iter__(self) -> Iterator[bytes]:
+        yield _sse(_chunk({"content": "a"}), done=False)
+        self._release.wait(10)
+        yield _sse(_chunk({"content": "b"}), done=False)
+
+    @override
+    def close(self) -> None:
+        self._closed.set()
+
+
+def test_a_call_given_up_on_closes_its_stream_at_once() -> None:
+    # The listener ends the call while the server is quiet: the stream must not wait for it.
+    release, closed = threading.Event(), threading.Event()
+    transport = httpx.MockTransport(lambda _r: httpx.Response(200, stream=_Held(release, closed)))
+
+    class EnoughError(Exception):
+        pass
+
+    def stop(_piece: Delta) -> None:
+        raise EnoughError
+
+    try:
+        with pytest.raises(EnoughError):
+            _model(transport).chat(MESSAGES, TOOLS, on_delta=stop, timeout_s=5.0)
+        assert closed.wait(1.0)
+    finally:
+        release.set()
+
+
 def test_each_call_carries_its_own_token_cap() -> None:
     seen: list[httpx.Request] = []
     model = _model(_answering({"role": "assistant", "content": "hello"}, seen))
