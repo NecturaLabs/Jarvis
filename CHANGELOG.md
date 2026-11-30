@@ -480,6 +480,32 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   highest thinking effort `thinking_max` allows, and the model is told that small text is easy to misread
   and to say when it is unsure. Screenshot reads of small game text were wrong with confidence until the
   model thought harder. Such a question now takes longer to answer.
+- A model server that is slow to send the start of its answer, or sends a whole answer a byte at a
+  time, no longer holds a request past `model.request_timeout_s`: the time limit now covers the whole
+  call, not only the streamed words.
+- A chat window opened with no saved conversation no longer takes in what another chat window was asked
+  before it opened. A window reads the turns of the voice and never of another window; only the voice
+  service takes back its own earlier turns after a restart.
+- A plugin skill whose name two enabled marketplaces share is no longer read from either, so an always-on
+  or hidden skill you chose cannot be replaced by another marketplace's skill of the same name.
+  `jarvis doctor` names both marketplaces.
+- A blocked audit log no longer holds a request up for good. Each event waits at most two seconds
+  for the log's lock; after that it goes to the service log, as any event that cannot be written does.
+- The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
+  waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
+- Asking to move the music to "the bedroom" when there is a "Bedroom 1" and a "Bedroom 2" (or to add a song to
+  "road trip" when there are two such playlists) now asks which one, instead of taking whichever Spotify listed first.
+  A name said in full still goes to that device or playlist at once, even when another name differs by one character.
+- Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
+  hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
+- A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
+  until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
+  date is read as that date instead of one second, and a long wait is told in minutes or hours.
+- A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
+  says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
+  tried less and less often, up to the normal refresh period, instead of every minute for ever.
+- After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
+  refresh period, re-sends all four requests on every play): it is asked again a minute later.
 - A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
   asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
   words could set a repeating request that then acted on its own. Reminders are not affected.

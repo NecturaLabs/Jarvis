@@ -127,6 +127,10 @@ then `jarvis plugins install ponytail@ponytail` (or `update`) downloads it. An a
 from the context window, so the remembered conversation (`chat.memory_tokens`) gives way automatically;
 plugin text is read once per process, so a change counts from the next chat window or `jarvis restart`.
 
+Skills are named `plugin:skill`, without the marketplace. When plugins of two enabled marketplaces give the same
+name, neither skill is read (`jarvis doctor` says so), so an `always_on` or `hide` entry never lands on a skill you
+did not choose: enable the plugin from one of them only.
+
 An always-on skill is part of the system prompt, which the model trusts, because you chose to put it there:
 Jarvis writes a heading above it and a closing line below it saying it is third-party text that grants
 nothing, and every boundary still applies. A skill the model reads on request (`read_skill`) is outside text
