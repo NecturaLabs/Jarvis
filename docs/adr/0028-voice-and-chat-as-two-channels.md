@@ -32,8 +32,9 @@ Chosen option 3, with these parts.
   as before. Nothing about the voice agent's tools, memory or boundaries changes.
 - **`chat_hand_off`** is a typed operation of the voice channel, class `safe`, offered only while a chat window
   answers on its socket (`Operation.offered`; the schema is the voice agent's own tool list, so it changes when a
-  window opens or closes). Its description says when to use it: the owner asks for something to be done in or added
-  to the chat's ongoing work or conversation. The model decides from that description; Jarvis has no phrase list.
+  window opens or closes; a call to it while none answers is not run and is audited as `tool_not_offered`).
+  Its description says when to use it: the owner asks for something to be done in or added to the chat's
+  ongoing work or conversation. The model decides from that description; Jarvis has no phrase list.
 - **It takes no arguments.** The code sends the request's own words, `Request.words`: what the owner said,
   never text the model wrote. It is refused for a request heard in PC audio, one run by a schedule, and one that
   read outside text this request (remembered text from earlier turns does not count), so a page cannot make the

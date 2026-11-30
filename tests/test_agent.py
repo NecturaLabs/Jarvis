@@ -3509,6 +3509,8 @@ def _answer(text: str) -> dict[str, Any]:
         ("**YES**", True),
         ("'yes' - a dialog", True),
         ('"no" yes', False),
+        ("_YES_", True),  # italics, as the prefix already allows
+        ("Yes2", False),
     ],
 )
 def test_a_glance_is_a_yes_only_when_the_answer_starts_with_one(answer: str, shows: bool) -> None:
@@ -5712,3 +5714,30 @@ def test_a_call_to_an_operation_that_is_not_offered_now_is_not_run() -> None:
     assert any(e["event"] == "tool_not_offered" for e in audit.events)
     result = next(m for m in model.seen[1] if m.get("role") == "tool")
     assert "no tool with that name" in str(result["content"])
+
+
+def test_a_call_that_ran_is_an_action_even_if_it_stops_being_offered_while_it_runs() -> None:
+    # The chat window closing during a hand-off must not file the hand-off that ran as refused.
+    open_chat = [True]
+
+    def run(_args: dict[str, Any]) -> Result:
+        open_chat[0] = False
+        return Result("handed")
+
+    op = Operation(
+        "chat_hand_off",
+        "x",
+        {"type": "object", "properties": {}},
+        run,
+        offered=lambda: open_chat[0],
+    )
+    model = ScriptedModel(
+        [_call("chat_hand_off"), _say("Handed."), _call("no_action"), _say("Ok.")]
+    )
+    agent, audit = _agent(model, [op])
+
+    agent.handle("hand off", NO_CONFIRM)
+    agent.handle("thanks", NO_CONFIRM)
+
+    assert not any(e["event"] == "tool_not_offered" for e in audit.events)
+    assert model.seen[2][2]["content"].startswith("[actions taken: chat_hand_off -> ok]")

@@ -292,7 +292,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      while still reading the mic so the wake word can say no. A channel without the hook (the chat,
      `jarvis ask`) refuses the call. `boundaries.bypass_consent` skips the key only for a `strong` call
      of an operation that judges its calls serious (`Operation.serious`) and found this one not serious
-     (ADR 0033); a serious call is always asked.
+     (ADR 0033); a serious call keeps the key.
    - **The audit entry is written**: `tool_call` (with the verdict and digest, and an operation's
      `hashed` arguments, such as a write's content, as a SHA-256 and a length) before the call runs,
      then `confirmation` and `tool_result`, `tool_failed`, or `tool_stopped` for an operation stopped part way (a song still being made when the owner spoke over Jarvis or hushed it). A `confirmation` that is not a yes

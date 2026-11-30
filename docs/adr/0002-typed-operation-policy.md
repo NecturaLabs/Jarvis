@@ -45,8 +45,8 @@ the model acting alone, not malware on the owner's account, and an operation tha
 refuse `strong` actions. The consent bypass
 (`boundaries.bypass_consent`, added later) skips spoken questions only: it never skips the key (#34,
 decision 3). Superseded in part by ADR 0033 (2026-11-29): the bypass also skips the key for a `strong`
-call of an operation that judges its calls serious and found this one not serious; a serious call is
-always asked.
+call of an operation that judges its calls serious and found this one not serious; a serious call
+keeps the key, so it is refused where there is none (the chat, `jarvis ask`).
 
 ## Related
 

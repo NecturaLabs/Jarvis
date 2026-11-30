@@ -151,7 +151,10 @@ WATCH_NOTE = (
 )
 WATCH_ANSWER_TOKENS = 32  # `{"reply": "YES"}` and a little spare
 WATCH_CHECK_S = 15.0
-_YES = re.compile(r"[\s\"'*_`]*yes\b", re.IGNORECASE)  # quotes or bold around it: still a yes
+_YES = re.compile(  # quotes, bold or italics around it: still a yes
+    r"[\s\"'*_`]*yes(?![a-z0-9])", re.IGNORECASE
+)
+_NO_SUCH_TOOL = "Not run: there is no tool with that name. Use one of the tools offered."
 TOO_LONG = "That took too long, so I stopped."
 RAN_OUT = "Then I ran out of time."
 ACTED_THEN_TOO_LONG = "I made a change, then ran out of time before I could finish."
@@ -1386,6 +1389,7 @@ class _Turn:
     offered: tuple[str, ...] = ()  # ... of which the last model call was offered the tools
     plain: bool = False  # a plain command runs (`_shortcut`): the owner's own words, no model call
     refused: int = 0  # calls to tools the model was not offered: no actions, but tries all the same
+    hidden: set[int] = field(default_factory=set[int])  # id() of calls refused as not offered now
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
 
@@ -2984,8 +2988,9 @@ class Agent:
         name = str(obj(call.get("function")).get("name", ""))
         op = self._registry.get(name)
         # A call refused as not offered did nothing and is no action tried: the model may still
-        # ask for the group and call it, or switch modes.
-        refused = op is not None and self._unoffered(op, turn)
+        # ask for the group and call it, or switch modes. Whether it was offered is what the
+        # screen found before it ran: one that ran stays an action if hidden by now (chat closed).
+        refused = op is not None and (id(call) in turn.hidden or self._routed_away(op, turn))
         going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
         turn.refused += refused
         if going_on:
@@ -3173,8 +3178,10 @@ class Agent:
         the call. A plain command matched in code (`_shortcut`) is the owner's own and never
         refused for its group.
         """
-        if op.offered is not None and not op.offered():
-            return True
+        return (op.offered is not None and not op.offered()) or self._routed_away(op, turn)
+
+    def _routed_away(self, op: Operation, turn: _Turn) -> bool:
+        """Whether routing kept `op`'s group from the model's last call (see `_unoffered`)."""
         if not self._routed or turn.plain:
             return False
         group = group_name(op.name)
@@ -3190,9 +3197,7 @@ class Agent:
         group = group_name(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
         if group is None or (op.offered is not None and not op.offered()):
-            return Result(
-                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
-            )
+            return Result(_NO_SUCH_TOOL, ok=False)
         return Result(
             f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
             f'use_tools with groups ["{group}"] (with any other group the request needs), then '
@@ -3370,9 +3375,7 @@ class Agent:
         if op is None:
             reason = decide(None, name, self._overrides, untrusted_in_context=True).reason
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
-            return Result(
-                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
-            )
+            return Result(_NO_SUCH_TOOL, ok=False)
         try:
             args = validate_args(op, self._arguments(function))
         except ArgumentError as exc:
@@ -3468,6 +3471,7 @@ class Agent:
             return parsed
         op, args = parsed
         if (hint := self._not_offered(op, turn)) is not None:
+            turn.hidden.add(id(call))
             return hint
         asked_for = action_hash(op.name, args)
         # A reply call changes nothing, so saying it again is an answer, not a loop.
