@@ -1,7 +1,8 @@
 """Process watches: a PID find_processes listed, read from a fake /proc, said once per change."""
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 from test_pc_processes import NOW, OWNER, SELF, TICKS, FakeProc
@@ -15,10 +16,6 @@ from jarvis.pc.processes import ProcessOps
 from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES, STUCK_S, ScreenWatch
 from jarvis.pc.windows import WindowOps
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 GAME = 4242
 
@@ -310,3 +307,23 @@ def test_outside_text_refuses_a_process_watch_before_any_question(rig: Rig) -> N
         _read(rig.processes, "somegame")
         with pytest.raises(OperationError, match="outside"):
             op.prepare(validate_args(op, {"of": "process", "pid": GAME}))
+
+
+def test_a_state_that_cannot_be_read_is_a_failed_check_not_an_exit(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.listed_start()
+    real = Path.read_text
+
+    def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
+        if path.parent.name == str(GAME):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", unreadable)
+        assert rig.tick() == []
+
+    assert [e["event"] for e in rig.audit.events][-1] == "watch_check_failed"
+    rig.proc.remove(GAME)
+    assert rig.tick() == ["Heads up: somegame has exited. It closed, crashed or was killed."]

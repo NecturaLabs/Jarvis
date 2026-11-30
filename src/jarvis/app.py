@@ -971,7 +971,7 @@ def _pc_audio_rule(config: Config, channel: Channel) -> str:
         )
     heard = pc_audio_heard(config)
     asks = (
-        ""
+        ": without that authority it changes nothing"
         if config.boundaries.bypass_consent
         else ", and asks the owner before it changes anything for it"
     )

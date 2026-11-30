@@ -803,8 +803,8 @@ It applies only to the source configuration you granted. Any caller or recording
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
 and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
-grant, callers may never change the volume, and may close a window or stop a program only when a
-request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
+grant, callers may never change the volume, and may move, close or otherwise change a window, or
+stop a program, only when a request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
@@ -1121,7 +1121,7 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
@@ -1220,7 +1220,7 @@ Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
 where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be closed or stopped from PC audio. `open_app` is `safe`: your own request needs
+request opened may later be changed, moved, closed or stopped from PC audio. `open_app` is `safe`: your own request needs
 no yes, while outside text in the request raises it to `confirm` as for any action.
 
 ```toml
@@ -1279,11 +1279,16 @@ ask for one. Jarvis says whether it ended within 3 seconds.
 In code, whatever the model says:
 
 - `stop_process` takes only a PID that `find_processes` listed in the same request, never a name or pattern.
-- A request heard in PC audio stops nothing, even with the key pressed and questions bypassed. Nor does
-  a request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
-  shell command's output, or such text remembered from earlier): ask again in a request of its own.
+- A request heard in PC audio stops only a program one of its own requests opened (`open_app`, under your
+  grant), never one of yours, even with the key pressed and questions bypassed ([ADR 0031](adr/0031-pc-audio-authority.md)).
+- A request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
+  shell command's output, or such text remembered from earlier) stops nothing: ask again in a request of its own.
 - A program matched only by one window's title (a browser tab's, say) is marked so, and the question
   names that title and says all its windows close.
+- A program with a window on the same workspace as another program's fullscreen window is not stopped
+  (a fullscreen game can crash when the windows around it change), and neither is any program while Hyprland
+  does not answer, since a fullscreen window cannot then be ruled out. The fullscreen program itself can
+  still be stopped: a frozen game is a reason to, and the question names it.
 - Only your own processes are listed. Never matched by name or stopped (and marked when every program is
   listed): PID 1, kernel threads, other users'
   processes and set-user-ID programs, processes another user started (or whose parent cannot be seen) and

@@ -3649,14 +3649,48 @@ def test_consent_bypassed_or_not_takes_effect_from_the_next_decision() -> None:
     assert counter.runs == [{"op": "pause"}]
 
 
-def test_with_consent_bypassed_pc_audio_runs_unasked() -> None:
+def test_with_consent_bypassed_pc_audio_without_the_owners_grant_changes_nothing() -> None:
+    # Regression: with consent bypassed, a caller in a call kept playing music after the owner
+    # revoked PC audio's authority, since the question it needed was waved through.
+    counter = Counter()
+    model = ScriptedModel([_call("spotify_resume"), _say("Only the owner can ask for that.")])
+    agent, audit = _bypassing(model, [counter.op("spotify_resume")])
+
+    agent.handle("play", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+
+    assert counter.runs == []
+    tool = next(m for m in model.seen[1] if m["role"] == "tool")
+    assert tool["content"].startswith("Refused: the owner has not let requests heard in PC audio")
+    assert any(e.get("reason") == "heard without the owner's grant" for e in audit.events)
+
+
+def test_with_consent_bypassed_pc_audio_under_the_owners_grant_runs_unasked() -> None:
     counter = Counter()
     model = ScriptedModel([_call("spotify_pause"), _say("Paused.")])
-    agent, _ = _bypassing(model, [counter.op("spotify_pause")])
+    agent = Agent(
+        model,
+        Registry([counter.op("spotify_pause"), no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        clock=Clock(),
+        bypass_consent=True,
+        audio_authorized=lambda _at: True,
+    )
 
-    agent.handle("spotify_pause", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+    agent.handle("pause", Hooks(confirm=_never_asked, pc_audio_at=1.0), Origin.PC_AUDIO)
 
     assert counter.runs == [{"op": "spotify_pause"}]
+
+
+def test_with_consent_bypassed_pc_audio_may_still_look_things_up() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("weather"), _say("Cloudy.")])
+    agent, _ = _bypassing(model, [counter.op("weather", side_effect=False)])
+
+    agent.handle("weather?", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+
+    assert counter.runs == [{"op": "weather"}]
 
 
 def _serious_op(counter: Counter, cls: OpClass) -> Operation:
@@ -5644,3 +5678,11 @@ def test_an_offer_in_the_middle_of_a_reply_is_spoken_after_all() -> None:
     _, heard = _streamed(ScriptedModel([_say(text)]))
 
     assert " ".join(heard) == text
+
+
+def test_the_mark_of_a_stopped_request_copied_into_a_reply_is_never_said() -> None:
+    # Regression: the model copied memory's "(The owner stopped the request here.)" into a reply.
+    model = ScriptedModel([_say(f"Lisbon is the capital. {STOPPED}")])
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("capital of Portugal?", NO_CONFIRM) == "Lisbon is the capital."

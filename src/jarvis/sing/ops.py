@@ -139,8 +139,9 @@ NOTES = (
     "The notes in order, separated by commas, each 'TEXT PITCH BEATS'. TEXT is one word (numbers "
     "in the lyrics written in words), or one syllable ending in '-' when its word goes on in "
     "the next note (hap- G4 1, py E4 1). '~' as TEXT holds the sound before it on to a new pitch "
-    "(day C5 1, ~ B4 1). A rest is '_ BEATS'. PITCH is a note name with its octave, C2 to C6 "
-    "(C4 is middle C; F#4, Bb3). BEATS is a length in beats, 0.125 to 8 (0.5, 1, 1.5, 1/3)."
+    "(day C5 1, ~ B4 1). A rest is '_ BEATS'; a note without TEXT is sung on 'la'. PITCH is a "
+    "note name with its octave, C2 to C6 (C4 is middle C; F#4, Bb3). BEATS is a length in "
+    "beats, 0.125 to 8 (0.5, 1, 1.5, 1/3)."
 )
 
 
