@@ -1,0 +1,109 @@
+"""The narrow guard on a reply's edges: a stock interjection before it and a stock offer after it.
+
+The prompt asks for replies without them (`core.md`, "How you sound"), and names them only by
+kind, since a phrase quoted in a prompt can raise its own odds. Small models still open with one
+word of eagerness or close by offering more. This guard drops only those two things: the
+interjection when it stands before the answer (with nothing of the answer in it), and a whole
+last sentence that only offers more help or hopes it helped. It never touches the middle of a
+reply or a sentence that carries a fact (a figure, a name in quotes), and a reply that would be
+left empty is kept as it was. What it drops is audited (`reply_trimmed`).
+
+Its lists are of what Jarvis says, never of what the owner says: the model still decides what
+every request means (AGENTS.md, product rules).
+
+`lead_trimmed` is safe on a reply still being written: once it drops an interjection from the
+start of some text, it drops the same one from every longer text that starts the same way, so
+what was spoken stays the start of the final reply (`agent._ReplyStream`).
+"""
+
+import re
+from dataclasses import dataclass
+
+# One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."
+_LEAD = re.compile(
+    r"\A\s*(?:(?:oh|ah|well),?\s+)?"
+    r"(?:sure(?:\s+thing)?|certainly|absolutely|of\s+course|definitely|great|perfect|"
+    r"excellent|awesome|alright|all\s+right|okay|ok|got\s+it|no\s+problem|happy\s+to\s+help|"
+    r"(?:great|good|excellent|interesting)\s+question)"
+    r"(?:\s*[!.,:;\u2014\u2013-])+\s+(?=\S)",
+    re.IGNORECASE,
+)
+# A last sentence that only offers more or hopes it helped: "Let me know if you need anything
+# else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence.
+_OFFER = re.compile(
+    r"\A(?:"
+    r"(?:just\s+)?let\s+me\s+know\s+if\s+(?:you|there(?:'s|\s+is)|anything)\b.*|"
+    r"(?:i\s+)?hope\s+(?:this|that|it)\s+helps(?:\s+(?:you|a\s+bit|a\s+little))?|"
+    r"feel\s+free\s+to\s+(?:ask|reach\s+out|let\s+me\s+know)\b.*|"
+    r"(?:is\s+there\s+)?anything\s+else"
+    r"(?:\s+(?:i\s+can|you\s+(?:need|want|'d\s+like)|for\s+you)\b.*)?|"
+    r"(?:if\s+you\s+)?need\s+anything\s+else\b.*|"
+    r"(?:i'?m\s+)?(?:always\s+)?happy\s+to\s+help\b.*|"
+    r"enjoy\b[^.!?]{0,20}"
+    r")[.!?]*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
+# The start of a reply that may still become one of `_LEAD`'s interjections as it is written.
+_LEAD_OPEN = re.compile(_LEAD.pattern.removesuffix(r"\s+(?=\S)") + r"\s*\Z", re.IGNORECASE)
+_BREAK = re.compile(r"[.!?,:;\u2014\u2013-]\s")  # a sentence or clause ended: the stream may speak
+_FACT = re.compile(r"\d|[\"“”`]")  # a figure or a quoted name: a sentence that informs
+_LAST_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S[^.!?]*[.!?]*\s*\Z)")
+
+
+@dataclass(frozen=True, slots=True)
+class Trimmed:
+    """A reply after the guard, and what it dropped from each edge ("" for none)."""
+
+    reply: str
+    lead: str = ""
+    offer: str = ""
+
+
+def lead_trimmed(text: str) -> str:
+    """Return `text` without a stock interjection before its answer.
+
+    The answer's first letter is made upper case where the interjection held the sentence's
+    start ("Sure, it's" becomes "It's"). Nothing is dropped when nothing would be left.
+    """
+    found = _LEAD.match(text)
+    if found is None:
+        return text
+    rest = text[found.end() :]
+    return rest[:1].upper() + rest[1:]
+
+
+def may_lead(text: str) -> bool:
+    """Whether `text`, the start of a reply still being written, may still open with one.
+
+    True until a sentence or clause in it has ended, unless it is one of the interjections and
+    nothing more yet. A stream speaks nothing before a sentence or clause ends, so holding the
+    start back until then costs nothing (`agent._ReplyStream`).
+    """
+    return _LEAD_OPEN.match(text) is not None or _BREAK.search(text) is None
+
+
+def _offer_at(text: str) -> int | None:
+    """Return where a closing offer sentence starts in `text`, or None when it ends otherwise."""
+    *before, last = _LAST_SENTENCE.split(text.rstrip())
+    if not before:  # an offer alone is the whole reply: keep it
+        return None
+    if not is_offer(last):
+        return None
+    return len(text.rstrip()) - len(last)
+
+
+def is_offer(sentence: str) -> bool:
+    """Whether `sentence`, as a whole, only offers more help or hopes it helped."""
+    sentence = sentence.strip()
+    return bool(sentence) and not _FACT.search(sentence) and bool(_OFFER.match(sentence))
+
+
+def trimmed(reply: str) -> Trimmed:
+    """Return `reply` without a leading interjection and a closing offer, saying what went."""
+    start = lead_trimmed(reply)
+    lead = reply[: len(reply) - len(start)] if start != reply else ""
+    at = _offer_at(start)
+    if at is None:
+        return Trimmed(start, lead.strip())
+    kept = start[:at].rstrip()
+    return Trimmed(kept, lead.strip(), start[at:].strip())

@@ -62,6 +62,7 @@ from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
+from jarvis.replyguard import is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
@@ -735,14 +736,15 @@ class _ReplyStream:
     def _holds_back(self, said: str, piece: str) -> bool:
         """Whether `piece`, ending `said`, waits for the whole answer instead of being spoken now.
 
-        It does past the stream's cap, when it claims an action that may not have been done, and
-        when it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too).
+        It does past the stream's cap, when it claims an action that may not have been done, when
+        it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too), and when
+        it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
         """
         if _call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or (not self._may_claim and claims_action(piece)):
             return True
-        return looped_at(said) is not None
+        return looped_at(said) is not None or is_offer(piece)
 
     def _next_end(self, words: str) -> int | None:
         """Return where the next piece to speak ends in `words`, or None when it is not whole.
@@ -758,6 +760,19 @@ class _ReplyStream:
                 return clause
         return end
 
+    def _answer(self, words: str) -> str | None:
+        """Return the answer in `words` as it will be spoken, or None while that is not yet known.
+
+        What memory's marks put round a reply is not spoken, and neither is a stock interjection
+        before the answer: the same cut `_final` makes, so what is said starts the final reply.
+        """
+        answer = _streamed_words(words) if words.startswith(("<", "[")) else words
+        if answer is None:
+            return None  # it may yet turn out to be a note or a wrapper: wait for more
+        if not self.spoken and may_lead(answer):
+            return None  # it may still open with a stock interjection (`replyguard`)
+        return lead_trimmed(answer)
+
     def _speak_ready(self) -> None:
         if self._held:
             return
@@ -765,10 +780,9 @@ class _ReplyStream:
         if words is None:  # not a reply
             self._held = self._source == "reply"
             return
-        if words.startswith(("<", "[")):
-            words = _streamed_words(words)  # what memory's marks put round a reply is not spoken
-            if words is None:
-                return  # it may yet turn out to be a note or a wrapper: wait for more
+        words = self._answer(words)
+        if words is None:
+            return
         while (end := self._next_end(words)) is not None:
             piece = words[len(self.spoken) : end]
             if self._holds_back(words[:end], piece):
@@ -2845,8 +2859,13 @@ class Agent:
         """Return the reply to speak, or None after asking the model to correct a false claim.
 
         A reply that says something was done when no tool succeeded is challenged once; if the
-        model says it again, the owner hears that it was not done instead.
+        model says it again, the owner hears that it was not done instead. A stock interjection
+        before the answer and a closing offer of more help are dropped first (`replyguard`).
         """
+        guarded = trimmed(reply)
+        if guarded.lead or guarded.offer:
+            self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
+            reply = guarded.reply
         if (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"

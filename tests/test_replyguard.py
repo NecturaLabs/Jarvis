@@ -1,0 +1,94 @@
+"""The guard on a reply's edges: a stock interjection before it, a stock offer after it (N7)."""
+
+import pytest
+
+from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
+
+
+@pytest.mark.parametrize(
+    ("reply", "kept", "lead", "offer"),
+    [
+        ("Sure! It's 4 degrees.", "It's 4 degrees.", "Sure!", ""),
+        ("Great question! The answer is 42.", "The answer is 42.", "Great question!", ""),
+        ("Of course, the train is quicker.", "The train is quicker.", "Of course,", ""),
+        (
+            "The train is quicker. Let me know if you need anything else.",
+            "The train is quicker.",
+            "",
+            "Let me know if you need anything else.",
+        ),
+        ("Paused. Hope that helps!", "Paused.", "", "Hope that helps!"),
+        (
+            "It's 5 pm. Anything else I can do for you?",
+            "It's 5 pm.",
+            "",
+            "Anything else I can do for you?",
+        ),
+        (
+            "Absolutely. Done. Feel free to ask again.",
+            "Done.",
+            "Absolutely.",
+            "Feel free to ask again.",
+        ),
+    ],
+)
+def test_a_stock_interjection_and_a_closing_offer_are_dropped(
+    reply: str, kept: str, lead: str, offer: str
+) -> None:
+    assert trimmed(reply) == Trimmed(kept, lead, offer)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Okay.",  # the whole reply: nothing would be left
+        "Let me know if you need anything else.",
+        "Let me know which one you want.",  # a real question to the owner
+        "It's 5 pm. Anything else on the list?",
+        "Great news: the parcel arrived.",  # an adjective, not an interjection
+        "It costs 40 euros. Let me know if 40 is too much.",  # it carries a figure
+        "Sure enough, it rained.",
+        "The match ends at 9. Enjoy the rest of your evening with the family tonight.",
+    ],
+)
+def test_what_is_not_a_stock_edge_is_kept_whole(reply: str) -> None:
+    assert trimmed(reply) == Trimmed(reply)
+
+
+def test_the_middle_of_a_reply_is_never_touched() -> None:
+    reply = "Rain from 2 pm. Hope that helps with the plans. It clears by 8."
+
+    assert trimmed(reply).reply == reply
+
+
+@pytest.mark.parametrize("text", ["Su", "Sure", "Sure!", "Sure! ", "Of course, ", "The"])
+def test_a_start_that_may_still_be_an_interjection_is_held(text: str) -> None:
+    assert may_lead(text)
+
+
+@pytest.mark.parametrize("text", ["Sure! It", "Surely, it", "It's 4 degrees. Rain"])
+def test_a_start_that_cannot_be_one_is_not_held(text: str) -> None:
+    assert not may_lead(text)
+
+
+def test_dropping_the_interjection_keeps_what_was_spoken_the_start_of_the_reply() -> None:
+    # A reply spoken while it is written must stay the start of the reply after the guard.
+    reply = "Sure, it's 4 degrees, with rain after eight."
+    final = lead_trimmed(reply)
+
+    for n in range(len(reply) + 1):
+        if not may_lead(reply[:n]):
+            assert final.startswith(lead_trimmed(reply[:n]))
+
+
+@pytest.mark.parametrize(
+    ("sentence", "offer"),
+    [
+        ("Hope that helps!", True),
+        ("Feel free to ask again.", True),
+        ("Hope that helps the plants grow.", False),
+        ("Feel free to skip the intro.", False),
+    ],
+)
+def test_an_offer_is_judged_as_a_whole_sentence(sentence: str, offer: bool) -> None:
+    assert is_offer(sentence) is offer

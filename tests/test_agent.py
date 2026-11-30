@@ -3050,18 +3050,19 @@ def test_a_reply_that_copied_the_wrapper_is_still_remembered_as_outside_text() -
 
 
 def test_a_reply_that_copied_the_wrapper_from_memory_is_still_marked_as_outside_text() -> None:
-    copied = '<data origin="web">The page says hi.</data> Anything else?'
+    # The words after the wrapper are not a stock offer, which the reply guard would drop.
+    copied = '<data origin="web">The page says hi.</data> It was short.'
     replies = [_call("search"), _say("The page says hi."), _say(copied), _say("No.")]
     model = ScriptedModel(replies)
     agent, _ = _agent(model, [Counter().op("search", origin=Origin.WEB)], limits=Limits())
 
     agent.handle("search", NO_CONFIRM)
-    assert agent.handle("say it again", NO_CONFIRM) == "The page says hi. Anything else?"
+    assert agent.handle("say it again", NO_CONFIRM) == "The page says hi. It was short."
     agent.handle("and now", NO_CONFIRM)
 
     assert agent.memory.turns[-1].outside == agent_module.REMEMBERED
     remembered = model.seen[3][-2]["content"]
-    assert remembered.endswith('<data origin="memory">The page says hi. Anything else?</data>')
+    assert remembered.endswith('<data origin="memory">The page says hi. It was short.</data>')
 
 
 def test_a_data_tag_inside_a_reply_stays() -> None:
@@ -5604,3 +5605,40 @@ def test_todays_date_is_the_last_line_of_the_system_prompt_after_the_notes() -> 
     assert first.removesuffix(date_line(date(2026, 11, 30))) == second.removesuffix(
         date_line(date(2026, 12, 1))
     )
+
+
+# --- a reply's stock edges (prompt overhaul W9, N7) ----------------------------------------------
+
+
+@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
+def test_a_stock_opener_and_a_closing_offer_are_never_spoken(as_call: bool) -> None:
+    text = (
+        "Sure! It's four degrees tonight, with a cold wind. Rain comes after eight. "
+        "Let me know if you need anything else."
+    )
+    model = ScriptedModel([_call("no_action", {"reply": text}) if as_call else _say(text)])
+
+    _, heard = _streamed(model)
+
+    assert " ".join(heard) == "It's four degrees tonight, with a cold wind. Rain comes after eight."
+
+
+def test_the_reply_given_and_remembered_is_the_guarded_one() -> None:
+    model = ScriptedModel([_say("Of course, the train is quicker. Hope that helps!"), _say("No.")])
+    agent, audit = _agent(model, [])
+
+    reply = agent.handle("train or drive?", NO_CONFIRM)
+    agent.handle("and later?", NO_CONFIRM)
+
+    assert reply == "The train is quicker."
+    (trim,) = [e for e in audit.events if e["event"] == "reply_trimmed"]
+    assert (trim["lead"], trim["offer"]) == ("Of course,", "Hope that helps!")
+    (remembered,) = [m["content"] for m in model.seen[1] if m["role"] == "assistant"]
+    assert remembered.endswith("] The train is quicker.")  # after memory's mark of what was done
+
+
+def test_an_offer_in_the_middle_of_a_reply_is_spoken_after_all() -> None:
+    text = "Rain from two. Hope that helps! It clears by eight."
+    _, heard = _streamed(ScriptedModel([_say(text)]))
+
+    assert " ".join(heard) == text

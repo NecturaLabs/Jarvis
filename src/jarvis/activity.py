@@ -337,6 +337,8 @@ def _simple(entry: dict[str, object]) -> _Line | None:
         "model_error": ("error", f"the model failed: {_plain(entry.get('error', ''))}", False, ""),
         "claimed_without_action": ("detail", "the model claimed an action; asked again", True, ""),
         "claim_replaced": ("warn", "the model claimed an action that was not done", True, ""),
+        "reply_trimmed": ("detail", "dropped a stock opener or offer from the reply", True, ""),
+        "quiet_overruled": ("detail", "stay_quiet not run beside a failed action", True, ""),
         "memory_summarized": (
             "note",
             f"Compacted the conversation: {entry.get('turns', '?')} earlier turns summarized",

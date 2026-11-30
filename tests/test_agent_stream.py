@@ -25,6 +25,7 @@ from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry
+from jarvis.replyguard import trimmed
 from jarvis.sentences import first_clause_end, sentence_end, split_sentences
 from jarvis.shortcuts import Shortcut
 
@@ -116,13 +117,13 @@ def test_a_spoken_answer_starts_before_the_model_has_finished_writing_it() -> No
 
 def test_an_answer_after_a_tool_streams_and_may_report_what_was_done() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("pause"), _say("Paused it for you. Enjoy the quiet.")])
+    model = ScriptedModel([_call("pause"), _say("Paused it for you. It was at the chorus.")])
     ear = Ear(model)
     agent, _ = _agent(model, [counter.op("pause")])
 
     agent.handle("pause", ear.hooks())
 
-    assert ear.heard == ["Paused it for you.", "Enjoy the quiet."]
+    assert ear.heard == ["Paused it for you.", "It was at the chorus."]
     assert ear.when[0] < ear.when[-1]
 
 
@@ -257,12 +258,14 @@ def test_a_no_action_the_owner_switched_off_is_never_streamed() -> None:
 
 def test_an_actions_note_the_model_copied_is_never_spoken() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("pause"), _say("[actions taken: pause -> ok] Paused. Enjoy.")])
+    model = ScriptedModel(
+        [_call("pause"), _say("[actions taken: pause -> ok] Paused. It was loud.")]
+    )
     ear = Ear(model)
     agent, _ = _agent(model, [counter.op("pause")])
 
-    assert agent.handle("pause", ear.hooks()) == "Paused. Enjoy."
-    assert ear.heard == ["Paused.", "Enjoy."]
+    assert agent.handle("pause", ear.hooks()) == "Paused. It was loud."
+    assert ear.heard == ["Paused.", "It was loud."]
 
 
 def test_a_cancelled_request_stops_the_stream_and_keeps_only_what_was_said() -> None:
@@ -652,7 +655,7 @@ def _spoken_in_pieces(text: str, size: int, *, as_call: bool) -> tuple[list[str]
     for start in range(0, len(written), size):
         piece = written[start : start + size]
         stream.feed(Delta(call=0, arguments=piece) if as_call else Delta(text=piece))
-    final = own_words(text.strip()).strip()
+    final = trimmed(own_words(text.strip()).strip()).reply  # as `Agent._final` makes it
     return heard, stream.rest(final).strip(), final
 
 

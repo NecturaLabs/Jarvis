@@ -780,6 +780,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   work to the chat. The chat's formats each have their own length, years and model numbers get no thousands
   separator, a reply language writes numbers its own way, "undo" is no longer refused for things that can be put
   back, and your own instructions say they come first.
+- A reply no longer opens with a stock word of eagerness ("Sure!", "Of course,", "Great question.") or ends by
+  offering more help ("Let me know if you need anything else.", "Hope that helps!"): when the model writes one
+  anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
+  middle of a reply, a sentence with a figure or a quote, and a reply that is nothing else are kept as written.
+  Speech still starts at the first clause.
 - Spotify tells the model and you less noise. Playing your liked songs no longer counts as outside text (only
   a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
   and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
