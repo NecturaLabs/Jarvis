@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 # start. Each makes the model a little less likely to write it (`opener_bias`), not unable to:
 # the guard below still drops what gets through, and a request that needs the word still gets it.
 OPENERS = ("Sure", "Certainly", "Absolutely", "Definitely")
-OPENER_BIAS = -2.5
+OPENER_BIAS = -10.0
 _SPACE = "\u0120"  # how a byte-level tokenizer writes the space before a word ("Ġ")
 
 # One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."

@@ -194,6 +194,8 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
 `--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
 `--tokenizer` (the served model's tokenizer folder) sends Jarvis's bias against stock openers as Jarvis does,
 at the strength `--opener-bias` gives.
+A request that a skill covers needs only its tool: reading the skill first is allowed, not required, since
+the prompt holds the essentials and a skill is read for its detail.
 One JSON file per variant lands in `DIR` (every call, its arguments, the model calls with their prompt tokens
 and times); the Markdown printed at the end is the table below. A request counts as right when it called what it
 needed, with the right arguments, and nothing else; the other columns say how it went wrong: a wrong tool, wrong
@@ -357,12 +359,15 @@ Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-
 Strata's own tuner avoids for that model family (smaller chunks read long prompts 11% to 75% slower in its
 tests).
 
-Every request also carries a small `logit_bias` against four stock openers (`replyguard.OPENERS`: "Sure",
-"Certainly", "Absolutely", "Definitely", each -2.5) where the served model's tokenizer has the word as one token,
+Every request also carries a `logit_bias` against four stock openers (`replyguard.OPENERS`: "Sure",
+"Certainly", "Absolutely", "Definitely", each -10) where the served model's tokenizer has the word as one token,
 alone or after a space. The IDs come from the `vocab.json` in the tokenizer folder the run config names, so nothing
 model-specific is written in Jarvis; a remote server, or a tokenizer Jarvis cannot read, gets no bias, and the reply
 guard drops what gets through either way. Coding mode's model gets its own tokenizer's IDs. Strata makes the bias
-part of its engine key, so the same bias on every request keeps the shared prefix.
+part of its engine key, so the same bias on every request keeps the shared prefix. On the router benchmark
+(2026-11-30, both channels, three runs, `--opener-bias -10`) the tool arguments were unchanged, with no wrong
+arguments, and the model still wrote an album title that starts with one of the words exactly
+(`play_title_opener`): it spells such a word with other tokens when it must.
 
 Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`) on every request that
 sends tools. The prompt's last line is today's date, so the mark ends just before it (`{"message": 0, "chars": N}`,

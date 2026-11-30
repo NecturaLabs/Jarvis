@@ -916,7 +916,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
   middle of a reply, a sentence with a figure or a quote, a closing sentence that names something you may want,
   words you asked to hear a number of times, and a reply that is nothing else are kept as written. Speech still
-  starts at the first clause. With a local Strata, the model is also made a little less likely to
+  starts at the first clause. With a local Strata, the model is also made less likely to
   open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
 - Spotify's results are shorter and plainer, for the model and for you. Playing your liked songs no longer counts as outside text (only
   a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album

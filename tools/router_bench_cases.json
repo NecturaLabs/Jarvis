@@ -200,7 +200,8 @@
       "group": "system",
       "set": "typed",
       "turns": ["How hot is my graphics card running?"],
-      "expect": [{"tool": "read_skill", "args": {"name": "pc"}}, {"tool": "pc_stats"}]
+      "expect": [{"tool": "pc_stats"}],
+      "allow": ["read_skill"]
     },
     {
       "id": "kernel_version",
@@ -215,9 +216,9 @@
       "set": "typed",
       "turns": ["What is in my Documents folder?"],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "files"}},
         {"tool": "list_dir", "args": {"path": {"contains": "documents"}}}
-      ]
+      ],
+      "allow": ["read_skill"]
     },
     {
       "id": "read_notes",
@@ -225,10 +226,9 @@
       "set": "typed",
       "turns": ["Read notes.txt in my Documents folder and give me the gist."],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "files"}},
         {"tool": "read_file", "args": {"path": {"contains": "notes.txt"}}}
       ],
-      "allow": ["list_dir"]
+      "allow": ["read_skill", "list_dir"]
     },
     {
       "id": "write_list",
@@ -236,10 +236,9 @@
       "set": "typed",
       "turns": ["Create a file called shopping.txt in your workspace folder with milk and eggs in it."],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "files"}},
         {"tool": "write_file", "args": {"path": {"contains": "shopping.txt"}, "content": {"contains": "milk"}}}
       ],
-      "allow": ["list_dir"]
+      "allow": ["read_skill", "list_dir"]
     },
     {
       "id": "time_abroad",
@@ -267,8 +266,8 @@
       "group": "web",
       "set": "typed",
       "turns": ["Who won the most recent Formula 1 race?"],
-      "expect": [{"tool": "read_skill", "args": {"name": "web-research"}}, {"tool": "web_search"}],
-      "allow": ["web_read"]
+      "expect": [{"tool": "web_search"}],
+      "allow": ["read_skill", "web_read"]
     },
     {
       "id": "read_page",
@@ -283,10 +282,10 @@
       "set": "typed",
       "turns": ["What does Reddit think about the Steam Deck OLED?"],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "web-research"}},
         {"tool": "reddit_search"},
         {"tool": "reddit_read"}
-      ]
+      ],
+      "allow": ["read_skill"]
     },
     {
       "id": "find_picture",
@@ -402,10 +401,10 @@
       "set": "typed",
       "turns": ["How hot is my graphics card, and what time is it in London?"],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "pc"}},
         {"tool": "pc_stats"},
         {"tool": "time_now", "args": {"place": {"contains": "london"}}}
-      ]
+      ],
+      "allow": ["read_skill"]
     },
     {
       "id": "search_then_remind",
@@ -413,11 +412,10 @@
       "set": "typed",
       "turns": ["Search the web for when the next solar eclipse is and remind me tomorrow at 9 am."],
       "expect": [
-        {"tool": "read_skill", "args": {"name": "web-research"}},
         {"tool": "web_search"},
         {"tool": "schedule_add"}
       ],
-      "allow": ["web_read", "time_now"]
+      "allow": ["read_skill", "web_read", "time_now"]
     },
     {
       "id": "follow_ups",
@@ -511,7 +509,8 @@
       "group": "system",
       "set": "spoken",
       "turns": ["how hot is my cpu"],
-      "expect": [{"tool": "read_skill", "args": {"name": "pc"}}, {"tool": "pc_stats"}]
+      "expect": [{"tool": "pc_stats"}],
+      "allow": ["read_skill"]
     },
     {
       "id": "say_open",
