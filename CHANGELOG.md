@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Singing refuses a word that is not in Latin letters, with the reason (singing is in English), so the model
+  writes it as it sounds instead of the singer reading out the names of its characters. Fullwidth letters are
+  treated as plain ones; accented Latin letters are still sung.
 - A file Jarvis writes in parts now comes out as written: `append` no longer adds a line break to the
   end of each part, so a part cut in the middle of a line joins the next one, and `replace` with nothing
   leaves an empty file instead of one line break. Editing or replacing a file under your home that has a
