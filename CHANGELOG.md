@@ -466,6 +466,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   no longer get replies in the old style copied from what their call remembered.
 - A closing "If you meant something else, tell me and I'll look again." is dropped like other closing
   offers.
+- A question about a picture, sent with the request or from a screenshot Jarvis takes, is read at the
+  highest thinking effort `thinking_max` allows, and the model is told that small text is easy to misread
+  and to say when it is unsure. Screenshot reads of small game text were wrong with confidence until the
+  model thought harder. Such a question now takes longer to answer.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop

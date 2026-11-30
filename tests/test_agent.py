@@ -4762,6 +4762,48 @@ def test_the_model_raises_its_thinking_for_the_rest_of_the_request_only() -> Non
     assert raised == [{**raised[0], "effort": "high", "tokens": 768}]
 
 
+def test_a_screenshot_is_looked_at_at_the_highest_effort_offered() -> None:
+    # Regression (owner's session, 2026-11-29): three screenshot reads misread small game text
+    # with confidence; only the one after the model raised its own effort was right.
+    model = ScriptedModel([_call("shot"), _say("Level 16."), _say("Hi.")])
+    agent, audit = _agent(model, [_screenshot_op()], limits=Limits(raised=RAISED), pictures=True)
+
+    agent.handle("what level am I", NO_CONFIRM)
+    agent.handle("hi", NO_CONFIRM)
+
+    assert model.thinking == [None, RAISED[-1], None]  # this request only
+    raised = [e for e in audit.events if e["event"] == "thinking_raised"]
+    assert raised == [{**raised[0], "effort": "high", "reason": "picture"}]
+
+
+def test_a_request_that_comes_with_a_picture_is_read_at_the_highest_effort() -> None:
+    model = ScriptedModel([_say("A cat.")])
+    agent, _ = _agent(model, [], limits=Limits(raised=RAISED), pictures=True)
+
+    agent.handle("what is this", NO_CONFIRM, pictures=[SHOT])
+
+    assert model.thinking == [RAISED[-1]]
+
+
+def test_without_a_raise_offered_a_picture_is_read_as_configured() -> None:
+    model = ScriptedModel([_call("shot"), _say("Level 16.")])
+    agent, audit = _agent(model, [_screenshot_op()], pictures=True)
+
+    agent.handle("what level am I", NO_CONFIRM)
+
+    assert model.thinking == [None, None]
+    assert "thinking_raised" not in _events(audit)
+
+
+def test_a_screenshot_result_asks_for_doubt_about_small_text() -> None:
+    model = ScriptedModel([_call("shot"), _say("Level 16.")])
+    agent, _ = _agent(model, [_screenshot_op()], pictures=True)
+
+    agent.handle("what level am I", NO_CONFIRM)
+
+    assert "small" in _tool_texts(model)[0]
+
+
 def test_a_raised_effort_starts_from_the_configured_one() -> None:
     start = Thinking("low", 192)
     limits = Limits(thinking=start, raised=(Thinking("high", 768),))
