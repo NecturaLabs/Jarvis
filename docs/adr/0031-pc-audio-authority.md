@@ -37,8 +37,8 @@ may make Jarvis say.
 ## Amendment (2026-11-30): a revoke holds under bypass
 
 On 2026-11-30 the owner revoked the grant three times in two minutes while callers kept playing and
-replacing music: with `boundaries.bypass_consent` on, the question an ungranted call's action needed
-was waved through like any other. The owner decided that a revoke simply stops calls from acting.
+replacing music: with `boundaries.bypass_consent` on, the yes an ungranted call's action needed
+was skipped like any other. The owner decided that a revoke simply stops calls from acting.
 Bypass is the owner's consent to their own requests, never a caller's: with it on, an action from a
 call without the grant that would need a yes is refused (`agent._HEARD_UNGRANTED`, audited as
 `tool_denied`), not run. Answering and look-ups that need no yes still work. With bypass off, such an
