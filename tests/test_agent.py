@@ -1461,6 +1461,8 @@ def test_a_conversation_over_its_budget_is_summarized_before_the_next_request() 
 
     summary_call = model.seen[8]
     assert summary_call[0]["content"].startswith("You keep the memory of a conversation")
+    # Slop must not compound: the summary carries facts, not the replies' phrasing (N6).
+    assert "Keep the facts, not how the replies were worded." in summary_call[0]["content"]
     assert "request 0" in summary_call[1]["content"]
     assert model.tools_offered[8] == 0
     assert model.max_tokens[8] == agent_module.SUMMARY_TOKENS

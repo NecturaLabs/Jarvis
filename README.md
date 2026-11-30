@@ -6,9 +6,11 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/NecturaLabs/Jarvis/badge)](https://scorecard.dev/viewer/?uri=github.com/NecturaLabs/Jarvis)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](#licence)
 
-A local, always-on voice agent for Omarchy. Say "Hey Jarvis" and it transcribes you with Omarchy's local
-dictation (Voxtype), reasons with a local model served by [Strata](https://github.com/niko1221/strata), acts within the boundaries
-you set and answers by voice. It runs on your PC and is free to use: no hosted model, no paid API.
+A local, always-on AI assistant for Omarchy. Say "Hey Jarvis" and it runs your PC, music, files and reminders,
+looks things up, and works with you in a chat window or as a coding agent. It hears you through Omarchy's local
+dictation (Voxtype), reasons with a local model served by [Strata](https://github.com/niko1221/strata), acts
+within the boundaries you set and answers by voice. It runs on your PC and is free to use: no hosted model, no
+paid API.
 
 Jarvis is pre-1.0 software; see [Status](#status).
 
@@ -25,6 +27,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Plain commands such as "pause", "next song" or "volume 40" skip the model and answer in about 0.3 s.
   The model answers without thinking first, and thinks harder, up to a ceiling you set, only for a request
   that needs it ([thinking](docs/configuration.md)).
+- **Persona:** an AI assistant named Jarvis by default, composed and to the point. Its name, a line on what it
+  is, its traits and how it addresses you now and then are yours to set (`[persona]` in
+  [configuration](docs/configuration.md)); the wake word stays its own setting. Replies stay short unless you
+  ask for more, without stock openers or closing offers.
 - **Voice:** Kokoro by default (`kokoro:bm_george`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.

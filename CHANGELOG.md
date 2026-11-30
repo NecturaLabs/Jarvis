@@ -982,6 +982,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model server that keeps failing, or a mode switch it did not survive, says its log tells why instead of
   reading out commands. A refusal for a request heard in PC audio tells the model to say only you can ask for
   it, and is said as "Only the owner can ask me for that."
+- The summary of older turns keeps the facts, not how the replies were worded, so a stock phrase in one reply
+  is not carried on into the next. The README calls Jarvis an AI assistant and says its persona can be set.
 - A scheduled request that came too late to run (Jarvis was off, or held it through dictation) is now said
   when Jarvis is next idle, and shown in the chat, instead of only being written to the audit log. A late
   reminder is still dropped. `schedule_list` says a job that started and is not known to have finished as just
