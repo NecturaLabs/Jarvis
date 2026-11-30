@@ -339,7 +339,8 @@ characters in all and Jarvis asks first (`boundaries.bypass_consent = false`): t
 as data, and in that request, and while the conversation remembers it, an action the model chooses needs
 your yes. Several short pastes count together, and the same text pasted twice counts twice. Shorter
 pastes and what you type stay your own words. With consent bypassed a paste is your own words whatever
-its length. If you edit a paste in the box and the pastes together are long, the whole request counts.
+its length, and turning asking back on does not mark again what the conversation already remembers:
+forget the conversation (ask Jarvis to) to drop such a paste. If you edit a paste in the box and the pastes together are long, the whole request counts.
 A request brought back with ↑ keeps what was pasted into it, so a long paste sent again still counts.
 
 When a question is about writing a file, the chat shows the first three lines of the new text under it;
@@ -803,8 +804,8 @@ It applies only to the source configuration you granted. Any caller or recording
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
 and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
-grant, callers may never change the volume, and may close a window or stop a program only when a
-request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
+grant, callers may never change the volume, and may move, close or otherwise change a window, or
+stop a program, only when a request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
@@ -1222,7 +1223,7 @@ Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
 where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be closed or stopped from PC audio. `open_app` is `safe`: your own request needs
+request opened may later be changed, moved, closed or stopped from PC audio. `open_app` is `safe`: your own request needs
 no yes, while outside text in the request raises it to `confirm` as for any action.
 
 ```toml
@@ -1242,8 +1243,9 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 `pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
 asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
 refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
-or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. One change waits at a
-time.
+or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. A cancel is not asked
+about, whatever `bypass_consent` says, unless you give `pc_power` a stricter class in
+`boundaries.classes`; giving it `safe` still leaves every change asked, as each one is serious. One change waits at a time.
 
 ## Seeing what is running
 
@@ -1281,11 +1283,16 @@ ask for one. Jarvis says whether it ended within 3 seconds.
 In code, whatever the model says:
 
 - `stop_process` takes only a PID that `find_processes` listed in the same request, never a name or pattern.
-- A request heard in PC audio stops nothing, even with the key pressed and questions bypassed. Nor does
-  a request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
-  shell command's output, or such text remembered from earlier): ask again in a request of its own.
+- A request heard in PC audio stops only a program one of its own requests opened (`open_app`, under your
+  grant), never one of yours, even with the key pressed and questions bypassed ([ADR 0031](adr/0031-pc-audio-authority.md)).
+- A request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
+  shell command's output, or such text remembered from earlier) stops nothing: ask again in a request of its own.
 - A program matched only by one window's title (a browser tab's, say) is marked so, and the question
   names that title and says all its windows close.
+- A program with a window on the same workspace as another program's fullscreen window is not stopped
+  (a fullscreen game can crash when the windows around it change), and neither is any program while Hyprland
+  does not answer, since a fullscreen window cannot then be ruled out. The fullscreen program itself can
+  still be stopped: a frozen game is a reason to, and the question names it.
 - Only your own processes are listed. Never matched by name or stopped (and marked when every program is
   listed): PID 1, kernel threads, other users'
   processes and set-user-ID programs, processes another user started (or whose parent cannot be seen) and
@@ -1340,7 +1347,9 @@ there is still `[files]`'s and `coding.write_roots`' to decide, so add the proje
 (T3 Code's own tool display is not used), so what was really done can be read next to what the reply says.
 `jarvis acp --coding` makes coding mode the first choice. On the first request, the provider reloads the configuration and compares the resolved
 `strata.run_config` and `strata.coding_run_config` paths. On a local Strata setup with a separate coding
-run config, the first request uses the same switch as `/model coding` and reports the result. With a
+run config, the first request uses the same switch as `/model coding` and reports the result; every later
+request first checks that the server is still in coding mode (`jarvis model normal` or coding mode's idle
+return may have moved it) and switches it back, or answers with why it cannot. With a
 shared run config, it keeps the shared mode and uses the normal context limit. While it answers, the
 voice service holds off automatic model restarts. An answer in the shared coding mode refreshes the
 timer set by `coding.back_after_s`.

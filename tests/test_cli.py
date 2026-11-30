@@ -833,6 +833,8 @@ class _Acp:
             assert only_if()
             self.switch_configs.append(cfg)
             self.switched.append((to, source))
+            if self.reply.startswith("Now in"):  # the real switch leaves the mode in the state file
+                modes._write_state(modes.State("coding"))  # pyright: ignore[reportPrivateUsage]
             return self.reply
 
         def serve(_source: object, _out: object, make: Callable[..., Any], **kw: object) -> int:
@@ -1055,6 +1057,62 @@ def test_acp_coding_loads_the_coding_model_once_before_the_first_request_and_say
     assert acp.switched == [("coding", "acp")]
     assert drafts == [acp.reply]
     assert acp.agent.asked == ["one", "two"]
+
+
+def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # `jarvis model normal`, or coding mode's idle return, moves the shared server off the coding
+    # model: a later request must not be answered by it as if it were the coding model.
+    _own_coding_model(tmp_path)
+    acp = _Acp()
+    acp.run(monkeypatch, "--coding")
+    assert acp.made is not None
+    session = acp.made("s1")
+    hooks = Hooks(confirm=lambda _q: False)
+    session.handle("one", hooks)
+    assert acp.switched == [("coding", "acp")]
+    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+
+    session.handle("two", hooks)
+
+    assert acp.switched == [("coding", "acp"), ("coding", "acp")]
+    assert acp.agent.asked == ["one", "two"]
+
+
+def test_acp_coding_without_a_model_of_its_own_never_switches_on_later_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acp = _Acp()
+    acp.run(monkeypatch, "--coding")
+    assert acp.made is not None
+    session = acp.made("s1")
+    hooks = Hooks(confirm=lambda _q: False)
+    session.handle("one", hooks)
+    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+
+    assert session.handle("two", hooks) == "answer"
+
+    assert acp.switched == []  # the one model serves both modes: there is nothing to put back
+    assert acp.agent.asked == ["one", "two"]
+
+
+def test_acp_coding_says_so_when_the_server_cannot_go_back_to_coding_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _own_coding_model(tmp_path)
+    acp = _Acp()
+    acp.run(monkeypatch, "--coding")
+    assert acp.made is not None
+    session = acp.made("s1")
+    hooks = Hooks(confirm=lambda _q: False)
+    session.handle("one", hooks)
+    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+    acp.reply = "Jarvis is answering a request. Try again when it has finished."
+
+    assert session.handle("two", hooks) == acp.reply
+
+    assert acp.agent.asked == ["one"]  # the second never reached the wrong model
 
 
 def test_acp_coding_answers_with_the_failed_switch_and_tries_again_next_time(

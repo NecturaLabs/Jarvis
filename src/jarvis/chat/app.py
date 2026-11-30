@@ -247,7 +247,8 @@ class Services:
     details: Callable[[], list[tuple[str, str]]] = list  # more for /status: (name, value)
     model_report: Callable[[], list[str]] | None = None  # /model: the mode and the models
     # /model <mode>: switches, passing on the line that says a model must load; returns how it went
-    switch_model: Callable[[str, Callable[[str], None]], str] | None = None
+    # (mode, say, only_if): `only_if` is asked under the mode lock; False leaves everything as it is
+    switch_model: Callable[[str, Callable[[str], None], Callable[[], bool]], str] | None = None
     # each mode's model name and purpose, as the /model menu lists them
     model_choices: Callable[[], dict[str, tuple[str, str]]] | None = None
     stats: Callable[[], Stats] | None = None  # the PC's load
@@ -1766,11 +1767,17 @@ class ChatApp(App[None]):
 
         def run() -> None:
             try:
-                line = switch(mode, lambda said: self._from_worker(self._note, said))
+                # Esc, or closing the window, while the switch waits for its locks cancels it.
+                line = switch(
+                    mode,
+                    lambda said: self._from_worker(self._note, said),
+                    lambda: not (self._closing or work is None or work.stop.is_set()),
+                )
             except Exception as exc:  # ruff: ignore[blind-except] - shown in the window
                 self._from_worker(self._note, f"Couldn't switch: {type(exc).__name__}", "error")
             else:
-                self._from_worker(self._note, line)
+                stopped = not line and work is not None and work.stop.is_set()
+                self._from_worker(self._note, "Stopped." if stopped else line)
             finally:
                 self._finish(work)
 
