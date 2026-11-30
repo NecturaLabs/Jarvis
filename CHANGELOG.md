@@ -454,7 +454,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
-  colon was read as part of the file name.
+  colon was read as part of the file name. After a Strata update such a vector moves to the version in use and
+  keeps its scale, as a plain path already did.
 - Loading the model no longer gets your terminal or another app killed. The server now runs in
   `background.slice`: loading the model page-locks tens of GiB, and in `app.slice` that counted as the apps'
   memory pressure, so systemd-oomd killed the app reclaiming hardest (a terminal, twice). `jarvis restart` or
