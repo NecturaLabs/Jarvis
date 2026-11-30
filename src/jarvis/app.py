@@ -97,6 +97,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_REPLY_CHARS = 4000
+MAX_REPEATS = 100  # how many times one reply may be said; its length is checked as well
 CHARS_PER_REPLY_TOKEN = 8  # generous: the token cap, not this, keeps a reply to length
 WORDS_PER_TOKEN = 0.5  # a cautious count of English words a reply token holds
 
@@ -191,11 +192,13 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
             "about the modes."
         )
     else:
+        title = services.model_title(modes.effective(config, "coding"))
+        room = f"{title}, more room to think and write" if title else "more room to think and write"
         about = (
             "Call this alone, before any other tool, when the request is programming work: "
             "writing, changing or fixing code, building a program, site, game or script, or "
             "going on with a software project, however the owner puts it. Jarvis moves to "
-            f"coding mode ({modes.model_name(config, 'coding')}, more room to think and write) "
+            f"coding mode ({room}) "
             "and you work the request out again there. Never for anything else, a question "
             "about the modes included."
         )
@@ -271,7 +274,7 @@ def no_action_operation(
         properties["repeat"] = {
             "type": "integer",
             "minimum": 1,
-            "maximum": repetition_limit,
+            "maximum": MAX_REPEATS,
             "description": "How many times to say reply when explicitly asked to repeat aloud.",
         }
 
@@ -284,7 +287,7 @@ def no_action_operation(
                 msg = f"The spoken reply limit is {repetition_limit} characters including repeats."
                 raise OperationError(msg)
             reply = " ".join([reply] * count)
-        return Result("No action taken. Answer the owner briefly.", spoken=reply)
+        return Result("Your reply was given to the owner. Nothing else was done.", spoken=reply)
 
     repeat = "repeat playback" if allow_repeat else "repeat"
     return Operation(
@@ -533,21 +536,15 @@ def _fits_hint(name: str) -> bool:
     return True
 
 
-def speech_hint(config: Config, registry: Registry, artist_names: list[str]) -> str:
+def speech_hint(config: Config, artist_names: list[str]) -> str:
     """Return words speech-to-text should expect.
 
-    The assistant's name, what its tools do and the owner's artist names, all taken from the
-    config, the registry and the owner's library, so the hint follows what is installed and played.
-    Library names are someone else's text: only short printable ones are used, up to a length cap.
+    The assistant's name and the owner's artist names, taken from the config and the owner's
+    library, so the hint follows what is played. Tool names are not in it: nobody says "list dir",
+    and a hint of such words primes the transcriber toward them. Library names are someone
+    else's text: only short printable ones are used, up to a length cap.
     """
-    actions = [
-        name.removeprefix("spotify_").replace("_", " ")
-        for name in registry.names()
-        if name != "no_action"
-    ]
-    head = " ".join(
-        p for p in (f"{config.persona.name}.", ", ".join(actions) + ".") if p.strip(". ")
-    )
+    head = f"{config.persona.name}."
     names: list[str] = []
     room = MAX_HINT_CHARS - len(head) - 1
     for name in filter(_fits_hint, artist_names[: config.audio.hint_names]):
@@ -1609,9 +1606,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         model,
         audit,
         ops if config.spotify.client_id else None,
-        lambda: speech_hint(
-            config, normal.registry, ops.artist_names() if config.spotify.client_id else []
-        ),
+        lambda: speech_hint(config, ops.artist_names() if config.spotify.client_id else []),
         switcher,
         agent_modes,
         normal.pictures,

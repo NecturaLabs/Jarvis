@@ -34,7 +34,7 @@ from jarvis.shortcuts import Shortcut
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
-from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, group_name
+from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, declared, group_name
 from jarvis.voices import SET_VOICE, VoiceControl
 
 if TYPE_CHECKING:
@@ -863,3 +863,44 @@ def test_a_front_end_watching_a_request_gets_its_calls_and_results() -> None:
     assert "tool_call" in events
     assert "tool_result" in events
     assert events.count("request") == 1
+
+
+def test_a_group_summary_names_only_what_its_offered_tools_do() -> None:
+    sound = declared("sound")
+    assert sound is not None
+
+    voice_only = sound.offering(["pc_volume", "sing"])
+
+    assert voice_only.summary == "The PC's sound: its volume and singing."
+    assert voice_only.tools == ("pc_volume", "sing")
+    assert "voice" not in voice_only.summary
+
+
+def test_a_group_with_every_tool_names_all_it_does() -> None:
+    screen = declared("screen")
+    assert screen is not None
+
+    full = screen.offering(screen.tools)
+
+    assert full.summary == (
+        "Windows and the screen: list, focus, move and close windows, take screenshots and "
+        "watch for screen conditions, window freezes or process trouble."
+    )
+
+
+def test_no_group_summary_names_a_package_manager() -> None:
+    for group in GROUPS:
+        text = group.offering(group.tools).summary
+        assert "bun" not in text
+        assert "npm" not in text
+
+
+def test_the_toolbox_says_skills_need_no_group_and_guides_need_theirs() -> None:
+    # read_skill is a core tool: telling a routed model to load a group for it wastes a call.
+    both = toolbox_section(Registry([_op("read_skill"), _op("os_skill"), _op("weather")]))
+    neither = toolbox_section(Registry([_op("weather")]))
+
+    assert "Skills are read with read_skill, always offered" in both
+    assert "Omarchy's own guides need the guides group" in both
+    assert "read_skill" not in neither
+    assert "guides group" not in neither

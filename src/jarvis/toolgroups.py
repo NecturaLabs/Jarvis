@@ -9,6 +9,10 @@ against what the owner says.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 USE_TOOLS = "use_tools"
 CORE_NAME = "core"
@@ -16,11 +20,26 @@ CORE_NAME = "core"
 
 @dataclass(frozen=True, slots=True)
 class ToolGroup:
-    """A named set of operations with a one-line summary of what they do."""
+    """A named set of operations with a one-line summary of what they do.
+
+    With `parts`, `summary` is only the lead and each part is a phrase with the tools it needs:
+    `offering` names a phrase only when one of its tools is offered, so a channel without a tool
+    is never told it can do what that tool does.
+    """
 
     name: str
     summary: str
     tools: tuple[str, ...]
+    parts: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def offering(self, tools: Collection[str]) -> ToolGroup:
+        """Return this group as a registry has it: only `tools`, its summary naming only them."""
+        kept = tuple(tool for tool in tools if tool in self.tools)  # in the registry's order
+        if not self.parts:
+            return ToolGroup(self.name, self.summary, kept)
+        said = [phrase for phrase, needs in self.parts if any(tool in kept for tool in needs)]
+        listed = f"{', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else "".join(said)
+        return ToolGroup(self.name, f"{self.summary}: {listed}.", kept)
 
 
 # What every request may need, so it is always offered: the ways to answer and to go on (answer
@@ -73,14 +92,20 @@ GROUPS = (
     ),
     ToolGroup(
         "sound",
-        "The PC's sound: its volume, play and pause in other media players, hearing what the PC "
-        "plays, changing and recording Jarvis's voice, and singing.",
+        "The PC's sound",
         ("pc_volume", "pc_media", "pc_audio_listen", "set_voice", "sing", "voice_record"),
+        (
+            ("its volume", ("pc_volume",)),
+            ("play and pause in other media players", ("pc_media",)),
+            ("hearing what the PC plays", ("pc_audio_listen",)),
+            ("changing Jarvis's voice", ("set_voice",)),
+            ("recording what Jarvis says", ("voice_record",)),
+            ("singing", ("sing",)),
+        ),
     ),
     ToolGroup(
         "screen",
-        "Windows and the screen: list, focus, move and close windows, take screenshots, "
-        "and watch for screen conditions, window freezes or process trouble.",
+        "Windows and the screen",
         (
             "pc_windows",
             "pc_window",
@@ -90,6 +115,14 @@ GROUPS = (
             "pc_watches",
             "pc_watch_stop",
         ),
+        (
+            ("list, focus, move and close windows", ("pc_windows", "pc_window", "pc_window_close")),
+            ("take screenshots", ("pc_screenshot",)),
+            (
+                "watch for screen conditions, window freezes or process trouble",
+                ("pc_watch", "pc_watches", "pc_watch_stop"),
+            ),
+        ),
     ),
     ToolGroup(
         "apps",
@@ -98,10 +131,14 @@ GROUPS = (
     ),
     ToolGroup(
         "system",
-        "The PC itself: its load, temperatures, memory, disks and specs, power (suspend, "
-        "restart, shut down, log out), a shell command where the owner allows it, and in coding "
-        "mode commands in a project folder (git, bun, tests).",
+        "The PC itself",
         ("pc_stats", "pc_shell", "pc_power", "run_command"),
+        (
+            ("its load, temperatures, memory, disks and specs", ("pc_stats",)),
+            ("power (suspend, restart, shut down, log out)", ("pc_power",)),
+            ("a shell command where the owner allows it", ("pc_shell",)),
+            ("commands in a project folder (git, tests, builds)", ("run_command",)),
+        ),
     ),
     ToolGroup(
         "files",
@@ -116,14 +153,26 @@ GROUPS = (
     ),
     ToolGroup(
         "web",
-        "The web: search it and Reddit, read pages and threads, find and show pictures.",
+        "The web",
         ("web_search", "web_read", "reddit_search", "reddit_read", "image_search", "show_image"),
+        (
+            ("search it", ("web_search",)),
+            ("read pages", ("web_read",)),
+            ("search Reddit and read its threads", ("reddit_search", "reddit_read")),
+            ("find pictures", ("image_search",)),
+            ("show pictures", ("show_image",)),
+        ),
     ),
     ToolGroup(
         "browser",
-        "A headless browser for pages that need scripts or clicking: open a page, click or type "
-        "in it, show a screenshot of it, or preview a page you built to check it works.",
+        "A headless browser for pages that need scripts or clicking",
         ("browser_open", "browser_preview", "browser_act", "browser_screenshot"),
+        (
+            ("open a page", ("browser_open",)),
+            ("click or type in it", ("browser_act",)),
+            ("show a screenshot of it", ("browser_screenshot",)),
+            ("preview a page you built to check it works", ("browser_preview",)),
+        ),
     ),
     ToolGroup(
         "schedule",

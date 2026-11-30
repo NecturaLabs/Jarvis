@@ -14,6 +14,7 @@ from jarvis.activity import VOICE_VIA
 from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.app import (
     MAX_HINT_CHARS,
+    MAX_REPEATS,
     PAGE_HEADROOM,
     Channel,
     SetupError,
@@ -74,35 +75,24 @@ from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
 
 
-def _op(name: str) -> Operation:
-    return Operation(name, name, {"type": "object", "properties": {}}, lambda _a: Result("ok"))
-
-
-def test_speech_hint_comes_from_config_tools_and_library() -> None:
+def test_speech_hint_comes_from_the_name_and_the_library() -> None:
     cfg = Config(persona=PersonaConfig(name="Friday"), audio=AudioConfig(hint_names=2))
-    registry = Registry([_op("spotify_play"), _op("spotify_set_volume"), no_action_operation()])
 
-    hint = speech_hint(cfg, registry, ["Artist A", "Artist B", "Artist C"])
+    hint = speech_hint(cfg, ["Artist A", "Artist B", "Artist C"])
 
-    assert hint.startswith("Friday.")
-    assert "play" in hint
-    assert "set volume" in hint
-    assert "no action" not in hint
-    assert "Artist B" in hint
-    assert "Artist C" not in hint
+    assert hint == "Friday. Artist A, Artist B."
 
 
-def test_speech_hint_without_library_still_names_the_tools() -> None:
-    hint = speech_hint(Config(), Registry([_op("spotify_pause")]), [])
-
-    assert "pause" in hint
+def test_speech_hint_without_library_is_the_name_alone() -> None:
+    # Tool names ("list dir", "read jarvis file") are words nobody says: they are not hinted.
+    assert speech_hint(Config(), []) == "Jarvis."
 
 
 def test_speech_hint_keeps_only_printable_bounded_names() -> None:
     cfg = Config(audio=AudioConfig(hint_names=50))
     names = ["Glass\x00Harbor", "Night\nCircuit", "\ud800Low", "A" * 101, "Second Sun", ""]
 
-    hint = speech_hint(cfg, Registry([_op("spotify_pause")]), names)
+    hint = speech_hint(cfg, names)
 
     assert "Second Sun" in hint
     for refused in ("Glass", "Night", "Low", "A" * 101):
@@ -114,7 +104,7 @@ def test_speech_hint_names_stop_at_the_length_cap() -> None:
     cfg = Config(audio=AudioConfig(hint_names=200))
     names = [f"Band Number {i:03d}" for i in range(200)]
 
-    hint = speech_hint(cfg, Registry([_op("spotify_pause")]), names)
+    hint = speech_hint(cfg, names)
 
     assert len(hint) <= MAX_HINT_CHARS
     assert "Band Number 000" in hint
@@ -141,7 +131,7 @@ def test_a_transcript_that_only_repeats_the_hint_is_an_echo(transcript: str, ech
 @pytest.mark.parametrize("names", [[], ["Glass Harbor", "Night Circuit"]])
 def test_speech_hint_ends_as_a_sentence(names: list[str]) -> None:
     """Regression: a hint ending without a full stop made Whisper retry short requests (1.8 s)."""
-    assert speech_hint(Config(), Registry([_op("spotify_pause")]), names).endswith(".")
+    assert speech_hint(Config(), names).endswith(".")
 
 
 def _full_catalog(root: Path) -> None:
@@ -294,10 +284,25 @@ def test_expanded_spoken_repetitions_obey_the_reply_character_limit() -> None:
     op = channel_registry(config, [], limits, "voice").get(NO_ACTION)
     assert op is not None
     max_chars = min(op.parameters["properties"]["reply"]["maxLength"], MAX_SPOKEN_CHARS)
-    args = validate_args(op, {"reply": "one", "repeat": (max_chars + 1) // 4 + 1})
+    word = "x" * 49
+    args = validate_args(op, {"reply": word, "repeat": (max_chars + 1) // (len(word) + 1) + 1})
 
     with pytest.raises(OperationError, match="spoken reply limit"):
         op.run(args)
+
+
+def test_the_repeat_count_is_capped_as_a_count_not_as_characters() -> None:
+    op = no_action_operation(allow_repeat=True)
+
+    assert op.parameters["properties"]["repeat"]["maximum"] == MAX_REPEATS
+
+
+def test_a_no_action_result_does_not_ask_for_a_second_answer() -> None:
+    result = no_action_operation().run({"reply": "Lisbon."})
+
+    assert result.spoken == "Lisbon."
+    assert "Answer" not in result.text
+    assert "was given to the owner" in result.text
 
 
 def test_a_read_page_reaches_the_model_at_its_configured_length() -> None:
@@ -1481,3 +1486,16 @@ def test_no_tool_mark_or_fill_key_is_left_in_a_prompt(channel: Channel, *, codin
 
     assert "[[" not in prompt
     assert not re.findall(r"\{[a-z_]+\}", prompt)
+
+
+@pytest.mark.parametrize(("channel", "prompt_chars"), [("voice", 12_000), ("chat", 11_000)])
+def test_the_default_prompt_and_tools_stay_within_their_size(
+    channel: Channel, prompt_chars: int
+) -> None:
+    # Every request reads all of it (G6): growth here costs each request's time to first word.
+    config = Config()
+    registry = channel_registry(config, [], channel_limits(config, channel), channel)
+    schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
+
+    assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
+    assert len(json.dumps(schemas)) <= 26_000

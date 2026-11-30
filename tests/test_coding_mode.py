@@ -553,6 +553,21 @@ def test_the_switch_says_a_question_about_the_modes_is_answered_not_switched_for
     assert "question about the modes" in about
 
 
+def test_the_switch_never_carries_a_setup_error_in_its_description() -> None:
+    # On a Jarvis not set up yet, the run config cannot be read: the tool schema says no more.
+    about = switch_operation(Config(), coding=False).tool_schema()["function"]["description"]
+
+    assert "coding mode (more room to think and write)" in about
+    assert "run_config" not in about
+    assert "jarvis setup" not in about
+
+
+def test_the_switch_names_the_coding_model_by_its_short_name(installed: Config) -> None:
+    about = switch_operation(installed, coding=False).tool_schema()["function"]["description"]
+
+    assert "coding mode (Flash Coder, more room to think and write)" in about
+
+
 def test_the_prompt_gains_its_coding_part_and_the_owners_own_in_coding_mode() -> None:
     cfg = Config.model_validate({"coding": {"prompt": "Use tabs."}})
 

@@ -884,6 +884,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
   Jarvis no longer promises to check with you before a scheduled request acts when questions are off
   (`bypass_consent`), as it does not then.
+- The model is told only what its tools can do. A tool group's line in the routed toolbox names only the
+  tools this channel offers (the chat is no longer told it can watch windows, nor a channel without
+  `set_voice` that it can change the voice), and no line names a package manager. The toolbox says skills are
+  read with `read_skill`, which is always offered, instead of the guides group. On a Jarvis not set up yet,
+  `switch_model` no longer carries the setup error in every request; it names the coding model by its short
+  name when it has one. `no_action`'s result says the reply was given, so a call beside it does not invite a
+  second answer, and `repeat` is capped at 100 times. The speech-to-text hint is Jarvis's name and your
+  artist names, without tool names such as "list dir".
 - Smaller tools read as plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
   answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
   talks about you in the third person. `todo_write` tells the model where the list stands and that you already

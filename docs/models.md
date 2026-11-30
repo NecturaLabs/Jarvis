@@ -459,8 +459,9 @@ daemon and never your Voxtype config or recordings. Each run is
   the CPU build, with 0.35 s of CPU time against 7.8 s (2026-11-25, RX 7900 XT, model file in the cache, same
   transcript). It held about 3 GB of VRAM, only while it ran. A worker that keeps the model loaded would
   answer in 0.1 s but hold that VRAM all the time, and Voxtype's file transcription has no such mode.
-- **Hint:** when `audio.vocabulary_hint` is on, `--initial-prompt` carries Jarvis's name, its actions and up to
-  `audio.hint_names` of your artist names, shortened, `Jarvis. play, pause, next. Glass Harbor, Night Circuit.`
+- **Hint:** when `audio.vocabulary_hint` is on, `--initial-prompt` carries Jarvis's name and up to
+  `audio.hint_names` of your artist names, shortened, `Jarvis. Glass Harbor, Night Circuit.` Tool names are
+  not in it: words such as "list dir" are not said, and priming for them only invites them.
   It always ends with a full stop: without it Whisper re-decoded short clips and took 1.8 s. A transcript that
   is only a run of the hint's own words is dropped. The answer to a confirmation question is transcribed
   without a hint, so noise cannot turn into words.

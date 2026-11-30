@@ -591,7 +591,7 @@ class Registry:
         """
         declared = {group.name: group for group in GROUPS}
         return [
-            ToolGroup(name, declared[name].summary, tuple(op.name for op in ops))
+            declared[name].offering([op.name for op in ops])
             for name, ops in self._by_group.items()
             if name in declared
         ]

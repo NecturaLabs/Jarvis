@@ -60,11 +60,17 @@ def toolbox_section(registry: Registry) -> str:
     lines = "\n".join(
         f"  - {group.name}: {group.summary} Tools: {', '.join(group.tools)}." for group in groups
     )
-    core = ", ".join(registry.core_names())
+    names = registry.core_names()
+    core = ", ".join(names)
+    reading = [
+        *(["Skills are read with read_skill, always offered"] if "read_skill" in names else []),
+        *(["Omarchy's own guides need the guides group"] if registry.get("os_skill") else []),
+    ]
+    read = f" {'; '.join(reading)}." if reading else ""
     return (
         f"- Your toolbox: your tools come in groups. At first you are offered only {core}. "
         "For anything else call use_tools once with every group the request needs, then call "
         "its tools in your next reply; they stay offered for the rest of the request. A tool "
-        "of a group you have not asked for does not run. The skills and guides below are "
-        f"read with the guides group's tools.\n{lines}\n"
+        f"of a group you have not asked for does not run.{read}\n"
+        f"{lines}\n"
     )
