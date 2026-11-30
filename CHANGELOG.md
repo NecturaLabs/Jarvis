@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvis doctor` on a machine that only serves the model (a Strata backend) now says when its Strata is behind,
+  as it does elsewhere; before, the backend's report left the update check out although `jarvis update --apply`
+  updates that Strata.
 - Cleaning up old Strata versions no longer deletes a Control or engine folder that your Strata run config
   (normal or coding) still names a file in and the version in use lacks; it keeps the folder and says why.
   The engine before a new one that Strata could not fully test also stays across later updates, until the new

@@ -835,11 +835,12 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         f"note update available: {available}",
         f"note automatic updates: {state}",
         f"note last update result: {_last_result()}",
-        *_strata_notes(cfg, launch),
+        *strata_notes(cfg, launch),
     ]
 
 
-def _strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
+def strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
+    """Report whether the local Strata is behind, for `jarvis doctor` (none for a remote client)."""
     try:
         return strataupdate.doctor_notes(cfg, launch)
     except UpdateError as exc:  # the launcher stopped the check at its timeout

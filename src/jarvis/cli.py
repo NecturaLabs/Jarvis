@@ -2963,14 +2963,17 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
 def _backend_report(
     cfg: config.Config, checks: list[tuple[bool, str, str]], *, wait: bool, no_service: bool
 ) -> DoctorReport:
-    """The doctor on a backend-only machine: its unit, key, model files and server, nothing else."""
+    """The doctor on a backend-only machine: its unit, key, model files, server and update."""
     if not no_service:
         if wait:
             update.wait_for(lambda: strata_status(cfg))
         checks.append(_split_model_check(cfg))
     notes = [_PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
-    return DoctorReport([*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg)], [])
+    update_notes = update.strata_notes(cfg, launch_for_update)  # `jarvis update --apply` updates it
+    return DoctorReport(
+        [*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg), *update_notes], []
+    )
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:

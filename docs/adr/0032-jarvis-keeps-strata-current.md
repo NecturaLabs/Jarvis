@@ -15,7 +15,7 @@ gigabytes each.
 ## Decision
 
 `jarvis doctor` asks Strata whether its engine or Control is behind (`strata update --check
---json`, which reads only Strata's signed update feed) and warns with the versions when it is.
+--json`, which reads only Strata's signed update feed) and warns with the versions when it is. The doctor on a backend-only machine asks too; a remote client has no local Strata to ask about.
 
 `jarvis update --apply`, and so the daily timer once the owner turns it on, runs `strata update --yes
 --json` before Jarvis's own update, then removes the old versions. `jarvis update` without `--apply`
