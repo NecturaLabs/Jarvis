@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, override
 
-from test_agent import Clock, ScriptedModel
+from scripted_model import call
+from test_agent import Clock, Counter, ScriptedModel
 
 from jarvis.acp import PACE_EVERY_S, Pace
 from jarvis.activity import progress_label
@@ -74,6 +75,29 @@ def test_the_window_hears_the_thinking_and_the_reply_as_they_are_written() -> No
     assert [p.tokens for p in heard] == sorted(p.tokens for p in heard)
     assert heard[-1].tokens >= 40  # 140 characters of thinking alone
     assert heard[-1].rate > 0
+
+
+def test_progress_says_which_step_the_request_is_on_and_its_last_action() -> None:
+    """Regression: a 331 s request showed only a label that did not change between its 15 steps."""
+    clock = Clock()
+    model = _Ticking(
+        [
+            call("make", {"q": "game.js"}, "c1"),
+            call("make", {"q": "style.css"}, "c2"),
+            _reply("Both files are ready."),
+        ]
+    )
+    model.clock = clock
+    ops = [Counter().op("make", spoken="Created a file.")]
+    agent = Agent(
+        model, Registry([*ops, no_action_operation()]), "system", AuditLog(None), {}, clock=clock
+    )
+    heard: list[Progress] = []
+
+    agent.handle("go", Hooks(confirm=lambda _q: False, progress=heard.append))
+
+    steps = {p.step: p.last for p in heard}
+    assert steps == {1: "", 2: "Created a file.", 3: "Created a file."}
 
 
 def test_progress_comes_without_a_reply_stream_too() -> None:

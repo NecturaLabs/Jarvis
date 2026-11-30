@@ -49,8 +49,9 @@ from jarvis.activity import (
     full_text,
     progress_label,
     working_label,
+    working_line,
 )
-from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF, Declined, Hooks, NoReason
+from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF, Declined, Hooks, NoReason, Progress
 from jarvis.chat import commands
 from jarvis.chat.clipboard import ClipboardError
 from jarvis.chat.commands import EFFORT_LEVELS, FORMATS, VERBOSITY
@@ -314,6 +315,8 @@ class _Question:
 class _Work:
     started: float
     label: str = "Thinking"
+    step: int = 0  # the model call the request is on, and the last action it did (`Progress`)
+    last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
     draft: str = ""
     # (words, source) typed or spoken meanwhile, not yet taken
@@ -1130,7 +1133,13 @@ class ChatApp(App[None]):
         frame = SPINNER[int(self._clock() / TICK_S) % len(SPINNER)]
         stopping = work.stop.is_set()
         asking = self._question is not None or (self._ask is not None and self._ask.wait)
-        label = "Stopping" if stopping else "Waiting for your answer" if asking else work.label
+        label = (
+            "Stopping"
+            if stopping
+            else "Waiting for your answer"
+            if asking
+            else working_line(work.label, work.step, work.last)
+        )
         line = Text.assemble((f"{frame} {label}…", "cyan"), (f" ({seconds}s", "bright_black"))
         if not stopping and not asking:
             line.append(" · esc to interrupt", style="bright_black")
@@ -2355,7 +2364,7 @@ class ChatApp(App[None]):
             steer=lambda: self._take_steering(work),
             notices=lambda: self._take_notices(work),
             condensed=lambda note: self._from_worker(self._note, note),
-            progress=lambda p: self._relabel(work, progress_label(p.doing, p.tokens, p.rate)),
+            progress=lambda p: self._progress(work, p),
         )
         reply = ""
         rate: float | None = None
@@ -2426,6 +2435,11 @@ class ChatApp(App[None]):
     @staticmethod
     def _relabel(work: _Work, label: str) -> None:
         work.label = label
+
+    @staticmethod
+    def _progress(work: _Work, progress: Progress) -> None:
+        work.label = progress_label(progress.doing, progress.tokens, progress.rate)
+        work.step, work.last = progress.step, progress.last
 
     # A question
 
