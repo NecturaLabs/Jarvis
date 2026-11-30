@@ -241,6 +241,20 @@ def test_a_run_config_path_into_a_removed_version_moves_to_the_one_in_use(
     assert current(cfg, "/elsewhere/control/0.1.66") == "/elsewhere/control/0.1.66"
 
 
+def test_a_scaled_vector_in_a_removed_version_moves_with_its_scale(cfg: config.Config) -> None:
+    # Strata's setup writes `--control-vector-scaled <control>/data/v.gguf:1.0`; the scale kept the
+    # whole value from moving, so the run config named a file that was gone after an update.
+    root = services.strata_components(cfg)
+    vector = root / "control" / "0.1.70" / "data" / "v.gguf"
+    vector.touch()
+    old = f"{root}/control/0.1.66/data/v.gguf"
+    current = services._current_path  # pyright: ignore[reportPrivateUsage] - the mapping itself
+
+    assert current(cfg, f"{old}:1.0") == f"{vector}:1.0"
+    assert current(cfg, f"{old}:1.0,{old}:-0.5") == f"{vector}:1.0,{vector}:-0.5"
+    assert current(cfg, f"{old}:x") == f"{old}:x"
+
+
 def test_the_picture_reader_comes_from_the_highest_version_not_the_last_in_text_order(
     cfg: config.Config,
 ) -> None:
