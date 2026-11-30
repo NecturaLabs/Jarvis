@@ -707,7 +707,9 @@ while coding mode is loaded finds little VRAM free: go back to the normal mode f
 let `back_after_s` do it).
 
 `[coding.chat]` is laid over `[chat]` and `[coding.voice]` over `[agent]` while Jarvis is in coding mode. Each
-holds only what coding changes; a key you take out keeps the channel's own value, and everything else
+holds only what coding changes. A key you take out of the file takes coding mode's own value in the table
+below, not the channel's; only a key the table lists as unset (`memory_tokens`, `thinking_max`, and
+`tool_text_chars` in `[coding.voice]`) keeps the channel's own. To have the channel's value, write it. Everything else
 (`chat.resume`, `chat.verbosity`, the voice's `memory_idle_s` and so on) is never touched.
 
 | Key | `[coding.chat]` | `[coding.voice]` |

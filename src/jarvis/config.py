@@ -1026,7 +1026,8 @@ class CodingChatConfig(_Section):
     """What coding mode changes for a typed request, laid over `[chat]`.
 
     Only these limits change: room for long, written programming work and more thinking.
-    Everything else stays as `[chat]` has it, and so does a limit taken out here (unset).
+    Everything else stays as `[chat]` has it, and so does a limit that ships unset here
+    (`None`: `memory_tokens`, `thinking_max`). A limit left out of the file takes the value shipped.
     `auto` lets the model move a typed request to coding mode itself when it is programming
     work, and back when that work is over.
     """

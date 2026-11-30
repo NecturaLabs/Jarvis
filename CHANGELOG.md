@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The settings page for coding mode's limits (`[coding.chat]` and `[coding.voice]`) now says what a key you
+  take out really does: it takes coding mode's own value from the table, not the channel's, and a test keeps
+  it so. To have the channel's value there, write it.
 - A second `jarvis run` no longer starts listening beside the first: it takes a lock before it opens the
   microphone, and when another voice service is running it says so and exits instead of both acting on the
   same request.
