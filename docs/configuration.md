@@ -603,10 +603,10 @@ config loads; off, it leaves the vector out without touching the run config. Jar
 depend on the model declining anything: every action still passes the policy, its confirmation and the
 audit log in code.
 
-Measured on 2026-11-30 with the router benchmark ([models.md](models.md#size-of-the-model-file)): the vector does
-not change how often Jarvis calls the right tool. A narrower vector over layers 8 to 33, from Strata pull request
-[#2965](https://github.com/Niko1221/Strata/pull/2965) (closed without merging; its README gives a KL from the stock
-model of 0.026 against 0.043 for the bundled vector), declined no more requests than the bundled one. To use it, load
+Measured on 2026-11-30 with the router benchmark ([models.md](models.md#size-of-the-model-file)): a narrower vector over
+layers 8 to 33 called the right tool as often as the bundled one and declined no more requests. It comes from
+Strata pull request [#2965](https://github.com/Niko1221/Strata/pull/2965), closed without merging. Its README gives
+a KL from the stock model of 0.026, against 0.043 for the bundled vector. To use it, load
 it the same way with `--control-vector-layer-range 8 33`.
 
 ## `[coding]`: coding mode
