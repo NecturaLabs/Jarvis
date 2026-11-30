@@ -456,6 +456,19 @@ def test_asking_about_two_actions_at_once_holds_the_clock_until_both_are_done() 
     assert questions.remaining(question) == pytest.approx(100.0)
 
 
+def test_a_hold_begun_before_the_question_extends_it_only_by_the_time_since_it_opened() -> None:
+    # TL-7: the hold began 50 s before the question opened; only its last 10 s were held.
+    questions, _, clock = _setup(100.0)
+
+    with questions.holding():
+        clock.now += 50
+        question = _ask(questions)
+        assert questions.remaining(question) == pytest.approx(100.0)
+        clock.now += 10
+
+    assert questions.remaining(question) == pytest.approx(100.0)
+
+
 # A question that waits
 
 

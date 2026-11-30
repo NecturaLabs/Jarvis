@@ -1,7 +1,8 @@
 """Process watches: a PID find_processes listed, read from a fake /proc, said once per change."""
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 from test_pc_processes import NOW, OWNER, SELF, TICKS, FakeProc
@@ -15,10 +16,6 @@ from jarvis.pc.processes import ProcessOps
 from jarvis.pc.screenshot import ScreenshotOps
 from jarvis.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES, STUCK_S, ScreenWatch
 from jarvis.pc.windows import WindowOps
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 GAME = 4242
 
@@ -59,9 +56,16 @@ class Rig:
             now=lambda: datetime.now(UTC),
         )
         self.judge = FakeJudge(sight=sight)
-        self.clock = Time()
+        self.clock, self.awake = Time(), Time()  # the wall clock runs on through a suspend
         self.audit = AuditLog(None)
-        self.watch = ScreenWatch(windows, shots, self.processes, clock=self.clock, audit=self.audit)
+        self.watch = ScreenWatch(
+            windows,
+            shots,
+            self.processes,
+            clock=self.clock,
+            freeze_clock=self.awake,
+            audit=self.audit,
+        )
         self.watch.attach(self.judge)
 
     def start(self, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
@@ -73,8 +77,10 @@ class Rig:
             _read(self.processes, "somegame")
             return self.start(pid=pid, **args)
 
-    def tick(self, seconds: float = 20) -> list[str]:
-        self.clock.now += seconds
+    def tick(self, seconds: float = 20, *, asleep: float = 0) -> list[str]:
+        """Check `seconds` later, after the PC slept `asleep` seconds of the wall clock's time."""
+        self.clock.now += seconds + asleep
+        self.awake.now += seconds
         return self.watch.check_due()
 
     def set_state(self, state: str, threads: int = 1) -> None:
@@ -273,6 +279,17 @@ def test_stuck_needs_three_checks_in_a_row_whatever_the_pace(rig: Rig) -> None:
     assert "stuck for 600 seconds" in rig.watch.written_lines[0]
 
 
+def test_a_suspend_between_two_looks_is_not_time_spent_stuck(rig: Rig) -> None:
+    rig.listed_start(every_s=10)
+    rig.set_state("D")
+    assert rig.tick(10) == []
+
+    assert rig.tick(10, asleep=3600) == []  # an hour asleep is not an hour on the disk
+    assert rig.tick(10) == []  # three looks, 20 seconds awake
+    rig.tick(10)
+    assert "stuck for 30 seconds" in rig.watch.written_lines[0]
+
+
 def test_a_main_thread_that_ended_while_others_run_is_not_an_exit(rig: Rig) -> None:
     rig.listed_start()
     rig.set_state("Z", threads=4)
@@ -290,3 +307,23 @@ def test_outside_text_refuses_a_process_watch_before_any_question(rig: Rig) -> N
         _read(rig.processes, "somegame")
         with pytest.raises(OperationError, match="outside"):
             op.prepare(validate_args(op, {"of": "process", "pid": GAME}))
+
+
+def test_a_state_that_cannot_be_read_is_a_failed_check_not_an_exit(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.listed_start()
+    real = Path.read_text
+
+    def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
+        if path.parent.name == str(GAME):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", unreadable)
+        assert rig.tick() == []
+
+    assert [e["event"] for e in rig.audit.events][-1] == "watch_check_failed"
+    rig.proc.remove(GAME)
+    assert rig.tick() == ["Heads up: somegame has exited. It closed, crashed or was killed."]
