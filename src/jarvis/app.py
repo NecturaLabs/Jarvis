@@ -771,13 +771,13 @@ def pc_operations(
             if config.apps.installed
             else None,
         ).operations(),
-        *PowerOps().operations(),
+        *PowerOps(bypass_consent=config.boundaries.bypass_consent).operations(),
         *ShellOps(
             config.shell,
             home or Path.home(),
             max_chars=limits.tool_text_chars,
             workspace=boundary.workspace,
-        ).operations(),
+        ).operations(bypass_consent=config.boundaries.bypass_consent),
     ]
 
 

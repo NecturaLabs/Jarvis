@@ -281,7 +281,9 @@ def test_a_scope_that_could_not_be_seen_ended_is_reported() -> None:
 
     assert not result.ok
     assert result.acted  # the command ran
+    assert result.text.startswith("Uncertain: the command ran, but")
     assert "may still be running" in result.text
+    assert "jarvis-shell" not in result.text + result.spoken  # no unit name to repeat aloud
 
 
 def test_each_run_gets_its_own_scope() -> None:
@@ -315,7 +317,7 @@ def test_a_failing_command_is_not_ok() -> None:
 
     assert not result.ok
     assert result.acted  # the command ran
-    assert result.text.startswith("Exit status 2.")
+    assert result.text.startswith("Failed: the command ended with exit status 2.")
 
 
 def test_a_command_ended_by_a_signal_says_so() -> None:
@@ -323,7 +325,7 @@ def test_a_command_ended_by_a_signal_says_so() -> None:
 
     assert not result.ok
     assert result.acted  # the command ran
-    assert result.text.startswith("Ended by signal 9")
+    assert result.text.startswith("Failed: the command was ended by signal 9")
 
 
 def test_a_command_past_its_time_is_stopped_and_says_so() -> None:
@@ -331,7 +333,8 @@ def test_a_command_past_its_time_is_stopped_and_says_so() -> None:
 
     assert not result.ok
     assert result.acted  # the command ran
-    assert result.spoken == "Stopped after 20 seconds, the time limit."
+    assert result.text.startswith("Stopped: the command ran out of time after 20 seconds")
+    assert result.spoken == "The command ran out of time after 20 seconds and was ended."
     assert "partial" in result.text
 
 
@@ -383,7 +386,7 @@ def test_a_request_begun_from_the_owners_answer_runs_the_command() -> None:
 def test_a_request_heard_in_pc_audio_runs_nothing() -> None:
     runner = FakeRunner()
 
-    with pytest.raises(Exception, match="never from PC audio"):
+    with pytest.raises(OperationError, match="was heard in PC audio"):
         _run(_ops(runner), "rm -rf ~", foreign=True)
     assert runner.calls == []
 
@@ -618,7 +621,7 @@ def test_real_the_memory_limit_ends_a_command_that_grows_past_it() -> None:
 
     result = _run(ops, grow)
 
-    assert result.text.startswith("Ended by signal 9")
+    assert result.text.startswith("Failed: the command was ended by signal 9")
     assert str(512 * 1024 * 1024) not in result.text
 
 
@@ -783,3 +786,38 @@ def test_a_user_manager_that_cannot_be_asked_is_reported_not_gone(
     monkeypatch.setattr(subprocess, "run", FakeSystemctl(["inactive"], error=error))
 
     assert not shell._end_scope("jarvis-shell-x")  # pyright: ignore[reportPrivateUsage] - the wait for the scope, without systemd
+
+
+def test_the_description_says_what_is_asked_as_consent_is_set() -> None:
+    bypassing = ShellOps(ON, HOME, max_chars=100).operations(bypass_consent=True)[0]
+    asking = ShellOps(ON, HOME, max_chars=100).operations(bypass_consent=False)[0]
+
+    assert "confirm key" not in bypassing.description
+    assert "runs at once" in bypassing.description
+    assert "serious" in bypassing.description
+    assert "must confirm it at the PC first" in asking.description
+    assert "runs at once" not in asking.description
+
+
+def test_a_folder_is_read_out_in_words_not_as_a_path() -> None:
+    ops = ShellOps(ON, HOME, max_chars=100, workspace=HOME / ".local/share/jarvis/work")
+
+    shown = ops._shown(HOME / "Projects/app")  # pyright: ignore[reportPrivateUsage]
+
+    assert shown == "the folder capitalised Projects slash app under your home folder"
+    assert "~" not in shown
+    assert "/" not in shown
+    assert ops._shown(HOME / ".local/share/jarvis/work") == "your workspace folder"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_command_that_could_not_start_keeps_the_os_text_out_of_what_the_model_repeats() -> None:
+    def missing(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
+        del argv, unit, timeout_s, keep
+        raise FileNotFoundError(2, "No such file or directory: /usr/bin/systemd-run")
+
+    ops = ShellOps(ON, HOME, max_chars=100, runner=missing)
+
+    with request_scope(foreign=False), pytest.raises(OperationError) as caught:
+        _op(ops).run({"command": "true"})
+
+    assert str(caught.value) == "the command could not be started."

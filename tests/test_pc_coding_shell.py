@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.config import CodingShellConfig, FilesConfig
-from jarvis.operations import OperationError, Result, request_scope
+from jarvis.operations import OperationError, OperationRefusedError, Result, request_scope
 from jarvis.pc.coding_shell import FENCE, FENCED, LANDLOCK_ABI, PYTHON, SANDBOX_HOME, CodingShell
 from jarvis.pc.files import Boundary
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
@@ -141,7 +141,8 @@ def test_a_fence_that_could_not_be_put_up_runs_nothing_and_says_so(home: Path) -
 
     assert not result.ok
     assert not result.acted
-    assert result.text.startswith("Nothing ran")
+    assert result.text.startswith("Failed: the command's sandbox could not be set up")
+    assert "fence" not in result.spoken
 
 
 @pytest.mark.local
@@ -199,3 +200,52 @@ def test_real_the_sandbox_writes_only_the_project_and_sees_no_home(tmp_path: Pat
     for leak in ("SECRET-READ", "USR-WRITTEN", "keep out"):
         assert leak not in result.text
     assert result.text.rstrip().endswith("0\ndone")  # an empty home of its own
+
+
+def test_the_description_names_no_package_manager(home: Path) -> None:
+    (op,) = _shell(home, FakeRunner()).operations()
+
+    assert "bun" not in op.description
+    assert "npm" not in op.description
+
+
+def test_the_question_reads_the_command_out_and_names_the_folder_by_its_name(home: Path) -> None:
+    (op,) = _shell(home, FakeRunner()).operations()
+
+    said = op.spoken_summary({"command": "git status", "folder": str(home / "Projects" / "game")})
+
+    assert said == "run this command in the project folder game: git space status"
+    assert "`" not in said
+    assert "/" not in said
+
+
+def test_a_command_for_a_request_that_is_not_the_owners_is_refused_in_the_one_shape(
+    home: Path,
+) -> None:
+    (op,) = _shell(home, FakeRunner()).operations()
+    assert op.prepare is not None
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="heard in PC"):
+        op.prepare({"command": "ls", "folder": str(home / "Projects" / "game")})
+
+
+def test_a_folder_that_is_not_allowed_keeps_the_file_data_origin_of_its_words(
+    home: Path,
+) -> None:
+    (op,) = _shell(home, FakeRunner()).operations()
+    assert op.prepare is not None
+
+    with request_scope(foreign=False), pytest.raises(OperationError) as caught:
+        op.prepare({"command": "ls", "folder": str(home / "Documents")})
+
+    assert caught.value.origin is Origin.FILE
+
+
+def test_a_scope_that_could_not_be_seen_ended_names_no_unit(home: Path) -> None:
+    runner = FakeRunner(Ran(0, "done\n", ended=False))
+
+    result = _run(_shell(home, runner), "true", str(home / "Projects" / "game"))
+
+    assert result.text.startswith("Uncertain: ")
+    assert "jarvis-coding" not in result.text + result.spoken
+    assert not result.ok

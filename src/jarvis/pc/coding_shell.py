@@ -23,28 +23,35 @@ unless it is serious (`jarvis.pc.serious`), which is always asked. Its output is
 programs' words, kept as data (`Origin.SHELL`).
 """
 
+import logging
 import math
 import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.operations import Operation, OperationError, Result, current_request, cut_inert
 from jarvis.pc.files import FileRefusalError
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.serious import serious_command
 from jarvis.pc.shell import (
     DESCRIPTION,
     HEADROOM,
     MAX_COMMAND,
+    MAX_SPELLED,
     SETPRIV,
     SYSTEMD_RUN,
     Runner,
     run_in_scope,
+    spelled,
 )
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
     from jarvis.config import CodingShellConfig
     from jarvis.pc.files import Boundary
+
+log = logging.getLogger(__name__)
 
 BWRAP = "/usr/bin/bwrap"
 PATH = "/usr/local/bin:/usr/bin"
@@ -129,9 +136,9 @@ class CodingShell:
         try:
             path = self._boundary.writable(raw)
         except FileRefusalError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(str(exc), origin=exc.origin, note=exc.note) from exc
         if not path.is_dir():
-            msg = f"{self._boundary.show(path)} is not a folder; make the project folder first"
+            msg = "that is not a folder. Make the project folder first."
             raise OperationError(msg)
         return path
 
@@ -208,15 +215,8 @@ class CodingShell:
 
     @staticmethod
     def _owner_request(args: dict[str, Any]) -> dict[str, Any]:
-        """Refuse a command for a request that is not the owner's own (PC audio, a schedule).
-
-        Raises:
-            OperationError: not the owner's own request.
-        """
-        request = current_request()
-        if request is None or not request.owner_asked or request.scheduled:
-            msg = "a command runs only for the owner's own request"
-            raise OperationError(msg)
+        """Refuse a command for a request that is not the owner's own (PC audio, a schedule)."""
+        refuse_unless_owner(current_request(), "run a command")
         return args
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -224,10 +224,13 @@ class CodingShell:
         self._owner_request(args)
         return {**args, "folder": str(self.folder(str(args["folder"])))}
 
-    def _summary(self, args: dict[str, Any]) -> str:
+    @staticmethod
+    def _summary(args: dict[str, Any]) -> str:
+        """Word the question: the command, read out when it fits, and the folder by its name."""
         folder = Path(str(args.get("folder", "")))
-        shown = self._boundary.show(folder) if folder.is_absolute() else str(folder)
-        return f"run `{args.get('command', '')}` in {shown}"
+        command = str(args.get("command", ""))
+        said = spelled(command) if len(spelled(command)) <= MAX_SPELLED else command
+        return f"run this command in the project folder {folder.name}: {said}"
 
     @staticmethod
     def serious(args: dict[str, Any]) -> str:
@@ -244,7 +247,7 @@ class CodingShell:
         self._owner_request(args)
         folder = Path(str(args["folder"]))
         if self.folder(str(folder)) != folder:
-            msg = "the project folder changed since the command was checked; nothing was run"
+            msg = "the project folder changed after the command was checked. Nothing was run."
             raise OperationError(msg)
         command = str(args["command"])
         unit = f"jarvis-coding-{secrets.token_hex(6)}"
@@ -252,33 +255,46 @@ class CodingShell:
             argv = self.command_line(command, folder, unit)
             ran = self._runner(argv, unit, self._config.timeout_s, self._max_chars * 4)
         except OSError as exc:
-            msg = f"the command could not be started: {exc.strerror or exc}"
+            log.warning("the command could not be started: %s", exc)
+            msg = "the command could not be started."
             raise OperationError(msg) from exc
         output = ran.output
         kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
         if kept != output:
             output = f"{kept}\n[output cut at {len(kept)} characters]"
         if not ran.ended:
-            head = (
-                "The command ran, but its scope could not be seen ended, so something it started "
-                f"may still be running (unit {unit}.scope)."
+            log.warning("the command's scope %s could not be seen ended", unit)
+            head = wording.line(
+                wording.UNCERTAIN, "the command ran, but something it started may still be running"
             )
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=head, acted=True)
+            said = "The command ran, but something it started may still be running."
+            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
         if ran.status is None:
-            head = (
-                f"Stopped after {self._config.timeout_s:g} seconds, the time limit; whatever it "
-                "started was stopped too."
+            seconds = f"{self._config.timeout_s:g} seconds"
+            head = wording.line(
+                wording.STOPPED,
+                f"the command ran out of time after {seconds}, and everything it started was ended",
             )
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=head, acted=True)
+            said = f"The command ran out of time after {seconds} and was ended."
+            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
         if ran.status == FENCED and output.startswith("run_command:"):
-            head = "Nothing ran: the sandbox's network fence could not be put up."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=head)
-        head = (
-            f"Ended by signal {-ran.status}, perhaps by a limit."
-            if ran.status < 0
-            else f"Exit status {ran.status}."
-        )
-        return Result(f"{head}\n{output}", Origin.SHELL, ok=ran.status == 0, acted=True)
+            head = wording.line(
+                wording.FAILED, "the command's sandbox could not be set up, so nothing ran"
+            )
+            return Result(
+                f"{head}\n{output}",
+                Origin.SHELL,
+                ok=False,
+                spoken="The command's sandbox could not be set up, so nothing ran.",
+            )
+        if ran.status == 0:
+            return Result(f"Exit status 0.\n{output}", Origin.SHELL, acted=True)
+        if ran.status < 0:
+            why = f"the command was ended by signal {-ran.status}, perhaps by a limit"
+        else:
+            why = f"the command ended with exit status {ran.status}"
+        head = wording.line(wording.FAILED, why)
+        return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
 
     def operations(self) -> list[Operation]:
         """Return `run_command` when `[coding.shell] enabled` is set and bwrap is there."""
@@ -288,11 +304,11 @@ class CodingShell:
             Operation(
                 "run_command",
                 "Run a shell command in a project folder, as a developer would at a terminal: "
-                "git, bun, tests, linters, a build. It runs headless in a sandbox that can write "
+                "git, tests, linters, a build. It runs headless in a sandbox that can write "
                 "only that folder and reaches the network; everything it starts is stopped when "
-                f"it ends, after at most {self._config.timeout_s:g} s, so never start a server "
-                "to keep (use browser_preview to see a page). Prefer bun to npm. Serious "
-                "commands (deleting folders, git push, sudo) wait for the owner's yes.",
+                f"it ends, after at most {self._config.timeout_s:g} seconds, so never start a "
+                "server to keep (use browser_preview to see a page). Serious commands (deleting "
+                "folders, git push, sudo) wait for the owner's yes.",
                 {
                     "type": "object",
                     "properties": {

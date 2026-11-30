@@ -11,7 +11,14 @@ from test_agent import Clock, ScriptedModel
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
-from jarvis.operations import Operation, OperationError, Registry, request_scope
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Registry,
+    UncertainOutcomeError,
+    request_scope,
+)
 from jarvis.pc.power import DELAY_S, SYSTEMCTL, SYSTEMD_RUN, UNIT, PowerOps, Ran
 from jarvis.policy import OpClass, Origin
 
@@ -76,7 +83,8 @@ def test_a_restart_is_set_on_a_timer_so_jarvis_answers_first() -> None:
             "--no-wall",
         ]
     ]
-    assert f"In {DELAY_S} seconds" in said
+    assert "in ten seconds" in said
+    assert DELAY_S == 10
 
 
 def test_cancel_stops_the_timer_and_is_not_serious() -> None:
@@ -135,3 +143,62 @@ def test_heard_in_pc_audio_it_is_refused_before_any_question() -> None:
     agent.handle("restart", Hooks(confirm=lambda _q: True), Origin.PC_AUDIO)
 
     assert launch.calls == []
+
+
+def test_a_launcher_that_times_out_may_have_armed_the_change() -> None:
+    def slow(argv: Sequence[str]) -> Ran:
+        msg = f"{argv[0]} did not answer in 15 s"
+        raise TimeoutError(msg)
+
+    with pytest.raises(UncertainOutcomeError):
+        _set(PowerOps(slow), {"action": "restart"})
+    with pytest.raises(UncertainOutcomeError):
+        _set(PowerOps(slow), {"action": "cancel"})
+
+
+def test_a_launcher_that_cannot_start_is_a_plain_failure_without_the_os_text() -> None:
+    def missing(argv: Sequence[str]) -> Ran:
+        msg = f"cannot run {argv[0]}"
+        raise FileNotFoundError(msg)
+
+    with pytest.raises(OperationError) as caught:
+        _set(PowerOps(missing), {"action": "restart"})
+
+    assert not isinstance(caught.value, UncertainOutcomeError)
+    assert "cannot run" not in str(caught.value)
+
+
+def test_a_refusal_says_what_the_request_was_and_that_the_owner_can_ask() -> None:
+    op = PowerOps(Launcher()).operations()[0]
+    assert op.prepare is not None
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError) as heard:
+        op.prepare({"action": "restart"})
+    with (
+        request_scope(foreign=False, scheduled=True),
+        pytest.raises(OperationRefusedError) as scheduled,
+    ):
+        op.prepare({"action": "restart"})
+
+    assert "was heard in PC audio" in str(heard.value)
+    assert "was scheduled earlier" in str(scheduled.value)
+    assert "Tell the owner they can ask for it themselves." in str(heard.value)
+
+
+def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner() -> None:
+    said = _set(PowerOps(Launcher()), {"action": "log_out"})
+
+    assert "log the owner out" in said
+    assert "Jarvis" not in said
+    assert "you" not in said.lower().split()  # not "log you out", which is the owner's phrase
+
+
+def test_the_description_says_what_is_asked_as_consent_is_set() -> None:
+    bypassing = PowerOps(bypass_consent=True).operations()[0].description
+    asking = PowerOps(bypass_consent=False).operations()[0].description
+
+    assert "cancelling one runs without a question" in bypassing
+    assert "always asked before a change" in bypassing
+    assert "always asked first" in asking
+    assert "without a question" not in asking
+    assert " s after" not in bypassing  # the delay is in words

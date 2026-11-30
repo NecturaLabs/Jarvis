@@ -774,6 +774,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of
   sitting inside its data wrapper, where the model was told never to follow them.
+- The shell, coding-shell and power tools tell the model what is actually asked: with questions off,
+  `pc_shell` says an everyday command runs at once and only a serious one waits for your yes, and
+  `pc_power` says cancelling a change runs without a question (before, both claimed the owner is always
+  asked). Their failures follow the one shape and no longer hand the model unit names, OS error text or a
+  "you" that meant you; the confirmation question for `run_command` reads the command out word for
+  word, as `pc_shell`'s does, and names the folder by its name; and `run_command` no longer tells the
+  model to prefer one package manager.
+- A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
+  armed, so the model no longer sets it a second time.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

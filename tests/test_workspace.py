@@ -846,7 +846,7 @@ def test_a_shell_command_binds_its_start_folder_and_the_question_and_run_name_it
     bound = _prepared(op)
 
     assert bound["start"] == str(folder)
-    assert "in ~/Documents/Jarvis: " in op.spoken_summary(bound)
+    assert "in your workspace folder: " in op.spoken_summary(bound)
     assert f"--working-directory={folder}" in ops.command_line("ls", "u", folder)
 
 
