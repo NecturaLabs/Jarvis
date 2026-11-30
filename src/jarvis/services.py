@@ -255,7 +255,25 @@ def control_folder(config: Config) -> str:
 _SHAPE_ENGINE_PARTS = 3  # shapes/<shape>/engine, then the version folder
 
 
+def _split_scale(part: str) -> tuple[str, str]:
+    """Return a `FILE:SCALE` part as the file and `:SCALE`, or the part and "" without a scale."""
+    name, colon, scale = part.rpartition(":")
+    try:
+        float(scale)
+    except ValueError:
+        return part, ""
+    return (name, colon + scale) if colon else (part, "")
+
+
 def _current_path(config: Config, value: str) -> str:
+    """Return `value` moved to the version in use; each file of a `FILE:SCALE,...` value moves."""
+    parts = [_split_scale(part) for part in value.split(",")]
+    if len(parts) == 1 and not parts[0][1]:
+        return _moved_path(config, value)
+    return ",".join(_moved_path(config, name) + scale for name, scale in parts)
+
+
+def _moved_path(config: Config, value: str) -> str:
     """Return `value` moved to the version in use when it names a Strata version that is gone.
 
     A run config `strata launch` wrote names files inside the Control and engine of its day
@@ -430,15 +448,7 @@ def fills_the_card(run: RunConfig) -> bool:
 
 def _scaled_files(value: str) -> list[str]:
     """Return the files of a `--control-vector-scaled` value, `FILE:SCALE[,FILE:SCALE...]`."""
-    files: list[str] = []
-    for part in value.split(","):
-        name, colon, scale = part.rpartition(":")
-        try:
-            float(scale)
-        except ValueError:
-            colon = ""
-        files.append(name if colon else part)
-    return files
+    return [_split_scale(part)[0] for part in value.split(",")]
 
 
 def missing_files(run: RunConfig) -> list[str]:
