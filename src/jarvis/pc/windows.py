@@ -35,6 +35,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis.pc.spawned import SPAWNS, CallerSpawns
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -281,9 +282,11 @@ class WindowOps:
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Act through `desktop` (Hyprland by default)."""
+        """Act through `desktop` (Hyprland by default); `spawns` is what PC audio opened."""
         super().__init__()
+        self._spawns = spawns
         self.desktop: Desktop = desktop or HyprlandDesktop()
         self._clock = clock
         self._sleep = sleep
@@ -554,6 +557,12 @@ class WindowOps:
             )
             raise OperationError(msg)
         window, windows = self.now(self.listed(int(args["window"])))
+        if request.foreign and not self._spawns.opened_window(window.address):
+            msg = (
+                f"The {window.app} window was not opened from PC audio, so a request heard there "
+                "may not close it; nothing was closed"
+            )
+            raise OperationError(msg)
         if window.fullscreen:
             msg = (
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "

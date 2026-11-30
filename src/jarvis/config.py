@@ -803,9 +803,14 @@ def _default_programs() -> dict[str, AppConfig]:
 
 
 class AppsConfig(_Section):
-    """The programs Jarvis may open when the owner asks, by name; nothing else is ever started."""
+    """The programs Jarvis may open when asked, by name.
+
+    `programs` are listed by name with their own command; with `installed` on, any program
+    installed with a desktop entry (as the app launcher shows it) may be opened too.
+    """
 
     programs: dict[AppName, AppConfig] = Field(default_factory=_default_programs)
+    installed: bool = True
 
 
 class ShellConfig(_Section):

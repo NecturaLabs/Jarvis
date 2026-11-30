@@ -38,13 +38,10 @@ was just said. Nothing is held while Jarvis is paused or speaks, and a pause or 
 the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's reply about them is remembered
 like every reply.
 
-What people heard in PC audio may make Jarvis do, even under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)):
-answers, Spotify, the PC's volume and media keys, hearing PC audio, singing, web and Reddit searches and
-pages, pictures from the web, the time, the weather, sums, and questions about Jarvis or the OS. Everything
-else asks you by voice for each call, even with consent bypassed and right after a yes: a screenshot or screen
-watch, listing, reading or writing your files, focusing, moving or closing a window, opening or stopping a
-program, a command, reminders, and changing how Jarvis talks or which voice it uses. A serious action heard
-there is refused.
+Under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)), what people heard in PC audio ask for runs as
+your own request would, with three exceptions that are refused for them in code: changing the volume (the
+PC's or Spotify's; asking what it is still works), a serious action such as shutting down the PC, and
+closing a window or stopping a program that a request heard in PC audio did not open.
 `JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there
 (mode 0600) for debugging. Output recordings are independent of this setting.
 

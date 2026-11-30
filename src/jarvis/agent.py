@@ -166,49 +166,14 @@ WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."
 )
-# What a request heard in PC audio may run as the owner's own request would, under their grant
-# (`pc_audio_authority`): answers, music, the sound, searches and everyday look-ups (#81). Every
-# other operation, a new one included, asks the owner by voice for each call, even with consent
-# bypassed or a yes just given: screenshots, files, windows, programs, how Jarvis talks.
-HEARD_FREELY = frozenset(
-    {
-        "no_action",
-        "stay_quiet",
-        "ask_owner",
-        "think_harder",
-        "read_skill",
-        "use_tools",
-        "spotify_play",
-        "spotify_pause",
-        "spotify_resume",
-        "spotify_seek",
-        "spotify_next",
-        "spotify_previous",
-        "spotify_set_volume",
-        "spotify_change_volume",
-        "spotify_shuffle",
-        "spotify_repeat",
-        "spotify_queue",
-        "spotify_like",
-        "spotify_library",
-        "spotify_playlists",
-        "spotify_now_playing",
-        "pc_volume",
-        "pc_media",
-        "pc_audio_listen",
-        "sing",
-        "time_now",
-        "weather",
-        "calculate",
-        "web_search",
-        "web_read",
-        "reddit_search",
-        "reddit_read",
-        "image_search",
-        "show_image",
-        "about_jarvis",
-        "os_skill",
-    }
+# Operations a request heard in PC audio may never change, granted or not (#81): the owner's
+# volume. A call without arguments only reads it. Shutting down the PC is serious and refused
+# there too, and closing or stopping a program the call did not open is refused by those tools.
+HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
+_VOLUME_HEARD = Result(
+    "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. "
+    "Say so in a few words.",
+    ok=False,
 )
 CALL_AS_TEXT = (
     "System check: your last answer wrote a tool call as text, so it did not run and the owner "
@@ -3270,11 +3235,6 @@ class Agent:
             unasked="" if serious else self._unasked(op, args),
         )
         decision, consent = self._consent(decision, serious, judged=op.serious is not None)
-        if turn.foreign and op.name not in HEARD_FREELY and decision.verdict is Verdict.RUN:
-            decision = Decision(
-                Verdict.CONFIRM, f"{decision.reason}; heard in PC audio", decision.op_class
-            )
-            consent = {**consent, "heard": "asks the owner"}
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
         stopped = _REFUSALS.get(decision.verdict)
@@ -3329,6 +3289,9 @@ class Agent:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
+        if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
+            self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
+            return _VOLUME_HEARD
         serious = self._serious(op, args)
         if serious and turn.foreign:
             self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")

@@ -50,8 +50,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one once you press the confirm key. It
   protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
-  audio needs an explicit authority grant and your confirm key to stop a program
-  ([Stopping a program](docs/configuration.md#stopping-a-program)).
+  audio needs an explicit authority grant and your confirm key to stop a program, and may stop or
+  close only what a request from PC audio opened; it never changes the volume
+  ([Stopping a program](docs/configuration.md#stopping-a-program)). Jarvis opens any installed
+  program you name, on the workspace you say.
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default), after
   your confirm key (or, with questions off, unasked unless it is serious, such as `sudo`, `rm -r` or
   `git push`), with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).

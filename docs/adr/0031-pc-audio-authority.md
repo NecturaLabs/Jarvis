@@ -27,8 +27,9 @@ the monitored streams can make a request during the grant.
 
 On 2026-11-29, callers under the grant took screenshots of the owner's screen (once for a stranger
 asking for the owner's card number), closed the owner's game window and switched Jarvis's language.
-The owner decided (#81) that a granted call keeps answers, music, the PC's sound, searches and
-everyday look-ups, and that every other operation asks the owner by voice for each call, even with
-`boundaries.bypass_consent` on and right after a yes. The list is an allowlist in code
-(`agent.HEARD_FREELY`), so a new operation asks until it is added. The owner chose no limit on what
-callers may make Jarvis say.
+The owner decided (#81) that the grant stays full authority, and that Jarvis refuses what would harm
+the owner instead: a call never changes the volume (`agent.HEARD_NEVER_CHANGES`: the PC's and
+Spotify's; reading it is allowed), a serious action stays refused, and a call may close a window or
+stop a program only when a request heard in PC audio opened it (`pc.spawned.CallerSpawns`, filled by
+`open_app`, checked by `pc_window_close` and `stop_process`). The owner chose no limit on what callers
+may make Jarvis say.
