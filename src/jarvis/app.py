@@ -41,6 +41,7 @@ from jarvis.paths import audit_file, spotify_token_file
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.pc.apps import AppOps
 from jarvis.pc.coding_shell import CodingShell
+from jarvis.pc.desktopapps import application_dirs, installed_apps
 from jarvis.pc.files import MAX_CONTENT, Boundary, FileOps
 from jarvis.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis.pc.media import MediaOps
@@ -742,7 +743,12 @@ def pc_operations(
             windows, save_folder(home or Path.home(), os.environ), shown_pictures=shown
         ).operations(),
         *([] if watching is None else watching.operations()),
-        *AppOps(config.apps.programs).operations(),
+        *AppOps(
+            config.apps.programs,
+            installed=(lambda: installed_apps(application_dirs()))
+            if config.apps.installed
+            else None,
+        ).operations(),
         *PowerOps().operations(),
         *ShellOps(
             config.shell,

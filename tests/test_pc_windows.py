@@ -12,6 +12,7 @@ from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import OperationError, Registry, Result, current_request, request_scope
 from jarvis.pc import windows as windows_module
+from jarvis.pc.spawned import CallerSpawns
 from jarvis.pc.windows import Monitor, Win, WindowOps
 from jarvis.policy import OpClass, Origin
 
@@ -263,6 +264,22 @@ def test_close_asks_first_and_says_when_the_window_went(desktop: FakeDesktop) ->
 
     assert close.default_class is OpClass.CONFIRM
     assert close.spoken_summary(bound) == 'close the firefox window "firefox title"'
+    assert result.ok
+    assert all(w.address != "0xa2" for w in desktop.open)
+
+
+def test_a_call_may_close_only_a_window_it_opened(desktop: FakeDesktop) -> None:
+    # #81: under the owner's grant a caller closed the owner's game window.
+    spawns = CallerSpawns()
+    clock = iter(range(1000))
+    ops = WindowOps(desktop, clock=lambda: float(next(clock)), sleep=lambda _s: None, spawns=spawns)
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        with pytest.raises(OperationError, match="not opened from PC audio"):
+            ops.bind_close({"window": 2})
+        spawns.add("0xa2", 0)
+        result = ops.close(ops.bind_close({"window": 2}))
+
     assert result.ok
     assert all(w.address != "0xa2" for w in desktop.open)
 

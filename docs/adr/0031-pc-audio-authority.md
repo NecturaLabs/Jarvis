@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -22,3 +22,14 @@ use tools that ordinarily need owner authorization, subject to their configured 
 boundaries, action limits and confirmations. It stays out of the owner's conversation and cannot
 change audio authority or hand its words off to chat as the owner's. Anyone or any recording on
 the monitored streams can make a request during the grant.
+
+## Amendment (2026-11-30): what a granted call may do
+
+On 2026-11-29, callers under the grant took screenshots of the owner's screen (once for a stranger
+asking for the owner's card number), closed the owner's game window and switched Jarvis's language.
+The owner decided (#81) that the grant stays full authority, and that Jarvis refuses what would harm
+the owner instead: a call never changes the volume (`agent.HEARD_NEVER_CHANGES`: the PC's and
+Spotify's; reading it is allowed), a serious action stays refused, and a call may close a window or
+stop a program only when a request heard in PC audio opened it (`pc.spawned.CallerSpawns`, filled by
+`open_app`, checked by `pc_window_close` and `stop_process`). The owner chose no limit on what callers
+may make Jarvis say.

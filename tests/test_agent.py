@@ -1101,9 +1101,14 @@ def test_pc_audio_permission_is_remembered_for_the_grant_window() -> None:
     counter = Counter()
     asked: list[str] = []
     clock = Clock()
-    replies = [_call("next"), _say("Skipped."), _call("next", call_id="c2"), _say("Skipped.")]
+    replies = [
+        _call("spotify_next"),
+        _say("Skipped."),
+        _call("spotify_next", call_id="c2"),
+        _say("Skipped."),
+    ]
     model = ScriptedModel(replies)
-    agent = _pc_agent(model, [counter.op("next")], clock)
+    agent = _pc_agent(model, [counter.op("spotify_next")], clock)
     hooks = Hooks(confirm=lambda q: asked.append(q) or True)
 
     agent.handle("skip", hooks, origin=Origin.PC_AUDIO)
@@ -1151,14 +1156,14 @@ def test_pc_audio_permission_does_not_cover_outside_data() -> None:
     counter = Counter()
     asked: list[str] = []
     replies = [
-        _call("next"),
+        _call("spotify_next"),
         _say("Skipped."),
-        _call("search"),
-        _call("next", call_id="c3"),
+        _call("web_search"),
+        _call("spotify_next", call_id="c3"),
         _say("Done."),
     ]
     model = ScriptedModel(replies)
-    ops = [counter.op("next"), counter.op("search", origin=Origin.SPOTIFY)]
+    ops = [counter.op("spotify_next"), counter.op("web_search", origin=Origin.SPOTIFY)]
     agent = _pc_agent(model, ops, Clock())
     hooks = Hooks(confirm=lambda q: asked.append(q) or True)
 
@@ -2318,8 +2323,13 @@ def _pc_then_pc(*, first_answer: bool, wait: float) -> tuple[Counter, list[str]]
     counter = Counter()
     asked: list[str] = []
     clock = Clock()
-    replies = [_call("next"), _say("One."), _call("next", call_id="c2"), _say("Two.")]
-    agent, _ = _agent(ScriptedModel(replies), [counter.op("next")], clock=clock)
+    replies = [
+        _call("spotify_next"),
+        _say("One."),
+        _call("spotify_next", call_id="c2"),
+        _say("Two."),
+    ]
+    agent, _ = _agent(ScriptedModel(replies), [counter.op("spotify_next")], clock=clock)
     answers = iter([first_answer, False])
     hooks = Hooks(confirm=lambda q: asked.append(q) or next(answers))
 
@@ -3154,7 +3164,7 @@ def test_a_job_that_adds_a_job_hands_on_where_it_came_from(
 
     agent.handle(
         "(A request you scheduled earlier, due now.) add another",
-        NO_CONFIRM,
+        Hooks(confirm=lambda _q: True),  # adding a job heard in PC audio asks the owner (#81)
         origin,
         steered_by=steered_by,
         scheduled=True,
@@ -3523,12 +3533,12 @@ def test_consent_bypassed_or_not_takes_effect_from_the_next_decision() -> None:
 
 def test_with_consent_bypassed_pc_audio_runs_unasked() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("pause"), _say("Paused.")])
-    agent, _ = _bypassing(model, [counter.op("pause")])
+    model = ScriptedModel([_call("spotify_pause"), _say("Paused.")])
+    agent, _ = _bypassing(model, [counter.op("spotify_pause")])
 
-    agent.handle("pause", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+    agent.handle("spotify_pause", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
 
-    assert counter.runs == [{"op": "pause"}]
+    assert counter.runs == [{"op": "spotify_pause"}]
 
 
 def _serious_op(counter: Counter, cls: OpClass) -> Operation:

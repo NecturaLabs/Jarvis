@@ -783,7 +783,9 @@ The explicit grant stays on until you revoke it, including across service restar
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
-and confirmations, and a serious action (below) heard there is refused even with the grant. Only you
+and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
+grant, callers may never change the volume, and may close a window or stop a program only when a
+request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
@@ -1150,7 +1152,10 @@ o.bind("SUPER + CTRL + Y", "Jarvis confirm", "jarvis confirm")
 
 ## Opening a program
 
-Jarvis opens a program only when you ask it to, in any words, and only one listed in `[apps]`. It
+Jarvis opens a program only when you ask it to, in any words: one listed in `[apps]`, or, with
+`[apps] installed = true` (the default), any installed program by the name the app launcher shows.
+Jarvis reads the installed ones from their desktop entries and starts one as Omarchy's menu does
+(`uwsm-app -- <entry>`); a name no program has opens nothing, and Jarvis hears the closest names. It
 needs to know where: a workspace from 1 to 10, or the background (Hyprland's special workspace
 `jarvis`: running, out of sight until you show it). When you did not say where, it asks; it never
 picks one itself. Nothing else opens a program: with Spotify closed, a request to play says so and
@@ -1160,7 +1165,8 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. A request heard in PC audio opens nothing. `open_app` is `safe`: your own request needs
+where it is. A request heard in PC audio opens a program only under your grant, and only what such a
+request opened may later be closed or stopped from PC audio. `open_app` is `safe`: your own request needs
 no yes, while outside text in the request raises it to `confirm` as for any action.
 
 ```toml

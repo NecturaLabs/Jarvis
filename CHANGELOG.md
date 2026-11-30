@@ -31,7 +31,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first and you can still call it off.
 - `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
   it back, from a terminal; it lasts until you change it, as the spoken grant does.
-- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify, and any
+  program installed with a desktop entry, by the name the app launcher shows (`[apps] installed`,
+  on by default).
 - Jarvis can list your Spotify playlists by name and size (`spotify_playlists`), so it can say what
   you have and pick the one you meant when the name you said does not match one. Asked for a
   genre or mood ("some rock"), Jarvis now plays a playlist, not an artist that happens to be
@@ -737,6 +739,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   for. A home set in `[weather]` is always the place it names.
 
 ### Changed
+
+- Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
+  Spotify's), and can close a window or stop a program only when one of their requests opened it
+  (#81). Everything else they ask for still runs as your own request would.
 
 - With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
   or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
