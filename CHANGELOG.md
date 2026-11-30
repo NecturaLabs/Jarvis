@@ -785,6 +785,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   not to retry (no status numbers, no "try again later"), and showing a picture where there is no chat window
   says so instead of "search first". Questions about a search or a page no longer cut a word in half or say
   "read None". A browser page's hints on reading on follow the page instead of sitting inside it.
+- Reminders and scheduled requests read plainly. `schedule_add` says that `at` is a 24-hour HH:MM, `day` is today,
+  tomorrow or a weekday name, and what `text` holds for a reminder and for a request. A late reminder says "This
+  reminder was due 3 hours ago", a request run while you may be away is told to act or say why not and never to ask
+  a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
+  Jarvis no longer promises to check with you before a scheduled request acts when questions are off
+  (`bypass_consent`), as it does not then.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to

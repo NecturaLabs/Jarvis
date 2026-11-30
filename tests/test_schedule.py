@@ -1,6 +1,7 @@
 """Reminders and scheduled requests: when they fall due, the jobs file, and the operations."""
 
 import json
+import re
 import stat
 import time
 from datetime import datetime
@@ -25,6 +26,7 @@ from jarvis.schedule import (
     following,
     plan,
     reminder_words,
+    scheduled_request,
     spoken_when,
 )
 
@@ -371,7 +373,7 @@ def test_adding_a_reminder_says_when_it_will_be_said(tmp_path: Path) -> None:
     result = _run(ops, "schedule_add", text="Take the bread out", in_minutes=20)
 
     assert result.ok
-    assert result.spoken == "Okay, I'll remind you today at 10:20 AM."
+    assert result.spoken == "I'll remind you today at 10:20 AM."
     assert [job.text for job in store.jobs()] == ["Take the bread out"]
 
 
@@ -393,17 +395,23 @@ def test_the_list_numbers_each_job_and_cancel_takes_a_number_or_all(tmp_path: Pa
     unknown = _run(ops, "schedule_cancel", id="7")
 
     assert listed == [
-        "1. reminder 'tea', today at 10:20 AM",
-        "2. request 'pause the music', every day at 11:00 PM",
+        '1. reminder "tea", today at 10:20 AM.',
+        '2. request "pause the music", every day at 11:00 PM.',
     ]
-    assert one.spoken == "Cancelled: tea."
+    assert one.spoken == 'Cancelled the reminder "tea".'
     assert not unknown.ok
+    assert unknown.text == "Failed: there is no job 7. Ask the owner which one they mean."
+    assert unknown.spoken == "I don't have a reminder or request numbered 7."
     with pytest.raises(OperationError, match="number"):
         _run(ops, "schedule_cancel", id="tea")
-    assert _run(ops, "schedule_cancel", id="all").spoken == "Cancelled: pause the music."
+    assert (
+        _run(ops, "schedule_cancel", id="all").spoken == 'Cancelled the request "pause the music".'
+    )
     _run(ops, "schedule_add", text="tea", in_minutes=20)
     _run(ops, "schedule_add", text="milk", in_minutes=30)
-    assert _run(ops, "schedule_cancel", id="all").spoken == "Cancelled all 2."
+    assert (
+        _run(ops, "schedule_cancel", id="all").spoken == "Cancelled all 2 reminders and requests."
+    )
     assert _run(ops, "schedule_list").spoken == "You have no reminders or scheduled requests."
 
 
@@ -415,11 +423,11 @@ def _ops_and_clock(tmp_path: Path) -> tuple[ScheduleOps, JobStore, _Clock]:
 @pytest.mark.parametrize(
     ("outcome", "said"),
     [
-        ("completed", "done"),
+        ("completed", "was done"),
         ("failed", "failed"),
-        ("stopped", "stopped part way"),
-        ("missed", "missed: it came too late to do"),
-        ("declined", "not done: the owner said no"),
+        ("stopped", "was stopped part way"),
+        ("missed", "was missed because it came too late to do"),
+        ("declined", "was not done because the owner said no"),
     ],
 )
 def test_the_list_says_how_a_repeating_request_last_ran(
@@ -434,7 +442,10 @@ def test_the_list_says_how_a_repeating_request_last_ran(
     clock.now += 60
 
     assert _run(ops, "schedule_list").text.splitlines() == [
-        f"1. request 'pause the music', every day at 11:00 PM; last run today at 11:00 PM: {said}"
+        (
+            '1. request "pause the music", every day at 11:00 PM. '
+            f"Its last run was today at 11:00 PM, and it {said}."
+        )
     ]
 
 
@@ -450,7 +461,9 @@ def test_a_run_jarvis_never_finished_says_started_and_is_not_run_again(tmp_path:
     assert reloaded.take_due() == []
     lines = ScheduleOps(reloaded, clock=clock).list_jobs({}).text.splitlines()
     assert lines[0] == "None is scheduled. Recently:"
-    assert lines[1].startswith("1. request 'pause the music', last run today at 10:05 AM: started")
+    assert lines[1].startswith(
+        '1. request "pause the music". Its last run was today at 10:05 AM, and it started'
+    )
     assert "not known" in lines[1]
 
 
@@ -463,13 +476,13 @@ def test_a_reminder_said_is_listed_as_said_for_a_day_then_forgotten(tmp_path: Pa
     store.note(due.job, "completed")
 
     assert _run(ops, "schedule_list").text.splitlines() == [
-        "2. reminder 'milk', today at 11:30 AM",
+        '2. reminder "milk", today at 11:30 AM.',
         "No longer scheduled:",
-        "1. reminder 'tea', last run today at 10:20 AM: said",
+        '1. reminder "tea". Its last run was today at 10:20 AM, and it was said.',
     ]
     clock.now += RESULT_KEEP_S
     (only,) = _run(ops, "schedule_list").text.splitlines()
-    assert only.startswith("2. reminder 'milk'")
+    assert only.startswith('2. reminder "milk"')
 
 
 def test_a_cancelled_job_takes_its_result_with_it(tmp_path: Path) -> None:
@@ -557,21 +570,25 @@ def _reminder(late_s: float) -> str:
     [
         (0.0, "Reminder: stretch"),
         (120.0, "Reminder: stretch"),
-        (180.0, "Reminder from 3 minutes ago: stretch"),
-        (80 * 60.0, "Reminder from 80 minutes ago: stretch"),
-        (95 * 60.0, "Reminder from 2 hours ago: stretch"),
-        (5.4 * 3600, "Reminder from 5 hours ago: stretch"),
+        (180.0, "This reminder was due 3 minutes ago: stretch"),
+        (80 * 60.0, "This reminder was due 80 minutes ago: stretch"),
+        (95 * 60.0, "This reminder was due 2 hours ago: stretch"),
+        (5.4 * 3600, "This reminder was due 5 hours ago: stretch"),
     ],
 )
 def test_a_late_reminder_says_how_late_it_is(late_s: float, said: str) -> None:
     assert _reminder(late_s) == said
 
 
-def test_the_question_about_a_scheduled_request_holds_all_of_its_words() -> None:
+def test_the_question_about_a_scheduled_request_holds_all_of_its_words(tmp_path: Path) -> None:
     # The owner approves exactly what will run later, never only its start.
     text = "pause the music " + "and then " * 20 + "turn the volume to ten"
 
-    assert ScheduleOps.add_summary({"text": text, "action": "do"}).endswith(text)
+    ops, _ = _ops(tmp_path)
+
+    assert ops.add_summary({"text": text, "action": "do", "in_minutes": 5}).startswith(
+        f'run your request "{text}"'
+    )
 
 
 @pytest.mark.parametrize(
@@ -716,3 +733,114 @@ def test_odd_origin_fields_read_back_safely(
     (loaded,) = JobStore(path).jobs()
 
     assert (loaded.foreign, loaded.outside) == read
+
+
+# --- plain wording (prompt overhaul) ------------------------------------------------------------
+
+
+def test_a_scheduled_request_says_the_owner_may_not_be_there() -> None:
+    words = scheduled_request(Job(1, "do", "play jazz", "none", "", (), 0, 0.0))
+
+    assert (
+        "The owner may not be there: do it, or say plainly why not; don't ask a question." in words
+    )
+    assert words.endswith(" play jazz")
+
+
+@pytest.mark.parametrize(
+    ("bypass", "promised"),
+    [(False, True), (True, False)],
+    ids=["questions on", "questions off"],
+)
+def test_a_request_added_beside_outside_text_promises_a_check_only_when_questions_are_on(
+    tmp_path: Path, *, bypass: bool, promised: bool
+) -> None:
+    store, clock = _store(tmp_path)
+    ops = ScheduleOps(store, clock=clock, bypass_consent=bypass)
+
+    with request_scope(foreign=False) as request:
+        request.saw("web")
+        done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
+
+    assert ("I'll check with you before it acts" in done.spoken) is promised
+
+
+def test_the_schedule_parameters_say_what_they_take() -> None:
+    ops = ScheduleOps(JobStore.__new__(JobStore))
+    properties = next(op for op in ops.operations() if op.name == "schedule_add").parameters[
+        "properties"
+    ]
+
+    assert "24-hour" in properties["at"]["description"]
+    assert "HH:MM" in properties["at"]["description"]
+    assert "today, tomorrow or a weekday name" in properties["day"]["description"]
+    assert "remind: the words to say" in properties["text"]["description"]
+    assert "do: the owner's request" in properties["text"]["description"]
+
+
+def test_the_questions_say_what_and_when_and_which_job(tmp_path: Path) -> None:
+    ops, _ = _ops(tmp_path)
+    _run(ops, "schedule_add", text="tea", in_minutes=20)
+    summaries = {op.name: op.spoken_summary for op in ops.operations()}
+
+    assert summaries["schedule_add"]({"text": "call the garage", "in_minutes": 20}) == (
+        'set a reminder today at 10:20 AM saying "call the garage"'
+    )
+    assert (
+        summaries["schedule_add"](
+            {"text": "play jazz", "action": "do", "at": "23:00", "repeat": "daily"}
+        )
+        == 'run your request "play jazz" every day at 11:00 PM'
+    )
+    assert summaries["schedule_add"]({"text": "play jazz", "action": "do"}) == (
+        'run your request "play jazz"'
+    )
+    assert summaries["schedule_cancel"]({"id": "1"}) == 'cancel the reminder "tea"'
+    assert summaries["schedule_cancel"]({"id": "9"}) == "cancel job number 9"
+    assert summaries["schedule_cancel"]({"id": "all"}) == (
+        "cancel every reminder and scheduled request"
+    )
+
+
+def test_the_questions_read_as_sentences_without_symbols_or_none(tmp_path: Path) -> None:
+    ops, _ = _ops(tmp_path)
+    _run(ops, "schedule_add", text="tea", in_minutes=20)
+    summaries = {op.name: op.spoken_summary for op in ops.operations()}
+    said = [
+        summaries["schedule_add"]({"text": "tea", "in_minutes": 5}),
+        summaries["schedule_add"]({"text": "tea", "action": "do", "at": "07:30", "day": "monday"}),
+        summaries["schedule_cancel"]({"id": "1"}),
+        summaries["schedule_cancel"]({"id": "all"}),
+    ]
+
+    for summary in said:
+        question = f"Should I {summary}?"
+        assert "None" not in question
+        # A time of day ("10:05 AM") is how a clock is said; no other colon or symbol is.
+        bare = re.sub(r"(?<=\d):(?=\d)", "", question)
+        assert not any(ch in bare for ch in "%:/\\_<>{}[]|~^*=+#@…"), question
+
+
+def test_a_reminders_file_from_a_newer_version_says_what_to_tell_the_owner(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "state" / "schedule.json"
+    path.parent.mkdir(mode=0o700)
+    path.write_text('{"version": 99, "jobs": []}', encoding="utf-8")
+    path.chmod(0o600)
+    store, _ = _store(tmp_path)
+
+    with pytest.raises(OperationError) as caught:
+        store.add({"text": "tea", "in_minutes": 5})
+
+    assert str(caught.value).endswith("Tell the owner to update.")
+    assert "Jarvis" not in str(caught.value)
+
+
+def test_a_time_the_model_got_wrong_ends_with_how_to_go_on(tmp_path: Path) -> None:
+    ops, _ = _ops(tmp_path)
+
+    with pytest.raises(OperationError) as caught:
+        _run(ops, "schedule_add", text="tea")
+
+    assert str(caught.value).endswith("Call it again with that corrected.")

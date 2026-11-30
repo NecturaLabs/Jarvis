@@ -4271,7 +4271,7 @@ def test_a_late_reminder_says_how_late_it_is() -> None:
 
     _run(_loop(Agent(), Mic(SILENCE), speaker, due=jobs))
 
-    assert speaker.said == ["Reminder from 25 minutes ago: call the garage"]
+    assert speaker.said == ["This reminder was due 25 minutes ago: call the garage"]
 
 
 def test_a_due_request_goes_to_the_agent_as_the_owners_and_its_reply_is_spoken() -> None:

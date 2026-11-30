@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from jarvis import wording
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
@@ -66,11 +67,11 @@ ACTIONS: tuple[Action, ...] = ("remind", "do")
 REPEATS: tuple[Repeat, ...] = ("none", "daily", "weekdays", "weekends", "weekly", "every")
 OUTCOMES: tuple[Outcome, ...] = ("missed", "started", "completed", "stopped", "declined", "failed")
 _OUTCOME_WORDS: dict[Outcome, str] = {
-    "missed": "missed: it came too late to do",
-    "started": "started, but Jarvis stopped before it ended, so whether it finished is not known",
-    "completed": "done",
-    "stopped": "stopped part way",
-    "declined": "not done: the owner said no",
+    "missed": "was missed because it came too late to do",
+    "started": "started but was cut short, so it is not known whether it finished",
+    "completed": "was done",
+    "stopped": "was stopped part way",
+    "declined": "was not done because the owner said no",
     "failed": "failed",
 }
 DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -143,12 +144,15 @@ def reminder_words(due: Due) -> str:
     else:
         hours = round(due.late_s / _ONE_HOUR_S)
         ago = "an hour" if hours == 1 else f"{hours} hours"
-    return f"Reminder from {ago} ago: {due.job.text}"
+    return f"This reminder was due {ago} ago: {due.job.text}"
 
 
 def scheduled_request(job: Job) -> str:
     """Return the words a scheduled request is handed to the agent with."""
-    return f"(A request you scheduled earlier, due now.) {job.text}"
+    return (
+        "(A request you scheduled earlier, due now. The owner may not be there: do it, or say "
+        f"plainly why not; don't ask a question.) {job.text}"
+    )
 
 
 def _local(epoch: float) -> datetime:
@@ -290,7 +294,7 @@ def _once_at(when: _When, now: float) -> float:
     if when.day == "today":
         moment = _at(today, when.clock).timestamp()
         if moment <= now:
-            msg = f"{when.clock} has already passed today"
+            msg = f"{when.clock} has already passed today, so the day cannot be today"
             raise ArgumentError(msg)
         return moment
     if when.day == "tomorrow":
@@ -401,8 +405,8 @@ class JobStore:
         """
         if self._foreign:
             msg = (
-                "the reminders file was written by a newer version of Jarvis, so this one "
-                "leaves it alone; update Jarvis to change reminders"
+                "the saved reminders are from a newer version, so none can be changed now. "
+                "Tell the owner to update."
             )
             raise OperationError(msg)
         data = {
@@ -456,7 +460,10 @@ class JobStore:
         """
         with self._locked() as (free, jobs):
             if len(jobs) >= MAX_JOBS:
-                msg = f"there are {MAX_JOBS} reminders and scheduled requests already"
+                msg = (
+                    f"there are {MAX_JOBS} reminders and scheduled requests already. "
+                    "Ask the owner which to cancel."
+                )
                 raise OperationError(msg)
             job = replace(
                 plan(args, self._clock(), free),
@@ -596,7 +603,13 @@ def _words_of(jobs: Iterable[Job]) -> Origin:
     return Origin.MODEL if any(job.foreign or job.outside for job in jobs) else Origin.TOOL_STATUS
 
 
-_TEXT = {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}
+_TEXT = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": MAX_TEXT,
+    "description": "remind: the words to say to the owner then; do: the owner's request, in "
+    "their own words",
+}
 
 
 class ScheduleOps:
@@ -609,9 +622,15 @@ class ScheduleOps:
         twelve_hour: bool = True,
         clock: Callable[[], float] = time.time,
         voice_running: Callable[[], bool] = lambda: True,
+        bypass_consent: bool = False,
     ) -> None:
-        """Keep jobs in `store`; `voice_running` says whether a voice service will say them."""
+        """Keep jobs in `store`; `voice_running` says whether a voice service will say them.
+
+        `bypass_consent` is the owner's setting that turns questions off: a scheduled request
+        that outside text could steer then runs without one, so it is not said to be checked.
+        """
         super().__init__()
+        self._bypass_consent = bypass_consent
         self._store = store
         self._twelve_hour = twelve_hour
         self._clock = clock
@@ -635,24 +654,25 @@ class ScheduleOps:
                 else self._store.add(args, foreign=request.foreign, outside=request.outside)
             )
         except ArgumentError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(f"{exc}. Call it again with that corrected.") from exc
         what = "remind you" if job.action == "remind" else "do that"
-        sentence = f"Okay, I'll {what} {self._when(job)}."
-        if job.action == "do" and (job.foreign or job.outside):
-            # It runs as it was asked for: its actions will need a yes (ADR 0011).
+        sentence = f"I'll {what} {self._when(job)}."
+        if job.action == "do" and (job.foreign or job.outside) and not self._bypass_consent:
+            # It runs as it was asked for: with questions on, its actions will need a yes
+            # (ADR 0011); with them off (`bypass_consent`) it runs unasked, so nothing is promised.
             sentence += " I'll check with you before it acts."
         if not self._voice_running():
-            sentence += " Jarvis's voice service isn't running now; start it, or it won't be said."
-        text = f"Added job {job.id} ({job.action}): {job.text!r}, {self._when(job)}."
+            sentence += " The voice service isn't running, so it won't be said until it is started."
+        text = f'Added {_kind(job)} {job.id}: "{job.text}", {self._when(job)}.'
         return Result(text, Origin.TOOL_STATUS, spoken=sentence)
 
     def _last_run(self, ran: Ran) -> str:
         words = _OUTCOME_WORDS[ran.outcome]
         if ran.job.action == "remind" and ran.outcome == "completed":
-            words = "said"
+            words = "was said"
         moment = _local(ran.at)
         clock = spoken_time(moment, twelve_hour=self._twelve_hour)
-        return f"last run {_on_day(moment, self._clock(), clock)}: {words}"
+        return f"Its last run was {_on_day(moment, self._clock(), clock)}, and it {words}."
 
     def list_jobs(self, _args: dict[str, Any]) -> Result:
         """List the reminders and scheduled requests, the soonest first, with how each last ran.
@@ -661,12 +681,15 @@ class ScheduleOps:
         """
         jobs, results = self._store.listing()
         if not jobs and not results:
-            sentence = "You have no reminders or scheduled requests."
-            return Result(sentence, Origin.TOOL_STATUS, spoken=sentence)
+            return Result(
+                "The owner has no reminders or scheduled requests.",
+                Origin.TOOL_STATUS,
+                spoken="You have no reminders or scheduled requests.",
+            )
         last = {ran.job.id: ran for ran in results}
         lines = [
-            f"{job.id}. {_kind(job)} {job.text!r}, {self._when(job)}"
-            + (f"; {self._last_run(last[job.id])}" if job.id in last else "")
+            f'{job.id}. {_kind(job)} "{job.text}", {self._when(job)}.'
+            + (f" {self._last_run(last[job.id])}" if job.id in last else "")
             for job in jobs
         ]
         listed = {job.id for job in jobs}
@@ -674,7 +697,7 @@ class ScheduleOps:
         if gone:
             lines.append("No longer scheduled:" if jobs else "None is scheduled. Recently:")
             lines.extend(
-                f"{ran.job.id}. {_kind(ran.job)} {ran.job.text!r}, {self._last_run(ran)}"
+                f'{ran.job.id}. {_kind(ran.job)} "{ran.job.text}". {self._last_run(ran)}'
                 for ran in gone
             )
         return Result("\n".join(lines), _words_of([*jobs, *(ran.job for ran in gone)]))
@@ -687,27 +710,44 @@ class ScheduleOps:
         """
         which = str(args["id"]).strip().lower()
         if which != "all" and not which.isdigit():
-            msg = "id must be a job's number from schedule_list, or all"
+            msg = "id must be a job's number, or all. Call it again with one of them."
             raise OperationError(msg)
         gone = self._store.cancel(None if which == "all" else int(which))
         if not gone:
-            sentence = (
-                "There was nothing to cancel." if which == "all" else f"There is no job {which}."
-            )
-            return Result(sentence, Origin.TOOL_STATUS, ok=False, spoken=sentence)
+            if which == "all":
+                reason, spoken = "there was nothing to cancel", "There was nothing to cancel."
+            else:
+                reason = f"there is no job {which}. {wording.ASK_WHICH}"
+                spoken = f"I don't have a reminder or request numbered {which}."
+            return Result(wording.line(wording.FAILED, reason), ok=False, spoken=spoken)
         if len(gone) == 1:
-            sentence = f"Cancelled: {gone[0].text}."
+            sentence = f'Cancelled the {_kind(gone[0])} "{gone[0].text}".'
             origin = _words_of(gone)
         else:
-            sentence = f"Cancelled all {len(gone)}."
+            sentence = f"Cancelled all {len(gone)} reminders and requests."
             origin = Origin.TOOL_STATUS
         return Result(sentence, origin, spoken=sentence)
 
-    @staticmethod
-    def add_summary(args: dict[str, Any]) -> str:
-        """The words of a question about adding a job."""
-        what = "remind you" if args.get("action", "remind") == "remind" else "later do"
-        return f"{what}: {args.get('text', '')}"
+    def add_summary(self, args: dict[str, Any]) -> str:
+        """The words of a question about adding a job: what is set, and when."""
+        try:
+            when = f" {self._when(plan(args, self._clock(), 0))}"
+        except ArgumentError, KeyError:
+            when = ""
+        text = " ".join(str(args.get("text", "")).split())
+        if args.get("action", "remind") == "remind":
+            return f'set a reminder{when} saying "{text}"'
+        return f'run your request "{text}"{when}'
+
+    def cancel_summary(self, args: dict[str, Any]) -> str:
+        """The words of a question about cancelling: which job, by what it says."""
+        which = str(args.get("id", "")).strip().lower()
+        if which == "all":
+            return "cancel every reminder and scheduled request"
+        found = next((job for job in self._store.jobs() if str(job.id) == which), None)
+        if found is None:
+            return f"cancel job number {which}"
+        return f'cancel the {_kind(found)} "{found.text}"'
 
     def operations(self) -> list[Operation]:
         """Return the schedule operations."""
@@ -723,8 +763,18 @@ class ScheduleOps:
                         "action": {"type": "string", "enum": list(ACTIONS)},
                         "in_seconds": {"type": "integer", "minimum": 1, "maximum": MAX_IN_SECONDS},
                         "in_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_IN_MINUTES},
-                        "at": {"type": "string", "maxLength": 5},
-                        "day": {"type": "string", "maxLength": 9},
+                        "at": {
+                            "type": "string",
+                            "maxLength": 5,
+                            "description": "The time of day on a 24-hour clock as HH:MM, like "
+                            "07:30 or 18:05; no 12-hour times and no dates",
+                        },
+                        "day": {
+                            "type": "string",
+                            "maxLength": 9,
+                            "description": "today, tomorrow or a weekday name like friday; for a "
+                            "one-off job or a weekly repeat",
+                        },
                         "repeat": {"type": "string", "enum": list(REPEATS)},
                         "every_minutes": {
                             "type": "integer",
@@ -755,8 +805,6 @@ class ScheduleOps:
                     "additionalProperties": False,
                 },
                 self.cancel,
-                spoken_summary=lambda a: (
-                    f"cancel {'every job' if a.get('id') == 'all' else 'that job'}"
-                ),
+                spoken_summary=self.cancel_summary,
             ),
         ]
