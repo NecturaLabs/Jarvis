@@ -125,19 +125,19 @@ class Searxng:
             msg = "search isn't running on this PC"
             raise SearchUnavailableError(msg) from exc
         if response.status_code != HTTPStatus.OK:
-            msg = f"search answered {response.status_code}"
+            msg = "search gave an error"
             raise SearchUnavailableError(msg)
         try:
             answer = obj(response.json())
             results = objs(answer.get("results"))
         except ValueError as exc:
-            msg = "search answered something that is not JSON"
+            msg = "search's answer could not be read"
             raise SearchUnavailableError(msg) from exc
         refused = _refusals(answer.get("unresponsive_engines"))
         if not results and refused:
             # Engines that refuse this PC (a CAPTCHA, a rate limit) leave an empty answer that is
             # not "nothing found"; SearXNG keeps them suspended for a while.
-            msg = f"the search engines did not answer ({refused}); try again later"
+            msg = f"the search engines did not answer ({refused})"
             raise SearchUnavailableError(msg)
         return results
 

@@ -236,12 +236,12 @@ class OpenMeteo:
             msg = "the weather service's answer was too large"
             raise WeatherUnavailableError(msg) from exc
         if status != HTTPStatus.OK:
-            msg = f"the weather service answered {status}"
+            msg = "the weather service gave an error"
             raise WeatherUnavailableError(msg)
         try:
             return obj(json.loads(body))
         except ValueError as exc:
-            msg = "the weather service answered something that is not JSON"
+            msg = "the weather service's answer could not be read"
             raise WeatherUnavailableError(msg) from exc
 
     def find(self, name: str) -> Place | None:

@@ -132,7 +132,7 @@ def test_an_address_no_search_returned_and_the_owner_never_wrote_is_not_opened(
     agent.handle("look at that page", Hooks(confirm=_never_asked))
 
     assert setup.fake.calls == []
-    assert "search first" in json.dumps(model.seen[1])
+    assert "Search for" in json.dumps(model.seen[1])
 
 
 def test_an_address_the_owner_wrote_opens_unasked_as_outside_text(tmp_path: Path) -> None:
@@ -172,7 +172,8 @@ def test_a_page_too_big_to_check_tells_the_model_why_nothing_is_shown(
 
     result = setup.op("browser_open").run({"url": URL})
 
-    assert "too big to check for hidden text" in result.text
+    assert "too big to check for hidden text" in result.note
+    assert "Nothing of this page is shown" in result.text
     assert "(no text)" not in result.text
 
 
@@ -187,6 +188,35 @@ def test_reading_on_needs_no_browser_call(tmp_path: Path) -> None:
     assert "part 1 of" in first.text
     assert "part 2 of" in second.text
     assert len(setup.fake.calls) == calls
+    # How to read on is Jarvis's own word beside the page, not part of the page's text.
+    assert first.note == "Read on with browser_open and part 2."
+    assert "browser_open" not in first.text
+
+
+def test_a_screenshot_without_a_chat_window_says_so_and_not_to_open_a_page(
+    tmp_path: Path,
+) -> None:
+    setup = Setup(tmp_path)
+
+    with pytest.raises(OperationError) as caught:
+        setup.ops.screenshot({"part": 1})
+
+    assert str(caught.value) == "pictures can only be shown in the chat window"
+
+
+def test_a_screenshot_with_no_page_open_says_to_open_one(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, chat=True)
+
+    with pytest.raises(OperationError, match="Open one first"):
+        setup.ops.screenshot({"part": 1})
+
+
+def test_the_link_is_described_against_the_url(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    properties = setup.op("browser_open").parameters["properties"]
+
+    assert "instead of a url" in properties["link"]["description"]
+    assert "not both" in properties["url"]["description"]
 
 
 def test_a_link_the_page_shows_is_followed_unasked(tmp_path: Path) -> None:
@@ -680,7 +710,7 @@ def test_forgetting_the_conversation_closes_the_browser(tmp_path: Path) -> None:
 
 
 def test_the_previews_own_address_opens_in_the_preview_without_a_search(tmp_path: Path) -> None:
-    """Regression: the model's own preview address was refused with "search first"."""
+    """Regression: the model's own preview address was refused with "Search for the page first"."""
     setup, previews = _previewing(tmp_path)
     setup.op("browser_preview").run({"path": "~/Documents/site"})
 

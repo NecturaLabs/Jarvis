@@ -1159,7 +1159,7 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     assert "citric acid" in _run(coding, "web_read", url="https://kettles.example/descale").text
 
     normal.reset()
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _run(coding, "web_read", url="https://kettles.example/descale")
 
 

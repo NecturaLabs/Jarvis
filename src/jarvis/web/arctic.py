@@ -89,12 +89,12 @@ class ArcticShift:
             msg = "the Reddit archive's answer was too large"
             raise RedditUnavailableError(msg) from exc
         if status != HTTPStatus.OK:
-            msg = f"the Reddit archive answered {status}"
+            msg = "the Reddit archive gave an error"
             raise RedditUnavailableError(msg)
         try:
             return objs(obj(json.loads(body)).get("data"))
         except ValueError as exc:
-            msg = "the Reddit archive answered something that is not JSON"
+            msg = "the Reddit archive's answer could not be read"
             raise RedditUnavailableError(msg) from exc
 
     def posts(self, ids: list[str]) -> dict[str, Post]:

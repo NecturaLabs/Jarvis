@@ -777,6 +777,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
   or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
   in this request.
+- The weather and web answers read as facts in plain words: unit words instead of symbols, wind only when it is
+  strong (or when you ask about it; `weather` takes `details`), rain only when it is likely or asked about, and a
+  one-line summary before the days of a week. Spoken lines read as whole sentences ("Today will bring light
+  showers, with temperatures from 1 to 6 degrees and a 53 percent chance of rain."). A missing forecast day or
+  hour says which one, an unknown place asks which one was meant, a search or weather service that is down says
+  not to retry (no status numbers, no "try again later"), and showing a picture where there is no chat window
+  says so instead of "search first". Questions about a search or a page no longer cut a word in half or say
+  "read None". A browser page's hints on reading on follow the page instead of sitting inside it.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to
