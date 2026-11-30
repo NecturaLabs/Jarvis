@@ -4073,7 +4073,9 @@ def cmd_consent(args: argparse.Namespace) -> int:
         )
         config.save(cfg, base=before)
         AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
-        _restart_if_running()
+        restarted = _restart_if_running()  # it says why on its own when it could not
+        print(CONSENT_SAID[cfg.boundaries.bypass_consent])
+        return 0 if restarted else 1
     print(CONSENT_SAID[cfg.boundaries.bypass_consent])
     return 0
 

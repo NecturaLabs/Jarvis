@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvis consent ask` and `jarvis consent bypass` now exit with an error when the voice service could not
+  restart, so a script or you can tell that the old consent setting still holds; the setting itself is saved.
 - A Strata run config that names its model by a relative path is refused with a clear message, instead of
   reaching the Strata unit, the RAM check and the doctor as different places.
 - Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis

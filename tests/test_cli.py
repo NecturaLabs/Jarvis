@@ -2811,7 +2811,7 @@ def test_consent_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["consent"]) == 0
     assert "bypassed" in capsys.readouterr().out
@@ -2823,8 +2823,19 @@ def test_consent_toggle_saves_the_setting(
     assert len(restarts) == 2
 
 
+def test_a_consent_change_whose_restart_failed_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: False)
+
+    assert main(["consent", "ask"]) == 1
+
+    assert config.load().boundaries.bypass_consent is False  # saved, and runs once restarted
+    assert "asks" in capsys.readouterr().out
+
+
 def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     main(["consent", "ask"])
     main(["consent"])  # only shows the setting
