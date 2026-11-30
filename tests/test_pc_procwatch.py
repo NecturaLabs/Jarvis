@@ -59,9 +59,16 @@ class Rig:
             now=lambda: datetime.now(UTC),
         )
         self.judge = FakeJudge(sight=sight)
-        self.clock = Time()
+        self.clock, self.awake = Time(), Time()  # the wall clock runs on through a suspend
         self.audit = AuditLog(None)
-        self.watch = ScreenWatch(windows, shots, self.processes, clock=self.clock, audit=self.audit)
+        self.watch = ScreenWatch(
+            windows,
+            shots,
+            self.processes,
+            clock=self.clock,
+            freeze_clock=self.awake,
+            audit=self.audit,
+        )
         self.watch.attach(self.judge)
 
     def start(self, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
@@ -73,8 +80,10 @@ class Rig:
             _read(self.processes, "somegame")
             return self.start(pid=pid, **args)
 
-    def tick(self, seconds: float = 20) -> list[str]:
-        self.clock.now += seconds
+    def tick(self, seconds: float = 20, *, asleep: float = 0) -> list[str]:
+        """Check `seconds` later, after the PC slept `asleep` seconds of the wall clock's time."""
+        self.clock.now += seconds + asleep
+        self.awake.now += seconds
         return self.watch.check_due()
 
     def set_state(self, state: str, threads: int = 1) -> None:
@@ -271,6 +280,17 @@ def test_stuck_needs_three_checks_in_a_row_whatever_the_pace(rig: Rig) -> None:
     assert rig.tick(300) == []  # two looks 300 s apart prove no wait of 300 s
     rig.tick(300)
     assert "stuck for 600 seconds" in rig.watch.written_lines[0]
+
+
+def test_a_suspend_between_two_looks_is_not_time_spent_stuck(rig: Rig) -> None:
+    rig.listed_start(every_s=10)
+    rig.set_state("D")
+    assert rig.tick(10) == []
+
+    assert rig.tick(10, asleep=3600) == []  # an hour asleep is not an hour on the disk
+    assert rig.tick(10) == []  # three looks, 20 seconds awake
+    rig.tick(10)
+    assert "stuck for 30 seconds" in rig.watch.written_lines[0]
 
 
 def test_a_main_thread_that_ended_while_others_run_is_not_an_exit(rig: Rig) -> None:

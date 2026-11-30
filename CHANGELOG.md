@@ -457,6 +457,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A screen watch for a freeze says that the window's picture has not changed for so long and that the
+  program may be frozen, not that it is: an idle program that shows the same picture looks the same.
+- A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
+  slept between two checks: time asleep does not count as waiting.
 - Asking how the CPU is doing again later gives its load right now, not an average since you last asked
   (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
   Jarvis call an idle CPU overloaded.
