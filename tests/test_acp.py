@@ -2189,6 +2189,87 @@ def test_a_prompt_typed_right_after_clear_runs_on_the_cleared_session(
     assert forgotten_when_next_ran == [1]  # it ran on the cleared session
 
 
+def test_a_prompt_waiting_for_a_clear_does_not_run_on_a_session_reopened_meanwhile(
+    tmp_path: Path,
+) -> None:
+    release = threading.Event()
+
+    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        hooks.confirm("Close the window named Notes?")
+        release.wait(WAIT_S)  # the declined request is slow to end, so the clear and prompt wait
+        return "Left it open."
+
+    agent = ClearableAgent()
+    agent.script = script
+    with Client(agent, store=tmp_path / "acp") as client:
+        session = client.start()
+        client.response(client.prompt(session, text("close notes")))
+        clear = client.prompt(session, text("/clear"))
+        waiting = client.prompt(session, text("a request meant for the old session"))
+        client.ask("session/close", {"sessionId": session})
+        client.ask("session/load", {"sessionId": session, "cwd": "/", "mcpServers": []})
+        release.set()
+
+        client.response(clear)
+        answer = client.response(waiting)
+
+    assert answer.get("result", {}).get("stopReason") != "end_turn"
+    assert [call[0] for call in agent.calls] == ["close notes"]
+
+
+def test_only_a_few_prompts_wait_for_a_stopped_request_and_the_rest_are_busy(
+    tmp_path: Path,
+) -> None:
+    release = threading.Event()
+
+    def slow(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        release.wait(WAIT_S)
+        return "done"
+
+    agent = ClearableAgent()
+    agent.script = slow
+    with Client(agent, store=tmp_path / "acp") as client:
+        session = client.start()
+        first = client.prompt(session, text("work"))
+        client.notify("session/cancel", {"sessionId": session})
+        waiting = [client.prompt(session, text(f"next {n}")) for n in range(acp.MAX_DEFERRED)]
+        extra = client.prompt(session, text("one too many"))
+        try:
+            refused = client.response(extra)
+            assert refused["error"]["code"] == acp.BUSY
+        finally:
+            release.set()
+        client.response(first)
+        for request in waiting:
+            client.response(request)
+
+
+def test_closing_waits_one_deadline_for_every_thread_not_one_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(acp, "CLOSE_WAIT_S", 0.3)
+    release = threading.Event()
+
+    def slow(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        release.wait(WAIT_S)
+        return "done"
+
+    agent = ClearableAgent()
+    agent.script = slow
+    with Client(agent, store=tmp_path / "acp") as client:
+        session = client.start()
+        client.prompt(session, text("work"))
+        client.notify("session/cancel", {"sessionId": session})
+        for n in range(acp.MAX_DEFERRED):
+            client.prompt(session, text(f"next {n}"))
+        time.sleep(0.2)  # the prompts reach the server and wait
+        began = time.monotonic()
+        client.server.close()
+        took = time.monotonic() - began
+        release.set()
+    assert took < 0.3 * 2
+
+
 def test_clear_with_a_picture_is_a_request_not_the_command(tmp_path: Path) -> None:
     agent = ClearableAgent()
     with Client(agent, store=tmp_path / "acp") as client:

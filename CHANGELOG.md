@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In T3 Code, a message sent while a stopped request was still ending is no longer run on a session you
+  closed and reopened in the meantime. At most three messages wait for a stopped request; the next is told
+  Jarvis is busy. Closing the connection waits one shared limit for them, not ten seconds for each.
 - A stop that comes after you said yes to an action but before it began now cancels it; the action no
   longer runs once the request was stopped. A look-up that was still waiting for its turn when you stopped
   does not start either. Work already running keeps its real outcome.
