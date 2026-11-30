@@ -3,12 +3,13 @@
 The voice service, the chat window and `jarvis ask` each run their own agent, so the count lives in
 one private file in the state folder (`actions.json`, mode 0600 in a 0700 folder, opened without
 following a link and locked while it is read and written). The lock is waited for `lock_wait_s` at
-most. When that file cannot be used (it is locked too long, or cannot be opened or written), each
-process still keeps its own count, so the cap never lifts. A damaged file counts as empty and is
-written again. The new count is written over the old one before the file is cut to its length, so a
-write that fails leaves the old count. The times are wall-clock seconds, the only clock the
-processes share; one later than now (the clock was set back) counts as now, so it holds for one
-window and no longer.
+most, and the clock is read once it is held, so a place is dated when it was taken, not when the
+wait began. When that file cannot be used (it is locked too long, or cannot be opened or written),
+each process still keeps its own count, so the cap never lifts. A damaged file counts as empty and
+is written again. The new count is written over the old one before the file is cut to its
+length, so a write that fails leaves the old count. The times are wall-clock seconds, the only
+clock the processes share; one later than now (the clock was set back) counts as now, so it holds
+for one window and no longer.
 """
 
 import contextlib
@@ -76,7 +77,8 @@ class ActionRate:
             allowed = own
             if self._path is not None:
                 try:
-                    allowed = self._shared(self._path, now, take=take and own) and own
+                    shared, now = self._shared(self._path, take=take and own)
+                    allowed = shared and own
                 except OSError as exc:
                     log.warning("the action count in %s could not be used: %s", self._path, exc)
             if allowed and take:
@@ -87,8 +89,11 @@ class ActionRate:
         """Return the times still inside the window, a time later than now taken as now."""
         return [moment for t in times if now - (moment := min(t, now)) < self.window_s]
 
-    def _shared(self, path: Path, now: float, *, take: bool) -> bool:
-        """Return whether the shared file's window has room, and with `take` count one in it.
+    def _shared(self, path: Path, *, take: bool) -> tuple[bool, float]:
+        """Return whether the shared file's window has room and the time it was judged at.
+
+        With `take` one place is counted in it. The clock is read once the lock is won, not before
+        the wait: a wait of up to `lock_wait_s` would otherwise date the place that much early.
 
         Raises:
             OSError: the file cannot be opened, is a link or not a regular file, stays locked
@@ -105,6 +110,7 @@ class ActionRate:
                 raise OSError(msg)
             if stat.S_IMODE(status.st_mode) != _PRIVATE:
                 os.fchmod(fd, _PRIVATE)
+            now = self._clock()
             read = self._read(fd, path)
             taken = self._recent(read or [], now)
             allowed = len(taken) < self.limit
@@ -112,7 +118,7 @@ class ActionRate:
                 taken.append(now)
             if taken != read:  # a place taken, times aged out or set back to now, or damage
                 _overwrite(fd, taken)
-            return allowed
+            return allowed, now
         finally:
             with contextlib.suppress(OSError):
                 os.close(fd)

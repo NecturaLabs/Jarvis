@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
+  waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop
