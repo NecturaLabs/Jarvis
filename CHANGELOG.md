@@ -449,6 +449,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis's instructions are true to its tools again: the research guide no longer has a fixed year to
+  search with (it takes today's from the clock), the files guide teaches the `edit` mode and file search,
+  and the chat's answer is no longer called spoken.
 - `read_jarvis_file` reads Jarvis's config file and `voxtype.toml` again, with their secrets
   masked. It had refused both as private since the file tools were kept out of Jarvis's config folder.
 - A reply that names your Liked Songs (an echo of Jarvis's own instructions, say) is no longer

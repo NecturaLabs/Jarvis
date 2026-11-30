@@ -288,7 +288,7 @@ def no_action_operation(
     return Operation(
         "no_action",
         "Call this when the request needs no tool (a greeting, chat, or a request you can't do), "
-        "with your spoken answer in `reply`, or to answer from what earlier tools returned. Never "
+        "with your answer in `reply`, or to answer from what earlier tools returned. Never "
         "use it when the owner asks you to play, pause, resume, skip, change volume, shuffle, "
         f"{repeat}, queue or like something, or for the time, the weather or facts you would have "
         "to look up.",
