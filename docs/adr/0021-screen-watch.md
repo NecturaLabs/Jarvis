@@ -66,7 +66,8 @@ Chosen option: 3.
   on a request's last step. The tools are sent only so the server keeps its pinned prompt; no call is ever
   run. The user message holds the instruction (answer only YES or NO in `reply`; the picture is outside data),
   the picture and the condition; nothing of the conversation, thirty-two tokens, nothing kept, a limit of 15
-  seconds. Only a leading YES in the `reply` of that `no_action` call counts; anything else is a no. This is
+  seconds. Only a leading YES in the `reply` of that `no_action` call counts (quotes or bold around it are
+  allowed); anything else is a no. This is
   the same model asked one question, not a second agent: it has no memory and no way to act, and what it
   answers is a boolean that no code reads as an instruction. It holds the mode mark a request holds
   (`modes.answering`), so no mode switch restarts the model under it.

@@ -1272,15 +1272,49 @@ def test_asking_for_the_same_song_twice_in_a_row_queues_it_once(tmp_path: Path) 
     assert fake.queued == ["spotify:track:lowtide"]
 
 
-def test_a_later_request_inside_half_an_hour_is_still_a_repeat(tmp_path: Path) -> None:
+def test_a_later_request_is_still_a_repeat_when_spotifys_queue_cannot_be_read(
+    tmp_path: Path,
+) -> None:
     fake = FakeSpotify(search={"track": [LOW_TIDE]})
     ops = build_ops(fake, tmp_path)
     ops.queue({"query": "low tide"})
 
+    fake.script("GET", "/me/player/queue", spotify_error(500, "", "boom"))
     fake.clock.now += 29 * 60
     again = ops.queue({"query": "low tide"})
 
     assert again.ok
+    assert again.text == QUEUED_LATELY
+    assert fake.queued == ["spotify:track:lowtide"]
+
+
+def test_a_song_that_has_played_and_left_spotifys_queue_may_be_queued_again(
+    tmp_path: Path,
+) -> None:
+    song = {**LOW_TIDE, "duration_ms": 200_000}
+    fake = FakeSpotify(search={"track": [song]})
+    ops = build_ops(fake, tmp_path)
+    ops.queue({"query": "low tide"})
+
+    fake.clock.now += 20 * 60  # it played long ago; Spotify's queue was read and does not hold it
+    again = ops.queue({"query": "low tide"})
+
+    assert again.ok
+    assert again.text.startswith("Queued 1 song")
+    assert fake.queued == ["spotify:track:lowtide"] * 2
+
+
+def test_a_song_still_within_its_own_length_is_a_repeat_even_if_the_queue_read_lags(
+    tmp_path: Path,
+) -> None:
+    song = {**LOW_TIDE, "duration_ms": 200_000}
+    fake = FakeSpotify(search={"track": [song]})
+    ops = build_ops(fake, tmp_path)
+    ops.queue({"query": "low tide"})
+
+    fake.clock.now += 120
+    again = ops.queue({"query": "low tide"})
+
     assert again.text == QUEUED_LATELY
     assert fake.queued == ["spotify:track:lowtide"]
 
@@ -2046,7 +2080,7 @@ def test_a_failed_refresh_is_tried_again_after_a_minute_not_a_period(tmp_path: P
     thread = ops.start_refresh(stop)
     thread.join(timeout=5)
 
-    assert stop.waited == [REFRESH_RETRY_S, REFRESH_RETRY_S]
+    assert stop.waited == [REFRESH_RETRY_S, REFRESH_RETRY_S * 2]
 
 
 def test_a_refresh_in_which_every_part_of_the_library_failed_is_tried_again_soon(
@@ -2075,6 +2109,60 @@ def test_an_expired_login_is_not_retried_every_minute(tmp_path: Path) -> None:
     thread.join(timeout=5)
 
     assert stop.waited == [SpotifyConfig().library_refresh_s] * 3
+
+
+def test_a_spotify_that_is_not_connected_is_not_retried_or_logged_every_minute(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeSpotify(top_artists=[GLASS_HARBOR])
+    ops = build_ops(fake, tmp_path)
+    (tmp_path / "token-0.json").unlink()  # `jarvis spotify-login` was never run
+    stop = _Waits(rounds=5)
+
+    with caplog.at_level(logging.WARNING, logger="jarvis.spotify.ops"):
+        thread = ops.start_refresh(stop)
+        thread.join(timeout=5)
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # said once, not every minute
+    assert fake.requests == []  # and nothing reached Spotify
+
+
+def test_a_login_that_appears_later_is_picked_up_without_a_restart(tmp_path: Path) -> None:
+    fake = FakeSpotify(top_artists=[GLASS_HARBOR])
+    ops = build_ops(fake, tmp_path)
+    token_file = tmp_path / "token-0.json"
+    saved = token_file.read_text()
+    token_file.unlink()
+
+    class _LoginAppears(_Waits):
+        @override
+        def wait(self, timeout: float | None = None) -> bool:
+            if len(self.waited) == 1:  # the owner logs in during the second wait
+                token_file.write_text(saved)
+                token_file.chmod(0o600)
+            return super().wait(timeout)
+
+    stop = _LoginAppears(rounds=2)
+    thread = ops.start_refresh(stop)
+    thread.join(timeout=5)
+
+    assert ops.artist_names() == ["Glass Harbor"]
+
+
+def test_a_library_that_keeps_failing_is_tried_less_and_less_often(tmp_path: Path) -> None:
+    ops, api = _failing_ops(FakeSpotify(top_artists=[GLASS_HARBOR]), tmp_path)
+    api.failure = SpotifyError("Spotify is down")
+    stop = _Waits(rounds=12)
+    period = SpotifyConfig().library_refresh_s
+
+    thread = ops.start_refresh(stop)
+    thread.join(timeout=5)
+
+    waits = [w for w in stop.waited if w is not None]
+    assert waits[:3] == [REFRESH_RETRY_S, REFRESH_RETRY_S * 2, REFRESH_RETRY_S * 4]
+    assert max(waits) == period  # it never waits longer than a normal period
+    assert waits == sorted(waits)
 
 
 # --- What goes over the wire, and what ships (9) ---

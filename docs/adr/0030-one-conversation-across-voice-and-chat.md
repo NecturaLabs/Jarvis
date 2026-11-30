@@ -61,4 +61,8 @@ shared conversation.
   "forget"), it needs a yes when consent is asked (amended 2026-12-01).
 - Typing in the chat keeps the voice conversation from expiring, since a taken turn counts as activity.
 - With several chat windows open, the voice reads the turns of all of them, and each window reads the voice's.
+  A window never reads another window's turns, not even when it starts: a window can carry its own
+  separate work, and mixing two windows' talk would blur the two. Only the voice service takes back its own
+  earlier turns when it restarts (amended 2026-12-01; before, a new window with no saved conversation took the
+  chat rows written before it, another window's among them).
 - The voice's tool list, prompt and policy are unchanged; the hand-off's rules (ADR 0028) still hold.

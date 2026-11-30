@@ -1,10 +1,13 @@
 """The audit log: private, one ASCII JSON line per event, bounded, never why a turn fails."""
 
+import fcntl
 import json
 import logging
+import os
 import pathlib
 import stat
 import threading
+import time
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, override
 
@@ -79,6 +82,25 @@ def test_a_log_that_cannot_be_written_does_not_fail_the_caller(
         AuditLog(blocked).record("tool_call", op="spotify_pause")
 
     assert "spotify_pause" in caplog.text
+
+
+def test_a_log_locked_too_long_is_not_waited_for_and_the_event_goes_to_the_service_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    path.write_text("", encoding="ascii")
+    holder = os.open(path, os.O_RDWR)
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.ERROR, logger="jarvis.audit"):
+            AuditLog(path, lock_wait_s=0.05).record("tool_call", op="spotify_pause")
+        assert time.monotonic() - started < 5.0
+    finally:
+        os.close(holder)
+
+    assert "spotify_pause" in caplog.text
+    assert not path.read_text(encoding="ascii")
 
 
 def test_a_value_json_cannot_hold_is_recorded_as_text(tmp_path: Path) -> None:

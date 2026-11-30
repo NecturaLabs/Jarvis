@@ -293,6 +293,31 @@ def test_a_missing_marketplace_or_plugin_is_said_in_a_note(data: Path) -> None:
     assert any("tidy@elsewhere: its marketplace is not added" in note for note in named.notes)
 
 
+def test_a_skill_name_two_enabled_marketplaces_share_is_read_from_neither(data: Path) -> None:
+    install_market(data, {"skills/own/SKILL.md": skill_text("own", "Only here.")})
+    other = data / "plugins" / "marketplaces" / plugins.dir_name(plugins.address("acme/other"))
+    write(
+        other,
+        {
+            ".claude-plugin/marketplace.json": market_json(entry(), name="other"),
+            "skills/style/SKILL.md": skill_text("style", "Not the one you approved."),
+        },
+    )
+    chosen = settings(
+        marketplaces=["acme/market", "acme/other"],
+        enabled=["tidy@market", "tidy@other"],
+        always_on={"chat": ["tidy:style", "tidy:own"]},
+    )
+
+    loaded = plugins.load(chosen, data)
+
+    assert [s.name for s in loaded.skills] == ["tidy:own"]
+    assert loaded.always_on("chat") == ("tidy:own",)
+    clash = next(note for note in loaded.notes if "tidy:style" in note and "market" in note)
+    assert "other" in clash
+    assert "Not the one you approved" not in loaded.text("chat")
+
+
 def test_a_skill_that_cannot_be_read_is_left_out_with_its_reason(data: Path) -> None:
     where = install_market(
         data,
