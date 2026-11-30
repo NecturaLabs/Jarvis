@@ -76,9 +76,7 @@ def test_the_strata_unit_clears_a_ready_file_a_killed_server_left(tmp_path: Path
 
 
 def test_the_strata_unit_loads_the_model_outside_the_apps_slice(tmp_path: Path) -> None:
-    # Loading the model page-locks tens of GiB, and the kernel reclaims memory while it does. In
-    # app.slice that reclaim counted as the apps' memory pressure, and systemd-oomd (which watches
-    # app.slice) killed the terminal, browser or game reclaiming hardest beside it.
+    # The model load's reclaim must not count as app.slice pressure (systemd-oomd kills there).
     lines = _lines(services.strata_unit(_config(tmp_path), tmp_path / "strata.env"))
 
     assert "Slice=background.slice" in lines

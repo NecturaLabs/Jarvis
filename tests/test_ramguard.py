@@ -194,7 +194,7 @@ def _server_memory(tmp_path: Path, anon: int) -> None:
     uid = ramguard.os.getuid()
     folder = (
         tmp_path / "cgroup" / "user.slice" / f"user-{uid}.slice" / f"user@{uid}.service"
-        / "app.slice" / STRATA_UNIT
+        / "background.slice" / STRATA_UNIT
     )  # fmt: skip
     folder.mkdir(parents=True)
     (folder / "memory.stat").write_text(f"anon {anon}\nfile 123\nshmem 0\n", encoding="utf-8")

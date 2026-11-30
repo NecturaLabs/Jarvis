@@ -458,7 +458,7 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
 | `UMask=0077` (what the unit creates is private to you) | no | yes |
 | `SystemCallArchitectures=native` | yes | no |
 | `CPUWeight=50` (half the default, so a game wins a CPU contest) | yes | yes |
-| `Slice=background.slice` (outside `app.slice`, where systemd-oomd watches memory pressure; the slice's own CPU weight is lower again) | no | yes |
+| `Slice=background.slice` (outside `app.slice`, where systemd-oomd watches memory pressure; the slice's `CPUWeight` is 30) | no | yes |
 | `StartLimitIntervalSec=15min`, `StartLimitBurst=5` (in `[Unit]`) | yes | yes |
 | `MemoryHigh` / `MemoryMax` | none / `4G` | `memory_max` / 10% above it |
 | `LimitMEMLOCK=infinity`, `MemorySwapMax=0` | no | unless `strata.keep_in_ram` is off |
@@ -466,8 +466,8 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
 
 - Why the model server runs in `background.slice`: loading the model page-locks tens of GiB, and the kernel reclaims
   memory while it does. In `app.slice` that reclaim counted as the apps' memory pressure, and systemd-oomd, which
-  watches `app.slice` on Omarchy, killed the terminal, browser or game reclaiming hardest beside it. The limits
-  (`MemoryHigh`, `MemoryMax`) and the memory check still bound the server itself.
+  watches `app.slice` on Omarchy, killed the app reclaiming hardest beside it, such as a terminal or a game.
+  `MemoryHigh`, `MemoryMax` and the memory check still limit the server.
 - The voice service keeps your session's umask, so a file the file tools write at your request gets the
   mode it asks for (0644, a folder 0755).
 - A program you ask Jarvis to open (`open_app`) is started by Hyprland, not by the voice service, so
