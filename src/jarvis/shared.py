@@ -3,8 +3,10 @@
 Each of the two agents keeps its own conversation, tools and limits. With sharing on, each also
 writes every request the owner made of it, with its reply, to one private file, and reads the
 other's new ones into its own conversation before its next request, marked with how the owner
-said them ("said aloud", "typed in the chat"). A spoken request is answered aloud and a typed
-one in text, as before; each channel just knows what was said in the other.
+said them ("said aloud", "typed in the chat") and how they were answered ("answered aloud",
+"answered in the chat"). A spoken request is answered aloud and a typed one in text, as before;
+each channel just knows what was said in the other. A model copies the register of the replies
+it remembers, so a chat reply reaches the voice as plain words, without its Markdown.
 
 What a turn came with travels with it: the outside text its reply drew on (`Turn.outside`) and
 whether it read the owner's files (`Turn.private`), so the other agent treats it as it treats
@@ -25,6 +27,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -45,8 +48,34 @@ MAX_FIELD = 4000  # the most characters of one request, reply, actions or looked
 FRESH_S = 900.0  # how old a turn an agent still reads, unless told otherwise
 LOCK_WAIT_S = 2.0  # how long a request waits for the other process to finish with the file
 HOW = {"voice": "said aloud", "chat": "typed in the chat"}  # how the owner made the request
+ANSWERED = {"voice": "answered aloud", "chat": "answered in the chat"}  # how it was answered
 _now = time.time  # the wall clock, unless a test gives its own
 LEGACY_EPOCH = "legacy"  # keep old rows' identity when the next write adds the epoch field
+
+
+_MD_FENCE = re.compile(r"^[ \t]*(?:```|~~~).*$", re.MULTILINE)
+_MD_TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{2,}.*$", re.MULTILINE)
+_MD_TABLE_ROW = re.compile(r"^[ \t]*\|(.+?)\|?[ \t]*$", re.MULTILINE)
+_MD_LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}|[-*+]|\d+[.)]|>)\s+", re.MULTILINE)
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_EMPHASIS = re.compile(r"(\*{1,3}|`+|(?<!\w)_{1,3})(\S(?:.*?\S)?)\1(?!\w)")
+
+
+def plain_words(text: str) -> str:
+    """Return a written reply without its Markdown, its lines joined as sentences.
+
+    Links keep their words, a table row its cells, code its text; fences and table rules go.
+    """
+    text = _MD_TABLE_RULE.sub("", _MD_FENCE.sub("", text))
+    text = _MD_TABLE_ROW.sub(
+        lambda row: ", ".join(c.strip() for c in row.group(1).split("|") if c.strip()), text
+    )
+    text = _MD_LINK.sub(r"\1", _MD_LINE_MARK.sub("", text))
+    for _ in range(3):  # emphasis inside emphasis
+        text = _MD_EMPHASIS.sub(r"\2", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    joined = [line if line[-1] in ".!?:;," else f"{line}." for line in lines[:-1]]
+    return " ".join([*joined, *lines[-1:]])
 
 
 class SharedBusyError(OSError):
@@ -69,11 +98,16 @@ class SharedTurn:
     said: Channel | None = None  # how the owner made it, when not the way `channel` takes words
     epoch: str = ""  # which file it was written to
 
-    def turn(self, at: float) -> Turn:
-        """Return it as a turn of the other channel's conversation, at that channel's `at`."""
+    def turn(self, at: float, *, reader: Channel) -> Turn:
+        """Return it as a turn of `reader`'s conversation, at that channel's `at`.
+
+        Both the request and the reply are marked with how they were made; a reply written in
+        the chat reaches the voice as plain words.
+        """
+        reply = plain_words(self.reply) if reader == "voice" else self.reply
         return Turn(
             f"({HOW[self.said or self.channel]}) {self.request}",
-            self.reply,
+            f"({ANSWERED[self.channel]}) {reply}" if reply else reply,
             self.actions,
             self.outside,
             at,
@@ -226,6 +260,11 @@ class SharedTurns:
         self._seen = max((t.number for t in turns), default=self._seen)
         self._own_before = 0
         return new
+
+    @property
+    def channel(self) -> Channel:
+        """The channel this side shares as."""
+        return self._channel
 
     def age(self, turn: SharedTurn) -> float:
         """Return how many seconds ago `turn` ended, by this file's clock."""

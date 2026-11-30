@@ -185,7 +185,7 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
         ("pc_audio", True),
         ("pc_audio", None),
     ]
-    assert "under the owner's grant" in model.seen[2][-1]["content"]
+    assert "under the owner's authority" in model.seen[2][-1]["content"]
 
 
 def test_delegated_audio_still_needs_the_key_for_a_strong_tool(tmp_path: Path) -> None:

@@ -33,7 +33,9 @@ shared conversation.
   with what its own conversation holds when it runs and takes none of the other channel's turns; those wait for
   the owner's next request), an agent adds the other channel's
   turns since its last request to its own conversation, marked "(said aloud)" or "(typed in the chat)", with
-  their outside and private marks. So a page read in the chat makes an action by voice ask for a yes, exactly as
+  their outside and private marks. Each reply is marked too, "(answered aloud)" or "(answered in the chat)",
+  and a chat reply reaches the voice without its Markdown: a model copies the register of the replies it
+  remembers, so unmarked, each channel learned the other's. So a page read in the chat makes an action by voice ask for a yes, exactly as
   a page the voice itself read earlier would (remembered outside text). The audit records `shared_turns_taken`.
 - **Only the turns as recent as the voice conversation is kept** (`agent.memory_idle_s`, 15 minutes by
   default; set to 0, all the file holds) are read, by a process that

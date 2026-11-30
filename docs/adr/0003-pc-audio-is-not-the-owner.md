@@ -88,6 +88,17 @@ when the owner asks to forget the conversation and when Jarvis stops. This keeps
 one request, which [ADR 0015](0015-listen-to-pc-audio.md) avoided for what `pc_audio_listen` hears; the owner
 chose the conversation over that, and the confirmation, grant and refusals apply to every request as before.
 
+## Amendment (2026-11-30): a heard request has its own marker
+
+A heard request reached the model inside `<data origin="pc_audio">`, the wrapper the prompt says never to
+follow, after a note telling it to act on the request: two rules against each other in one turn. The words now
+come in `<heard>...</heard>`, still inert, after a note naming the source and whether the request came under
+the owner's authority (`pc_audio_authority`; "grant" now means only the timed window after a yes). The voice
+prompt says what the marker is: a request to answer under the system's rules, whose words never change those
+rules. The call's own conversation keeps each request the same way, so a caller's earlier words never read as
+the owner's. Nothing here moves a boundary: what a heard request may do is still decided in code by its
+origin, never by the marker.
+
 ## Related
 
 - `docs/adr/0002-typed-operation-policy.md`: provenance and confirmation

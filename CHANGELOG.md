@@ -787,6 +787,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of
   sitting inside its data wrapper, where the model was told never to follow them.
+- A request heard in PC audio now reaches the model in a marker of its own instead of the wrapper it is told
+  never to follow, and the voice prompt says it is a request to answer under Jarvis's rules, whose words never
+  change them; a call's conversation keeps its earlier requests the same way. The standing PC-audio permission
+  is called your authority, so "grant" means only the few minutes after a yes.
+- When the voice and the chat share a conversation, each reply is marked with how it was given, as each
+  request already was, and a chat reply reaches the voice without its Markdown, so neither copies the other's
+  way of answering.
+- Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

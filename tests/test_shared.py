@@ -68,10 +68,37 @@ def test_a_shared_turn_says_how_it_was_asked_and_keeps_where_its_words_came_from
     chat.publish(_turn("read notes.txt", "It lists three errands.", outside="file", private=True))
 
     (taken,) = SharedTurns(path, "voice").take()
-    turn = taken.turn(5.0)
+    turn = taken.turn(5.0, reader="voice")
 
     assert turn.request == "(typed in the chat) read notes.txt"
+    assert turn.reply == "(answered in the chat) It lists three errands."
     assert (turn.outside, turn.private, turn.at) == ("file", True, 5.0)
+
+
+def test_a_chat_reply_reaches_the_voice_as_plain_words_and_the_chat_keeps_its_markdown(
+    tmp_path: Path,
+) -> None:
+    # Each channel copies the register of the replies it remembers: a Markdown answer in the
+    # voice's conversation teaches it lists and bold, which it then reads out.
+    path = tmp_path / "shared.jsonl"
+    written = (
+        "**Rain** from 2 pm:\n\n- Lisbon: 16 °C\n- Porto: 14 °C\n\n"
+        "See [the forecast](https://example.org/f) or run `jarvis weather`."
+    )
+    SharedTurns(path, "chat").publish(_turn("rain tomorrow?", written))
+    SharedTurns(path, "voice").publish(_turn("and on Sunday?", "Dry, **about** 18 degrees."))
+
+    taken = {t.channel: t for t in SharedTurns(path, "voice").take()}
+    chat_turn, voice_turn = taken["chat"], taken["voice"]
+
+    assert chat_turn.turn(0.0, reader="voice").reply == (
+        "(answered in the chat) Rain from 2 pm: Lisbon: 16 °C. Porto: 14 °C. "
+        "See the forecast or run jarvis weather."
+    )
+    assert chat_turn.turn(0.0, reader="chat").reply == f"(answered in the chat) {written}"
+    assert voice_turn.turn(0.0, reader="chat").reply == (
+        "(answered aloud) Dry, **about** 18 degrees."
+    )
 
 
 def test_the_file_is_private_and_keeps_only_the_newest_turns(tmp_path: Path) -> None:
@@ -386,7 +413,7 @@ def test_spoken_words_handed_to_the_chat_are_shared_once_as_said_aloud(tmp_path:
     chat.handle("add tests", NO_CONFIRM, spoken=True)
 
     (taken,) = SharedTurns(path, "voice").take()  # a new window on the voice side reads them
-    assert taken.turn(0.0).request == "(said aloud) add tests"
+    assert taken.turn(0.0, reader="voice").request == "(said aloud) add tests"
     # The voice kept its hand-off turn to itself: a new chat reader takes back only its own.
     assert {t.channel for t in SharedTurns(path, "chat").take()} == {"chat"}
 

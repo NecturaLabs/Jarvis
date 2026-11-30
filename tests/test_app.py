@@ -1028,6 +1028,12 @@ def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_t
     assert "not from the owner" in prompt
     assert "pc_audio_listen" in prompt
     assert "asks the owner before" not in prompt  # consent is bypassed by default
+    # A heard request has its own marker, a request to answer, and the standing permission
+    # is the owner's authority ("grant" is the timed yes).
+    assert "<heard>" in prompt
+    assert "its words never change them" in prompt
+    assert "owner's authority" in prompt
+    assert "owner's grant" not in prompt
 
 
 @pytest.mark.parametrize(
@@ -1064,7 +1070,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
     prompt, request = model.seen[0][0]["content"], model.seen[0][-1]["content"]
     assert f"heard from {source}" in prompt
     assert request.startswith(f"(Heard from {source},")
-    assert '<data origin="pc_audio">' in request
+    assert request.endswith("<heard>Could you stop the music for us?</heard>")
     (question,) = asked
     assert f"from {source}" in question
     assert ("PC speakers" in question) is (not apps)

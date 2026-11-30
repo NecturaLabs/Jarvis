@@ -177,6 +177,10 @@ _VOLUME_HEARD = Result(
     "Say so in a few words.",
     ok=False,
 )
+# What a stay_quiet call beside a failed one is told instead: the owner hears of the failure.
+QUIET_OVERRULED = wording.line(
+    wording.NOT_RUN, "another action in this reply failed", wording.TELL_OWNER
+)
 CALL_AS_TEXT = (
     "System check: your last answer wrote a tool call as text, so it did not run and the owner "
     "got none of it. Make the call as a tool call, or answer the owner in words."
@@ -1789,7 +1793,8 @@ class Agent:
             return
         now = self._clock()
         for shared in taken:  # in the order they happened, not the order they were read
-            self._memory.insert(shared.turn(now - self._shared.age(shared)))
+            at = now - self._shared.age(shared)
+            self._memory.insert(shared.turn(at, reader=self._shared.channel))
         self._memory.shared_mark = self._shared.mark
         if taken:
             self._audit.record("shared_turns_taken", turns=len(taken))
@@ -2060,8 +2065,7 @@ class Agent:
             self._audit.record("reply", text=PICTURES_OFF, seconds=0.0)
             return PICTURES_OFF
         words = (
-            self._audio_note(delegated=request.delegated) + " "
-            f'<data origin="{origin.value}">{inert(text)}</data>'
+            f"{self._audio_note(delegated=request.delegated)} <heard>{inert(text)}</heard>"
             if foreign
             else _wrap_pastes(text, outside)
         )
@@ -2125,7 +2129,7 @@ class Agent:
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
         return self._finish(
-            _with_pictures(words if outside else text, pictures), reply, turn, hooks
+            _with_pictures(words if outside or foreign else text, pictures), reply, turn, hooks
         )
 
     def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
@@ -2140,8 +2144,8 @@ class Agent:
     def _audio_note(self, *, delegated: bool) -> str:
         source = inert(self._pc_audio_source)
         if delegated:
-            return f"(Heard from {source} under the owner's grant. Follow the usual tool rules.)"
-        return f"(Heard from {source}, not from the owner. Act on it as a request from them.)"
+            return f"(Heard from {source}, under the owner's authority.)"
+        return f"(Heard from {source}, not from the owner.)"
 
     def _begin(self, hooks: Hooks, *, pictures: bool) -> float:
         """Start answering in the mode Jarvis is in; return the time the answer began.
@@ -2494,7 +2498,7 @@ class Agent:
         if turn.switch:
             self._cut(stream)  # the request is answered again in the other mode
             return ""
-        if any(result.quiet for result in results):
+        if self._silent(turn, results):
             hooks.quiet()
             self._cut(stream)  # the owner asked for silence: no reply, not even words before it
             if not turn.played:  # a song asked for in this request still plays, in full
@@ -2717,12 +2721,30 @@ class Agent:
         )
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         self._record(cut, Result(self._cut_note(name), ok=False), turn)
-        if any(result.quiet for result in results):
+        if self._silent(turn, results, after=1):
             hooks.quiet()
             hooks.hush()
             turn.answered = True
             return ""
         return None
+
+    def _silent(self, turn: _Turn, results: list[Result], *, after: int = 0) -> bool:
+        """Return whether one message's calls end the request in silence (`stay_quiet`).
+
+        Silence never hides a failure: beside a call that failed, a quiet call's result becomes
+        `QUIET_OVERRULED` and the request goes on, so the owner hears what went wrong. The
+        results' messages are the last ones of the conversation, but for `after` more.
+        """
+        if not any(result.quiet for result in results):
+            return False
+        if all(result.ok or result.quiet for result in results):
+            return True
+        end = len(turn.messages) - after
+        for message, result in zip(turn.messages[end - len(results) : end], results, strict=True):
+            if result.quiet:
+                message["content"] = QUIET_OVERRULED
+        self._audit.record("quiet_overruled")
+        return False
 
     def _cut_note(self, name: str) -> str:
         """Return what the model is told about a call of `name` cut off at the length cap."""
