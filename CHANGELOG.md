@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis no longer starts a voice recording when you ask it to sing or speak: `voice_record` is for when you
+  ask to record, save or keep the audio. It still asks first (and runs unasked with `bypass_consent` on, as it
+  records only what Jarvis itself says or sings, and writes nothing until it is stopped).
 - Giving PC audio your tool access now waits for your confirm key, even with `bypass_consent` on: a spoken
   yes is not enough, since a caller's voice played through the speakers can reach the microphone and say
   one. Taking the access back is still never asked about. Where there is no confirm key (the chat window,

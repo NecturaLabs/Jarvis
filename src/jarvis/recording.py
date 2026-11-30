@@ -158,8 +158,9 @@ class OutputRecorder:
         """Return the recording control for the running voice service."""
         return Operation(
             "voice_record",  # NAME, written out for the product-rule scan
-            "Start recording Jarvis's own spoken and sung audio when the owner asks. "
-            "Start before making the sound, and stop to save the recording as a private WAV file.",
+            "Record Jarvis's own spoken and sung audio, only when the owner asks to record, save "
+            "or keep it. Never start it because a song or a sound is about to play: singing or "
+            "speaking is not a request to record. Stop saves it as a private WAV file.",
             {
                 "type": "object",
                 "properties": {"action": {"type": "string", "enum": ["start", "stop"]}},
