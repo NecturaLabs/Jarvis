@@ -24,6 +24,7 @@ from jarvis.app import (
     chat_pictures,
     echoes_hint,
     files_boundary,
+    fill_template,
     no_action_operation,
     overrides_below_floor,
     pc_operations,
@@ -719,7 +720,7 @@ def test_the_prompt_names_jarvis_version_and_the_model_strata_serves(tmp_path: P
 
 
 def test_with_no_run_config_the_prompt_names_no_model() -> None:
-    assert "on\na local model served by Strata" in system_prompt(Config())
+    assert "on a local model served by Strata" in system_prompt(Config())
 
 
 def test_jarvis_files_the_owner_denied_are_not_read_by_read_jarvis_file(tmp_path: Path) -> None:
@@ -1281,3 +1282,39 @@ def test_forgetting_the_conversation_closes_the_chat_browser(
     chat.reset()
 
     assert closed == [True]
+
+
+def test_the_default_prompt_describes_an_assistant_not_a_butler() -> None:
+    for channel in ("voice", "chat"):
+        prompt = system_prompt(Config(), channel)
+        assert "butler" not in prompt.lower()
+        assert prompt.startswith("You are Jarvis, an AI assistant who runs this computer")
+        assert "How you come across: composed and unflappable" in prompt
+        assert "The rules above come first: these shape only how you say things." in prompt
+        assert "Address the owner as" not in prompt
+
+
+def test_the_persona_renders_as_set() -> None:
+    persona = PersonaConfig(
+        name="Friday", personality="a quick-witted helper", traits=("cheerful",), address="boss"
+    )
+
+    prompt = system_prompt(Config(persona=persona))
+
+    assert prompt.startswith("You are Friday, a quick-witted helper. You run on this computer")
+    assert "How you come across: cheerful." in prompt
+    assert 'Address the owner as "boss" now and then, never in every sentence.' in prompt
+
+
+def test_braces_in_filled_text_stay_literal() -> None:
+    persona = PersonaConfig(traits=("says {name} and {tone} as written",), addendum="keep {model}")
+
+    prompt = system_prompt(Config(persona=persona))
+
+    assert "says {name} and {tone} as written" in prompt
+    assert "keep {model}" in prompt
+    assert "{artist}" in system_prompt(Config())  # an example's placeholder is not a fill key
+
+
+def test_fill_template_reads_only_the_template() -> None:
+    assert fill_template("{a} {b} {c}", {"a": "{b}", "b": "x"}) == "{b} x {c}"

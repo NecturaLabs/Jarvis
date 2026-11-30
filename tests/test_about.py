@@ -7,9 +7,17 @@ from pathlib import Path
 import pytest
 
 from jarvis import __version__, paths, t3push
-from jarvis.about import HIDDEN, AboutOps, facts, hide_secrets, jarvis_files, section_of
+from jarvis.about import (
+    HIDDEN,
+    AboutOps,
+    facts,
+    hide_secrets,
+    jarvis_files,
+    persona_line,
+    section_of,
+)
 from jarvis.agent import Limits
-from jarvis.config import AcpConfig, BoundariesConfig, Config, StrataConfig
+from jarvis.config import AcpConfig, BoundariesConfig, Config, PersonaConfig, StrataConfig
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
 
@@ -286,3 +294,11 @@ def test_looking_up_t3_code_runs_no_program(
     monkeypatch.setattr(t3push, "run_t3", refuse)
 
     assert "T3 Code" in facts(Config(acp=AcpConfig(push_to_t3=True)), "chat", LIMITS)
+
+
+def test_about_reports_the_persona() -> None:
+    persona = PersonaConfig(personality="a helper", traits=("calm",), address="sir")
+
+    assert persona_line(persona) == (
+        'Personality: a helper. Traits: calm. Addresses the owner as "sir" now and then.'
+    )

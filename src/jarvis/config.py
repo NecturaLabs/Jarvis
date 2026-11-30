@@ -636,12 +636,90 @@ class AudioConfig(_Section):
         return max(self.vad_threshold - VAD_EXIT_MARGIN, VAD_EXIT_FLOOR)
 
 
+PERSONA_TRAITS = (
+    "composed and unflappable, even when something fails",
+    "polite and a little formal, never stiff",
+    "a dry, understated wit, used sparingly",
+    "precise: exact facts and short status reports",
+    "candid: says plainly when something is unwise or can't be done, and why",
+    "loyal to the owner's interests and boundaries",
+)
+MAX_PERSONA_NAME = 40
+MAX_PERSONALITY = 300
+MAX_TRAITS = 8
+MAX_TRAIT = 100
+MAX_ADDRESS = 30
+
+
+def _one_line(value: str, limit: int, what: str) -> str:
+    """Return `value` with its spaces collapsed.
+
+    Raises:
+        ValueError: it is longer than `limit` or holds a character that is not printable.
+    """
+    plain = " ".join(value.split())
+    if any(not c.isprintable() for c in value.replace("\n", " ")) or len(plain) > limit:
+        msg = f"{what} must be one line of at most {limit} printable characters"
+        raise ValueError(msg)
+    return plain
+
+
 class PersonaConfig(_Section):
-    """Who Jarvis is and how it speaks."""
+    """Who Jarvis is and how it comes across (ADR 0034).
+
+    `name` is what it calls itself (the wake word is its own setting), `personality` the one
+    line that says what it is, `traits` how it comes across, and `address` how it addresses the
+    owner now and then ("" for no form of address). `tone`, the setting before these, is still
+    read for one release as one more trait (`jarvis doctor` says to move it). `addendum` is the
+    owner's own instructions, added to every prompt.
+    """
 
     name: str = "Jarvis"
-    tone: str = "Calm, warm and to the point, like a capable butler with a light touch of dry wit."
+    personality: str = (
+        "an AI assistant who runs this computer for the owner and helps with whatever they need"
+    )
+    traits: tuple[str, ...] = PERSONA_TRAITS
+    address: str = ""
+    tone: str = ""
     addendum: str = ""
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        name = _one_line(value, MAX_PERSONA_NAME, "persona.name")
+        if not name:
+            msg = "persona.name must not be empty"
+            raise ValueError(msg)
+        return name
+
+    @field_validator("personality")
+    @classmethod
+    def _personality(cls, value: str) -> str:
+        return _one_line(value, MAX_PERSONALITY, "persona.personality")
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, value: str) -> str:
+        return _one_line(value, MAX_ADDRESS, "persona.address")
+
+    @field_validator("tone")
+    @classmethod
+    def _tone(cls, value: str) -> str:
+        return _one_line(value, MAX_PERSONALITY, "persona.tone")
+
+    @field_validator("traits")
+    @classmethod
+    def _traits(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > MAX_TRAITS:
+            msg = f"persona.traits holds at most {MAX_TRAITS} traits"
+            raise ValueError(msg)
+        traits = tuple(_one_line(trait, MAX_TRAIT, "each of persona.traits") for trait in value)
+        return tuple(trait for trait in traits if trait)
+
+    def all_traits(self) -> tuple[str, ...]:
+        """Return the traits with an old `tone`, kept for one release, as the last of them."""
+        tone = self.tone.strip().rstrip(".")
+        return (*self.traits, tone) if tone else self.traits
 
 
 class SingConfig(_Section):

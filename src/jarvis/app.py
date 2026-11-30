@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import shutil
 from dataclasses import dataclass, replace
 from importlib.resources import files
@@ -85,9 +86,9 @@ from jarvis.web.page import PageReader
 from jarvis.web.searxng import Searxng
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, PersonaConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -314,6 +315,39 @@ def _served_model(config: Config) -> str:
     return f"the {name} model" if name else "a local model"
 
 
+def fill_template(template: str, fill: Mapping[str, str]) -> str:
+    """Return `template` with each `{key}` of `fill` replaced, in one pass over the template only.
+
+    Filled text is never read again, so braces in a persona, a skill or a plugin's description
+    stay as written, and a `{key}` not in `fill` (an example's `{artist}`) is left alone.
+    """
+    if not fill:
+        return template
+    keys = "|".join(re.escape(key) for key in fill)
+    return re.sub(r"\{(" + keys + r")\}", lambda found: fill[found.group(1)], template)
+
+
+def identity_line(persona: PersonaConfig) -> str:
+    """Return the prompt's first sentence: the persona's name and what it is."""
+    what = persona.personality.strip().rstrip(".")
+    return f"You are {persona.name}, {what}." if what else f"You are {persona.name}."
+
+
+def persona_block(persona: PersonaConfig) -> str:
+    """Return how the persona comes across, its form of address, and that the rules come first."""
+    lines: list[str] = []
+    traits = persona.all_traits()
+    if traits:
+        lines.append(f"How you come across: {'; '.join(traits)}.")
+    if persona.address:
+        lines.append(
+            f'Address the owner as "{persona.address}" now and then, never in every sentence.'
+        )
+    if lines:
+        lines.append("The rules above come first: these shape only how you say things.")
+    return "\n".join(lines)
+
+
 # The chat's rule for its picture tools, left out where they are not offered (`jarvis acp`).
 PICTURE_RULE = (
     "- To show a picture: image_search, then show_image with the best image_id. You can't see it:\n"
@@ -352,10 +386,11 @@ def system_prompt(
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
         "skills": skills.prompt_section(listed) + osskills.prompt_section(osskills.catalog()),
+        "identity": identity_line(config.persona),
+        "persona": persona_block(config.persona),
         "name": config.persona.name,
         "version": __version__,
         "model": _served_model(config),
-        "tone": config.persona.tone,
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
         "format": prompts.joinpath(f"chat-{config.chat.response_format}.md")
@@ -371,8 +406,7 @@ def system_prompt(
     text = core + "\n" + style
     if coding:
         text += prompts.joinpath("coding.md").read_text(encoding="utf-8")
-    for key, value in fill.items():
-        text = text.replace("{" + key + "}", value)
+    text = fill_template(text, fill)
     text += extra.text(slot)
     if config.persona.addendum.strip():
         text += f"\nThe owner's own instructions:\n{config.persona.addendum.strip()}\n"
@@ -1442,7 +1476,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         pc_audio_source=config.audio.pc_audio_source,
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
-        style=persona.described,
+        style=persona.note,
         limits=normal.limits,
         memory_file=remembered,
         pictures=normal.pictures,

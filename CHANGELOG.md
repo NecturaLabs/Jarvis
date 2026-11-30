@@ -777,6 +777,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
   or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
   in this request.
+- Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
+  (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
+  as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to
+  the reply length the chat or voice asks for instead of always keeping replies short, a reply language has a line
+  of its own, and asking for another language no longer drops a style you set.
 - What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of

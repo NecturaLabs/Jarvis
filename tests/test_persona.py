@@ -9,7 +9,7 @@ from scripted_model import ScriptedModel, say
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Registry, request_scope, validate_args
-from jarvis.persona import MAX_STYLE, PersonaStore, described, style_note
+from jarvis.persona import MAX_STYLE, PersonaStore, style_note
 from jarvis.policy import Verdict, decide
 
 if TYPE_CHECKING:
@@ -85,7 +85,17 @@ def test_the_note_keeps_the_style_to_wording_and_out_of_the_boundaries() -> None
 
     assert "a hyped streamer" in note
     assert "never" in note  # it changes no tool, rule or confirmation
+    assert "keep to the reply length asked for above" in note
+    assert "keep replies short" not in note
     assert not style_note("")
+
+
+def test_a_language_has_a_line_of_its_own_not_a_style() -> None:
+    note = style_note("", "fr")
+
+    assert "Reply in French, spoken and written" in note
+    assert "style" not in note
+    assert "examples above are in English only to show the register" in note
 
 
 def test_the_agent_speaks_in_the_style_set_from_the_next_request_on(tmp_path: Path) -> None:
@@ -97,7 +107,7 @@ def test_the_agent_speaks_in_the_style_set_from_the_next_request_on(tmp_path: Pa
         "You are Jarvis.",
         AuditLog(tmp_path / "audit.jsonl"),
         {},
-        style=store.style,
+        style=store.note,
     )
 
     agent.handle("hello", Hooks(confirm=lambda _q: False))
@@ -120,17 +130,18 @@ def test_a_language_is_kept_with_the_style_until_the_owner_asks_for_english_agai
         result = op.run(validate_args(op, {"style": "", "language": "zh"}))
     assert "Mandarin Chinese" in result.text
     assert store.language() == "zh"
-    assert store.described() == "Write every reply in Mandarin Chinese."
+    assert "Reply in Mandarin Chinese" in store.note()
 
     with request_scope(foreign=False, words="sound like a pirate"):
         op.run(validate_args(op, {"style": "a pirate"}))  # the language left out stays
     assert store.language() == "zh"
-    assert store.described() == "a pirate Write every reply in Mandarin Chinese."
+    assert "a pirate" in store.note()
+    assert "Reply in Mandarin Chinese" in store.note()
 
     with request_scope(foreign=False, words="english again, and be yourself"):
         op.run(validate_args(op, {"style": "", "language": ""}))
     assert not store.language()
-    assert not store.described()
+    assert not store.note()
     assert not (tmp_path / "persona.json").exists()
 
 
@@ -139,4 +150,18 @@ def test_only_a_language_jarvis_speaks_can_be_chosen(tmp_path: Path) -> None:
 
     with pytest.raises(ArgumentError):
         validate_args(op, {"style": "", "language": "de"})
-    assert not described("", "de")
+    assert not style_note("", "de")
+
+
+def test_changing_only_the_language_keeps_the_style(tmp_path: Path) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+    with request_scope(foreign=False, words="sound like a pirate"):
+        op.run(validate_args(op, {"style": "a pirate"}))
+
+    with request_scope(foreign=False, words="speak French"):
+        result = op.run(validate_args(op, {"language": "fr"}))
+
+    assert store.style() == "a pirate"
+    assert store.language() == "fr"
+    assert result.text.startswith("From now on you write and speak French.")

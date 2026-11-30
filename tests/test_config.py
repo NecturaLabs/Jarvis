@@ -46,7 +46,7 @@ def test_control_characters_in_strings_survive_save_and_load(tmp_path: Path) -> 
     nasty = 'tab\t cr\r bell\x07 del\x7f quote" backslash\\ newline\n bs\b ff\f nul\x00 esc\x1b'
     original = config.Config(
         spotify=config.SpotifyConfig(client_id=nasty),
-        persona=config.PersonaConfig(name=nasty, tone=nasty, addendum=nasty),
+        persona=config.PersonaConfig(addendum=nasty),
         boundaries=config.BoundariesConfig(classes={nasty: "deny"}),
     )
     text = config.dumps(original)
@@ -55,6 +55,38 @@ def test_control_characters_in_strings_survive_save_and_load(tmp_path: Path) -> 
     path = tmp_path / "config.toml"
     config.save(original, path)
     assert config.load(path) == original
+
+
+def test_persona_text_that_is_not_one_printable_line_is_refused() -> None:
+    with pytest.raises(ValueError, match="printable"):
+        config.PersonaConfig(name="bell\x07")
+    with pytest.raises(ValueError, match="printable"):
+        config.PersonaConfig(personality="bell\x07")
+    with pytest.raises(ValueError, match="printable"):
+        config.PersonaConfig(address="bell\x07")
+    with pytest.raises(ValueError, match="printable"):
+        config.PersonaConfig(tone="bell\x07")
+    with pytest.raises(ValueError, match="printable"):
+        config.PersonaConfig(traits=("esc\x1b",))
+
+
+def test_persona_limits_refuse_oversize_values() -> None:
+    with pytest.raises(ValueError, match="at most 40"):
+        config.PersonaConfig(name="n" * 41)
+    with pytest.raises(ValueError, match="at most 300"):
+        config.PersonaConfig(personality="p" * 301)
+    with pytest.raises(ValueError, match="at most 8 traits"):
+        config.PersonaConfig(traits=tuple("t" for _ in range(9)))
+    with pytest.raises(ValueError, match="at most 100"):
+        config.PersonaConfig(traits=("t" * 101,))
+    with pytest.raises(ValueError, match="at most 30"):
+        config.PersonaConfig(address="a" * 31)
+
+
+def test_an_old_tone_still_loads_as_the_last_trait(tmp_path: Path) -> None:
+    loaded = _load_text(tmp_path, '[persona]\ntone = "Calm and to the point."\n')
+
+    assert loaded.persona.all_traits()[-1] == "Calm and to the point"
 
 
 def test_dumped_text_holds_no_raw_control_character() -> None:

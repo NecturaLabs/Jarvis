@@ -2900,6 +2900,17 @@ def _t3_notes(cfg: config.Config) -> list[str]:
     return notes
 
 
+def persona_notes(persona: config.PersonaConfig) -> list[str]:
+    """Notes on `[persona]`: an old `tone`, still read as one more trait (ADR 0034)."""
+    if not persona.tone:
+        return []
+    note = (
+        "note [persona] tone is the old setting: it is read as one more trait for now; move it "
+        "into traits in your config"
+    )
+    return [note]
+
+
 def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     """Notes for a client whose model runs on another machine."""
     notes: list[str] = []
@@ -2955,6 +2966,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     notes.extend([*_t3_notes(cfg), *update.doctor_notes(cfg, launch_for_update)])
     notes.extend(skills.doctor_notes())
     notes.extend(pluginsync.doctor_notes(cfg, launch_for_update))
+    notes.extend(persona_notes(cfg.persona))
     verified = [line.removeprefix("ok").strip() for line in release_lines if line.startswith("ok ")]
     notes.extend(line for line in release_lines if not line.startswith("ok "))
     return DoctorReport(checks, notes, verified)

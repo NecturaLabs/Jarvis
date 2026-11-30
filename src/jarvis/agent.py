@@ -56,7 +56,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.persona import style_note
 from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
@@ -1501,7 +1500,7 @@ class Agent:
         self._limits = limits or Limits()
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
         self._folder = ""  # the note naming the project folder the conversation is about
-        self._style = style  # the owner's passing style (`jarvis.persona`), read at each request
+        self._style = style  # the passing style's prompt note (`jarvis.persona`), read each request
         self._styled = ""  # the style note the prompt holds now
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
@@ -1603,7 +1602,7 @@ class Agent:
 
     def _follow_style(self) -> None:
         """Take up the style the owner set since the last request (`jarvis.persona`)."""
-        note = style_note(self._style())
+        note = self._style()
         if note != self._styled:
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas

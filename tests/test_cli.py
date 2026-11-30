@@ -4200,3 +4200,9 @@ def test_voice_lists_and_selects_a_configured_rvc_voice(
         "about": "a test voice",
         "current": True,
     }
+
+
+def test_doctor_says_to_move_an_old_tone_into_traits() -> None:
+    assert cli.persona_notes(config.PersonaConfig()) == []
+    (note,) = cli.persona_notes(config.PersonaConfig(tone="Calm."))
+    assert "move it into traits" in note
