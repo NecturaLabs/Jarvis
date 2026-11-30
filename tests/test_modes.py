@@ -390,6 +390,40 @@ def test_a_switch_that_loads_no_model_keeps_the_measured_load_time(tmp_path: Pat
     ]
 
 
+def test_a_load_the_server_has_not_finished_records_no_load_time(tmp_path: Path) -> None:
+    # `StrataModel.load` also answers True when the request timed out and the load goes on in the
+    # server: nothing was measured, and "loaded in N s" would be untrue.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock = _Clock()
+
+    @dataclass
+    class _Slow(_Server):
+        @override
+        def load(self) -> bool:
+            self.loads += 1
+            clock.sleep(3000.0)
+            self.state = "loading"  # still under way when the request gave up
+            return True
+
+    done = _switcher(cfg, _Units(), _Slow(), _Audit(), clock=clock).switch("coding", "owner")
+
+    assert (done.restarted, done.loaded, done.loading, done.error) == (True, False, True, "")
+    assert modes.read_state().load_s == {}
+
+
+def test_a_load_the_server_finished_records_its_time(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock = _Clock()
+    server = _Server(on_load=lambda: clock.sleep(22.0))
+
+    done = _switcher(cfg, _Units(), server, _Audit(), clock=clock).switch("coding", "owner")
+
+    assert (done.loaded, done.loading) == (True, False)
+    assert modes.read_state().load_s == {"coding": pytest.approx(22.0)}
+
+
 def test_a_switch_to_the_mode_jarvis_is_in_changes_nothing(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
     _installed(cfg)
@@ -790,6 +824,77 @@ def test_a_switch_that_failed_and_was_put_back_leaves_no_note(tmp_path: Path) ->
     assert _served_model() == "q4.gguf"
 
 
+def test_a_failed_switch_loads_the_old_model_again_when_it_was_loaded(tmp_path: Path) -> None:
+    # The restart that puts the old mode back leaves the model server cold: the model that was in
+    # memory before the switch is loaded again, as a successful switch does.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    server = _Server(state="loaded")
+
+    done = _switcher(cfg, _Once(), server, _Audit()).switch("coding", "owner")
+
+    assert done.error
+    assert server.loads == 1
+    assert (modes.current(), modes.read_state().pending) == ("normal", None)
+
+
+def test_a_failed_switch_does_not_load_a_model_that_was_not_loaded(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    server = _Server(state="unloaded")
+
+    assert _switcher(cfg, _Once(), server, _Audit()).switch("coding", "owner").error
+    assert server.loads == 0
+    assert modes.read_state().pending is None
+
+
+def test_a_failed_switch_keeps_its_note_while_the_old_server_does_not_answer(
+    tmp_path: Path,
+) -> None:
+    # systemd took the restart, but the unit's start condition can skip the start: the old mode is
+    # not confirmed back, so the note stays and the next request for a mode makes it whole.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock = _Clock()
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    @dataclass
+    class _Down(_Server):
+        @override
+        def status(self) -> str | None:
+            if self.loads or self.state is None:
+                return None
+            self.state = None  # the first look sees the loaded model; the server then stays down
+            return "loaded"
+
+    done = _switcher(cfg, _Once(), _Down(), _Audit(), clock=clock).switch("coding", "owner")
+
+    assert done.error
+    assert modes.read_state().pending == "coding"
+
+
 def test_a_switch_that_could_not_be_put_back_is_made_whole_when_a_mode_is_asked_for(
     tmp_path: Path,
 ) -> None:
@@ -843,6 +948,41 @@ def test_a_mark_two_calls_hold_is_not_let_go_for_the_switch_of_one(tmp_path: Pat
     assert not let_go
     assert done.error == modes.BUSY
     assert (modes.current(), units.restarts) == ("normal", 0)
+
+
+def test_a_call_that_begins_while_the_mark_is_let_go_takes_the_mark_itself() -> None:
+    # The prompt read ahead runs beside the request that let its mark go for its own switch: it
+    # counts as holding the mark, so it must hold it, or the switch restarts the server under it.
+    mark = modes.Answering()
+    with mark:
+        assert mark.release()
+        with mark, modes.nobody_answering() as free:
+            assert not free  # the second call's mark keeps a switch out
+
+
+def test_a_call_that_begins_during_a_switch_waits_for_it_to_end() -> None:
+    mark = modes.Answering()
+    began = threading.Event()
+    held = threading.Event()
+
+    def beside() -> None:
+        began.set()
+        with mark:
+            held.set()
+
+    with mark:
+        assert mark.release()
+        with modes.nobody_answering() as free:  # the switch of the request that let its mark go
+            assert free
+            thread = threading.Thread(target=beside)
+            thread.start()
+            assert began.wait(5.0)
+            assert not held.wait(0.3)  # it waits for the server to be back
+        assert held.wait(5.0)
+        thread.join(5.0)
+        mark.hold()
+        with modes.nobody_answering() as free:
+            assert not free
 
 
 def test_the_progress_line_is_held_while_the_restarted_server_loads(tmp_path: Path) -> None:

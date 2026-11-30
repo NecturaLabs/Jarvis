@@ -455,6 +455,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
+  `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
+  is still in coding mode and switches it back, or answers with why it cannot.
+- Pressing Esc in the chat while `/model` waits for a request to end now cancels the switch instead of
+  switching the model anyway afterwards, and the chat says "Stopped."
+- A call that starts while a request has let its mark go for its own mode switch (the prompt read ahead, a
+  summary) now takes the mark itself and waits for the switch, instead of counting as holding it and having
+  the model server restarted under it.
+- A switch to coding or normal mode no longer says "loaded in N seconds" when the model was not loaded:
+  it says "still loading" when the server was still loading it, and "model server restarted" when the
+  model was left unloaded, and it keeps a load time only when the server reported the model loaded.
+- A coding-mode switch that fails now puts the old model back in memory when it was loaded before, and keeps
+  its note until the old server answers again, so a restart systemd accepted but the server skipped is
+  made whole by the next switch instead of being forgotten.
+- Waking the model at start no longer sends a load into memory a game took while it waited to retry.
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.

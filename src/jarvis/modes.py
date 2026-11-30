@@ -313,10 +313,16 @@ class Answering:
         super().__init__()
         self._fd: int | None = None
         self._depth = 0
+        self._held = False  # whether the shared lock is held: `release` lets go, `hold` takes it
         self._own = threading.Lock()  # a summary or a prompt read ahead may run beside a request
 
     def __enter__(self) -> Self:
-        """Hold the mark; a request inside a request keeps the one already held."""
+        """Hold the mark; a request inside a request keeps the one already held.
+
+        A call that begins while the mark is let go (`release`: a switch is under way, or about to
+        be) takes the lock itself, waiting for the switch to end, so it never counts as held
+        without being so.
+        """
         with self._own:
             if self._depth == 0:
                 fd = _open_lock(_answering_file())
@@ -326,6 +332,10 @@ class Answering:
                     os.close(fd)
                     raise
                 self._fd = fd
+                self._held = True
+            elif not self._held and self._fd is not None:
+                fcntl.flock(self._fd, fcntl.LOCK_SH)
+                self._held = True
             self._depth += 1
         return self
 
@@ -336,6 +346,7 @@ class Answering:
             if self._depth == 0 and self._fd is not None:
                 os.close(self._fd)
                 self._fd = None
+                self._held = False
 
     def release(self) -> bool:
         """Let the mark go for a switch this request makes itself; return whether it was let go.
@@ -345,9 +356,10 @@ class Answering:
         restart the model server under that call.
         """
         with self._own:
-            if self._fd is None or self._depth != 1:
+            if self._fd is None or self._depth != 1 or not self._held:
                 return False
             fcntl.flock(self._fd, fcntl.LOCK_UN)
+            self._held = False
             return True
 
     def hold(self) -> None:
@@ -359,6 +371,7 @@ class Answering:
         with self._own:
             if self._fd is not None:
                 fcntl.flock(self._fd, fcntl.LOCK_SH)
+                self._held = True
 
 
 @contextlib.contextmanager
@@ -415,7 +428,11 @@ class Server(Protocol):
         ...
 
     def load(self) -> bool:
-        """Load the model and wait for it; return whether the server accepted."""
+        """Load the model and wait for it; return whether the server accepted.
+
+        A load still going on in the server when the request gave up counts as accepted: whether
+        it finished is `status`'s to say.
+        """
         ...
 
 
@@ -432,7 +449,9 @@ class Switched:
     """How a switch ended: the mode now, and `error` when it could not be made.
 
     `changed` is false when Jarvis already was in that mode; `restarted` says the model server
-    was restarted, and `seconds` how long the switch took, the model's load included.
+    was restarted, and `seconds` how long the switch took, the model's load included. `loaded`
+    says the server reported the model loaded; `loading` that the load was asked for and had not
+    finished when the switch ended (it carries on in the server).
     """
 
     mode: Mode
@@ -440,6 +459,8 @@ class Switched:
     restarted: bool = False
     seconds: float = 0.0
     error: str = ""
+    loaded: bool = False
+    loading: bool = False
 
 
 def _texts() -> tuple[str | None, str | None]:
@@ -507,7 +528,8 @@ class Switcher:
         self._ram_reason = ram_reason
         self._clock = clock
         self._sleep = sleep
-        self._loaded = False  # whether the last restart waited for the model to load
+        self._loaded = False  # whether the last restart ended with the model reported loaded
+        self._loading = False  # whether it asked for a load that had not finished
         self._now = now
 
     def needs_restart(self, to: Mode) -> bool:
@@ -629,12 +651,14 @@ class Switcher:
         running = restart and self._units.active()
         if running:
             say(announcement(self._config, to, restart=True))
+            was_loaded = self._server(effective(self._config, state.mode)).status() == "loaded"
             with waiting(to):
-                restarted_ok = self._restart(to, state)
+                restarted_ok = self._restart(to, was_loaded=was_loaded)
+                back = restarted_ok or self._put_back(state, was_loaded=was_loaded)
             if not restarted_ok:
-                if self._write_back(state.mode, restart=True):
-                    self._settle(dataclasses.replace(state, pending=None))
-                return Switched(state.mode, restarted=True, error=self._failed(to, state))
+                return Switched(
+                    state.mode, restarted=True, error=self._failed(to, state, back=back)
+                )
         elif not restart:
             say(announcement(self._config, to, restart=False))
         return self._remember(to, by, state, began, restarted=running)
@@ -653,9 +677,9 @@ class Switcher:
         self, to: Mode, by: By, state: State, began: float, *, restarted: bool
     ) -> Switched:
         seconds = round(self._clock() - began, 1)
-        # Only a switch that waited for the model's load measured how long a load takes.
-        measured = restarted and self._loaded
-        loads = {**state.load_s, to: seconds} if measured else state.load_s
+        # Only a switch that saw the model loaded measured how long a load takes.
+        loaded = restarted and self._loaded
+        loads = {**state.load_s, to: seconds} if loaded else state.load_s
         _write_state(State(to, by, self._now(), loads))
         self._audit.record(
             "mode_switched",
@@ -666,7 +690,14 @@ class Switcher:
             restarted=restarted,
             seconds=seconds,
         )
-        return Switched(to, changed=True, restarted=restarted, seconds=seconds)
+        return Switched(
+            to,
+            changed=True,
+            restarted=restarted,
+            seconds=seconds,
+            loaded=loaded,
+            loading=restarted and self._loading,
+        )
 
     def idle(self) -> bool:
         """Whether coding mode went unused too long, so `back_if_idle` would leave it."""
@@ -726,30 +757,58 @@ class Switcher:
         with contextlib.suppress(OSError):
             _write_state(state)
 
-    def _restart(self, to: Mode, state: State) -> bool:
+    def _restart(self, to: Mode, *, was_loaded: bool) -> bool:
         """Restart the model server on the new profile and load its model; return whether it did.
 
         The model is loaded again when it was in memory before, and always for coding mode, which
         is switched to for work that follows at once.
         """
-        was_loaded = self._server(effective(self._config, state.mode)).status() == "loaded"
+        self._loaded = self._loading = False
         if not self._units.restart():
             return False
         server = self._server(effective(self._config, to))
+        if not self._answers(server):
+            return False
+        if not (was_loaded or to == "coding"):
+            return True  # only the server restarted: no load time was measured
+        if not server.load():
+            return False
+        # The server's own word: a load that outlasted the request is still going on in it.
+        self._loaded = server.status() == "loaded"
+        self._loading = not self._loaded
+        return True
+
+    def _answers(self, server: Server) -> bool:
+        """Wait for the restarted server to answer; return whether it did within `READY_S`."""
         deadline = self._clock() + READY_S
         while server.status() is None:
             if self._clock() > deadline:
                 return False
             self._sleep(READY_POLL_S)
-        if not (was_loaded or to == "coding"):
-            self._loaded = False  # only the server restarted: no load time was measured
-            return True
-        self._loaded = True
-        return server.load()
+        return True
 
-    def _failed(self, to: Mode, state: State) -> str:
+    def _put_back(self, state: State, *, was_loaded: bool) -> bool:
+        """Put the old mode back after a restart that failed; return whether that is confirmed.
+
+        Its files are written back, the server restarted on them and, when its model was in memory
+        before the switch, that model loaded again. Only then is the note of the switch cleared:
+        a restart systemd took can still leave the server down (the unit's start condition), and a
+        note that stays has the next request for a mode make it whole.
+        """
+        if not self._write_back(state.mode, restart=True):
+            return False
+        server = self._server(effective(self._config, state.mode))
+        if not self._answers(server) or (was_loaded and not server.load()):
+            return False
+        self._settle(dataclasses.replace(state, pending=None))
+        return True
+
+    def _failed(self, to: Mode, state: State, *, back: bool) -> str:
         self._audit.record("mode_switch_failed", to=to, was=state.mode)
-        return (
+        line = (
             f"The model server did not come back in {to} mode, so Jarvis stays in {state.mode} "
-            "mode. The model server's log says why."
+            "mode."
         )
+        if not back:
+            line += f" The {state.mode} model is not confirmed back either."
+        return f"{line} The model server's log says why."

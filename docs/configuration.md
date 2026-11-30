@@ -1338,7 +1338,9 @@ there is still `[files]`'s and `coding.write_roots`' to decide, so add the proje
 (T3 Code's own tool display is not used), so what was really done can be read next to what the reply says.
 `jarvis acp --coding` makes coding mode the first choice. On the first request, the provider reloads the configuration and compares the resolved
 `strata.run_config` and `strata.coding_run_config` paths. On a local Strata setup with a separate coding
-run config, the first request uses the same switch as `/model coding` and reports the result. With a
+run config, the first request uses the same switch as `/model coding` and reports the result; every later
+request first checks that the server is still in coding mode (`jarvis model normal` or coding mode's idle
+return may have moved it) and switches it back, or answers with why it cannot. With a
 shared run config, it keeps the shared mode and uses the normal context limit. While it answers, the
 voice service holds off automatic model restarts. An answer in the shared coding mode refreshes the
 timer set by `coding.back_after_s`.

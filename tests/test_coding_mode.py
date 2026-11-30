@@ -705,6 +705,36 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     assert ran[-1] == ("restart", services.STRATA_UNIT)
 
 
+@pytest.mark.usefixtures("installed")
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [("loaded", "flash-coder, loaded in "), ("loading", "flash-coder, still loading.")],
+)
+def test_the_switch_line_says_only_what_the_server_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, said: str
+) -> None:
+    _systemd(monkeypatch, "active")
+    answers = iter(["loaded"])  # before the restart: the old model was in memory
+
+    class Server:
+        @staticmethod
+        def status() -> str:
+            return next(answers, state)
+
+        @staticmethod
+        def load() -> bool:
+            return True
+
+    def strata(_cfg: Config) -> Server:
+        return Server()
+
+    monkeypatch.setattr(cli, "_strata", strata)
+
+    assert main(["model", "coding"]) == 0
+
+    assert said in capsys.readouterr().out
+
+
 @pytest.mark.usefixtures("stopped_server")
 def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Config) -> None:
     assert main(["model", "coding"]) == 0
