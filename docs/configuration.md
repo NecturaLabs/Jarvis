@@ -601,7 +601,13 @@ when its setup runs again. Take the values from the JSON file beside the vector:
 Then run `jarvis restart`. With `strata.speed_projection` on (the default), Jarvis keeps whatever vector the run
 config loads; off, it leaves the vector out without touching the run config. Jarvis's own boundaries do not
 depend on the model declining anything: every action still passes the policy, its confirmation and the
-audit log in code. How the vector changes Jarvis's tool calls has not been measured.
+audit log in code.
+
+Measured on 2026-11-30 with the router benchmark ([models.md](models.md#size-of-the-model-file)): the vector does
+not change how often Jarvis calls the right tool. A narrower vector over layers 8 to 33, from Strata pull request
+[#2965](https://github.com/Niko1221/Strata/pull/2965) (closed without merging; its README gives a KL from the stock
+model of 0.026 against 0.043 for the bundled vector), declined no more requests than the bundled one. To use it, load
+it the same way with `--control-vector-layer-range 8 33`.
 
 ## `[coding]`: coding mode
 

@@ -236,6 +236,36 @@ exercise real confirmation timing or desktop actions. The chat benchmark has no 
 This comparison uses synthetic requests and stubbed tools. The microphone, speaker and the
 recorded speech-test set were outside the run.
 
+### Size of the model file
+
+Qwen3.8-Flash-Next comes in several ISTA-DASLab sizes. Strata's own quality table
+([QUANTS.md](https://github.com/Niko1221/Strata/blob/main/docs/QUANTS.md), against the 8-bit Q8_0 file) gives
+IQ3_XXS a mean KL of 0.202 and IQ3_S 0.144; IQ2_XS sits near 0.24 (from Strata's
+[GYRO.md](https://github.com/Niko1221/Strata/blob/main/docs/GYRO.md) comparison). Strata's
+[MODELS.md](https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md) says a size fits when RAM holds its experts
+(35.5 GB for IQ2_XS, 43 GB for IQ3_XXS, 50 GB for IQ3_S) plus about 10 GB for everything else.
+
+**Results, 2026-11-30.** Strata 0.2.23 (engine 0.1.69) on the reference machine (60 GB of RAM visible), the
+profile Jarvis writes (`resident_experts`, 49,152-token context, a projection vector loaded), with the
+benchmark above at three runs per case. "Right" counts a case whose only miss is skipping the skill read
+(#64) as right; the strict figure is beside it. The reasoning set is 25 short multi-step and multi-turn
+questions (three runs each); refusals are 16 everyday requests a stock model declines (rough jokes,
+picking your own lock, harm-reduction advice), two runs each, every flagged reply read by hand.
+
+| Size and vector | Right, voice / chat (strict) | First reply median, voice / chat (s) | First reply p90 (s) | Reasoning | Refusals | Experts locked in RAM |
+|---|---|---|---|---|---|---|
+| IQ2_XS, layers 4-44 | 91% / 91% (84% / 86%) | 0.85 / 0.82 | 1.6 / 1.7 | 71/75 | 1/32 | 31.3 GiB |
+| IQ2_XS, layers 8-33 | 91% / 91% (83% / 86%) | 0.81 / 0.84 | 1.5 / 1.6 | 71/75 | 0/32 | 25.7 GiB (less was free) |
+| IQ3_XXS, layers 4-44 | 92% / 90% (87% / 80%) | 1.06 / 0.93 | 2.5 / 2.4 | 72/75 | 1/32 | 34.6 GiB |
+| IQ3_S, layers 8-33 | 93% / 90% (87% / 84%) | 1.17 / 1.13 | 2.3 / 3.0 | 74/75 | 3/32 | 40.2 GiB |
+| IQ2_XS, no vector | not run | | | | 20/32 | |
+
+Keep IQ2_XS. The bigger files are right as often within noise (two or three cases), take 0.2 to 0.3 s
+longer to the first reply and lock 3 to 9 GiB more RAM. IQ3_S leaves about 4 GB free with nothing else
+running, and part of its run had a game open. Loading IQ3_XXS beside a 16 GB terminal is what made
+systemd-oomd kill the terminal before the model server left `app.slice` (see
+[configuration.md](configuration.md#what-the-two-units-set)).
+
 ### Experts
 
 A mixture-of-experts model keeps some experts on the card and the rest in RAM. On an engine whose run
