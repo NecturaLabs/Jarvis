@@ -1272,15 +1272,49 @@ def test_asking_for_the_same_song_twice_in_a_row_queues_it_once(tmp_path: Path) 
     assert fake.queued == ["spotify:track:lowtide"]
 
 
-def test_a_later_request_inside_half_an_hour_is_still_a_repeat(tmp_path: Path) -> None:
+def test_a_later_request_is_still_a_repeat_when_spotifys_queue_cannot_be_read(
+    tmp_path: Path,
+) -> None:
     fake = FakeSpotify(search={"track": [LOW_TIDE]})
     ops = build_ops(fake, tmp_path)
     ops.queue({"query": "low tide"})
 
+    fake.script("GET", "/me/player/queue", spotify_error(500, "", "boom"))
     fake.clock.now += 29 * 60
     again = ops.queue({"query": "low tide"})
 
     assert again.ok
+    assert again.text == QUEUED_LATELY
+    assert fake.queued == ["spotify:track:lowtide"]
+
+
+def test_a_song_that_has_played_and_left_spotifys_queue_may_be_queued_again(
+    tmp_path: Path,
+) -> None:
+    song = {**LOW_TIDE, "duration_ms": 200_000}
+    fake = FakeSpotify(search={"track": [song]})
+    ops = build_ops(fake, tmp_path)
+    ops.queue({"query": "low tide"})
+
+    fake.clock.now += 20 * 60  # it played long ago; Spotify's queue was read and does not hold it
+    again = ops.queue({"query": "low tide"})
+
+    assert again.ok
+    assert again.text.startswith("Queued 1 song")
+    assert fake.queued == ["spotify:track:lowtide"] * 2
+
+
+def test_a_song_still_within_its_own_length_is_a_repeat_even_if_the_queue_read_lags(
+    tmp_path: Path,
+) -> None:
+    song = {**LOW_TIDE, "duration_ms": 200_000}
+    fake = FakeSpotify(search={"track": [song]})
+    ops = build_ops(fake, tmp_path)
+    ops.queue({"query": "low tide"})
+
+    fake.clock.now += 120
+    again = ops.queue({"query": "low tide"})
+
     assert again.text == QUEUED_LATELY
     assert fake.queued == ["spotify:track:lowtide"]
 

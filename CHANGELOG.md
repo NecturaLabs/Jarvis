@@ -457,6 +457,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
+  hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
 - A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
   until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
   date is read as that date instead of one second, and a long wait is told in minutes or hours.

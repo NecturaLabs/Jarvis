@@ -43,6 +43,10 @@ REFRESH_RETRY_S = 60.0
 QUEUE_BUDGET_S = 30.0
 LIKED_PAGES = 4  # pages of saved songs read to pick a play of liked songs from
 RECENT_QUEUE_S = 30 * 60.0
+# Once Spotify's own queue has been read, what Jarvis queued is remembered only for the song's
+# length (this when Spotify gave none) plus a little for its queue to catch up.
+SONG_S = 5 * 60.0
+QUEUE_LAG_S = 60.0
 ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
 QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
 SAY_WHAT_TO_PLAY = "nothing was named to play. Ask the owner what to play."
@@ -379,7 +383,7 @@ class SpotifyOps:
         self._not_connected = False
         self._playlist_cache: list[dict[str, Any]] | None = None
         self._playlist_at = 0.0
-        self._recent: dict[str, float] = {}
+        self._recent: dict[str, tuple[float, float]] = {}  # identity -> (sent at, song length)
 
     def artist_names(self) -> list[str]:
         """Return the owner's artist names (top, followed, recently played), most played first.
@@ -788,14 +792,17 @@ class SpotifyOps:
         """Return what is queued or playing, from Spotify and from what Jarvis queued lately.
 
         Spotify's own list is partial and can lag, so Jarvis also remembers its own queueing for
-        a while. When Spotify's list cannot be read, the memory alone guards.
+        a while. When Spotify's list was read, only what was sent within a song's length (and a
+        minute) counts: a song that has played is no longer queued. When it cannot be read, the
+        memory alone guards, for half an hour.
 
         Raises:
             SpotifyAuthError: the login is gone.
         """
         now = self._clock()
-        self._recent = {k: t for k, t in self._recent.items() if now - t < RECENT_QUEUE_S}
+        self._recent = {k: v for k, v in self._recent.items() if now - v[0] < RECENT_QUEUE_S}
         live: set[str] = set()
+        read = True
         try:
             for item in self._api.queue():
                 live.update(_identities(item))
@@ -804,7 +811,12 @@ class SpotifyOps:
         except SpotifyAuthError:
             raise
         except SpotifyError:
+            read = False
             log.warning("could not read Spotify's queue; relying on what was queued lately")
+        if read:
+            self._recent = {
+                k: v for k, v in self._recent.items() if now - v[0] < v[1] + QUEUE_LAG_S
+            }
         return _Taken(frozenset(live), frozenset(self._recent))
 
     def _candidates(
@@ -826,9 +838,10 @@ class SpotifyOps:
     def queue(self, args: dict[str, Any]) -> Result:
         """Add one or more different songs to the queue, optionally in random order.
 
-        Songs already queued or playing, and songs queued by Jarvis in the last half hour (a send
-        whose outcome is unknown counts), are left out and replaced from the candidates; the whole
-        operation stops after 30 seconds and reports what it queued.
+        Songs already queued or playing, and songs queued by Jarvis lately (a send whose outcome is
+        unknown counts; once Spotify's queue was read, only for a song's length), are left out
+        and replaced from the candidates; the whole operation stops after 30 seconds and reports
+        what it queued.
 
         Raises:
             SpotifyError: Spotify failed before anything was queued.
@@ -878,7 +891,9 @@ class SpotifyOps:
 
     def _remember(self, item: dict[str, Any]) -> None:
         """Note that Jarvis sent `item` to the queue, so a quick repeat of the ask is not sent."""
-        self._recent.update(dict.fromkeys(_identities(item), self._clock()))
+        length = item.get("duration_ms")
+        seconds = length / _MS if isinstance(length, int) and length > 0 else SONG_S
+        self._recent.update(dict.fromkeys(_identities(item), (self._clock(), seconds)))
 
     @staticmethod
     def _partial(queued: list[str], asked: int, why: str, *, retry: bool = False) -> Result:
