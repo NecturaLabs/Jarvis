@@ -166,6 +166,10 @@ WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."
 )
+CALL_AS_TEXT = (
+    "System check: your last answer wrote a tool call as text, so it did not run and the owner "
+    "heard none of it. Make the call as a tool call, or answer the owner in words."
+)
 NO_ACTION_REMINDER = (
     "System check: you called no tool in this request, so nothing has changed. If I asked for an "
     "action, call the right tool now. Otherwise answer without saying that anything was done."
@@ -203,7 +207,8 @@ _SUBJECT = (
 _DEED = (
     r"(?:paused|resumed|resuming|playing|skipped|skipping|queued|added|saved|liked|started|"
     r"stopped|switched|done|muted|unmuted|opened|launched|wrote|written|created|appended|"
-    r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|"
+    r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|moved|"
+    r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)|"
     r"turned (?:it |the volume |shuffle |repeat )?(?:up|down|on|off)|"
     r"turned (?:on|off) (?:shuffle|repeat)|"
     r"(?:set|changed|lowered|raised|increased|decreased|upped|muted|unmuted|put) (?:it|that|this|"
@@ -219,6 +224,15 @@ _CLAIM = re.compile(_LEAD + _SUBJECT + _DEED, re.IGNORECASE)
 # After a dash only a clause with its own subject counts ("Sure - I muted it"), not a list of
 # what Jarvis can do ("Spotify - playing music, managing queues").
 _CLAIM_AFTER_DASH = re.compile(_LEAD + _SUBJECT.removesuffix("?") + _DEED, re.IGNORECASE)
+_CHANGED = r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)\b"
+# A deed reported after a joining word inside a clause: with "I" as its subject ("so I patched
+# it"), or a change made to something without one ("Found the typo and fixed it"). Other deeds
+# need the subject, so a story read out ("the rain started and stopped") is not a report.
+_CLAIM_JOINED = re.compile(
+    r"\b(?:and|so|then|but)(?: then)? +(?:(?:i've|i have|i) (?:just |now |also |then )?"
+    r"(?!(?:resuming|playing|skipping)\b)" + _DEED + "|" + _CHANGED + ")",
+    re.IGNORECASE,
+)
 # ...or a deed standing alone as the whole clause ("Sure - muted.", "Okay - paused it.").
 _BARE_DEED = re.compile(_LEAD + _DEED + r"(?: (?:it|that|this|now|for you))*[.!]?$", re.IGNORECASE)
 # A question that asks rather than reports: it opens with a question word or an auxiliary, or a
@@ -261,17 +275,34 @@ _WRAPPER_START = re.compile(r"<(?:d(?:a(?:t(?:a)?)?)?)?$|<data\s[^>]*$", re.IGNO
 _DATA_TAG = re.compile(
     r"(?P<space>\s*)(?:(?P<open><data(?:\s[^>]*)?>)|</data>)(?P<after>\s*)", re.IGNORECASE
 )
+# A tool call the model wrote into its text, which the server did not take as a call (Qwen's
+# XML form, or the tags round a JSON call): it never ran, so none of it is the reply.
+_CALL_MARKUP = re.compile(r"</?tool_call>|<function=[^>\s]*>", re.IGNORECASE)
+_CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)  # markup shown as code is words
+
 _REPLY_KEY = '{"reply":"'
 _REPLY_START = re.compile(r'\s*\{\s*"reply"\s*:\s*"')
 _WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
 _HIGH_SURROGATE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
 
 
+def _call_markup(text: str) -> int | None:
+    """Return where a tool call written as text starts in `text`, or None when there is none.
+
+    Markup inside a code span or block is the reply's own words (a coding answer about the
+    format), so it does not count.
+    """
+    shown = _CODE.sub(lambda code: " " * len(code.group()), text)
+    found = _CALL_MARKUP.search(shown)
+    return found.start() if found else None
+
+
 def claims_action(reply: str) -> bool:
     """Return True when a reply says that something was done.
 
     Only a sentence or clause that opens with the deed counts ("Paused.", "Sure thing, playing
-    it now.", "I set the volume to thirty.", "Sure - I muted it."). A sentence that denies
+    it now.", "I set the volume to thirty.", "Sure - I muted it."), or a past deed after a joining
+    word ("Found the bug, so I patched it", "Read it and fixed it"). A sentence that denies
     anything or names a deed as a thing never counts, nor does a question that asks ("Muted, or
     just quieter?", "Set it to what, exactly?"); in one that only closes with a question, what
     comes before it still counts ("Done, anything else?"). So an honest "I couldn't find that, so
@@ -309,7 +340,9 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
         lone = [bool(_LONE_GERUND.match(words)) for words in pieces]
         listed = sum(lone) > 1  # what Jarvis can do, not what it did
         for words, gerund in zip(pieces, lone, strict=True):
-            if index == 0:
+            if _CLAIM_JOINED.search(words):
+                claim = True
+            elif index == 0:
                 claim = bool(_CLAIM.match(words))
             else:
                 bare = not listed and not (gerund and len(pieces) > 1)
@@ -684,6 +717,8 @@ class _ReplyStream:
         It does past the stream's cap, when it claims an action that may not have been done, and
         when it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too).
         """
+        if _call_markup(said) is not None:
+            return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or (not self._may_claim and claims_action(piece)):
             return True
         return looped_at(said) is not None
@@ -1285,6 +1320,7 @@ class _Turn:
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
+    unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     # The calls made in the mode the request was switched out of, remembered with its own.
@@ -2347,11 +2383,25 @@ class Agent:
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
         if not calls:
-            text = own_words(_text(message).strip()).strip()
-            if cut and text:
-                text = f"{text} {CUT_SHORT}"
-            return self._final(turn, text) if text else self._wordless(turn)
+            return self._worded(turn, own_words(_text(message).strip()).strip(), cut=cut)
         return self._act(turn, hooks, message, calls, cut=cut)
+
+    def _worded(self, turn: _Turn, text: str, *, cut: bool) -> str | None:
+        """Return the reply a message of words gives, or None after asking the model again.
+
+        A tool call written into the text never ran: the words before it are the reply, and with
+        none the model is asked once to make the call or answer.
+        """
+        if (markup := _call_markup(text)) is not None:
+            self._audit.record("call_in_text", text=text[markup:][:MAX_AUDIT_TEXT])
+            text = text[:markup].strip()
+            if not text:
+                self._cut(turn.stream)
+                turn.messages.append({"role": "assistant", "content": ""})
+                return self._unworded(turn, CALL_AS_TEXT)
+        if cut and text:
+            text = f"{text} {CUT_SHORT}"
+        return self._final(turn, text) if text else self._wordless(turn)
 
     def _act(
         self,
@@ -2389,8 +2439,25 @@ class Agent:
         if answer is None:
             self._cut(stream)  # the model answers again; what it said here was not its reply
             self._show_looks(turn)
+            if lone_reply and results[0].ok:
+                return self._unworded(turn, WORDS_REMINDER)
             return None
         return self._final(turn, answer)
+
+    @staticmethod
+    def _unworded(turn: _Turn, reminder: str) -> str | None:
+        """Return what to say for an answer with no words to speak, or None after asking once.
+
+        That is a reply call without words (left alone, the forced reply after a repeat could
+        come back empty until the step cap) or a tool call written as text. The model is asked
+        once with `reminder`, even after an action that succeeded (a screenshot it was to
+        describe), then the owner hears what `_wordless` says.
+        """
+        if turn.last or turn.wordless:
+            return TOO_MANY_STEPS if turn.last else "Done." if turn.succeeded else NO_ANSWER
+        turn.wordless = True
+        turn.messages.append({"role": "user", "content": reminder})
+        return None
 
     def _show_looks(self, turn: _Turn) -> None:
         """Show the model the screenshots its calls took, as the next message after the results.
@@ -3169,8 +3236,10 @@ class Agent:
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say); the step and call caps still bound the retries.
-                turn.seen.discard(asked_for)
+                # (a listing read, say), but only once; refused again, it is a repeat after.
+                if asked_for not in turn.unbound:
+                    turn.unbound.add(asked_for)
+                    turn.seen.discard(asked_for)
             else:
                 args = bound
         digest = action_hash(op.name, args)
@@ -3206,7 +3275,8 @@ class Agent:
         if (hint := self._not_offered(op, turn)) is not None:
             return hint
         asked_for = action_hash(op.name, args)
-        if asked_for in turn.seen:
+        # A reply call changes nothing, so saying it again is an answer, not a loop.
+        if asked_for in turn.seen and op.name != NO_ACTION:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
