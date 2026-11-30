@@ -1357,7 +1357,9 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     audit = _tagged_audit(via, session)
     _check_overrides(config, available)
     channel: Channel = "chat" if via in WRITTEN else "voice"
-    watch = _screen_watch(audit) if via is None else None  # only the voice service runs watches
+    from jarvis.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
+
+    watch = _screen_watch(audit) if via in {None, VOICE_VIA} else None  # only the voice service
     elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
     shared_profile = mode is not None and not modes.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
