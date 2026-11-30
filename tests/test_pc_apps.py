@@ -586,6 +586,17 @@ def test_an_open_program_elsewhere_is_offered_to_be_moved() -> None:
     assert "pc_window" in result.note
 
 
+def test_a_request_heard_in_pc_audio_is_not_offered_to_move_the_owners_window() -> None:
+    fake = FakeHyprland(open=[Placed("0x1", "5", "Spotify", "Spotify")])
+    (op,) = _ops(fake).operations()
+
+    with request_scope(foreign=True, delegated=True):
+        result = op.run(validate_args(op, {"app": "spotify", "where": "3"}))
+
+    assert result.text == "spotify is already open on workspace 5; nothing was opened."
+    assert not result.note
+
+
 def test_an_open_program_where_the_owner_asked_is_not_offered_a_move() -> None:
     fake = FakeHyprland(open=[Placed("0x1", "3", "Spotify", "Spotify")])
     (op,) = _ops(fake).operations()

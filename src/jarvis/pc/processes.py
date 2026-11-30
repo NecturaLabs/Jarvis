@@ -263,24 +263,44 @@ class PidfdStopper:
         os.close(handle)
 
 
+class WindowsUnreadableError(OSError):
+    """Hyprland is running but did not answer, so what is open (or fullscreen) is unknown."""
+
+
 def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
-    """Return Hyprland's windows, read from its socket (`j/clients`); [] when it cannot answer."""
+    """Return Hyprland's windows, read from its socket (`j/clients`); [] with no Hyprland session.
+
+    An odd field takes a harmless default rather than dropping the window: a fullscreen window
+    must never be missed.
+
+    Raises:
+        WindowsUnreadableError: there is a Hyprland session, but it did not answer.
+    """
+    if hyprland.socket_path() is None:
+        return []
+    clients = hyprland.listing(b"j/clients", timeout_s)
+    if clients is None:
+        raise WindowsUnreadableError
     windows: list[Window] = []
-    for client in hyprland.clients(timeout_s):
-        pid, title, klass = client.get("pid"), client.get("title"), client.get("class", "")
+    for client in clients:
+        pid, title, klass = client.get("pid"), client.get("title"), client.get("class")
         name = obj(client.get("workspace")).get("name")
         full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
-        if isinstance(pid, int) and isinstance(title, str) and isinstance(klass, str):
-            windows.append(
-                Window(
-                    pid,
-                    title,
-                    klass,
-                    name if isinstance(name, str) else "",
-                    any(isinstance(f, int) and f > 0 for f in full),
-                )
+        windows.append(
+            Window(
+                pid if isinstance(pid, int) else 0,
+                title if isinstance(title, str) else "",
+                klass if isinstance(klass, str) else "",
+                name if isinstance(name, str) else "",
+                any(isinstance(f, int) and f > 0 for f in full),
             )
+        )
     return windows
+
+
+def _may_share(one: Window, other: Window) -> bool:
+    """Whether two windows may be on one workspace: an unnamed workspace could be any."""
+    return not one.workspace or not other.workspace or one.workspace == other.workspace
 
 
 def _words(text: str) -> list[str]:
@@ -846,26 +866,33 @@ class ProcessOps:
 
         Its windows closing would change the windows around a fullscreen game, which can crash
         it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
-        what was asked, with the strong question.
+        what was asked, with the strong question. A window list that cannot be read, or a window
+        whose workspace is unknown, rules nothing out.
 
         Raises:
-            OperationRefusedError: a window of the process or its children shares a workspace
+            OperationError: the window list could not be read.
+            OperationRefusedError: a window of the process or its children may share a workspace
                 with a fullscreen window that is not theirs.
         """
         try:
             windows = self._windows()
-        except Exception:  # ruff: ignore[blind-except] - no window list: no window to spare
-            return
+        except Exception as exc:
+            msg = "the window list could not be read, so nothing was stopped."
+            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
         tree = {pid}
         for child in sorted(table):
             if pid in self._chain(child, table):
                 tree.add(child)
-        full = {w.workspace: w for w in windows if w.fullscreen and w.workspace}
+        games = [w for w in windows if w.fullscreen and w.pid not in tree]
         for window in windows:
-            game = full.get(window.workspace) if window.pid in tree else None
-            if game is not None and game.pid not in tree:
+            if window.pid not in tree:
+                continue
+            # A workspace that is not named could be any: it is never taken to be another one.
+            game = next((g for g in games if _may_share(g, window)), None)
+            if game is not None:
                 msg = (
-                    f"{program} has a window beside the fullscreen {_printable(game.klass, 40)}, "
+                    f"{program} has a window beside the fullscreen "
+                    f"{_printable(game.klass, 40) or 'window'}, "
                     "which can crash when the windows around it change."
                 )
                 raise OperationRefusedError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER)

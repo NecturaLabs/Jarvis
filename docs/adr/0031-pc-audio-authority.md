@@ -42,3 +42,9 @@ started after the call asked for it (a single-instance program that only showed 
 the owner's). The same rule now covers `pc_window`: a call may focus, move, float or fullscreen only a
 window one of its requests opened, as for closing. A caller who opened a program can still arrange
 it; the owner's own windows stay the owner's.
+Stopping the fullscreen program itself stays allowed: a frozen fullscreen game is a reason to stop it,
+and the strong question names it; `stop_process` refuses only a program with a window beside another
+program's fullscreen window, and any program while Hyprland does not answer. Two races stay open, as
+the design cannot close them: a window or program may be replaced between the last check and Hyprland's
+dispatch by address (milliseconds), and a window of the same program that the owner opens during
+`open_app`'s wait (up to about 16 seconds) is recorded as the call's.

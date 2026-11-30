@@ -787,3 +787,40 @@ def test_a_listing_forgets_the_windows_a_call_opened_that_are_gone() -> None:
         seen(ops)
 
     assert not spawns.opened_window(gone)
+
+
+def test_act_refuses_a_call_a_window_it_did_not_open_even_with_the_args_already_bound() -> None:
+    spawns = _no_process_clock()
+    mine = make_window("0xa1", "kitty", "2")
+    desktop = FakeDesktop(open=[mine])
+    spawns.add(mine.identity, since=0)
+    ops = _caller_ops(desktop, spawns)
+
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        bound = ops.bind({"window": 1, "action": "move", "workspace": "9"})
+        spawns.keep_only([])  # the call's record forgets it: it is not the call's any more
+        with pytest.raises(OperationRefusedError, match="can change only a window that was opened"):
+            ops.act(bound)
+
+    assert desktop.ran == []
+    assert desktop.open == [mine]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"pid": 7777}, {"stable": "99"}],
+    ids=["only the PID differs", "only the stable id differs"],
+)
+def test_a_window_at_the_listed_address_and_class_with_another_identity_is_not_listed(
+    other: dict[str, object],
+) -> None:
+    desktop = FakeDesktop(open=[make_window("0xa1", "kitty", "2", pid=4321)])
+    ops = _ops(desktop)
+
+    with request_scope(foreign=False):
+        seen(ops)
+        listed = ops.listed(1)
+        desktop.open = [replace(desktop.open[0], **other)]
+        with pytest.raises(OperationError, match="no longer open"):
+            ops.now(listed)

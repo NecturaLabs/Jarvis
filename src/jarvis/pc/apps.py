@@ -161,16 +161,20 @@ def _spare_fullscreen(windows: list[Placed], workspace: str, outcome: str) -> No
         )
 
 
-def _already_open(name: str, place: str, already: list[Placed], origin: Origin) -> Result:
+def _already_open(
+    name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool
+) -> Result:
     """Say where the open program is; offer to move it when it is not where the owner asked.
 
-    A second window could not be told from the first by class, so none is opened.
+    A second window could not be told from the first by class, so none is opened. A request
+    heard in PC audio cannot move the owner's window, so it is not offered the move.
     """
     workspace = SPECIAL if place == BACKGROUND else place
     text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
-    elsewhere = all(w.workspace != workspace for w in already)
-    note = f"If the owner wants it {_where(place)}, move it there with pc_window."
-    return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note * elsewhere)
+    note = ""
+    if not foreign and all(w.workspace != workspace for w in already):
+        note = f"If the owner wants it {_where(place)}, move it there with pc_window."
+    return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note)
 
 
 def _not_shown(name: str, origin: Origin, *, cut_short: bool) -> Result:
@@ -277,7 +281,7 @@ class AppOps:
         already = [w for w in windows if mine(w)]
         workspace = SPECIAL if place == BACKGROUND else place
         if already:  # by class: a browser tab named after the program is not the program
-            return _already_open(name, place, already, origin)
+            return _already_open(name, place, already, origin, foreign=request.foreign)
         _spare_fullscreen(windows, workspace, f"{name} was not opened")
         # A program can ignore where it was sent and open where the owner is looking.
         for shown in sorted(self._compositor.showing()):

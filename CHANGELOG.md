@@ -470,7 +470,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   counts as a failed check. A program that exits in the middle of a check is reported as exited.
 - Opening a program stops waiting for its window as soon as you talk over Jarvis or hush it, and asking
   to open a program that is already open on another workspace now offers to move that window.
-
+- Stopping a program is refused when Hyprland does not answer, because a fullscreen game cannot then be
+  ruled out; it used to go ahead as if none was open. A fullscreen window with an unreadable field is no
+  longer skipped by that check.
+- Asking from PC audio to open a program that is already open elsewhere no longer suggests moving it,
+  as a request heard in PC audio cannot move your window.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
   ("Perfect." three times), instead of being cut short as if the model were repeating itself.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,

@@ -3,8 +3,9 @@
 `pc_windows` lists the open windows by number; `pc_window` and `pc_window_close` act only on a
 number from the latest listing of the same request, and only once the model has read it (a call
 written beside the listing, in the same model message, is refused: the number would be a guess).
-The number is bound to that window's Hyprland address and title before any question, and
-checked again when the call runs. Everything goes through Hyprland's socket (`pc/hyprland.py`):
+The number is bound to that window's Hyprland address, stable id, class and PID before any
+question (its title too, for a close of a window with no stable id), and checked again when
+the call runs. Everything goes through Hyprland's socket (`pc/hyprland.py`):
 no program is started. A window list Hyprland does not give is an error, never "no windows".
 
 Hyprland answers `ok` to some dispatches aimed at a window that is gone, so every action is
