@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A blocked audit log no longer stalls a request. A write waits at most two seconds for the log's
+  lock; after that the event goes to the service log, as any event that cannot be written does.
 - The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
   waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a

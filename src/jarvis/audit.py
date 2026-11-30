@@ -6,7 +6,9 @@ file is private (mode 0600 in a 0700 folder) and bounded: when it passes `max_by
 again. What a write puts in a file is not in it: the agent records such arguments as a SHA-256 and
 a length (`Operation.hashed`). Token-shaped secrets in any field (a key in a file Jarvis read) are
 masked before the event is written or handed to a watcher (`jarvis.redact`). Recording never fails
-the caller: an event that cannot be written goes to the service log instead.
+the caller: an event that cannot be written goes to the service log instead, and so does one that
+waits more than `lock_wait_s` for the log's lock (another process holding it), so a stuck writer
+never stalls a request.
 """
 
 import contextlib
@@ -17,6 +19,7 @@ import logging
 import os
 import stat
 import threading
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +34,8 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 5 * 1024 * 1024
 GENERATIONS = 5  # older logs kept beside the current one
+LOCK_WAIT_S = 2.0
+_LOCK_POLL_S = 0.01
 _PRIVATE = 0o600
 
 
@@ -49,6 +54,24 @@ def _is_current(path: Path, status: os.stat_result) -> bool:
     except FileNotFoundError:
         return False
     return (current.st_dev, current.st_ino) == (status.st_dev, status.st_ino)
+
+
+def _lock_until(fd: int, path: Path, deadline: float) -> None:
+    """Take the exclusive lock on the open log, waiting until `deadline` (`time.monotonic`).
+
+    Raises:
+        TimeoutError: another process held the lock all that time.
+    """
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                msg = f"{path} stayed locked past the wait"
+                raise TimeoutError(msg) from None
+            time.sleep(_LOCK_POLL_S)
+        else:
+            return
 
 
 def last_event(path: Path, event: str, **match: object) -> dict[str, Any] | None:
@@ -80,16 +103,19 @@ class AuditLog:
         *,
         tags: Mapping[str, str] | None = None,
         generations: int = GENERATIONS,
+        lock_wait_s: float = LOCK_WAIT_S,
     ) -> None:
         """Log to `path`; with None, keep the events in `events` instead (tests).
 
         `tags` go on every event (`{"via": "chat"}`), over any field of the same name. A full log
-        is kept as `generations` older files (at least one).
+        is kept as `generations` older files (at least one). A write waits `lock_wait_s` at most for
+        the log's lock; after that the event goes to the service log.
         """
         super().__init__()
         self._path = path
         self._max_bytes = max_bytes
         self._generations = max(1, generations)
+        self._lock_wait_s = lock_wait_s
         self._tags = dict(tags or {})
         self._lock = threading.Lock()
         self.events: list[dict[str, object]] = []
@@ -140,11 +166,14 @@ class AuditLog:
         size check, the rotation and the write happen while no other writer holds it. A writer
         that waited while the log was rotated finds its file is no longer the log and opens the
         new one, so a full log is rotated once and no event is lost. The new log may have filled
-        in the meantime, so its size is checked again before the write.
+        in the meantime, so its size is checked again before the write. All the waiting for locks
+        together is bounded by `lock_wait_s`; a log still locked then is an `OSError`
+        (`TimeoutError`), like one that cannot be opened or written.
         """
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         data = line.encode("ascii")
-        fd = self._open_locked(path)
+        deadline = time.monotonic() + self._lock_wait_s
+        fd = self._open_locked(path, deadline)
         try:
             # Checked again after each rotation: other writers may have filled the new log
             # between this one letting go of the old log and taking the new one.
@@ -153,7 +182,7 @@ class AuditLog:
                 old, fd = fd, -1
                 with contextlib.suppress(OSError):
                     os.close(old)  # releases the old log's lock once the new one is in place
-                fd = self._open_locked(path)
+                fd = self._open_locked(path, deadline)
             os.write(fd, data)
         finally:
             if fd >= 0:
@@ -161,13 +190,17 @@ class AuditLog:
                     os.close(fd)
 
     @staticmethod
-    def _open_locked(path: Path) -> int:
-        """Open the log, private, holding its lock; retry while another writer replaces it."""
+    def _open_locked(path: Path, deadline: float) -> int:
+        """Open the log, private, holding its lock (waited for until `deadline`).
+
+        Retries while another writer replaces the log. A lock held to the deadline is a
+        `TimeoutError`.
+        """
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
         while True:
             fd = os.open(path, flags, _PRIVATE)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                _lock_until(fd, path, deadline)
                 status = os.fstat(fd)
             except BaseException:
                 os.close(fd)
