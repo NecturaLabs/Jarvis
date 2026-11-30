@@ -49,6 +49,7 @@ new request.
 import base64
 import binascii
 import collections
+import contextlib
 import functools
 import json
 import logging
@@ -59,7 +60,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
-from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, prune
+from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis.activity import call_target, describe, progress_label
 from jarvis.agent import Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement
@@ -72,7 +73,7 @@ from jarvis.secretfile import read_private
 from jarvis.t3push import Delivery
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
     from pathlib import Path
 
     from jarvis.todos import Todo
@@ -96,7 +97,8 @@ MAX_PENDING = 50  # announcements a session keeps for its next prompt
 FEED_RETRY_S = 10.0  # how long to wait before looking again for the running Jarvis
 QUESTION_S = 300.0  # how long a question waits for the owner's next prompt
 CANCEL_WAIT_S = 10.0  # how long a new prompt waits for a cancelled request to end
-CLOSE_WAIT_S = 10.0
+CLOSE_WAIT_S = 10.0  # the one deadline for every thread to end once the connection closes
+MAX_DEFERRED = 3  # prompts of one session waiting for a stopped request; more are busy
 IMAGE_TYPES = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -305,6 +307,7 @@ class _Session:
     agents: dict[str, AgentSession] = field(default_factory=dict[str, AgentSession])
     synced: float = field(default_factory=time.time)  # when its memory last matched the store
     clearing: threading.Event | None = None  # the latest `/clear` waiting for a stopped request
+    deferred: int = 0  # prompts waiting for a stopped request or a `/clear` (`MAX_DEFERRED`)
 
     def keep(self, note: Announcement | Delivery) -> None:
         """Keep this copy of the announcement for the next reply."""
@@ -396,8 +399,9 @@ class AcpServer:
             self._cancel(session, NoReason.CLOSED)
         with self._threads_lock:
             threads = list(self._threads)
+        deadline = time.monotonic() + CLOSE_WAIT_S  # one for all of them, not one each
         for thread in threads:
-            thread.join(CLOSE_WAIT_S)
+            thread.join(max(0.0, deadline - time.monotonic()))
 
     def _spawn(self, target: Callable[..., None], *args: object, name: str) -> None:
         thread = threading.Thread(target=target, args=args, name=name, daemon=True)
@@ -759,6 +763,17 @@ class AcpServer:
         except OSError, ValueError, RecursionError, TypeError:
             return {}
 
+    @contextlib.contextmanager
+    def _kept_locked(self) -> Generator[None]:
+        """Hold the store's lock (`acpstore.locked`); one that cannot be locked is read as it is."""
+        with contextlib.ExitStack() as stack:
+            if self._store is not None:
+                try:
+                    stack.enter_context(locked(self._store))
+                except OSError as exc:
+                    log.warning("the kept sessions could not be locked: %s", exc)
+            yield
+
     def _load_session(self, params: dict[str, Any]) -> dict[str, Any]:
         """Reopen a session a run before made: its mode, effort and remembered turns.
 
@@ -775,13 +790,14 @@ class AcpServer:
         full = len(self._sessions) >= MAX_SESSIONS
         if full and all(session.run is not None for session in self._sessions.values()):
             raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
-        opened = time.time()  # before the kept files are read: a forget after it is seen
-        meta = self._kept_meta(self._store, session_id) if self._store is not None else {}
-        choice = next((m for m in self._models if m.id == meta.get("model")), None)
-        choice = choice or (self._models[0] if self._models else None)
-        model = choice.id if choice is not None else ""
-        folder = _folder(params)
-        agent = self._agent_for(session_id, model, folder)
+        with self._kept_locked():  # a `/forget all` is wholly before or wholly after this read
+            opened = time.time()  # before the kept files are read: a forget after it is seen
+            meta = self._kept_meta(self._store, session_id) if self._store is not None else {}
+            choice = next((m for m in self._models if m.id == meta.get("model")), None)
+            choice = choice or (self._models[0] if self._models else None)
+            model = choice.id if choice is not None else ""
+            folder = _folder(params)
+            agent = self._agent_for(session_id, model, folder)
         effort = meta.get("effort")
         effort = effort if effort in EFFORTS else (choice.effort if choice is not None else "")
         if effort:
@@ -922,16 +938,23 @@ class AcpServer:
     # A prompt
 
     def _prompt(
-        self, request_id: str | int, params: dict[str, Any], *, stops: int | None = None
+        self,
+        request_id: str | int,
+        params: dict[str, Any],
+        *,
+        stops: int | None = None,
+        session: _Session | None = None,
     ) -> None:
         """Begin a prompt: a new request, or the owner's answer to the question being asked.
 
-        `stops` is set by a deferred prompt to reject any stop that came while it waited.
+        A deferred prompt sets `stops` to reject any stop that came while it waited, and
+        `session`, the one it was sent to: a session closed and reopened under the same id
+        meanwhile is another session, which the prompt never reaches.
 
         Raises:
             _Rpc: no such session, no list of blocks, or a request still being answered.
         """
-        session = self._session(params)
+        session = session or self._session(params)
         blocks = objs(params.get("prompt"))
         if not isinstance(params.get("prompt"), list):
             raise _Rpc(INVALID_PARAMS, "prompt is a list of content blocks")
@@ -948,10 +971,12 @@ class AcpServer:
             clearing = session.clearing
             if stops is None and clearing is not None and not clearing.is_set():
                 # A `/clear` sent earlier still waits for a stopped request: it goes first.
+                self._defer(session)
                 self._spawn(
                     self._prompt_later,
                     request_id,
                     params,
+                    session,
                     run,
                     session.stops,
                     clearing,
@@ -962,10 +987,12 @@ class AcpServer:
                 run = session.run = _Run()
             elif stops is None and run.cancel.is_set():
                 # A stopped request ends at its next check; the reader goes on meanwhile.
+                self._defer(session)
                 self._spawn(
                     self._prompt_later,
                     request_id,
                     params,
+                    session,
                     run,
                     session.stops,
                     None,
@@ -990,6 +1017,17 @@ class AcpServer:
         self._flush(session, run)  # before the request goes on and writes
         answering.answered.set()
         self._spawn(self._wait, request_id, run, name="acp-answer")
+
+    @staticmethod
+    def _defer(session: _Session) -> None:
+        """Count a prompt that will wait for a stopped request; the caller holds `session.lock`.
+
+        Raises:
+            _Rpc: `MAX_DEFERRED` prompts of this session already wait.
+        """
+        if session.deferred >= MAX_DEFERRED:
+            raise _Rpc(BUSY, "a request is still being answered")
+        session.deferred += 1
 
     def _answered_here(
         self, request_id: str | int, session: _Session, blocks: list[dict[str, Any]]
@@ -1056,10 +1094,11 @@ class AcpServer:
         finally:
             done.set()
 
-    def _prompt_later(
+    def _prompt_later(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - what a prompt waited on
         self,
         request_id: str | int,
         params: dict[str, Any],
+        session: _Session,
         old: _Run | None,
         stops: int,
         clearing: threading.Event | None,
@@ -1074,8 +1113,10 @@ class AcpServer:
             old.finished.wait(CANCEL_WAIT_S)
         if clearing is not None:
             clearing.wait(CANCEL_WAIT_S)
+        with session.lock:
+            session.deferred -= 1  # it no longer waits: what it does now counts as a prompt
         try:
-            self._prompt(request_id, params, stops=stops)
+            self._prompt(request_id, params, stops=stops, session=session)
         except _Rpc as exc:
             self._error(request_id, exc.code, exc.message)
         except Exception:

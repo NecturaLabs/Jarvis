@@ -18,7 +18,7 @@ from jarvis.web import regions
         ("Ontario", "Toronto"),
         ("Ontario, Canada", "Toronto"),
         ("Quebec province", "Montreal"),
-        ("Victoria", "Melbourne"),
+        ("Victoria state", "Melbourne"),
         ("Victoria, Australia", "Melbourne"),
         ("Georgia state", "Atlanta"),
         ("Georgia, US", "Atlanta"),
@@ -46,6 +46,7 @@ def test_a_region_is_found_by_the_ways_people_say_it(said: str, city: str) -> No
         "Georgia",  # the country
         "Washington",  # the capital, left to the geocoder
         "Quebec",  # Quebec City's own name
+        "Victoria",  # British Columbia's capital, the Seychelles' capital, Hong Kong's harbour
         "Washington, D.C.",
         "Houston",
         "Paris",
@@ -68,7 +69,13 @@ def test_every_region_has_a_real_zone_and_a_point_in_its_hemisphere() -> None:
 
 
 @pytest.mark.parametrize(
-    ("said", "city"), [("Georgia", "Atlanta"), ("Washington", "Seattle"), ("quebec", "Montreal")]
+    ("said", "city"),
+    [
+        ("Georgia", "Atlanta"),
+        ("Washington", "Seattle"),
+        ("quebec", "Montreal"),
+        ("Victoria", "Melbourne"),
+    ],
 )
 def test_a_plain_name_shared_with_a_region_offers_the_region_too(said: str, city: str) -> None:
     region = regions.also_meant(said)

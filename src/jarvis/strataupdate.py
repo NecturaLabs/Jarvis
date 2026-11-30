@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
-from jarvis import paths, services
+from jarvis import paths, ramguard, services
+from jarvis.audit import last_event
 from jarvis.secretfile import write_private_json
 
 if TYPE_CHECKING:
@@ -35,6 +36,10 @@ _SILENT = {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent
 
 class StrataUpdateError(Exception):
     """A Strata command that did not give an answer Jarvis can use."""
+
+
+class NoRoomError(StrataUpdateError):
+    """The model the test start loads does not fit in the memory that is free now."""
 
 
 class _Finished(Protocol):
@@ -178,17 +183,23 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     except (StrataUpdateError, OSError) as exc:
         return [f"note Strata update check failed: {exc}"]
     if versions.behind:
+        waiting = last_event(paths.audit_file(), "strata-update")
+        why = (
+            "; the last update waited for free memory, so close a game first"
+            if waiting and waiting.get("result") == "waiting"
+            else ""
+        )
         return [
             (
-                f"warning: Strata is out of date ({versions.describe()}); "
+                f"warning: Strata is out of date ({versions.describe()}){why}; "
                 "jarvis update --apply updates it and removes the old versions"
             )
         ]
     return [f"note Strata: up to date ({versions.describe()})"]
 
 
-def _test_config(profile: Path) -> Path | None:
-    """Write the run config Strata test-starts a new engine with: Jarvis's served profile.
+def _test_data(profile: Path) -> dict[str, object] | None:
+    """Return the run config Strata test-starts a new engine with: Jarvis's served profile.
 
     It carries Jarvis's own limits (the VRAM left free for games above all), so the test start
     does not take what a running game holds. The learned expert profile is left unwritten: a
@@ -206,15 +217,45 @@ def _test_config(profile: Path) -> Path | None:
     if "--expert-profile-save" in args:
         at = args.index("--expert-profile-save")
         del args[at : at + 2]
-    path = paths.state_dir() / "strata-update-test.json"
-    test = {
+    return {
         **data,
         "args": args,
         "args_written": args,
         "log": str(paths.state_dir() / "strata-update-test.log"),
     }
+
+
+def _test_config(profile: Path) -> Path | None:
+    """Write the run config of `_test_data`; None when Jarvis has written no profile yet."""
+    test = _test_data(profile)
+    if test is None:
+        return None
+    path = paths.state_dir() / "strata-update-test.json"
     write_private_json(path, test)
     return path
+
+
+def require_room(cfg: Config, where: str) -> None:
+    """Refuse while the model the test start loads would not fit beside what runs (ADR 0029).
+
+    The test start loads the model from a copy of the served profile, outside the unit's own
+    memory check. The memory the running server holds counts as free, since it is stopped first.
+    The refusal is audited as `ram_refused` from `where`.
+
+    Raises:
+        NoRoomError: the model does not fit, and `strata.allow_low_ram` is off.
+    """
+    profile = services.strata_profile_file()
+    data = _test_data(profile)
+    if data is None:
+        model, resident = ramguard.served_model(cfg), cfg.strata.resident_experts
+    else:
+        model, resident = ramguard.run_model(profile, data)
+    credit = ramguard.held_by_unit(services.STRATA_UNIT)
+    verdict = ramguard.check(model, cfg.strata, credit=credit, resident=resident)
+    why = ramguard.refusal(where, verdict)
+    if why:
+        raise NoRoomError(why)
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +293,28 @@ def parse_update(data: dict[str, object]) -> Result:
     return Result(engine, control, frozenset(unproven - {""}))
 
 
+def _unproven_file() -> Path:
+    return paths.state_dir() / "strata-unproven.json"
+
+
+def _remembered() -> frozenset[str]:
+    """Return the engines installed without a full test start that no run has proven since."""
+    try:
+        loaded: object = json.loads(_unproven_file().read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return frozenset()
+    raw = cast("dict[str, object]", loaded).get("engines") if isinstance(loaded, dict) else None
+    names = cast("list[object]", raw) if isinstance(raw, list) else []
+    return frozenset(n for n in names if isinstance(n, str) and n)
+
+
+def _remember(folders: frozenset[str]) -> None:
+    if folders:
+        write_private_json(_unproven_file(), {"engines": sorted(folders)})
+    else:
+        _unproven_file().unlink(missing_ok=True)
+
+
 def update(cfg: Config, launch: Launch) -> Result:
     """Install the newer engine and Control; Strata test-starts the engine before switching.
 
@@ -266,7 +329,9 @@ def update(cfg: Config, launch: Launch) -> Result:
     finally:
         if test is not None:
             test.unlink(missing_ok=True)
-    return parse_update(_answer(code, out, err, "update"))
+    done = parse_update(_answer(code, out, err, "update"))
+    _remember(_remembered() | done.unproven)  # the next apply must still keep its fallback
+    return done
 
 
 def _engines(cfg: Config, launch: Launch) -> list[dict[str, object]]:
@@ -315,24 +380,47 @@ def _old_controls(cfg: Config) -> list[Path]:
     ]
 
 
+def _needed(cfg: Config, folder: Path) -> bool:
+    """Whether a run config still names a file in `folder` that the version in use does not have.
+
+    It says so on stderr; the folder then stays.
+    """
+    stranded = services.stranded_files(cfg, folder)
+    if stranded:
+        print(
+            f"jarvis: kept {folder.parent.name} {folder.name}: a Strata run config still names "
+            f"{stranded[0]}",
+            file=sys.stderr,
+        )
+    return bool(stranded)
+
+
 def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) -> list[str]:
     """Remove the engines and Control versions that are not in use; return what went.
 
     Engines go through `strata components remove`, which refuses the one in use, a running one and
-    a pinned choice. An engine `keep` names (installed without a full test start) stays, and so
-    does the engine before it, which Strata falls back to if the new one fails its first start.
-    A `StrataUpdateError` says Strata could not list its engines.
+    a pinned choice. An engine installed without a full test start stays unproven, and so does the
+    engine before it, which Strata falls back to if the new one fails its first start. `keep`
+    names the ones this apply installed; earlier ones are remembered until they have run. A
+    version a run config of either mode still names a file in, which the version in use lacks,
+    stays too. A `StrataUpdateError` says Strata could not list its engines.
     """
     removed: list[str] = []
     engines = _engines(cfg, launch)
-    cautious = {str(e.get("family")) for e in engines if e.get("folder") in keep}
+    present = {_text(e.get("folder")) for e in engines}
+    ran = {_text(e.get("folder")) for e in engines if e.get("running")}
+    earlier = {f for f in _remembered() - keep if f in present and f not in ran}
+    unproven = keep | earlier
+    _remember(frozenset(unproven))
+    cautious = {str(e.get("family")) for e in engines if e.get("folder") in unproven}
+    root = services.strata_components(cfg)
     for engine in engines:
         folder = _text(engine.get("folder"))
         if not folder or not engine.get("can_delete") or engine.get("newest"):
             continue
         if engine.get("active") or engine.get("running") or engine.get("pinned"):
             continue
-        if str(engine.get("family")) in cautious:
+        if str(engine.get("family")) in cautious or _needed(cfg, root / "engine" / folder):
             continue
         code, out, err = _strata(
             cfg, launch, "components", "remove", folder, "--json", timeout=REMOVE_S
@@ -344,6 +432,8 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
             continue
         removed.append(f"engine {folder}")
     for folder in _old_controls(cfg):
+        if _needed(cfg, folder):
+            continue
         shutil.rmtree(folder)
         removed.append(f"Control {folder.name}")
     return removed

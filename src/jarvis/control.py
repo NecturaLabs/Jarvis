@@ -50,9 +50,10 @@ STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading"
 COMMANDS = ("status", "pause", "resume", "hush", "confirm")
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
+MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
 STREAM_POLL_S = 1.0  # how often a stream looks whether its client has gone
 MAX_LINE = 1024  # bytes of one request
-TIMEOUT_S = 2.0  # how long one connection may take to send its line
+TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
 _UCRED = struct.Struct("3i")  # pid, uid, gid
 
@@ -421,8 +422,19 @@ def _descends(pid: int, me: int, proc: Path) -> bool:
 
 
 def _read_line(conn: socket.socket) -> bytes | None:
+    """Read one request line within `TIMEOUT_S` in all, not per read.
+
+    Raises:
+        TimeoutError: the line did not end in time (a client that sends a byte now and then).
+    """
+    deadline = time.monotonic() + TIMEOUT_S
     data = b""
     while b"\n" not in data:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            msg = "the request line took too long"
+            raise TimeoutError(msg)
+        conn.settimeout(left)
         chunk = conn.recv(MAX_LINE + 1 - len(data))
         if not chunk:
             break
@@ -430,6 +442,14 @@ def _read_line(conn: socket.socket) -> bytes | None:
         if len(data) > MAX_LINE:
             return None
     return data.split(b"\n", 1)[0]
+
+
+def _turn_away(conn: socket.socket) -> None:
+    """Tell a client past `MAX_CONNECTIONS` to try again, without a thread of its own."""
+    with conn, contextlib.suppress(OSError):
+        conn.settimeout(0.2)  # the line is tiny, but a stalled client must not hold the accept
+        refusal = {"ok": False, "error": f"too many connections (at most {MAX_CONNECTIONS})"}
+        conn.sendall(json.dumps(refusal).encode() + b"\n")
 
 
 def _command(line: bytes | None) -> str | None:
@@ -489,6 +509,8 @@ class ControlServer:
         self._audit = audit or _NoAudit()
         self._hub = hub or announce.HUB
         self._streams = threading.BoundedSemaphore(MAX_SUBSCRIBERS)
+        self._live = 0  # connection threads running now (`MAX_CONNECTIONS`)
+        self._live_lock = threading.Lock()
         self._sock: socket.socket | None = None
         self._lock_fd: int | None = None
         self._thread: threading.Thread | None = None
@@ -547,9 +569,19 @@ class ControlServer:
             except OSError:
                 return  # closed
             # Each connection on its own thread: a slow `status` never holds up a `hush`.
+            if not self._admit():
+                _turn_away(conn)
+                continue
             threading.Thread(
                 target=self._connection, args=(conn,), name="jarvis-control-conn", daemon=True
             ).start()
+
+    def _admit(self) -> bool:
+        with self._live_lock:
+            if self._live >= MAX_CONNECTIONS:
+                return False
+            self._live += 1
+            return True
 
     def _connection(self, conn: socket.socket) -> None:
         with conn:
@@ -559,6 +591,9 @@ class ControlServer:
                 log.info("control connection failed: %s", exc)
             except Exception:
                 log.exception("control connection failed")
+            finally:
+                with self._live_lock:
+                    self._live -= 1
 
     def _answer(self, conn: socket.socket) -> None:
         peer = peer_credentials(conn)
@@ -566,8 +601,8 @@ class ControlServer:
             log.warning("refused a control connection from another user")
             self._audit.record("control_refused", peer_uid=None if peer is None else peer[1])
             return
-        conn.settimeout(TIMEOUT_S)
         line = _read_line(conn)
+        conn.settimeout(TIMEOUT_S)  # the reply, or a stream's writes, to a client that stalls
         command = _command(line)
         if command == SUBSCRIBE:
             self._stream(conn, _after(line))
@@ -639,7 +674,9 @@ def send(command: str, path: Path | None = None, timeout: float = 10.0) -> dict[
         except OSError:
             return None
         try:
-            conn.sendall(json.dumps({"command": command}).encode() + b"\n")
+            # A Jarvis with no room hangs up after its refusal, maybe before this line is written.
+            with contextlib.suppress(BrokenPipeError):
+                conn.sendall(json.dumps({"command": command}).encode() + b"\n")
             line = _read_reply(conn)
         except OSError:
             return {"ok": False, "error": "Jarvis did not answer in time"}

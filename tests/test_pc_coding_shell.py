@@ -9,7 +9,15 @@ import pytest
 
 from jarvis.config import CodingShellConfig, FilesConfig
 from jarvis.operations import OperationError, Result, request_scope
-from jarvis.pc.coding_shell import FENCE, FENCED, LANDLOCK_ABI, PYTHON, SANDBOX_HOME, CodingShell
+from jarvis.pc.coding_shell import (
+    FENCE,
+    FENCED,
+    LANDLOCK_ABI,
+    OUTSIDE_TEXT,
+    PYTHON,
+    SANDBOX_HOME,
+    CodingShell,
+)
 from jarvis.pc.files import Boundary
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
 from jarvis.policy import OpClass, Origin
@@ -71,7 +79,7 @@ def test_a_command_runs_in_the_project_folder_inside_the_sandbox(home: Path) -> 
     assert "--die-with-parent" in argv
     assert "--clearenv" in argv
     binds = [argv[i + 1 : i + 3] for i, part in enumerate(argv) if part == "--bind"]
-    assert binds == [[str(project), str(project)]]  # the only place it can write
+    assert binds == [[str(project), str(project)]]  # the only place it can write (no .git here)
     usr, home_at = argv.index("/usr"), argv.index("HOME")
     assert argv[usr - 1 : usr + 2] == ["--ro-bind", "/usr", "/usr"]
     assert argv[home_at - 1 : home_at + 2] == ["--setenv", "HOME", SANDBOX_HOME]
@@ -83,6 +91,61 @@ def test_a_command_runs_in_the_project_folder_inside_the_sandbox(home: Path) -> 
     assert "--share-net" in argv
     assert result.origin is Origin.SHELL
     assert result.ok
+
+
+def _repository(project: Path) -> Path:
+    """Make the git folder of a repository with a submodule and a worktree, by hand."""
+    git = project / ".git"
+    for gitdir in (git, git / "modules" / "lib" / "core", git / "worktrees" / "side"):
+        (gitdir / "hooks").mkdir(parents=True)
+        (gitdir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (gitdir / "config").write_text("[core]\n", encoding="utf-8")
+    (git / "info").mkdir()
+    return git
+
+
+def _mounts(argv: list[str], kind: str) -> list[str]:
+    return [argv[i + 1] for i, part in enumerate(argv) if part == kind]
+
+
+def test_gits_own_configuration_and_hooks_are_read_only_in_the_sandbox(home: Path) -> None:
+    # A command could plant `core.fsmonitor` or a hook that runs, unsandboxed, at the owner's
+    # next `git status` (the logic audit's MA-1).
+    project = home / "Projects" / "game"
+    git = _repository(project)
+    shell = _shell(home, FakeRunner())
+
+    argv = shell.command_line("git commit -m x", project, "unit")
+
+    assert str(git) in _mounts(argv, "--bind")  # a mount point: it cannot be renamed away
+    read_only = _mounts(argv, "--ro-bind")
+    for gitdir in (git, git / "modules" / "lib" / "core", git / "worktrees" / "side"):
+        assert str(gitdir / "config") in read_only
+        assert str(gitdir / "hooks") in read_only
+    assert str(git / "info") in read_only
+    assert argv.index(str(project)) < argv.index(str(git / "config"))  # laid over the project
+
+
+def test_a_missing_hooks_folder_is_made_read_only_and_empty(home: Path) -> None:
+    project = home / "Projects" / "game"
+    git = _repository(project)
+    (git / "hooks").rmdir()
+
+    argv = _shell(home, FakeRunner()).command_line("ls", project, "unit")
+
+    assert str(git / "hooks") in _mounts(argv, "--tmpfs")
+    assert str(git / "hooks") in _mounts(argv, "--remount-ro")
+
+
+def test_a_command_after_outside_text_is_serious(home: Path) -> None:
+    # Under bypassed consent an injected command must still be asked (the audit's CORE-3).
+    op = _shell(home, FakeRunner()).operations()[0]
+    assert op.serious is not None
+
+    with request_scope(foreign=False, words="fix the build") as request:
+        assert not op.serious({"command": "bun test"})
+        request.saw(Origin.WEB.value)
+        assert op.serious({"command": "bun test"}) == OUTSIDE_TEXT
 
 
 @pytest.mark.parametrize("where", ["Projects", "secret", "Projects/notes.txt", "Projects/none"])
@@ -199,3 +262,29 @@ def test_real_the_sandbox_writes_only_the_project_and_sees_no_home(tmp_path: Pat
     for leak in ("SECRET-READ", "USR-WRITTEN", "keep out"):
         assert leak not in result.text
     assert result.text.rstrip().endswith("0\ndone")  # an empty home of its own
+
+
+@pytest.mark.local
+def test_real_git_config_and_hooks_cannot_be_changed_in_the_sandbox(tmp_path: Path) -> None:
+    project = tmp_path / "Projects" / "game"
+    project.mkdir(parents=True)
+    files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path / "Projects")])
+    shell = CodingShell(
+        CodingShellConfig(tool_paths=[]),
+        Boundary.of(files, tmp_path, workspace=False),
+        max_chars=4000,
+    )
+    assert _run(shell, "git init -q", str(project)).ok  # the guard covers a repository found
+    command = (
+        "echo a > a.txt && git add a.txt && git commit -qm first && echo COMMITTED; "
+        "git config core.fsmonitor 'touch planted' 2>/dev/null && echo CONFIG-WRITTEN; "
+        "(echo x > .git/hooks/post-checkout) 2>/dev/null && echo HOOK-WRITTEN; "
+        "mv .git moved 2>/dev/null && echo GIT-MOVED; echo done"
+    )
+
+    result = _run(shell, command, str(project))
+
+    assert "COMMITTED" in result.text, result.text
+    for planted in ("CONFIG-WRITTEN", "HOOK-WRITTEN", "GIT-MOVED"):
+        assert planted not in result.text
+    assert "fsmonitor" not in (project / ".git" / "config").read_text(encoding="utf-8")

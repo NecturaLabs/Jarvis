@@ -15,8 +15,15 @@ if TYPE_CHECKING:
 
 
 def write_private(path: Path, data: str) -> None:
-    """Write `data` to `path` atomically with mode 0600, creating a 0700 parent."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """Write `data` to `path` atomically with mode 0600, making any missing folders 0700."""
+    missing: list[Path] = []
+    for folder in (path.parent, *path.parent.parents):
+        if folder.is_dir():
+            break
+        missing.append(folder)
+    # `parents=True` would give the folders above the last one the default mode.
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o700, exist_ok=True)
     write_atomic(path, data, 0o600)
 
 
@@ -29,7 +36,7 @@ def read_private(path: Path) -> str | None:
     Raises:
         PermissionError: the file is a symbolic link, is not a regular file, belongs to another
             user or is readable by group or others.
-        OSError: the file could not be opened for another reason.
+        OSError: the file could not be opened or is not text, for another reason.
     """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -48,7 +55,11 @@ def read_private(path: Path) -> str | None:
         if status.st_mode & 0o077:
             msg = f"{path} must be private (chmod 600)"
             raise PermissionError(msg)
-        return handle.read()
+        try:
+            return handle.read()
+        except UnicodeDecodeError as exc:
+            msg = f"{path} is not text"
+            raise OSError(msg) from exc
 
 
 def write_private_json(path: Path, value: dict[str, object]) -> None:
