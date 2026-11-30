@@ -48,6 +48,13 @@ def test_a_lone_surrogate_in_an_argument_is_an_argument_error(*, verbatim: bool)
         validate_args(op, {"query": "ab\ud800c"})
 
 
+def test_a_lone_surrogate_in_an_array_item_is_an_argument_error() -> None:
+    op = _op({"items": {"type": "array", "items": {"type": "string"}, "maxItems": 5}}, ["items"])
+
+    with pytest.raises(ArgumentError, match="broken character"):
+        validate_args(op, {"items": ["ok", "a\ud800"]})
+
+
 def test_valid_arguments_are_cleaned() -> None:
     args = {"query": "  low tide ", "kind": "track", "percent": 40.0, "on": True}
     assert validate_args(PLAY, args) == {

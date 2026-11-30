@@ -439,7 +439,9 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
     if not isinstance(value, str):
         raise ArgumentError(f"{name} must be a string")
     if _LONE_SURROGATE.search(value):  # half a UTF-16 pair: it cannot be written, sent or shown
-        raise ArgumentError(f"{name} holds a broken character")
+        raise ArgumentError(
+            f"{name} holds a broken character: write an emoji whole, or leave it out"
+        )
     text = value if verbatim else value.strip()
     least = spec.get("minLength", 0)
     if not text.strip() and least > 0:
