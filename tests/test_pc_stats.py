@@ -92,6 +92,29 @@ def test_pc_stats_reports_the_load_with_a_real_cpu_share(tmp_path: Path) -> None
     assert "The CPU is at 12 percent" in result.spoken
 
 
+def test_a_later_call_reports_the_cpu_now_not_since_the_last_call(tmp_path: Path) -> None:
+    proc, sys = _tree(tmp_path)
+    clock = {"idle": 900, "busy": 100}
+
+    def write() -> None:
+        (proc / "stat").write_text(
+            f"cpu  {clock['busy']} 0 0 {clock['idle']} 0 0 0 0 0 0\n", encoding="utf-8"
+        )
+
+    def wait(_seconds: float) -> None:
+        clock["busy"] += 25  # the CPU is busy for a quarter of a second of every call
+        write()
+
+    ops = StatsOps(Sampler(proc, sys), proc=proc, wait=wait, disks=list)
+    ops.stats({"programs": False})
+    clock["idle"] += 360_000  # an hour of idle goes by before the next question
+    write()
+
+    second = ops.stats({"programs": False})
+
+    assert "100 percent busy" in second.text  # not the hour's average, a few percent at most
+
+
 def test_sizes_are_in_the_units_people_say(tmp_path: Path) -> None:
     (op,) = _stats(tmp_path)[0].operations()
 
@@ -114,7 +137,7 @@ def test_more_work_than_the_cpu_can_run_is_said_in_words(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ops, _ = _stats(tmp_path)
-    (tmp_path / "proc" / "loadavg").write_text("40.50 12.00 6.00 9/900 1234\n", encoding="utf-8")
+    (tmp_path / "proc" / "loadavg").write_text("40.50 12.00 6.00 40/900 1234\n", encoding="utf-8")
     monkeypatch.setattr(stats.os, "cpu_count", lambda: 16)
     (op,) = ops.operations()
 
@@ -123,6 +146,21 @@ def test_more_work_than_the_cpu_can_run_is_said_in_words(
     assert "40.50" not in result.text
     assert "more work waiting than its 16 threads can run at once" in result.text
     assert "Worth a look: the CPU has more work than it can run at once." in result.text
+
+
+def test_tasks_stalled_on_a_disk_are_not_more_work_than_the_cpu_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ops, _ = _stats(tmp_path)
+    # The load average counts tasks waiting on a disk; only 2 of the 900 tasks can run now.
+    (tmp_path / "proc" / "loadavg").write_text("40.50 12.00 6.00 2/900 1234\n", encoding="utf-8")
+    monkeypatch.setattr(stats.os, "cpu_count", lambda: 16)
+    (op,) = ops.operations()
+
+    result = op.run(validate_args(op, {}))
+
+    assert "more work" not in result.text
+    assert "Worth a look" not in result.text
 
 
 def test_a_pc_with_room_everywhere_says_so_first_when_spoken(tmp_path: Path) -> None:

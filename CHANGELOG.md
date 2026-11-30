@@ -457,6 +457,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking how the CPU is doing again later gives its load right now, not an average since you last asked
+  (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
+  Jarvis call an idle CPU overloaded.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
   ("Perfect." three times), instead of being cut short as if the model were repeating itself.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,

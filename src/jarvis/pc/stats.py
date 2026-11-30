@@ -218,10 +218,11 @@ class StatsOps:
         origin, as `find_processes` does. The processor's name is made safe (`_safe_name`) and
         stays the tool's own words, so asking how the PC is doing blocks nothing that follows.
         """
+        # The sampler reports the CPU since its last sample, which may be hours ago: read once to
+        # start the window, wait, and read again, so the figure is the load now.
+        self._sampler.sample()
+        self._wait(CPU_WINDOW_S)
         sample = self._sampler.sample()
-        if sample.cpu_percent is None:
-            self._wait(CPU_WINDOW_S)
-            sample = self._sampler.sample()
         specs = self._sampler.specs()
         swamped = self._swamped()
         about = str(args.get("about", ""))
@@ -264,11 +265,17 @@ class StatsOps:
         )
 
     def _swamped(self) -> bool:
-        """Whether more work has waited over the last minute than the CPU's threads can run."""
-        load = self._read("loadavg")[:1]
-        threads = os.cpu_count()
-        with contextlib.suppress(ValueError):
-            return bool(load and threads) and float(load[0]) > (threads or 0)
+        """Whether more work has waited over the last minute than the CPU's threads can run.
+
+        The load average also counts tasks waiting on a disk, so it alone would call an idle CPU
+        swamped beside a stalled share. It must be high and the tasks that can run right now (the
+        first number of `loadavg`'s fourth field) must be more than the threads as well.
+        """
+        fields = self._read("loadavg")
+        threads = os.cpu_count() or 0
+        with contextlib.suppress(ValueError, IndexError):
+            runnable = int(fields[3].split("/")[0])
+            return threads > 0 and float(fields[0]) > threads and runnable > threads
         return False
 
     @staticmethod
