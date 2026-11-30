@@ -250,7 +250,7 @@ def test_a_failing_look_up_is_reported_for_itself_only() -> None:
     agent.handle("look both up", NO_CONFIRM)
 
     tools = _tool_messages(model)
-    assert tools[0]["content"] == "Failed: the site is down"
+    assert tools[0]["content"] == "Failed: the site is down."
     assert "b found 2" in tools[1]["content"]
     assert "tool_failed" in _events(audit)
 
@@ -326,7 +326,9 @@ def test_a_look_up_that_crashes_is_reported_as_an_internal_error() -> None:
     agent.handle("look both up", NO_CONFIRM)
 
     tools = _tool_messages(model)
-    assert tools[0]["content"] == "Failed: an internal error."
+    assert tools[0]["content"] == (
+        "Failed: an internal error stopped it. Tell the owner in a few words."
+    )
     assert "b found 2" in tools[1]["content"]
 
 
@@ -341,7 +343,7 @@ def test_a_group_over_the_cap_on_tool_calls_runs_only_what_fits() -> None:
 
     assert "start a" in board.log
     assert "start b" not in board.log
-    assert "too many actions" in _tool_messages(model)[1]["content"]
+    assert "already took as many actions as one may" in _tool_messages(model)[1]["content"]
 
 
 def test_a_no_in_a_group_declines_the_later_questions_unasked() -> None:

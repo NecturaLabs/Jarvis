@@ -56,6 +56,7 @@ from jarvis.operations import (
     Lyric,
     Operation,
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     Registry,
     Result,
@@ -548,7 +549,7 @@ def test_unknown_operation_is_refused_and_reported() -> None:
     assert "tool_denied" in _events(audit)
     tool_message = model.seen[1][-1]
     assert tool_message["role"] == "tool"
-    assert "no operation" in tool_message["content"]
+    assert tool_message["content"].startswith("Not run: there is no tool with that name.")
 
 
 def test_invalid_arguments_never_run() -> None:
@@ -932,6 +933,63 @@ def test_uncertain_outcome_is_reported_not_retried() -> None:
     assert len(counter.runs) == 1
     assert "tool_uncertain" in _events(audit)
     assert model.seen[1][-1]["content"].startswith("Uncertain")
+
+
+def test_uncertain_outcome_names_what_may_not_have_gone_through() -> None:
+    model = ScriptedModel([_call("next"), _say("Unsure.")])
+    op = Counter().op(
+        "next", error=UncertainOutcomeError("timeout"), summary=lambda _args: "skip this song"
+    )
+    agent, _ = _agent(model, [op])
+
+    agent.handle("skip", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == (
+        "Uncertain: it may or may not have gone through (skip this song). Don't try it again; "
+        "tell the owner it may not have worked."
+    )
+
+
+def test_a_refusal_raised_by_an_operation_reads_refused_not_failed() -> None:
+    model = ScriptedModel([_call("clear"), _say("Only you can.")])
+    op = Counter().op("clear", error=OperationRefusedError("only the owner can clear it"))
+    agent, _ = _agent(model, [op])
+
+    agent.handle("clear", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == "Refused: only the owner can clear it."
+
+
+def _noted(origin: Origin, error: Exception | None = None) -> Operation:
+    def run(_args: dict[str, Any]) -> Result:
+        if error is not None:
+            raise error
+        return Result("first part", origin, note="(More follows: page with part 2.)")
+
+    return Operation("page", "page", {"type": "object", "properties": {}}, run, side_effect=False)
+
+
+def test_a_note_follows_the_data_wrapper_of_outside_text() -> None:
+    model = ScriptedModel([_call("page"), _say("Here.")])
+    agent, _ = _agent(model, [_noted(Origin.WEB)])
+
+    agent.handle("read it", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == (
+        '<data origin="web">first part</data>\n(More follows: page with part 2.)'
+    )
+
+
+def test_a_note_on_a_failure_follows_its_text() -> None:
+    error = OperationError("the file is too long", note="Read it with from_line=200.")
+    model = ScriptedModel([_call("page"), _say("Long.")])
+    agent, _ = _agent(model, [_noted(Origin.TOOL_STATUS, error)])
+
+    agent.handle("read it", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == (
+        "Failed: the file is too long.\nRead it with from_line=200."
+    )
 
 
 def test_history_records_what_was_actually_done() -> None:
@@ -2499,7 +2557,9 @@ def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
     agent.handle("like this", NO_CONFIRM)
 
     assert len(counter.runs) == 1
-    assert model.seen[2][-1]["content"] == "Error: this exact call was already made."
+    assert model.seen[2][-1]["content"] == (
+        "Not run: this exact call was already made in this request. Use its result above."
+    )
 
 
 def test_a_denied_operation_never_reads_its_target() -> None:
@@ -4634,7 +4694,9 @@ def test_an_effort_these_limits_do_not_offer_is_not_taken() -> None:
     agent.handle("think hard", NO_CONFIRM)
 
     assert model.thinking == [None, None]
-    assert _tool_texts(model) == ["Error: effort must be one of: medium."]
+    assert _tool_texts(model) == [
+        "Not run: effort must be one of medium. Call it again with one of them."
+    ]
     assert "thinking_raised" not in _events(audit)
 
 

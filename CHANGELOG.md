@@ -770,6 +770,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
+  `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
+  not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of
+  sitting inside its data wrapper, where the model was told never to follow them.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

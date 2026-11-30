@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from jarvis import shortcuts
+from jarvis import shortcuts, wording
 from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
@@ -48,6 +48,7 @@ from jarvis.operations import (
     UNASKED_ARG,
     ArgumentError,
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
@@ -179,12 +180,12 @@ _VOLUME_HEARD = Result(
 )
 CALL_AS_TEXT = (
     "System check: your last answer wrote a tool call as text, so it did not run and the owner "
-    "heard none of it. Make the call as a tool call, or answer the owner in words."
+    "got none of it. Make the call as a tool call, or answer the owner in words."
 )
 NO_ACTION_REMINDER = (
-    "System check: you called no tool in this request, so nothing has changed. If I asked for an "
-    "action, call the right tool now. Otherwise answer without saying that anything was done. "
-    "The owner has not seen your last reply, so give your answer in full."
+    "System check: you called no tool in this request, so nothing has changed. If the owner "
+    "asked for an action, call the right tool now. Otherwise answer without saying that anything "
+    "was done. The owner has not seen your last reply, so give your answer in full."
 )
 SUMMARY_PROMPT = (
     "You keep the memory of a conversation between the owner and their assistant. Write a "
@@ -204,8 +205,9 @@ NO_SOUND = (
 )
 LOOKED_REMINDER = (
     "System check: the tools you called in this request only look things up, so nothing has "
-    "changed. If I asked for an action, call the right tool now. Otherwise answer without saying "
-    "that anything was done. The owner has not seen your last reply, so give your answer in full."
+    "changed. If the owner asked for an action, call the right tool now. Otherwise answer "
+    "without saying that anything was done. The owner has not seen your last reply, so give "
+    "your answer in full."
 )
 
 _LEAD = (
@@ -775,6 +777,23 @@ class _ReplyStream:
                 self._speak(piece.strip())
             if self._hooks.draft is not None:
                 self._hooks.draft(self.spoken)
+
+
+def _uncertain(op: Operation, args: dict[str, Any]) -> str:
+    """Return what the model is told when `op` may or may not have taken effect: what it was."""
+    try:
+        what = op.spoken_summary(args).strip().rstrip(".")
+    except Exception:
+        log.exception("the summary of %s failed", op.name)
+        what = ""
+    reason = (
+        f"it may or may not have gone through ({what})"
+        if what
+        else ("it may or may not have gone through")
+    )
+    return wording.line(
+        wording.UNCERTAIN, reason, "Don't try it again; tell the owner it may not have worked."
+    )
 
 
 def _wrapped(origin: str, text: str, cap: int) -> str:
@@ -1390,7 +1409,8 @@ def _caught(run: Callable[[dict[str, Any]], Result], args: dict[str, Any]) -> _C
 
 _REFUSALS = {
     Verdict.DENY: Result(
-        "Refused: the owner's boundaries do not allow this.",
+        "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in "
+        "their settings.",
         ok=False,
         spoken="That one is switched off in your settings.",
     ),
@@ -1410,11 +1430,14 @@ _SERIOUS_DECLINED = Result(
     spoken="Okay, I'll leave it.",
 )
 _SERIOUS_HEARD = Result(
-    "Refused: only the owner's own request can do this, not one heard in PC audio.",
+    "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
+    "Tell the owner they can ask for it themselves.",
     ok=False,
     spoken="Only you can ask me for that one.",
 )
-_REPEATED = Result("Error: this exact call was already made.", ok=False)
+_REPEATED = Result(
+    "Not run: this exact call was already made in this request. Use its result above.", ok=False
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2712,7 +2735,7 @@ class Agent:
         if type(content_limit) is int:
             part = min(part, content_limit)
         note = (
-            f"Error: this call was cut off at the length limit of one answer (about {chars} "
+            f"Not run: this call was cut off at the length limit of one answer (about {chars} "
             "characters), so it was not run. Send long text in parts, each in its own call and "
             f"at most about {part} characters"
         )
@@ -2913,7 +2936,9 @@ class Agent:
                 if result.spoken:
                     turn.done.append(result.spoken)
         text = self._with_look(result, turn)
-        body = text[: self._limits.tool_text_chars]
+        note = f"\n{result.note}" if result.note else ""
+        cap = max(0, self._limits.tool_text_chars - len(note))
+        body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:
             turn.untrusted = True
             # A process listing is remembered as such only when nothing else outside came in.
@@ -2922,7 +2947,8 @@ class Agent:
             if turn.request is not None:
                 turn.request.saw(result.origin.value)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            body = _wrapped(result.origin.value, text, self._limits.tool_text_chars)
+            body = _wrapped(result.origin.value, text, cap)
+        body += note  # Jarvis's own word about the call, after the data wrapper
         turn.messages.append(
             {
                 "role": "tool",
@@ -3003,7 +3029,10 @@ class Agent:
         wanted = next((t for t in self._limits.raised if t.effort == result.effort), None)
         if wanted is None:
             offered = ", ".join(level.effort for level in self._limits.raised) or "none"
-            return Result(f"Error: effort must be one of: {offered}.", ok=False)
+            return Result(
+                f"Not run: effort must be one of {offered}. Call it again with one of them.",
+                ok=False,
+            )
         if now is not None and _THINKING.index(now.effort) >= _THINKING.index(wanted.effort):
             return Result(f"Already thinking at {now.effort} effort; go on with the request.")
         turn.thinking = wanted
@@ -3080,7 +3109,9 @@ class Agent:
         group = group_name(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
         if group is None:
-            return Result("Error: there is no operation with that name.", ok=False)
+            return Result(
+                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
+            )
         return Result(
             f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
             f'use_tools with groups ["{group}"] (with any other group the request needs), then '
@@ -3195,9 +3226,15 @@ class Agent:
         turn.calls += 1
         if turn.calls > self._limits.max_tool_calls:
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
-            return Result("Error: too many actions in one request, so this was not run.", ok=False)
+            return Result(
+                "Not run: this request already took as many actions as one may. Tell the owner "
+                "what is left.",
+                ok=False,
+            )
         if self._clock() - turn.started > turn.limit_s:
-            return Result("Error: the request ran out of time, so this was not run.", ok=False)
+            return Result(
+                "Not run: this request ran out of time. Tell the owner what is left.", ok=False
+            )
         return self._decided(call, hooks, turn, taint=taint)
 
     @staticmethod
@@ -3238,15 +3275,23 @@ class Agent:
         if op is None:
             reason = decide(None, name, self._overrides, untrusted_in_context=True).reason
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
-            return Result("Error: there is no operation with that name.", ok=False)
+            return Result(
+                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
+            )
         try:
             args = validate_args(op, self._arguments(function))
         except ArgumentError as exc:
             self._audit.record("tool_rejected", op=name, reason=str(exc))
-            return Result(f"Error: {exc}.", ok=False)
+            return Result(
+                wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
+                ok=False,
+            )
         except ValueError, TypeError, RecursionError:
             self._audit.record("tool_rejected", op=name, reason="arguments are not JSON")
-            return Result("Error: arguments were not valid JSON.", ok=False)
+            return Result(
+                "Not run: the arguments were not valid JSON. Call it again with valid JSON.",
+                ok=False,
+            )
         return op, args
 
     def _decided(
@@ -3579,22 +3624,35 @@ class Agent:
         except UncertainOutcomeError as exc:
             self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
             log.warning("%s may or may not have gone through: %s", op.name, exc)
-            return _Failed(
-                Result("Uncertain: it may not have gone through; do not retry it.", ok=False)
-            )
+            return _Failed(Result(_uncertain(op, args), ok=False))
         except OperationStoppedError as exc:
             self._audit.record(
                 "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]
             )
             log.info("%s was stopped: %s", op.name, exc)
-            return _Failed(Result(f"Stopped: {exc}.", ok=False))
+            return _Failed(Result(wording.line(wording.STOPPED, str(exc)), ok=False))
         except OperationError as exc:
             self._audit.record(
                 "tool_failed", op=op.name, action=digest, error=str(exc)[:MAX_AUDIT_TEXT]
             )
             log.warning("%s failed: %s", op.name, exc)
-            return _Failed(Result(f"Failed: {exc}", exc.origin, ok=False))
+            prefix = wording.REFUSED if isinstance(exc, OperationRefusedError) else wording.FAILED
+            # Outside words are passed on as they came; Jarvis's own get the one shape.
+            reason = str(exc)
+            text = (
+                wording.line(prefix, reason)
+                if exc.origin in TRUSTED_ORIGINS
+                else f"{prefix}: {reason}"
+            )
+            return _Failed(Result(text, exc.origin, ok=False, note=exc.note))
         except Exception as exc:
             self._audit.record("tool_failed", op=op.name, action=digest, error=type(exc).__name__)
             log.exception("%s raised an unexpected error", op.name)
-            return _Failed(Result("Failed: an internal error.", ok=False))
+            return _Failed(
+                Result(
+                    wording.line(
+                        wording.FAILED, "an internal error stopped it", wording.TELL_OWNER
+                    ),
+                    ok=False,
+                )
+            )

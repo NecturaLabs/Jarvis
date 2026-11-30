@@ -191,6 +191,7 @@ All paths are under `src/jarvis/`. The tables say what a module owns and what it
 | `redact.py` | `redact` and `redact_value`: mask token-shaped secrets (private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's password) in what the audit log keeps; a long token keeps its first 6 and last 4 characters, each mask says `[redacted]`. | Mask what the model reads. |
 | `secretfile.py` | `write_private` and `read_private`: mode 0600 files, symlinks and foreign owners refused; the Strata API key reader. |
 | `jsonutil.py` | `obj` and `objs`: typed access to JSON from outside. |
+| `wording.py` | The one shape of a tool result that did not do what was asked: the prefixes `Refused`, `Failed`, `Not run`, `Uncertain` and `Stopped`, `line` (prefix, reason, one next step), the next steps, and `owner_only` for what only the owner's own request can do. An operation raises the reason and step; the agent adds the prefix. |
 
 ## The voice loop
 

@@ -72,16 +72,28 @@ class OperationStoppedError(Exception):
 
 
 class OperationError(Exception):
-    """An operation could not do what was asked; the message is what the model is told.
+    """An operation tried and could not do what was asked; the message is what the model is told.
 
+    The message is the reason and at most one next step (`wording`); the agent adds `Failed:`.
     `origin` says where the message's words come from: Jarvis's own status text unless the
-    operation passes on text an outside service wrote.
+    operation passes on text an outside service wrote. `note` is Jarvis's own word to the model
+    about the call (how to read on, what to try), kept outside the data wrapper of outside text.
     """
 
-    def __init__(self, message: str, *, origin: Origin = Origin.TOOL_STATUS) -> None:
-        """Keep the message and the origin of its words."""
+    def __init__(
+        self, message: str, *, origin: Origin = Origin.TOOL_STATUS, note: str = ""
+    ) -> None:
+        """Keep the message, the origin of its words and Jarvis's own note."""
         super().__init__(message)
         self.origin = origin
+        self.note = note
+
+
+class OperationRefusedError(OperationError):
+    """An operation would not do what was asked: the request's origin or a boundary forbids it.
+
+    The agent adds `Refused:` instead of `Failed:`; nothing was tried.
+    """
 
 
 UNASKED_ARG = "unasked"  # the argument that hands an operation its own `unasked` reason back
@@ -299,7 +311,9 @@ class Result:
     text whether it did. `delivered` is told the result as the model got it, cut to the agent's
     cap (and wrapped, for outside text), so an operation can hold to what was really read.
     `ends` closes the request with `spoken` as its reply, without another model call, when
-    the call ran alone in its message (`chat_hand_off`: the work went to the chat).
+    the call ran alone in its message (`chat_hand_off`: the work went to the chat). `note` is
+    Jarvis's own word to the model about the result (how to read on, what to try next): it
+    follows the data wrapper when `text` is outside text, so it is never read as data.
     """
 
     text: str
@@ -318,10 +332,11 @@ class Result:
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     delivered: Callable[[str], None] | None = None
+    note: str = ""
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""
-        for name in ("text", "spoken", "written", "caption"):
+        for name in ("text", "spoken", "written", "caption", "note"):
             value = getattr(self, name)
             if (clean := unbroken(value)) != value:
                 object.__setattr__(self, name, clean)
