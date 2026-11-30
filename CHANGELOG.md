@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A plugin skill whose name two enabled marketplaces share is no longer read from either, so an always-on
+  or hidden skill you chose cannot be replaced by another marketplace's skill of the same name.
+  `jarvis doctor` names both marketplaces.
 - A blocked audit log no longer stalls a request. A write waits at most two seconds for the log's
   lock; after that the event goes to the service log, as any event that cannot be written does.
 - The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
