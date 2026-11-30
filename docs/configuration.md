@@ -1240,8 +1240,9 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 `pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
 asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
 refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
-or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. A cancel is never asked
-about, whatever `bypass_consent` says. One change waits at a time.
+or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. A cancel is not asked
+about, whatever `bypass_consent` says, unless you give `pc_power` a stricter class in
+`boundaries.classes`; giving it `safe` still leaves every change asked, as each one is serious. One change waits at a time.
 
 ## Seeing what is running
 

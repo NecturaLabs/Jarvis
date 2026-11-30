@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -151,11 +152,17 @@ class PowerOps:
         a change the system refused) in place for good.
         """
         timer = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.timer"])
-        self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.service"])
-        self._started([SYSTEMCTL, "--user", "reset-failed", f"{UNIT}.service"])
-        if timer.status != 0:
-            return Result("No power change was waiting, so nothing changed.")
-        return Result("The power change was called off.", acted=True)
+        service = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.service"])
+        failed = self._started([SYSTEMCTL, "--user", "reset-failed", f"{UNIT}.service"])
+        if timer.status == 0:
+            return Result("The power change was called off.", acted=True)
+        if service.status == 0 and failed.status != 0:  # it was there and had not failed: running
+            text = wording.line(
+                wording.UNCERTAIN,
+                "the power change had already begun; it was asked to stop, but it may be too late",
+            )
+            return Result(text, ok=False, acted=True)
+        return Result("No power change was waiting, so nothing changed.")
 
     def _started(self, argv: list[str]) -> Ran:
         try:

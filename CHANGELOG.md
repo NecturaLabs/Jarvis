@@ -461,7 +461,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   waiting; calling it off now also clears what such a change left behind.
 - A question that opened while you were being asked about an action no longer gets extra time for the
   part of that wait before it opened.
-
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.

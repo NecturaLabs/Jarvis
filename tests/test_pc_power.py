@@ -276,7 +276,7 @@ class FakeSystemd:
         for unit in units:
             if unit.endswith(".timer"):
                 self.timer = False
-            else:
+            elif self.service != "failed":  # a failed unit stays failed until it is reset
                 self.service = ""
         return Ran(0, "")
 
@@ -326,12 +326,80 @@ def test_cancel_calls_off_a_waiting_change() -> None:
     assert not systemd.timer
 
 
+def test_cancel_says_when_the_change_had_already_begun() -> None:
+    systemd = FakeSystemd()
+    systemd.service = "inactive"  # the timer fired and the command is running
+
+    said = _set(PowerOps(systemd), {"action": "cancel"})
+
+    assert said.startswith("Uncertain: the power change had already begun")
+
+
 @pytest.mark.parametrize("bypass", [True, False])
-def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(bypass: bool) -> None:
+def test_a_cancel_runs_unasked_and_is_audited_as_such(bypass: bool) -> None:
+    launch = Launcher()
+    op = PowerOps(launch).operations()[0]
+    model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Called off.")])
+    audit = AuditLog(None)
+    agent = Agent(
+        model,
+        Registry([op, no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=Clock(),
+        bypass_consent=bypass,
+    )
+
+    agent.handle("cancel that", Hooks(confirm=lambda q: pytest.fail(f"asked: {q}")))
+
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call["verdict"] == "run"
+    assert "it only calls off a waiting power change" in str(call["reason"])
+
+
+def test_a_stricter_class_the_owner_set_makes_a_cancel_asked() -> None:
+    # The owner's own class wins over the operation's reason to run unasked.
+    launch = Launcher()
+    op = PowerOps(launch).operations()[0]
+    model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Okay.")])
+    agent = Agent(
+        model,
+        Registry([op, no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {"pc_power": "confirm"},
+        clock=Clock(),
+    )
+    asked: list[str] = []
+
+    agent.handle("cancel that", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert asked == ["Should I call off the power change that is waiting?"]
+
+
+@pytest.mark.parametrize("action", ["suspend", "restart", "shut_down", "cancel"])
+def test_a_request_heard_in_pc_audio_or_scheduled_does_nothing_even_to_cancel(action: str) -> None:
+    launch = Launcher()
+    op = PowerOps(launch).operations()[0]
+    assert op.prepare is not None
+
+    for scope in (request_scope(foreign=True), request_scope(foreign=False, scheduled=True)):
+        with scope, pytest.raises(OperationError):
+            op.prepare({"action": action})
+
+    assert launch.calls == []
+
+
+@pytest.mark.parametrize("action", ["suspend", "restart", "shut_down"])
+@pytest.mark.parametrize("bypass", [True, False])
+def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(
+    bypass: bool, action: str
+) -> None:
     # The class may go down to safe only so a cancel can run unasked; a change stays serious.
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
-    model = ScriptedModel([_call("pc_power", {"action": "restart"}), _say("Okay.")])
+    model = ScriptedModel([_call("pc_power", {"action": action}), _say("Okay.")])
     registry = Registry([op, no_action_operation()])
     overrides = {"pc_power": "safe"}
     agent = Agent(
@@ -341,5 +409,5 @@ def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(bypass: bool) 
 
     agent.handle("restart", Hooks(confirm=lambda q: asked.append(q) or False))
 
-    assert asked == ["Should I restart the PC?"]
+    assert len(asked) == 1
     assert launch.calls == []
