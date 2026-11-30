@@ -1135,7 +1135,12 @@ def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatMode
     return dataclasses.replace(model, logit_bias=dict.fromkeys(ids, bias))
 
 
-def _positive(text: str) -> int:
+def positive(text: str) -> int:
+    """Return `text` as a whole number of at least 1, for an argument.
+
+    Raises:
+        argparse.ArgumentTypeError: the number is below 1.
+    """
     number = int(text)
     if number < 1:
         msg = "must be at least 1"
@@ -1189,7 +1194,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="only these cases or groups (repeatable)",
     )
     parser.add_argument(
-        "--runs", type=_positive, default=1, help="times each case runs per variant (default 1)"
+        "--runs", type=positive, default=1, help="times each case runs per variant (default 1)"
     )
     parser.add_argument(
         "--thinking",
@@ -1199,7 +1204,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--context",
-        type=_positive,
+        type=positive,
         default=0,
         help="the server's context window in tokens (default: what it reports)",
     )
@@ -1220,7 +1225,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _key(args: argparse.Namespace) -> str:
+def key_of(args: argparse.Namespace) -> str:
     """Return the API key given, or the one in the private environment file given.
 
     A key file that is not private to its owner is refused, as everywhere in Jarvis.
@@ -1247,7 +1252,7 @@ def main(
     """Run the benchmark and return the exit status: 0 measured, 2 refused, 3 with errors."""
     args = build_parser().parse_args(argv)
     try:
-        key = _key(args)
+        key = key_of(args)
         cases = load_cases(args.cases)
         base = config.load(args.config) if args.config else config.Config()
         model, status = connector(args.base_url, key, args.model, args.timeout)

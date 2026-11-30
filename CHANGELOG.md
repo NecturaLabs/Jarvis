@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/register_bench.py`, a benchmark of how replies read, for the maintainer: generic requests (including
+  "explain in detail" ones) go through the voice and chat agents on a running model server, and code checks each
+  reply for length, a stock opener, a closing offer, a preamble instead of an answer, and in voice replies
+  Markdown, paths and tool names, with the variety of first words across runs, a random sample for a slop-check
+  reading, and `--baseline-audit` for counts over a local audit log without any reply text.
 - The assistant's name, personality, traits and form of address can be set from the chat's `/config`, on a
   new Persona tab, and from `jarvis setup` with `--name`, `--personality`, `--traits` (up to 8, separated by
   semicolons) and `--address`. A bad value is refused with its limit and nothing is saved.
