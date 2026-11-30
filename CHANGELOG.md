@@ -455,6 +455,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply that says more was done than what worked is checked before you hear it. After one action
+  worked and another failed, "I paused it and muted it" is sent back to the model with the action that
+  failed, and if the model says it again you hear "Not all of that was done." after it. A reply that
+  claims more deeds than the actions that succeeded is checked once the same way. More ways of saying
+  something was done count as a claim ("Reminder set for five.", "Screenshot taken.", "The file has been
+  written."), and a short factual answer no longer does ("Created by Valve.", "Opened in 2015.").
+- Asking to change the assistant's style no longer lets the model say the voice changed too: the style
+  result says it does not change the voice. After a style or language change, callers heard in PC audio
+  no longer get replies in the old style copied from what their call remembered.
+- A closing "If you meant something else, tell me and I'll look again." is dropped like other closing
+  offers.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop

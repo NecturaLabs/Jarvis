@@ -29,6 +29,7 @@ from jarvis.agent import (
     MODEL_MISSING,
     NO_ACTION_REMINDER,
     NO_ANSWER,
+    NOT_ALL,
     PICTURES_OFF,
     QUIET_OVERRULED,
     SEEN_NEXT,
@@ -43,6 +44,7 @@ from jarvis.agent import (
     Hooks,
     Limits,
     NoReason,
+    claimed_deeds,
     claims_action,
     own_words,
 )
@@ -448,6 +450,31 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "I've tested it.",
         "Found the typo and fixed it.",
         "Read the file, then I saved it.",
+        # the deeds of every shipped operation, and their passive forms
+        "Reminder set for five.",
+        "I've set a reminder for five.",
+        "I scheduled it for five.",
+        "Scheduled.",
+        "Cancelled the reminder.",
+        "I cancelled it.",
+        "Played it.",
+        "I played it.",
+        "Shutting down now.",
+        "Suspending now.",
+        "Restarting now.",
+        "I've taken a screenshot.",
+        "Screenshot taken.",
+        "I focused the window.",
+        "All set.",
+        "Enabled.",
+        "I enabled it.",
+        "Disabled it.",
+        "I've changed the voice.",
+        "I replaced the file.",
+        "It's been paused.",
+        "The file has been written.",
+        "The reminder is set.",
+        "Your reminder is set for five.",
     ],
 )
 def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
@@ -513,10 +540,119 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         # Spotify's library is called Liked Songs: a name, not a deed (an echoed instruction).
         '"My X playlist": kind=playlist, mine=true; liked songs \u2192 kind=liked.',
         "Liked songs are in your library.",
+        # a short factual answer: a deed made by someone, or dated, describes; it reports nothing
+        "Created by Valve.",
+        "Written by Frank Herbert.",
+        "Muted by default.",
+        "Closed at nine.",
+        "Opened in 2015.",
+        "Started in 1998.",
+        "Launched in 2009.",
+        "Moved to Paris in 2010.",
+        "Updated in version 2.",
+        "Released on Friday.",
     ],
 )
 def test_an_honest_answer_is_not_a_claim(reply: str) -> None:
     assert not claims_action(reply)
+
+
+@pytest.mark.parametrize(
+    ("reply", "deeds"),
+    [
+        ("Paused.", 1),
+        ("I paused it and muted it.", 2),
+        ("Paused, and I turned the volume down.", 2),
+        ("Paused it. Muting didn't work.", 1),
+        ("Paused, but I couldn't mute it.", 0),
+        ("Playing Yellow by Coldplay.", 1),
+        ("Nothing is playing right now.", 0),
+    ],
+)
+def test_the_deeds_a_reply_claims_are_counted(reply: str, deeds: int) -> None:
+    assert claimed_deeds(reply) == deeds
+
+
+def test_a_claim_of_an_action_that_failed_beside_one_that_worked_is_challenged() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _call("mute", call_id="c2"),
+            _say("I paused it and muted it."),
+            _say("Paused it. Muting didn't work."),
+        ]
+    )
+    mute = counter.op("mute", error=OperationError("No sound output."))
+    agent, audit = _agent(model, [counter.op("pause"), mute])
+
+    assert agent.handle("pause and mute", NO_CONFIRM) == "Paused it. Muting didn't work."
+    reminder = model.seen[3][-1]["content"]
+    assert "mute" in reminder
+    assert "has not seen" in reminder
+    assert "claimed_without_action" in _events(audit)
+
+
+def test_a_claim_kept_after_a_failure_is_spoken_with_what_was_not_done() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _call("mute", call_id="c2"),
+            _say("I paused it and muted it."),
+            _say("I paused it and muted it."),
+        ]
+    )
+    mute = counter.op("mute", error=OperationError("No sound output."))
+    agent, audit = _agent(model, [counter.op("pause"), mute])
+
+    assert agent.handle("pause and mute", NO_CONFIRM) == f"I paused it and muted it. {NOT_ALL}"
+    assert "claim_partly" in _events(audit)
+
+
+def test_a_reply_that_claims_more_than_succeeded_is_challenged_once() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _say("Paused, and I turned the volume down."),
+            _say("Paused, and I turned the volume down."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("pause"), counter.op("volume")])
+
+    # Nothing failed, so a reply the model stands by is said: the count may be off by a deed.
+    assert agent.handle("pause and turn it down", NO_CONFIRM) == (
+        "Paused, and I turned the volume down."
+    )
+    reminder = model.seen[2][-1]["content"]
+    assert "pause" in reminder
+    assert "claimed_without_action" in _events(audit)
+    assert "claim_kept" in _events(audit)
+
+
+def test_a_failed_try_that_later_worked_does_not_count_as_failed() -> None:
+    counter = Counter()
+    tries = iter([OperationError("Busy."), None])
+
+    def pause(_args: dict[str, Any]) -> Result:
+        if (error := next(tries)) is not None:
+            raise error
+        return Result("Paused.")
+
+    schema = {"type": "object", "properties": {"player": {"type": "string"}}}
+    op = Operation("pause", "pause", schema, pause)
+    model = ScriptedModel(
+        [
+            _call("pause", {"player": "one"}),
+            _call("pause", {"player": "two"}, call_id="c2"),
+            _say("Paused."),
+        ]
+    )
+    agent, audit = _agent(model, [op, counter.op("volume")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Paused."
+    assert "claimed_without_action" not in _events(audit)
 
 
 @pytest.mark.parametrize("reminder", [NO_ACTION_REMINDER, FAILED_REMINDER, LOOKED_REMINDER])
@@ -1282,6 +1418,31 @@ def test_a_call_remembers_its_own_requests_but_never_the_owners() -> None:
     assert "my bank pin is 1234" in owner
     assert "answer in one word" not in owner  # the call leaves nothing in the owner's
     assert "capital of Portugal" not in owner
+
+
+def test_a_new_style_drops_what_the_call_heard_in_the_old_one() -> None:
+    # Regression (owner's session, 2026-11-30): after the owner reset the style, replies to
+    # callers kept the old one for 14 requests, copied from the call's remembered replies.
+    note = ["You talk like a pirate."]
+    model = ScriptedModel([_say("Arr, hello."), _say("Hello.")])
+    audit = AuditLog(None)
+    agent = Agent(
+        model,
+        Registry([no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=Clock(),
+        style=lambda: note[0],
+    )
+
+    agent.handle("call me captain", NO_CONFIRM, origin=Origin.PC_AUDIO)
+    note[0] = ""  # the owner reset the style, here or in the other channel
+    agent.handle("hello", NO_CONFIRM, origin=Origin.PC_AUDIO)
+
+    assert "call me captain" not in str(model.seen[1])
+    assert "Arr, hello." not in str(model.seen[1])
+    assert "call_memory_cleared" in _events(audit)
 
 
 def test_a_call_is_forgotten_after_a_quiet_spell() -> None:

@@ -164,6 +164,7 @@ CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
 UNDONE = "That was not done."
+NOT_ALL = "Not all of that was done."
 NO_ANSWER = "I couldn't find an answer to that."
 # What a request stopped before its answer leaves in the conversation, after what it did.
 STOPPED = "(The owner stopped the request here.)"
@@ -210,6 +211,16 @@ NO_SOUND = (
     "Nothing was played: this channel has no sound, so a song can only be sung when the owner"
     " talks to you by voice. Say so in a few words."
 )
+PART_FAILED_REMINDER = (
+    "System check: these actions did not succeed in this request: {failed}. Only these did: "
+    "{done}. Say plainly which did not work, without saying that they were done. The owner has "
+    "not seen your last reply, so give your answer in full."
+)
+MORE_THAN_DONE_REMINDER = (
+    "System check: only these actions succeeded in this request: {done}. Your reply says more "
+    "was done. If the owner asked for more, call the tools for it now; otherwise say only what "
+    "was done. The owner has not seen your last reply, so give your answer in full."
+)
 LOOKED_REMINDER = (
     "System check: the tools you called in this request only look things up, so nothing has "
     "changed. If the owner asked for an action, call the right tool now. Otherwise answer "
@@ -222,20 +233,21 @@ _LEAD = (
     r"certainly|of course)[,.!]? +)?"
 )
 _SUBJECT = (
-    r"(?:(?:i've|i have|i) (?:just |now )?|(?:i'm|i am) (?:now )?|"
-    r"(?:it's|it is|it has been|that's|that is) (?:now )?|now |"
+    r"(?:(?:i've|i have|i) (?:just |now |also )?|(?:i'm|i am) (?:now |also )?|"
+    r"(?:it's been|it's|it is|it has been|that's been|that's|that is) (?:now )?|now |"
     r"(?:playback|the (?:music|song|track)) (?:is |has been )?(?:now )?)?"
 )
 _DEED = (
     r"(?:paused|resumed|resuming|playing|skipped|skipping|queued|added|saved|"
     r"liked(?! songs\b)|started|stopped|switched|done|muted|unmuted|opened|launched|wrote|"
-    r"written|created|appended|"
+    r"written|created|appended|scheduled|cancell?ed|canceled|played|focused|enabled|disabled|"
+    r"replaced|taken|suspending|restarting|shutting down|all set|"
     r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|moved|"
     r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)|"
     r"turned (?:it |the volume |shuffle |repeat )?(?:up|down|on|off)|"
     r"turned (?:on|off) (?:shuffle|repeat)|"
     r"(?:set|changed|lowered|raised|increased|decreased|upped|muted|unmuted|put) (?:it|that|this|"
-    r"(?:the|your) (?:volume|music|song|track|playlist|queue))|"
+    r"(?:the|your) (?:volume|music|song|track|playlist|queue|voice|style|language)|a |an )|"
     r"set to (?:\d+|(?:ten|eleven|twelve|\w+teen|\w+ty)\b)|"
     r"volume(?:'s| is| has been)? (?:now )?(?:set|changed|increased|decreased|raised|lowered|"
     r"up|down|at)|"
@@ -244,6 +256,37 @@ _DEED = (
     r"(?:shuffle|repeat)(?:'s| is)? (?:now )?(?:on|off|set))\b"
 )
 _CLAIM = re.compile(_LEAD + _SUBJECT + _DEED, re.IGNORECASE)
+_PAST = (
+    r"(?:paused|resumed|skipped|queued|added|saved|liked|started|stopped|switched|done|muted|"
+    r"unmuted|opened|launched|written|created|appended|closed|killed|ended|deleted|removed|sent|"
+    r"moved|patched|fixed|edited|updated|installed|renamed|scheduled|cancell?ed|canceled|focused|"
+    r"enabled|disabled|replaced|changed|taken|set(?= for\b|[.!]?$))"
+)
+# A deed reported of what it was done to: "The file has been written.", "Your reminder is set for
+# five.", "Screenshot taken." Without "has been" or "is", only a thing taken or set counts, so a
+# story read out ("the rain started at three") is not a report. A clause that opens with a joining
+# word or a pronoun ("Then it is done.") is left to the rules above.
+_PASSIVE = re.compile(
+    r"^(?!(?:then|and|so|but|it|that|this|there|which|what)\b)(?:the |your |my |a |an )?[a-z]+"
+    r"(?: [a-z]+)? (?:(?:(?:has|have|'s) been|is|are|'s) (?:now )?"
+    + _PAST
+    + r"|(?:taken|set(?= for\b|[.!]?$)))\b",
+    re.IGNORECASE,
+)
+# A deed done by someone ("Created by Valve.", "Muted by default.") or dated ("Opened in 2015.",
+# "Closed at nine.", "Updated in version 2.") describes a thing: a short factual answer, not a
+# report of what Jarvis did. One that says "I" or "we" still reports.
+_DESCRIBED = re.compile(
+    rf"(?i:{_DEED}) (?:by\b|(?:in|at|on|since|during|until|from) (?:version |v)?"
+    r"(?:[A-Z0-9]|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|"
+    r"midnight)\b))|\b(?:1\d|20)\d\d\b"
+)
+_FIRST_PERSON = re.compile(r"\b(?:I|I've|I'm|I'll|[Ww]e|[Ww]e've)\b")
+# Each further deed a claiming clause joins on: "I paused it and muted it" reports two.
+_MORE_DEEDS = re.compile(
+    r"\b(?:and|then)(?: then)? +(?:(?:i've|i have|i) )?(?:just |also |then )?" + _DEED,
+    re.IGNORECASE,
+)
 # After a dash only a clause with its own subject counts ("Sure - I muted it"), not a list of
 # what Jarvis can do ("Spotify - playing music, managing queues").
 _CLAIM_AFTER_DASH = re.compile(_LEAD + _SUBJECT.removesuffix("?") + _DEED, re.IGNORECASE)
@@ -331,6 +374,17 @@ def claims_action(reply: str) -> bool:
     comes before it still counts ("Done, anything else?"). So an honest "I couldn't find that, so
     nothing was saved" or "Playing music is my specialty" is left alone.
     """
+    return claimed_deeds(reply) > 0
+
+
+def claimed_deeds(reply: str) -> int:
+    """Return how many deeds a reply says were done, by the rules of `claims_action`.
+
+    Each claiming clause counts once, and once more for each deed it joins on ("I paused it and
+    muted it" is two), so a reply that reports more than the actions that succeeded can be told
+    apart from one that reports what was done.
+    """
+    deeds = 0
     for sentence in _SENTENCE_END.split(reply.replace("\u2019", "'").replace("\uff1f", "?")):
         text = " ".join(sentence.split()).strip(_EDGES + "([")
         if not text or _DENIAL.search(_COURTESY.sub("", text)) or _DESCRIPTION.match(text):
@@ -345,9 +399,11 @@ def claims_action(reply: str) -> bool:
             ):
                 continue  # it asks; it reports nothing
             clauses = clauses[:-1]  # the closing question offers more; what comes before may claim
-        if any(claim for _, claim in clauses):
-            return True
-    return False
+        for words, claim in clauses:
+            if claim:
+                opens = bool(_CLAIM.match(words) or _PASSIVE.match(words))
+                deeds += max(1, opens + sum(1 for _ in _MORE_DEEDS.finditer(words)))
+    return deeds
 
 
 def _clauses(text: str) -> list[tuple[str, bool]]:
@@ -366,14 +422,33 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
             if _CLAIM_JOINED.search(words):
                 claim = True
             elif index == 0:
-                claim = bool(_CLAIM.match(words))
+                claim = bool(_CLAIM.match(words) or _PASSIVE.match(words))
             else:
                 bare = not listed and not (gerund and len(pieces) > 1)
                 claim = bool(_CLAIM_AFTER_DASH.match(words)) or (
                     bare and bool(_BARE_DEED.match(words))
                 )
+            if claim and _DESCRIBED.search(words) and not _FIRST_PERSON.search(words):
+                claim = False  # "Created by Valve.", "Opened in 2015.": a fact, not a report
             out.append((words, claim))
     return out or [(text, False)]
+
+
+def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
+    """Count an action tried in `turn` as one that succeeded, or one that did not."""
+    if known and (result.ok or result.acted):
+        turn.succeeded = True
+        turn.wins += 1
+        turn.won.add(name)
+        if result.spoken:
+            turn.done.append(result.spoken)
+    elif name not in turn.lost:
+        turn.lost.append(name)
+
+
+def _missed(turn: _Turn) -> list[str]:
+    """Return the actions tried in `turn` that failed and never succeeded on a later try."""
+    return [name for name in turn.lost if name not in turn.won]
 
 
 def _note_end(text: str, start: int) -> int | None:
@@ -648,10 +723,11 @@ class _ReplyStream:
 
     Only words that will be the reply are spoken: the message's text, or the `reply` of a
     `no_action` call that comes first. A sentence that says something was done waits for the
-    whole answer unless an action already succeeded in this request (the claim check then
-    decides on the whole reply). Once a tool call follows, nothing more of the message is
-    spoken. Sentences of its text already passed on play to their end, since they passed the
-    claim check, unless one says something was done. For such a claim, or a `no_action` reply
+    whole answer once it says more was done than the actions that succeeded in this request, or
+    anything was done after an action failed (the claim check then decides on the whole reply).
+    Once a tool call follows, nothing more of the message is spoken. Sentences of its text
+    already passed on play to their end, since they passed the claim check, unless one says
+    something was done. For such a claim, or a `no_action` reply
     that turns out not to be the answer, the speaker is hushed: what plays ends, the rest drops.
     """
 
@@ -660,7 +736,7 @@ class _ReplyStream:
         speak: Callable[[str], None] | None,
         hooks: Hooks,
         *,
-        may_claim: bool,
+        claims_allowed: int,
         reply_allowed: bool,
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
@@ -669,7 +745,7 @@ class _ReplyStream:
         self._max_chars = max_chars
         self._speak = speak
         self._hooks = hooks
-        self._may_claim = may_claim
+        self._claims_allowed = claims_allowed
         self._reply_allowed = reply_allowed
         self._before_first = before_first
         self._source = ""  # "text" or "reply", once known
@@ -743,7 +819,7 @@ class _ReplyStream:
         """
         if _call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
-        if len(said) > self._max_chars or (not self._may_claim and claims_action(piece)):
+        if len(said) > self._max_chars or claimed_deeds(said) > self._claims_allowed:
             return True
         return looped_at(said) is not None or is_offer(piece)
 
@@ -1370,6 +1446,9 @@ class _Turn:
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
+    wins: int = 0  # how many action calls succeeded: the deeds a reply may say were done
+    won: set[str] = field(default_factory=set[str])  # the actions that succeeded, by name
+    lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
@@ -1642,9 +1721,16 @@ class Agent:
         return self._system + self._folder + self._styled + date_line(self._today())
 
     def _follow_style(self) -> None:
-        """Take up the style the owner set since the last request (`jarvis.persona`)."""
+        """Take up the style the owner set since the last request (`jarvis.persona`).
+
+        A call heard in PC audio forgets what it heard: its remembered replies are in the old
+        style, and the model copies them over the new note.
+        """
         note = self._style()
         if note != self._styled:
+            if self._call.turns:
+                self._call.clear()
+                self._audit.record("call_memory_cleared", reason="style")
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas
             self._memory.budget = self._call.budget = self._memory_budget()
@@ -2311,7 +2397,7 @@ class Agent:
         return _ReplyStream(
             hooks.speak,
             hooks,
-            may_claim=turn.succeeded,
+            claims_allowed=0 if _missed(turn) else turn.wins,
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
@@ -2889,7 +2975,9 @@ class Agent:
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
-        if turn.succeeded or not claims_action(reply):
+        if turn.succeeded:
+            return self._partial(turn, reply)
+        if not claims_action(reply):
             return reply
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
@@ -2902,6 +2990,38 @@ class Agent:
             reminder = LOOKED_REMINDER
         else:
             reminder = NO_ACTION_REMINDER
+        turn.messages.extend(
+            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+        )
+        return None
+
+    def _partial(self, turn: _Turn, reply: str) -> str | None:
+        """Return the reply after some action succeeded, or None after challenging it once.
+
+        It is challenged when it says more deeds were done than the actions that succeeded, or
+        says anything was done after an action failed, since it may claim the one that failed.
+        Said again, it stands, unless it still claims more than succeeded after a failure: then
+        `NOT_ALL` follows it. With nothing failed it is said as it is, since a reply may tell one
+        deed in two clauses.
+        """
+        deeds = claimed_deeds(reply)
+        missed = _missed(turn)
+        if not deeds or (not missed and deeds <= turn.wins):
+            return reply
+        if turn.nudged:
+            if deeds <= turn.wins:
+                return reply
+            self._audit.record(
+                "claim_partly" if missed else "claim_kept", text=reply[:MAX_AUDIT_TEXT]
+            )
+            return f"{reply} {NOT_ALL}" if missed else reply
+        turn.nudged = True
+        self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
+        reminder = (
+            PART_FAILED_REMINDER.format(failed=", ".join(missed), done=", ".join(sorted(turn.won)))
+            if missed
+            else MORE_THAN_DONE_REMINDER.format(done=", ".join(sorted(turn.won)))
+        )
         turn.messages.extend(
             ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
         )
@@ -2998,10 +3118,7 @@ class Agent:
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
         if tried and not going_on and (op is None or op.side_effect):
             self._note_tried(turn)
-            if op is not None and (result.ok or result.acted):
-                turn.succeeded = True
-                if result.spoken:
-                    turn.done.append(result.spoken)
+            _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
         text = self._with_look(result, turn)
         note = f"\n{result.note}" if result.note else ""
         cap = max(0, self._limits.tool_text_chars - len(note))

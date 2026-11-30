@@ -61,8 +61,10 @@ that each of Jarvis's own sentences does not trigger it. The rules, all in code:
 
 - Only the message's text, or the `reply` of a `no_action` call that comes first, is spoken; never a tool's
   arguments or reasoning. `no_action` is only streamed while the owner's settings let it run.
-- A sentence that says something was done (`claims_action`) is held until the answer is whole, unless an
-  action already succeeded in this request; the claim check then decides on the whole reply as before.
+- A sentence that says something was done (`claims_action`) is held until the answer is whole once the
+  answer so far says more deeds were done than the actions that succeeded in this request
+  (`claimed_deeds`), or says anything was done after an action failed; the claim check then decides on
+  the whole reply as before.
   While the first sentence is still being written, Jarvis can speak its first clause after checking it
   for an action claim. The rest streams at sentence boundaries. The full answer still gets the final
   claim check.
