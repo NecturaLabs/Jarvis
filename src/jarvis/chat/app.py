@@ -55,6 +55,7 @@ from jarvis.chat.clipboard import ClipboardError
 from jarvis.chat.commands import EFFORT_LEVELS, FORMATS, VERBOSITY
 from jarvis.chat.settings import (
     NEXT_CHAT,
+    NEXT_CHAT_AND_ON_CLOSE,
     NOW,
     NOW_AND_ON_CLOSE,
     ON_CLOSE,
@@ -291,7 +292,12 @@ class SharedSetting:
     about: str = ""
     risky: str = ""
     unit: str = ""  # "seconds": shown as 30 s, 10 min, 4 h
-    zero: str = ""  # what 0 is called, where 0 means something
+    zero: str = ""  # what 0, or empty text, is called, where it means something
+
+    @property
+    def text(self) -> bool:
+        """Whether it is typed in place of picked from a list: it has no values to pick."""
+        return not self.values
 
 
 @dataclass(slots=True)
@@ -422,6 +428,7 @@ SECTIONS = (
     "Mode",
     "Voice",
     "Listening",
+    "Persona",
     "Safety",
 )  # the shared settings' headings, in order
 
@@ -527,6 +534,11 @@ class ChatApp(App[None]):
     #settings-list {
         height: 1fr; margin: 1 0 0 0; border: none; padding: 0; background: ansi_default;
     }
+    #settings-edit {
+        height: 1; margin: 1 0 0 0; border: none; padding: 0; background: ansi_default;
+        color: ansi_default;
+    }
+    #settings-edit:focus { border: none; background: ansi_default; }
     #settings-footer { height: auto; min-height: 4; max-height: 8; margin: 1 0 0 0; }
     #question-text, #ask-text { height: auto; margin: 0 0 1 0; }
     #choices, #ask-choices { height: auto; border: none; padding: 0; background: ansi_default; }
@@ -2065,10 +2077,15 @@ class ChatApp(App[None]):
                     item.about,
                     item.values,
                     item.value,
-                    NOW_AND_ON_CLOSE if item.key == BYPASS_CONSENT else ON_CLOSE,
+                    NOW_AND_ON_CLOSE
+                    if item.key == BYPASS_CONSENT
+                    else NEXT_CHAT_AND_ON_CLOSE
+                    if item.text
+                    else ON_CLOSE,
                     risky=item.risky,
                     unit=item.unit,
                     zero=item.zero,
+                    edit=item.text,
                 )
                 for item in shared
                 if item.section == title
@@ -2178,7 +2195,9 @@ class ChatApp(App[None]):
             self._fill_settings(key)
             return
         if key.startswith(SHARED_ROW):
-            self._change_shared(key.removeprefix(SHARED_ROW), following)
+            failed = self._change_shared(key.removeprefix(SHARED_ROW), following)
+            if failed:
+                self.notify(f"Couldn't change it: {failed}", severity="warning")
         else:
             self._change_setting(key, following)
         self._fill_settings(key)
@@ -2187,18 +2206,19 @@ class ChatApp(App[None]):
         panel = self.query_one("#settings", SettingsPanel)
         return next((r for s in panel.sections for r in s.rows if r.id == key), None)
 
-    def _change_shared(self, key: str, value: object) -> None:
+    def _change_shared(self, key: str, value: object) -> str:
+        """Save one of Jarvis's own settings; return why it was refused, else "" if it is saved."""
         change = self._services.set_shared
         if change is None:
-            return
+            return ""
         try:
             change(key, value)
         except Exception as exc:  # ruff: ignore[blind-except] - the setting stays as it was
-            self.notify(f"Couldn't change it: {exc}", severity="warning")
-            return
+            return str(exc) or type(exc).__name__
         self._changed_jarvis = True
         if key == BYPASS_CONSENT and self._session is not None:
             self._session.set_bypass_consent(on=value is True)  # this chat's agent, at once
+        return ""
 
     def _change_setting(self, key: str, value: object) -> None:
         if key == "thinking":
@@ -2476,6 +2496,20 @@ class ChatApp(App[None]):
         else:
             row = self._row(event.row_id)
             self._step_setting(event.row_id, 1 if row is not None and row.toggle else 0)
+
+    @on(SettingsPanel.Edited)
+    def _settings_edited(self, event: SettingsPanel.Edited) -> None:
+        """Enter on a text setting: saved if it changed and is accepted, else the field says why."""
+        panel = self.query_one("#settings", SettingsPanel)
+        row = self._row(event.row_id)
+        if row is None or event.text == str(row.value):
+            panel.escape()  # nothing to save: the field closes
+            return
+        failed = self._change_shared(event.row_id.removeprefix(SHARED_ROW), event.text)
+        if failed:
+            panel.refuse(failed)
+        else:
+            self._fill_settings(event.row_id)  # the list again, with the field closed
 
     @on(SettingsPanel.Redrawn)
     def _settings_redrawn(self) -> None:

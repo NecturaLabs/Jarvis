@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The assistant's name, personality, traits and form of address can be set from the chat's `/config`, on a
+  new Persona tab (Enter opens a value for typing, Enter saves, Esc keeps the old one; a value that is too long
+  or not one line is refused on the row and nothing is saved), and from `jarvis setup` with `--name`,
+  `--personality`, `--traits` (up to 8, separated by semicolons, since the default traits hold commas) and
+  `--address`. Setup refuses a bad value by naming the key and its limit, before anything is written.
 - Jarvis can speak Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin in its own
   voice: ask it to, and it writes and speaks that language until you ask for English again. Chinese or
   Japanese text in a reply is read as that language instead of "Chinese letter" for every character.
