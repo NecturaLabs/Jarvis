@@ -106,6 +106,13 @@ OVERRIDES: Final[dict[str, Override]] = {
             "clauses, no endorsement or advertising clause)"
         ),
     ),
+    "jaconv": Override(
+        "MIT",
+        (
+            "metadata names no licence; LICENSE in jaconv-0.5.0.dist-info/licenses is the MIT "
+            "text ('The MIT License (MIT) ... Copyright (c) 2014 Yukino Ikegami')"
+        ),
+    ),
     "jinja2": Override(
         "BSD-3-Clause",
         (

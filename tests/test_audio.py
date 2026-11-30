@@ -1182,9 +1182,14 @@ def test_a_kokoro_voice_is_given_the_phoneme_map_setting(
 
     monkeypatch.setattr(kokoro, "Kokoro", Kokoro)
 
-    audio_module.make_synthesizer(tmp_path, "kokoro:bm_george", 1.0, phoneme_map=phoneme_map)
+    def spanish() -> str:
+        return "es"
 
-    assert made == [{"speed": 1.0, "phoneme_map": phoneme_map}]
+    audio_module.make_synthesizer(
+        tmp_path, "kokoro:bm_george", 1.0, phoneme_map=phoneme_map, language=spanish
+    )
+
+    assert made == [{"speed": 1.0, "phoneme_map": phoneme_map, "language": spanish}]
 
 
 def _status_line(state: str, meeting: str | None = "idle") -> str:

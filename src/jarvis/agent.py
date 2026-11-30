@@ -105,6 +105,8 @@ _UNKNOWN = "unknown operation"
 MAX_LOOK_UPS_KEPT = 6
 MAX_ASKED = 160  # characters of one argument
 MAX_LOOKED = 900  # characters of them all
+# A call heard in PC audio is forgotten after this long without a request from it (ADR 0003).
+CALL_IDLE_S = 300.0
 HAND_OFF = "chat_hand_off"  # `handoff.NAME`: a turn that handed the words to the chat
 _NOT_LOOK_UPS = frozenset(
     {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", "todo_write", "ask_owner"}
@@ -1484,6 +1486,9 @@ class Agent:
         self._ratio = 1.0
         self._used: list[Registry] = [registry]  # every mode's operations this agent worked with
         self._memory = Conversation(self._memory_budget(), self._limits.memory_idle_s)
+        # What was said in a call heard in PC audio, apart from the owner's conversation and
+        # only in RAM: it is never saved or shared, and never read by the owner's requests.
+        self._call = Conversation(self._memory_budget(), CALL_IDLE_S)
         self._memory_file = memory_file
         if memory_file is not None:
             self._memory.load(memory_file)
@@ -1527,7 +1532,7 @@ class Agent:
         self._model = setup.model or self._model
         self._schemas = tokens(json.dumps(setup.registry.tool_schemas(every=True)))
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._memory_budget()
+        self._memory.budget = self._call.budget = self._memory_budget()
         self._last_used = 0
         if all(used is not setup.registry for used in self._used):
             self._used.append(setup.registry)
@@ -1551,7 +1556,7 @@ class Agent:
         """Give the model `prompt` as its instructions from the next request on."""
         self._system = prompt
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._memory_budget()
+        self._memory.budget = self._call.budget = self._memory_budget()
 
     def set_folder(self, folder: str) -> None:
         """Tell the model, from the next request on, which project folder the conversation is in.
@@ -1567,7 +1572,7 @@ class Agent:
             else ""
         )
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._memory_budget()
+        self._memory.budget = self._call.budget = self._memory_budget()
 
     def _instructions(self) -> str:
         """Return the system prompt with the project folder's and the style's notes, if any."""
@@ -1579,13 +1584,14 @@ class Agent:
         if note != self._styled:
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas
-            self._memory.budget = self._memory_budget()
+            self._memory.budget = self._call.budget = self._memory_budget()
 
     def set_thinking(self, section: AgentConfig) -> None:
         """Think as `section` says (its effort, caps and ceiling) from the next request on."""
         fresh = Limits.of(section, self._limits.context_tokens)
         self._limits = replace(self._limits, thinking=fresh.thinking, raised=fresh.raised)
-        self._memory.budget = self._memory_budget()  # an answer's room includes its thinking
+        # An answer's room includes its thinking.
+        self._memory.budget = self._call.budget = self._memory_budget()
 
     def set_bypass_consent(self, *, on: bool) -> None:
         """Ask before acting again (`on` False), or stop asking, from the next decision on.
@@ -1619,6 +1625,7 @@ class Agent:
         The operations forget what they kept from it too, such as the addresses searches found.
         """
         self._memory.clear()
+        self._call.clear()
         self._reset_operations()
         self._last_used = 0
         if self._shared is not None:  # one conversation: the other channel forgets it too
@@ -1738,6 +1745,7 @@ class Agent:
         Every request comes here first, one from PC audio too: it reads no history, but must not
         reach search results an expired conversation left behind.
         """
+        self._call.expire(now)
         if self._memory.expire(now):
             self._reset_operations()
             self._audit.record("memory_expired")
@@ -1765,15 +1773,18 @@ class Agent:
             self._audit.record("shared_turns_taken", turns=len(taken))
             self._save_memory()
 
-    def _remembered(self, *, plain: bool) -> list[dict[str, Any]]:
+    def _remembered(self, *, plain: bool, call: bool = False) -> list[dict[str, Any]]:
         """Return the remembered conversation for a new request, cut to fit its budget.
+
+        A request heard in PC audio (`call`) is given the call's own conversation, never the
+        owner's.
 
         Nothing is summarized here, inside the request's time: a conversation over its budget
         (one loaded from the memory file, or grown by plain commands) gives the request its
         newest turns that fit, and keeps the rest for the summary after the reply
         (`_fit_memory`). A `plain` command gets it whole, as it does not call the model.
         """
-        memory = self._memory
+        memory = self._call if call else self._memory
         if plain or not memory.over_budget():
             return memory.messages()
         return memory.fitted_messages()
@@ -1863,6 +1874,26 @@ class Agent:
         )
         self._save_memory()
         return self._memory.turns[-1]
+
+    def _remember_call(self, text: str, reply: str, turn: _Turn) -> None:
+        """Keep a request heard in PC audio and its reply in the call's own conversation.
+
+        Only the words and what was done are kept, not the work, and the oldest turns go once
+        the call outgrows its budget: it is never summarized, saved or shared.
+        """
+        outside = turn.outside or (REMEMBERED if self._call.holds_outside_text else "")
+        self._call.add(
+            Turn(
+                text,
+                reply,
+                "; ".join([*turn.earlier, *turn.actions]),
+                outside,
+                self._clock(),
+                private=turn.private and bool(outside),
+                looked=_newest(turn.looked, MAX_LOOKED),
+            )
+        )
+        self._call.drop_to_fit()
 
     def _publish(self, kept: Turn, turn: _Turn) -> None:
         """Share a remembered turn with the other channel, unless the chat already has its words."""
@@ -2022,9 +2053,9 @@ class Agent:
         )
         self._expire(started)
         self._take_shared(foreign=foreign, scheduled=request.scheduled)
-        remembered = [] if foreign else self._remembered(plain=hit is not None)
+        remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
-            self._note_remembered(request)
+            self._note_remembered(request, call=foreign)
         turn = _Turn(
             [
                 {"role": "system", "content": self._instructions()},
@@ -2128,6 +2159,8 @@ class Agent:
                 asked, said, turn, work
             )  # never an apology for a model that failed
             self._groups = turn.loaded
+        elif turn.foreign and turn.answered:
+            self._remember_call(asked, said, turn)
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         return _Closed(reply, kept)
@@ -2173,15 +2206,16 @@ class Agent:
             self._audit.record("tools_kept", groups=list(kept))
         return kept
 
-    def _note_remembered(self, request: Request) -> None:
+    def _note_remembered(self, request: Request, *, call: bool = False) -> None:
         """Note in `request` the outside text the conversation it is given holds.
 
         Process listings alone are noted apart (`REMEMBERED_LISTING`), so a program listed earlier
         can still be stopped; a summary of outside text counts in full, whatever its origin.
         """
-        if self._memory.holds_outside_text_but(Origin.PROCESS.value):
+        memory = self._call if call else self._memory
+        if memory.holds_outside_text_but(Origin.PROCESS.value):
             request.saw(REMEMBERED)
-        elif self._memory.holds_outside_text:
+        elif memory.holds_outside_text:
             request.saw(REMEMBERED_LISTING)
 
     def _outside_pastes(self, text: str, pasted: Sequence[str]) -> list[str]:
@@ -2586,7 +2620,7 @@ class Agent:
         if abs(ratio - self._ratio) < RATIO_STEP:
             return
         self._ratio = ratio
-        self._memory.budget = self._memory_budget()
+        self._memory.budget = self._call.budget = self._memory_budget()
 
     def _overflowed(self, turn: _Turn, counted: int | None) -> None:
         """Make room after the server refused a request too long for its window.

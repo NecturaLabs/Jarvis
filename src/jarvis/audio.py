@@ -1847,11 +1847,17 @@ def voice_files(data_dir: Path, voice: str) -> list[Path]:
 
 
 def make_synthesizer(
-    data_dir: Path, voice: str, speed: float, *, phoneme_map: bool = False
+    data_dir: Path,
+    voice: str,
+    speed: float,
+    *,
+    phoneme_map: bool = False,
+    language: Callable[[], str] = str,
 ) -> Callable[[str], tuple[bytes, int]]:
     """Return text -> (int16 PCM bytes, sample rate) for the configured voice.
 
-    `phoneme_map` is for a Kokoro voice only (`audio.kokoro_phoneme_map`).
+    `phoneme_map` and `language` (the code of the language chosen to speak, `jarvis.speechlang`)
+    are for a Kokoro voice only: a Piper voice speaks its own language.
     """
     files = voice_files(data_dir, voice)
     if voice.startswith(KOKORO_PREFIX):
@@ -1863,6 +1869,7 @@ def make_synthesizer(
             voice.removeprefix(KOKORO_PREFIX),
             speed=speed,
             phoneme_map=phoneme_map,
+            language=language,
         )
         return lambda text: (kokoro.synthesize(text).tobytes(), SAMPLE_RATE)
     from piper import PiperVoice, SynthesisConfig

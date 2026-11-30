@@ -1886,12 +1886,14 @@ def _never() -> bool:
 
 def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]]:
     from jarvis.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - audio is loaded only for speech
+    from jarvis.persona import PersonaStore  # ruff: ignore[import-outside-top-level] - as above
 
     return make_synthesizer(
         cfg.data_dir,
         cfg.audio.synth_voice,
         cfg.audio.speech_speed,
         phoneme_map=cfg.audio.kokoro_phoneme_map,
+        language=PersonaStore(paths.persona_file()).language,  # the language set_persona chose
     )
 
 

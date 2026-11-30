@@ -39,6 +39,11 @@ was just said. Nothing is held while Jarvis is paused or speaks, and a pause or 
 the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's reply about them is remembered
 like every reply.
 
+Requests heard in PC audio, and Jarvis's replies to them, are kept in a conversation of the call's own, in
+RAM only, so a caller's follow-up has what was said before it. It is never saved, shared with the chat
+or read by your own requests, and it is forgotten after 5 minutes without a request from the call, when
+you ask Jarvis to forget the conversation, and when Jarvis stops ([ADR 0003](adr/0003-pc-audio-is-not-the-owner.md)).
+
 Under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)), what people heard in PC audio ask for runs as
 your own request would, with three exceptions that are refused for them in code: changing the volume (the
 PC's or Spotify's; asking what it is still works), a serious action such as shutting down the PC, and
