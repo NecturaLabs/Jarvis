@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.config import MIN_PC_RECALL_S
 from jarvis.jsonutil import obj
 from jarvis.operations import (
@@ -26,9 +27,12 @@ from jarvis.operations import (
     REMEMBERED_LISTING,
     Operation,
     OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
     Result,
     current_request,
 )
+from jarvis.pc.ownerrequest import not_owner_because, refuse_unless_owner
 from jarvis.policy import OpClass, Origin
 from jarvis.secretfile import read_private, write_private_json
 
@@ -57,9 +61,7 @@ SLEPT_S = 2.0  # the boot clock ahead of the steady one by this much: the PC sle
 RESERVE_S = 15.0
 NOTHING_PLAYED = "Nothing played in PC audio then"
 NOTHING_SAID = "No speech was heard in PC audio then"
-PC_AUDIO_ONLY_FOR_OWNER = (
-    "only the owner can ask to listen to PC audio, not a request heard there or a scheduled one"
-)
+PC_AUDIO_ONLY_FOR_OWNER = "only the owner's own request can listen to PC audio"
 
 
 def _boot_clock() -> float:
@@ -130,24 +132,17 @@ class PcAudioAuthority:
         web search in most talks. A grant already in force changes nothing, so it is not refused.
 
         Raises:
-            OperationError: not the owner's own direct request, or a grant with fresh outside text.
+            OperationRefusedError: not the owner's own direct request, or a grant with fresh
+                outside text.
         """
-        request = current_request()
-        if (
-            request is None
-            or not request.owner_asked
-            or not request.words.strip()
-            or request.scheduled
-        ):
-            msg = "Only a direct request from the owner can change audio authority."
-            raise OperationError(msg)
+        request = refuse_unless_owner(current_request(), "change what PC audio may do")
+        if not request.words.strip():
+            raise OperationRefusedError(wording.owner_only("change what PC audio may do"))
         fresh = request.outside - {REMEMBERED, REMEMBERED_LISTING}
         if args["action"] == "grant" and fresh and self._since is None:
-            msg = (
-                "Ask to grant audio authority in a request that brings in no outside text"
-                " (a page, a file or a paste)."
+            raise OperationRefusedError(
+                wording.owner_only("grant what PC audio may do", wording.READ_OUTSIDE)
             )
-            raise OperationError(msg)
         return args
 
     def _set(self, args: dict[str, Any]) -> Result:
@@ -155,28 +150,31 @@ class PcAudioAuthority:
         granted = args["action"] == "grant"
         if granted and self._since is not None:
             return Result(
-                f"{self._source} already has the owner's tool access, until the owner revokes it."
-                " Nothing changed."
+                f"Anyone heard through {self._source} can already use the owner's tools, until "
+                "the owner revokes it. Nothing changed."
             )
         try:
             save_authority(self._audio, self._path, granted=granted)
         except OSError as exc:
-            msg = "Could not save the change to PC audio authority."
+            log.warning("the PC audio authority could not be saved: %s", exc)
+            msg = f"the change could not be saved. {wording.TELL_OWNER}"
             raise OperationError(msg) from exc
         self._since = self._clock() if granted else None
         self._audit.record(AUDIO_AUTHORITY, granted=granted, source=self._source)
         if granted:
             return Result(
-                f"{self._source} now has the owner's tool access until the owner revokes it,"
-                " except the volume and closing or stopping what it did not open."
-                " The usual confirmation rules apply.",
+                f"Anyone heard through {self._source} can now use the owner's tools until the "
+                "owner revokes it, except to change the volume or to close or stop what it did "
+                "not open. The usual confirmation rules apply.",
                 acted=True,
             )
-        return Result(f"Owner-level audio authority for {self._source} was revoked.", acted=True)
+        return Result(
+            f"Anyone heard through {self._source} can no longer use the owner's tools.", acted=True
+        )
 
     def _summary(self, args: dict[str, Any]) -> str:
         if args["action"] == "revoke":
-            return f"revoke owner-level tool access from {self._source}"
+            return f"stop letting anyone heard through {self._source} use your tools"
         return (
             f"let anyone heard through {self._source}, including recordings, use your tools"
             " under your usual rules until you revoke access"
@@ -344,15 +342,17 @@ class HearingOps:
         """Hear the seconds asked for and return what was said in them, as PC-audio data.
 
         Raises:
-            OperationError: a request heard in PC audio or a scheduled one, no voice service
-                listening, Jarvis paused or the request stopped meanwhile, or speech-to-text
-                failed.
+            OperationRefusedError: a request heard in PC audio or a scheduled one.
+            OperationError: no voice service listening, or too little of the request's time left.
+            OperationStoppedError: the voice was paused or the request stopped meanwhile.
         """
         request = current_request()
         if request is None or (request.foreign and not request.delegated) or request.scheduled:
-            raise OperationError(PC_AUDIO_ONLY_FOR_OWNER)
+            raise OperationRefusedError(
+                wording.owner_only("listen to PC audio", not_owner_because(request))
+            )
         if self._listening is None:
-            msg = "only the voice service hears PC audio"
+            msg = f"PC audio can be heard only while the voice service runs. {wording.TELL_OWNER}"
             raise OperationError(msg)
         hearing = self._listening.hearing
         seconds = int(args["seconds"])
@@ -360,8 +360,8 @@ class HearingOps:
         room = request.time_left() - RESERVE_S  # a listen ends with the request's time to spare
         if room < (0 if last else MIN_LISTEN_S):
             msg = (
-                "too little of this request's time is left to listen to PC audio; answer with"
-                " what you have, and say the owner can ask again"
+                "too little of this request's time is left to listen to PC audio. Answer with "
+                "what you have."
             )
             raise OperationError(msg)
         if not last and seconds > room:
@@ -373,10 +373,10 @@ class HearingOps:
             frames = hearing.listen(seconds, cancelled=request.cancelled)
         if frames is None:
             msg = (
-                "listening stopped: the request was stopped, Jarvis was paused or is stopping,"
-                " or the PC slept"
+                "listening ended early: the request was stopped, the voice was paused or is "
+                "stopping, or the PC slept"
             )
-            raise OperationError(msg)
+            raise OperationStoppedError(msg)
         if not frames:
             return Result(f"{NOTHING_PLAYED} ({self._heard}).")
         text = " ".join(self._listening.transcribe(frames).split())

@@ -76,10 +76,19 @@ def test_pc_stats_reports_the_load_with_a_real_cpu_share(tmp_path: Path) -> None
 
     assert ticks.waits  # the CPU share needs two samples
     assert result.origin is Origin.TOOL_STATUS
-    for figure in ("Test CPU 9000", "12%", "54 °C", "16.0 of 64.0 GB", "14.0 of 20.0 GB", "3%"):
+    for figure in (
+        "Test CPU 9000",
+        "12 percent",
+        "54 degrees Celsius",
+        "16.0 of 64.0 gigabytes",
+        "14.0 of 20.0 gigabytes",
+        "3 percent",
+    ):
         assert figure in result.text
-    assert "500 of 2000 GB" in result.text
+    assert "500 of 2000 gigabytes" in result.text
     assert "2 days 3 hours" in result.text
+    assert "%" not in result.text
+    assert "°" not in result.text
     assert "The CPU is at 12 percent" in result.spoken
 
 
@@ -121,8 +130,12 @@ def test_a_pc_with_room_everywhere_says_so_first_when_spoken(tmp_path: Path) -> 
 
     result = op.run(validate_args(op, {}))
 
-    assert result.text.startswith("Nothing is near its limit.\nPC: Test CPU 9000")
-    assert result.spoken.startswith("Nothing is near its limit. The CPU is at 12 percent")
+    assert result.text.startswith(
+        "Nothing is near its limit.\nDetails, only if the owner asks:\nPC: Test CPU 9000"
+    )
+    assert result.spoken == (
+        "Nothing is near its limit. The CPU is at 12 percent and memory is 16 of 64 gigabytes."
+    )
 
 
 def test_a_window_gets_the_figures_as_a_list_under_the_verdict(tmp_path: Path) -> None:
@@ -158,11 +171,14 @@ def test_the_disks_are_named_in_words_in_the_figures_and_the_verdict(tmp_path: P
 
     result = op.run(validate_args(op, {}))
 
-    assert "the home disk is nearly full (96%); the root disk is nearly full (95%)" in result.text
+    assert (
+        "the home disk is nearly full at 96 percent; the root disk is nearly full at 95 percent"
+        in result.text
+    )
     lines = result.text.splitlines()
-    assert "Home disk: 960 of 1000 GB used (96%), 40 GB free." in lines
-    assert "Root disk: 475 of 500 GB used (95%), 25 GB free." in lines
-    assert "Disk /mnt/Games: 10 of 100 GB used (10%), 90 GB free." in lines
+    assert "Home disk: 960 of 1000 gigabytes used (96 percent), 40 gigabytes free." in lines
+    assert "Root disk: 475 of 500 gigabytes used (95 percent), 25 gigabytes free." in lines
+    assert "Disk /mnt/Games: 10 of 100 gigabytes used (10 percent), 90 gigabytes free." in lines
     assert not any(line.startswith(("Disk ~", "Disk /:")) for line in lines)
     assert "- **Home disk**: 960 of 1000 GB used (96%), 40 GB free" in result.written
     assert "- **Root disk**: 475 of 500 GB used (95%), 25 GB free" in result.written
@@ -195,13 +211,14 @@ def test_what_is_near_its_limit_is_named(tmp_path: Path) -> None:
     result = op.run(validate_args(op, {}))
 
     assert result.text.startswith(
-        "Worth a look: the CPU is hot (93 °C); memory is nearly full (95%); "
-        "video memory is nearly full (95%); the home disk is nearly full (96%).\n"
+        "Worth a look: the CPU is hot at 93 degrees Celsius; memory is nearly full at 95 percent; "
+        "video memory is nearly full at 95 percent; the home disk is nearly full at 96 percent.\n"
     )
     assert "Nothing is near its limit" not in result.text
     assert result.spoken.startswith(
-        "The CPU is hot, memory is nearly full, video memory is nearly full and the home "
-        "disk is nearly full. The CPU is at"
+        "The CPU is hot at 93 degrees Celsius, memory is nearly full at 95 percent, video "
+        "memory is nearly full at 95 percent and the home disk is nearly full at 96 percent. "
+        "The CPU is at"
     )
 
 
@@ -255,10 +272,13 @@ def test_pc_stats_says_what_is_free_the_swap_and_who_uses_the_most(tmp_path: Pat
 
     text = op.run(validate_args(op, {})).text
 
-    assert "12.0 GB free" in text
-    assert "Swap: 2.0 of 8.0 GB used" in text
-    assert "Using the most memory: model-server 36.0 GB, browser 2.0 GB, editor 512 MB." in text
-    assert "Using the most CPU: browser 74%, editor 9%." in text  # an idle program is left out
+    assert "12.0 gigabytes free" in text
+    assert "Swap: 2.0 of 8.0 gigabytes used" in text
+    assert (
+        "Using the most memory: model-server 36.0 gigabytes, browser 2.0 gigabytes, "
+        "editor 512 megabytes." in text
+    )
+    assert "Using the most CPU: browser 74 percent, editor 9 percent." in text  # idle: left out
 
 
 def test_pc_stats_without_a_process_reader_still_answers(tmp_path: Path) -> None:
@@ -376,3 +396,48 @@ def test_without_mountinfo_equal_subvolumes_still_count_once(
     monkeypatch.setattr(stats.shutil, "disk_usage", disk_usage)
 
     assert [d.name for d in stats.home_disks(tmp_path / "missing")] == ["~"]
+
+
+def test_a_question_about_one_part_gets_that_figure_and_not_the_rest(tmp_path: Path) -> None:
+    (op,) = _stats(tmp_path)[0].operations()
+
+    cpu = op.run(validate_args(op, {"about": "cpu"})).spoken
+    card = op.run(validate_args(op, {"about": "graphics"})).spoken
+
+    assert cpu == ("Nothing is near its limit. The CPU is at 12 percent and 54 degrees Celsius.")
+    assert card == (
+        "Nothing is near its limit. The graphics card is at 3 percent with 14 of 20 gigabytes of "
+        "video memory used."
+    )
+    assert "memory is" not in cpu.replace("video memory", "")
+
+
+def test_a_temperature_is_never_said_without_its_scale(tmp_path: Path) -> None:
+    (op,) = _stats(tmp_path)[0].operations()
+
+    for about in ("", "cpu", "graphics", "memory", "disks"):
+        said = op.run(validate_args(op, {"about": about} if about else {})).spoken
+        assert "degrees " not in said.replace("degrees Celsius", "")
+        assert "°" not in said
+        assert "%" not in said
+
+
+def test_the_shortcut_for_a_part_passes_it_on() -> None:
+    registry = Registry(StatsOps(Sampler(Path("/nonexistent"), Path("/nonexistent"))).operations())
+
+    hit = shortcuts.match("what's my GPU usage", registry.shortcuts())
+
+    assert hit is not None
+    assert hit.arguments == {"programs": False, "about": "graphics"}
+    plain = shortcuts.match("how's my PC doing", registry.shortcuts())
+    assert plain is not None
+    assert plain.arguments == {"programs": False}
+
+
+def test_the_description_tells_the_model_to_give_the_verdict_and_one_figure(
+    tmp_path: Path,
+) -> None:
+    (op,) = _stats(tmp_path)[0].operations()
+
+    assert "not every figure" in op.description
+    assert op.parameters["properties"]["about"]["description"]

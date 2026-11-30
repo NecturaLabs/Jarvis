@@ -14,6 +14,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.pc.media import MediaOps
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -50,7 +51,7 @@ def test_pause_stops_what_plays_and_leaves_spotify_to_its_own_tools() -> None:
     result = _run(fake, {"action": "pause"})
 
     assert fake.sent == [("firefox.instance_1_7", "pause")]
-    assert result.spoken == "Paused firefox."
+    assert result.spoken == "Asked firefox to pause."
     assert result.acted
 
 
@@ -68,7 +69,7 @@ def test_play_resumes_the_first_paused_player() -> None:
     result = _run(fake, {"action": "play"})
 
     assert fake.sent == [("vlc", "play")]
-    assert result.spoken == "Playing vlc again."
+    assert result.spoken == "Asked vlc to play again."
 
 
 @pytest.mark.parametrize("action", ["next", "previous"])
@@ -110,7 +111,7 @@ def test_a_player_name_is_cut_to_plain_letters() -> None:
 
     result = _run(fake, {"action": "pause"})
 
-    assert result.spoken == "Paused a player."
+    assert result.spoken == "Asked a player to pause."
 
 
 @pytest.mark.parametrize("args", [{}, {"action": "stop"}, {"action": "pause", "player": "vlc"}])
@@ -184,7 +185,7 @@ def test_a_refusal_says_which_player_and_never_its_own_words() -> None:
     with pytest.raises(OperationError) as caught:
         _run(Refusing({"vlc": "Playing"}), {"action": "pause"})
 
-    assert str(caught.value) == "vlc refused that"
+    assert str(caught.value) == "vlc did not take that command."
 
 
 def test_a_player_that_closes_while_it_is_listed_is_left_out() -> None:
@@ -200,3 +201,23 @@ def test_a_player_that_closes_while_it_is_listed_is_left_out() -> None:
     assert _run(fake, {"action": "status"}).spoken == "vlc is playing."
     _run(fake, {"action": "pause"})
     assert fake.sent == [("vlc", "pause")]
+
+
+def test_a_result_that_names_a_player_is_process_data() -> None:
+    fake = FakePlayerctl({"vlc": "Playing"})
+
+    assert _run(fake, {"action": "status"}).origin is Origin.PROCESS
+    assert _run(fake, {"action": "pause"}).origin is Origin.PROCESS
+
+
+def test_a_pause_says_it_was_asked_not_that_the_player_obeyed() -> None:
+    result = _run(FakePlayerctl({"vlc": "Playing"}), {"action": "pause"})
+
+    assert result.spoken == "Asked vlc to pause."
+    assert "Paused" not in result.text
+
+
+def test_a_player_that_gives_no_status_is_not_called_unknown() -> None:
+    result = _run(FakePlayerctl({"vlc": "Mystery"}), {"action": "status"})
+
+    assert result.spoken == "vlc did not say what it is doing."

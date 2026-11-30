@@ -10,7 +10,12 @@ import pytest
 from jarvis.app import channel_limits, channel_registry
 from jarvis.audio import Speaker
 from jarvis.config import Config
-from jarvis.operations import OperationError, request_scope, validate_args
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    request_scope,
+    validate_args,
+)
 from jarvis.recording import OutputRecorder
 
 if TYPE_CHECKING:
@@ -130,3 +135,55 @@ def test_a_link_in_place_of_the_recordings_folder_refuses_the_save(tmp_path: Pat
     assert list(other.iterdir()) == []
     folder.unlink()
     assert recording.finish() is not None
+
+
+def test_a_refused_recording_says_what_the_request_was_in_the_one_shape(tmp_path: Path) -> None:
+    op = OutputRecorder(tmp_path / "recordings").operation()
+    assert op.prepare is not None
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError) as heard:
+        op.prepare({"action": "start"})
+
+    assert str(heard.value) == (
+        "only the owner's own request can start or stop a voice recording, and this request "
+        "was heard in PC audio. Tell the owner they can ask for it themselves."
+    )
+
+
+def test_a_save_that_fails_does_not_invite_the_model_to_stop_again(tmp_path: Path) -> None:
+    folder = tmp_path / "recordings"
+    recording = OutputRecorder(folder)
+    op = recording.operation()
+    recording.start()
+    recording.feed(b"\x00\x00" * 24, 24000)
+    other = tmp_path / "other"
+    other.mkdir()
+    folder.symlink_to(other, target_is_directory=True)
+
+    with request_scope(foreign=False), pytest.raises(OperationError) as caught:
+        op.run({"action": "stop"})
+
+    assert "ask to stop again" not in str(caught.value).lower()
+    assert str(caught.value).endswith("Tell the owner in a few words.")
+    assert "Jarvis" not in str(caught.value)
+
+
+def test_a_saved_recording_keeps_its_path_in_the_note_not_the_text(tmp_path: Path) -> None:
+    recording = OutputRecorder(tmp_path / "recordings")
+    op = recording.operation()
+    with request_scope(foreign=False):
+        op.run({"action": "start"})
+        recording.feed(b"\x00\x00" * 24, 24000)
+        result = op.run({"action": "stop"})
+
+    assert str(tmp_path) not in result.text
+    assert str(tmp_path / "recordings") in result.note
+
+
+def test_the_questions_read_as_sentences(tmp_path: Path) -> None:
+    op = OutputRecorder(tmp_path / "recordings").operation()
+
+    assert op.spoken_summary({"action": "start"}) == (
+        "start recording the voice's speech and singing"
+    )
+    assert op.spoken_summary({"action": "stop"}) == "stop recording and save it"

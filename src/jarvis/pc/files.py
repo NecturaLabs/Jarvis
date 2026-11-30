@@ -33,6 +33,7 @@ import errno
 import fnmatch
 import glob
 import itertools
+import logging
 import os
 import re
 import secrets
@@ -62,6 +63,8 @@ if TYPE_CHECKING:
     from jarvis.config import FilesConfig
     from jarvis.pc.regexwork import RegexWorker
     from jarvis.pc.workspace import Ledger
+
+log = logging.getLogger(__name__)
 
 NEW_FILE = "a new file in the workspace"  # `FileOps.unasked`: the reasons a write needs no yes
 MADE_FILE = "a file Jarvis made in the workspace"
@@ -180,9 +183,9 @@ class FileRefusalError(OperationError):
     It names paths found on disk (a link's target, a folder's entries), which anyone can choose.
     """
 
-    def __init__(self, message: str) -> None:
-        """Keep the message, marked as file data."""
-        super().__init__(message, origin=Origin.FILE)
+    def __init__(self, message: str, *, note: str = "") -> None:
+        """Keep the message, marked as file data, and Jarvis's own word beside it (`note`)."""
+        super().__init__(message, origin=Origin.FILE, note=note)
 
 
 def _content(line: str) -> str:
@@ -191,13 +194,13 @@ def _content(line: str) -> str:
 
 
 def _size(count: int) -> str:
-    """Return a size the way people say it: 512 B, 1.2 KB, 3.4 MB."""
+    """Return a size in words: 512 bytes, 1.2 kilobytes, 3.4 megabytes."""
     value = float(count)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < KIB or unit == "GB":
-            return f"{count} B" if unit == "B" else f"{value:.1f} {unit}"
+    for unit in ("bytes", "kilobytes", "megabytes", "gigabytes"):
+        if value < KIB or unit == "gigabytes":
+            return f"{count} bytes" if unit == "bytes" else f"{value:.1f} {unit}"
         value /= KIB
-    return f"{count} B"
+    return f"{count} bytes"
 
 
 def _inside(path: Path, roots: Iterable[Path]) -> bool:
@@ -389,7 +392,7 @@ class Boundary:
         if text == "~" or text.startswith("~/"):
             text = str(self.home) + text[1:]
         elif text.startswith("~"):
-            msg = f"{text} is outside the folders I may use."
+            msg = f"{text} is outside the folders that may be used."
             raise FileRefusalError(msg)
         elif not text.startswith("/"):
             text = str(self._relative(text, write=write))
@@ -458,17 +461,19 @@ class Boundary:
         """
         path = self._resolve(raw)
         if not _inside(path, self.read_roots):
-            msg = f"{self.show(path)} is outside the folders I may read."
+            msg = f"{self.show(path)} is outside the folders that may be read."
             raise FileRefusalError(msg)
         if self.secret(path):
-            msg = f"{self.show(path)} is private (keys, tokens or logins), so I don't read it."
+            msg = f"{self.show(path)} is private (keys, tokens or logins), so it was not read."
             raise FileRefusalError(msg)
         if self.hidden_closed(path, folder=folder):
             msg = (
-                f"{self.show(path)} is hidden, and hidden files under home stay shut unless "
-                "files.hidden_allow opens them, so I don't read it."
+                f"{self.show(path)} is hidden, and hidden files under home stay shut, so it was "
+                "not read."
             )
-            raise FileRefusalError(msg)
+            raise FileRefusalError(
+                msg, note="Tell the owner it is hidden; they can open it in the file settings."
+            )
         return path
 
     def writable(self, raw: str) -> Path:
@@ -479,23 +484,27 @@ class Boundary:
         """
         path = self._resolve(raw, write=True)
         if path == self.workspace:
-            msg = f"{self.show(path)} is my workspace folder, not a file."
+            msg = f"{self.show(path)} is the workspace folder, not a file."
             raise FileRefusalError(msg)
         roots = [root for root in self.write_roots if path.is_relative_to(root) and path != root]
         if not roots:
-            msg = f"{self.show(path)} is outside the folders I may write to."
+            msg = f"{self.show(path)} is outside the folders that may be written to."
             raise FileRefusalError(msg)
         root = max(roots, key=lambda root: len(root.parts))
         below = path.relative_to(root).parts
         if root == self.workspace:
             if _VERSION_CONTROL.intersection(part.casefold() for part in below):
-                msg = f"{self.show(path)} is inside a version-control folder, so I don't write it."
+                msg = (
+                    f"{self.show(path)} is inside a version-control folder, so it was not written."
+                )
                 raise FileRefusalError(msg)
         elif any(part.startswith(".") for part in below):
-            msg = f"{self.show(path)} is a hidden file or folder, so I don't write it."
+            msg = f"{self.show(path)} is a hidden file or folder, so it was not written."
             raise FileRefusalError(msg)
         if self.secret(path):
-            msg = f"{self.show(path)} looks private (keys, tokens or logins), so I don't write it."
+            msg = (
+                f"{self.show(path)} looks private (keys, tokens or logins), so it was not written."
+            )
             raise FileRefusalError(msg)
         return path
 
@@ -510,18 +519,19 @@ def _open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat
             or hard-linked when `single`.
     """
     if not path.name:
-        msg = f"{shown} is a folder; list it instead."
-        raise FileRefusalError(msg)
+        msg = f"{shown} is a folder."
+        raise FileRefusalError(msg, note="Use list_dir to see inside it.")
     try:
         folder = _open_folder(path.parent)
     except FileNotFoundError as exc:
         msg = f"There's no file at {shown}."
         raise FileRefusalError(msg) from exc
     except OSError as exc:
+        log.warning("%s could not be opened: %s", shown, exc)
         msg = (
-            f"The way to {shown} changed (a folder became a link), so I didn't read it."
+            f"The way to {shown} changed (a folder became a link), so it was not read."
             if exc.errno in _SWAPPED
-            else f"I couldn't open {shown}: {exc.strerror}."
+            else f"{shown} could not be opened."
         )
         raise FileRefusalError(msg) from exc
     try:
@@ -531,31 +541,32 @@ def _open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat
         msg = f"There's no file at {shown}."
         raise FileRefusalError(msg) from exc
     except IsADirectoryError as exc:
-        msg = f"{shown} is a folder; list it instead."
-        raise FileRefusalError(msg) from exc
+        msg = f"{shown} is a folder."
+        raise FileRefusalError(msg, note="Use list_dir to see inside it.") from exc
     except OSError as exc:
-        msg = f"I couldn't open {shown}: {exc.strerror}."
+        log.warning("%s could not be opened: %s", shown, exc)
+        msg = f"{shown} could not be opened."
         raise FileRefusalError(msg) from exc
     finally:
         os.close(folder)
     info = os.fstat(fd)
     if stat.S_ISDIR(info.st_mode):
         os.close(fd)
-        msg = f"{shown} is a folder; list it instead."
-        raise FileRefusalError(msg)
+        msg = f"{shown} is a folder."
+        raise FileRefusalError(msg, note="Use list_dir to see inside it.")
     if not stat.S_ISREG(info.st_mode):
         os.close(fd)
-        msg = f"{shown} is not a regular file, so I don't read it."
+        msg = f"{shown} is not a regular file, so it was not read."
         raise FileRefusalError(msg)
     if single and info.st_nlink > 1:
         os.close(fd)
-        msg = f"{shown} has another name on disk (a hard link), so I don't read it."
+        msg = f"{shown} has another name on disk (a hard link), so it was not read."
         raise FileRefusalError(msg)
     return fd, info
 
 
 def _when(timestamp: float) -> str:
-    return f"{datetime.fromtimestamp(timestamp).astimezone():%Y-%m-%d %H:%M}"
+    return f"{datetime.fromtimestamp(timestamp).astimezone():%-d %B %Y}"
 
 
 # --- searching ----------------------------------------------------------------------------------
@@ -832,7 +843,7 @@ class FileOps:
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_READ_BYTES)
         if b"\x00" in data[:BINARY_PROBE]:
-            msg = f"{shown} is not text ({_size(info.st_size)}), so I can't show it."
+            msg = f"{shown} is not text ({_size(info.st_size)}), so it cannot be shown."
             raise FileRefusalError(msg)
         lines = data.decode("utf-8", errors="replace").splitlines(keepends=True)
         span, body, more = self._part(
@@ -841,13 +852,13 @@ class FileOps:
             max(1, int(args.get("from_char", 1))),
             shown,
         )
-        head = f"File {shown} ({_size(info.st_size)}, changed {_when(info.st_mtime)}, {span}):"
-        tail = ""
+        head = f"File {path.name} ({_size(info.st_size)}, changed {_when(info.st_mtime)}, {span}):"
+        note = ""
         if more:
-            tail = f"\n(More follows: read_file with {more}.)"
+            note = f"More follows: call read_file again with {more}."
         elif len(data) >= MAX_READ_BYTES and info.st_size > MAX_READ_BYTES:
-            tail = f"\n(Only the first {_size(MAX_READ_BYTES)} can be read.)"
-        return Result(f"{head}\n{body.rstrip(chr(10))}{tail}", Origin.FILE)
+            note = f"Only the first {_size(MAX_READ_BYTES)} can be read."
+        return Result(f"{head}\n{body.rstrip(chr(10))}", Origin.FILE, note=note)
 
     def _part(self, lines: list[str], first: int, column: int, shown: str) -> tuple[str, str, str]:
         """Return the span read, the text and where the next part starts ("" at the end).
@@ -901,10 +912,11 @@ class FileOps:
         try:
             folder = _open_folder(path)
         except OSError as exc:
+            log.warning("%s could not be listed: %s", shown, exc)
             msg = (
-                f"The way to {shown} changed (a folder became a link), so I didn't list it."
+                f"The way to {shown} changed (a folder became a link), so it was not listed."
                 if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
-                else f"I couldn't list {shown}: {exc.strerror}."
+                else f"{shown} could not be listed."
             )
             raise FileRefusalError(msg) from exc
         try:  # an entry reads its details through the folder's descriptor, so it stays open
@@ -942,7 +954,8 @@ class FileOps:
             with os.scandir(folder) as found:
                 entries = list(itertools.islice(found, MAX_SCANNED + 1))
         except OSError as exc:
-            msg = f"I couldn't list {shown}: {exc.strerror}."
+            log.warning("%s could not be listed: %s", shown, exc)
+            msg = f"{shown} could not be listed."
             raise FileRefusalError(msg) from exc
         rows: list[tuple[bool, str, str]] = []
         for entry in entries[:MAX_SCANNED]:
@@ -1024,12 +1037,14 @@ class FileOps:
         except _StopError as stop:
             stopped = stop.reason
         except OSError as exc:  # the matcher child could not start
-            msg = f"I couldn't search with a regular expression here: {exc.strerror or exc}."
+            log.warning("the regular expression matcher could not start: %s", exc)
+            msg = "a regular expression cannot be searched here."
             raise FileRefusalError(msg) from exc
         finally:
             if scan.worker is not None:
                 scan.worker.close()
-        return Result(self._found(scan, shown, pattern, stopped), Origin.FILE)
+        text, note = self._found(scan, shown, pattern, stopped)
+        return Result(text, Origin.FILE, note=note)
 
     def _search(self, scan: _Search, path: Path, shown: str) -> None:
         """Walk the folder (or look at the one file) `path`, which may be read.
@@ -1041,10 +1056,11 @@ class FileOps:
         try:
             folder = _open_folder(path.parent if single else path)
         except OSError as exc:
+            log.warning("%s could not be searched: %s", shown, exc)
             msg = (
-                f"The way to {shown} changed (a folder became a link), so I didn't search it."
+                f"The way to {shown} changed (a folder became a link), so it was not searched."
                 if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
-                else f"I couldn't search {shown}: {exc.strerror}."
+                else f"{shown} could not be searched."
             )
             raise FileRefusalError(msg) from exc
         try:
@@ -1247,8 +1263,8 @@ class FileOps:
         if over:
             raise _StopError("more")
 
-    def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> str:
-        """Return the words of the result: what was found, what was left out, and why."""
+    def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> tuple[str, str]:
+        """Return the result's data, and Jarvis's own note on what was left out and why."""
         looked = _snippet(pattern, 0)[:60]
         what = f'"{looked}"' if pattern else f"files named {_snippet(scan.glob, 0)}"
         where = f"{what} in {shown}"
@@ -1266,19 +1282,17 @@ class FileOps:
             head = f"{_count(scan.hits, 'file')}{per} {by} ({seen}):"
         notes: list[str] = []
         if stopped == "more":
-            notes.append(
-                "(More matches exist: narrow the pattern, glob or folder, or raise limit.)"
-            )
+            notes.append("More matches exist: narrow the pattern, glob or folder, or raise limit.")
         elif stopped:
             notes.append(
-                f"(Stopped {_stopped_words(stopped)}: the rest was not searched. "
-                "Narrow the folder or glob.)"
+                f"The search stopped {_stopped_words(stopped)}, so the rest was not searched. "
+                "Narrow the folder or glob."
             )
         if scan.too_big:
-            notes.append(f"({_count(scan.too_big, 'file')} too big to search passed over.)")
+            notes.append(f"{_count(scan.too_big, 'file')} too big to search passed over.")
         room = max(
             MIN_ROOM,
-            self._room(shown) - inert_chars(head) - sum(inert_chars(n) + 1 for n in notes) - 60,
+            self._room(shown) - inert_chars(head) - 60,
         )
         body: list[str] = []
         used = 0
@@ -1289,9 +1303,9 @@ class FileOps:
             used += inert_chars(line) + 1
         if len(body) < len(scan.out):
             notes.insert(
-                0, f"… and {len(scan.out) - len(body)} more lines not shown; narrow the search."
+                0, f"{len(scan.out) - len(body)} more lines are not shown; narrow the search."
             )
-        return "\n".join([head, *body, *notes])
+        return "\n".join([head, *body]), " ".join(notes)
 
     # --- writing ------------------------------------------------------------------------------
 
@@ -1312,19 +1326,19 @@ class FileOps:
         mode = str(args.get("mode", "create"))
         shown = self._boundary.show(path)
         if path.exists() and not path.is_file():
-            msg = f"{shown} is not a regular file, so I don't write it."
+            msg = f"{shown} is not a regular file, so it was not written."
             raise FileRefusalError(msg)
         if mode == "create" and path.exists():
-            msg = f"{shown} already exists; say whether to replace it or add to it."
-            raise FileRefusalError(msg)
+            msg = f"{shown} already exists."
+            raise FileRefusalError(msg, note="Ask the owner whether to replace it or add to it.")
         if path.exists() and not _writable(path.stat(follow_symlinks=False)):
-            msg = f"{shown} is read-only, so I don't change it."
+            msg = f"{shown} is read-only, so it was not changed."
             raise FileRefusalError(msg)
         new_folders = 0
         while not path.parents[new_folders].exists():
             new_folders += 1
         if args.get(UNASKED_ARG) == NEW_FILE and os.path.lexists(path):
-            msg = f"{shown} appeared just now, so I didn't write it without asking."
+            msg = f"{shown} appeared just now, so it was not written without asking."
             raise FileRefusalError(msg)
         bound = {**args, "path": str(path), "mode": mode, "new_folders": new_folders}
         if mode in {"replace", "edit"}:
@@ -1389,7 +1403,8 @@ class FileOps:
         else:
             ours = self._ours(path, info)
         if claim == MADE_FILE and not ours:
-            msg = f"{self._boundary.show(path)} changed after you were asked, so I didn't write it."
+            shown = self._boundary.show(path)
+            msg = f"{shown} changed after the owner was asked, so it was not written."
             raise FileRefusalError(msg)
         return ours
 
@@ -1423,7 +1438,7 @@ class FileOps:
             else:
                 judged = (info.st_dev, info.st_ino)
         if problem:
-            msg = f"My workspace {problem}, so I didn't write {shown}."
+            msg = f"The workspace {problem}, so {shown} was not written."
             raise FileRefusalError(msg)
 
         def vet(fd: int) -> None:
@@ -1439,7 +1454,7 @@ class FileOps:
                 else folder_problem(info)
             )
             if reason:
-                msg = f"My workspace {reason}, so I didn't write {shown}."
+                msg = f"The workspace {reason}, so {shown} was not written."
                 raise FileRefusalError(msg)
 
         return len(boundary.workspace.parts) - 2, vet
@@ -1454,31 +1469,38 @@ class FileOps:
         return verify
 
     def write_summary(self, args: dict[str, Any]) -> str:
-        """Return the confirmation question's words: how, which file, how much, what is made."""
+        """Return the confirmation question's words: how, which file, and what is made.
+
+        It is a sentence the owner can follow by ear: the file by its name and the folder it is
+        in, with no path symbols, counts or sizes.
+        """
         path = Path(str(args.get("path", "")))
-        folder = self._boundary.show(path.parent).removeprefix("~/") if path.is_absolute() else ""
-        where = f"{path.name} in {'your home folder' if folder == '~' else folder}"
-        count = len(str(args.get("content", "")))
-        if str(args.get("mode")) == "edit":
-            found = len(str(args.get("find", "")))
-            target = where if folder else str(path)
-            plural = "" if count == 1 else "s"
-            return f"change {target}: {found} characters there become {count} character{plural}"
-        verb = {"replace": "replace", "append": "add to"}.get(str(args.get("mode")), "create")
-        what = "the file " if verb == "create" else ""
-        plural = "" if count == 1 else "s"
-        target = where if folder else str(path)
-        old = args.get("old_size")
-        if verb == "replace" and isinstance(old, int):
-            text = f"replace {target} ({_size(old)} now) with {count} character{plural}"
-        else:
-            text = f"{verb} {what}{target} ({count} character{plural})"
+        where = self._said_file(path)
+        mode = str(args.get("mode"))
+        if mode == "edit":
+            return f"change {where}"
+        verb = {"replace": "replace", "append": "add to"}.get(mode, "create")
+        text = f"{verb} {'the file ' if verb == 'create' else ''}{where}"
         new = int(args.get("new_folders") or 0) if path.is_absolute() else 0
         if new:
-            made = [self._boundary.show(p).removeprefix("~/") for p in path.parents[:new]]
+            made = [p.name for p in path.parents[:new]]
             noun = "folder" if new == 1 else "folders"
             text += f", making the new {noun} {_listed(made[::-1])}"
         return text
+
+    def _said_file(self, path: Path) -> str:
+        """Say a file by its name and the folders it is in: "notes.md in Jarvis in Documents".
+
+        Control characters in a name are shown as marks, so a name cannot add a line.
+        """
+        if not path.is_absolute():
+            names = [path.name, *reversed(path.parent.parts)] if path.name else ["a file"]
+            return " in ".join(_printable(name) for name in names)
+        folder = self._boundary.show(path.parent).removeprefix("~/")
+        if folder == "~":
+            return f"{_printable(path.name)} in your home folder"
+        names = [path.name, *reversed(folder.split("/"))]
+        return " in ".join(_printable(name) for name in names)
 
     @staticmethod
     def write_preview(args: dict[str, Any]) -> str:
@@ -1503,7 +1525,7 @@ class FileOps:
         path = Path(str(args["path"]))
         again = self._boundary.writable(str(path))
         shown = self._boundary.show(path)
-        changed = f"{shown} changed after you were asked, so I didn't write it."
+        changed = f"{shown} changed after the owner was asked, so it was not written."
         if again != path:
             raise FileRefusalError(changed)
         vet = self._ready_workspace(path, shown)
@@ -1516,7 +1538,8 @@ class FileOps:
         except OSError as exc:
             if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError):
                 raise FileRefusalError(changed) from exc
-            msg = f"I couldn't write {shown}: {exc.strerror or exc}."
+            log.warning("%s could not be written: %s", shown, exc)
+            msg = f"{shown} could not be written."
             raise FileRefusalError(msg) from exc
         target = _Target(
             folder,
@@ -1533,19 +1556,25 @@ class FileOps:
             if ours:
                 self._remember(path, folder)
         except FileExistsError as exc:
-            msg = f"{shown} already exists; say whether to replace it or add to it."
-            raise FileRefusalError(msg) from exc
+            msg = f"{shown} already exists."
+            raise FileRefusalError(
+                msg, note="Ask the owner whether to replace it or add to it."
+            ) from exc
         except FileRefusalError:
             raise
         except OSError as exc:
-            msg = f"I couldn't write {shown}: {exc.strerror or exc}."
+            log.warning("%s could not be written: %s", shown, exc)
+            msg = f"{shown} could not be written."
             raise FileRefusalError(msg) from exc
         finally:
             os.close(folder)
         sentence = _written(mode, shown, content, args)
         # The full path and its link for the model, which otherwise guesses what "~" is.
-        where = f" Its full path is {path}; as a link: {path.as_uri()}"
-        return Result(sentence + where, spoken=sentence)
+        where = (
+            f"Its full path is {path}; as a link: {path.as_uri()}. "
+            "For tools only: never read it out."
+        )
+        return Result(sentence, spoken=sentence, note=where)
 
     # --- the operations -----------------------------------------------------------------------
 
@@ -1758,9 +1787,9 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or (target.single and info.st_nlink > 1):
         os.close(fd)
-        msg = f"{target.shown} has another name on disk (a hard link), so I don't write it."
+        msg = f"{target.shown} has another name on disk (a hard link), so it was not written."
         if not stat.S_ISREG(info.st_mode):
-            msg = f"{target.shown} is not a regular file, so I don't write it."
+            msg = f"{target.shown} is not a regular file, so it was not written."
         raise FileRefusalError(msg)
     if mode == "append" and target.verify is not None:
         try:  # the file as opened, not as looked at a moment ago, is what was judged
@@ -1803,12 +1832,11 @@ def _in_full(target: _Target, path: Path, mode: str, content: str, args: dict[st
 
 
 def _written(mode: str, shown: str, content: str, args: dict[str, Any]) -> str:
-    """Return the sentence that says what a write did."""
-    if mode == "edit":
-        found, put = len(str(args["find"])), len(str(args["content"]))
-        return f"Changed {shown}: {found} characters became {put}."
-    done = {"replace": "Replaced", "append": "Added to"}.get(mode, "Created")
-    return f"{done} {shown} ({len(content)} characters)."
+    """Return the sentence that says what a write did, the file by its name."""
+    del content, args
+    name = shown.rsplit("/", 1)[-1]
+    done = {"edit": "Changed", "replace": "Replaced", "append": "Added to"}.get(mode, "Created")
+    return f"{done} {name}."
 
 
 def _bind_old(bound: dict[str, Any], path: Path, shown: str) -> None:
@@ -1827,8 +1855,8 @@ def _bind_old(bound: dict[str, Any], path: Path, shown: str) -> None:
     if bound["mode"] != "edit":
         return
     if bound["old_size"] is None:
-        msg = f"There is no {shown} to change; create it instead."
-        raise FileRefusalError(msg)
+        msg = f"There is no file at {shown} to change."
+        raise FileRefusalError(msg, note="Create it instead.")
     _edited(_read_text(path, shown), bound, shown)
 
 
@@ -1849,12 +1877,13 @@ def _read_text(
             os.open(path.name, flags, dir_fd=folder) if folder is not None else os.open(path, flags)
         )
     except OSError as exc:
-        msg = f"I couldn't read {shown}: {exc.strerror or exc}."
+        log.warning("%s could not be read: %s", shown, exc)
+        msg = f"{shown} could not be read."
         raise FileRefusalError(msg) from exc
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or (folder is not None and _state(info) != named):
-            msg = f"{shown} changed after you were asked, so I didn't write it."
+            msg = f"{shown} changed after the owner was asked, so it was not written."
             raise FileRefusalError(msg)
         if info.st_size > MAX_READ_BYTES:
             msg = f"{shown} is too long to edit in place; replace it instead."
@@ -1863,7 +1892,7 @@ def _read_text(
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        msg = f"{shown} is not UTF-8 text, so I don't edit it."
+        msg = f"{shown} is not UTF-8 text, so it was not edited."
         raise FileRefusalError(msg) from exc
 
 
@@ -1902,7 +1931,7 @@ def _check_replaced(target: _Target) -> os.stat_result | None:
         info = None
     found = None if info is None else _state(info)
     if (info is not None and not stat.S_ISREG(info.st_mode)) or found != target.old:
-        msg = f"{target.shown} changed after you were asked, so I didn't write it."
+        msg = f"{target.shown} changed after the owner was asked, so it was not written."
         raise FileRefusalError(msg)
     return info
 

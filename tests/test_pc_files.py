@@ -54,6 +54,13 @@ def _read(ops: FileOps, path: str, **args: object) -> str:
     return op.run(validate_args(op, {"path": path, **args})).text
 
 
+def _read_with_note(ops: FileOps, path: str, **args: object) -> tuple[str, str]:
+    """Return a read's data and Jarvis's own note beside it (where to read on)."""
+    op = _op(ops, "read_file")
+    result = op.run(validate_args(op, {"path": path, **args}))
+    return result.text, result.note
+
+
 def _write(ops: FileOps, path: str, content: str, mode: str = "create") -> str:
     op = _op(ops, "write_file")
     args = validate_args(op, {"path": path, "content": content, "mode": mode})
@@ -86,7 +93,9 @@ def test_a_file_is_read_as_outside_data(home: Path) -> None:
 
     assert result.origin is Origin.FILE
     assert "- milk\n- eggs" in result.text
-    assert "~/Documents/todo.md" in result.text
+    assert "File todo.md (" in result.text  # the file by its name, not its path
+    assert "~/Documents" not in result.text
+    assert "2026-" not in result.text  # no ISO date for the model to repeat
 
 
 @pytest.mark.parametrize("path", ["Documents/todo.md", "~/Documents/todo.md"])
@@ -256,12 +265,13 @@ def test_a_long_file_is_read_in_parts_by_line(home: Path) -> None:
     (home / "Documents" / "long.txt").write_text(lines, encoding="utf-8")
     ops = _ops(home, max_chars=500)
 
-    first = _read(ops, "~/Documents/long.txt")
+    first, note = _read_with_note(ops, "~/Documents/long.txt")
     later = _read(ops, "~/Documents/long.txt", from_line=200)
 
     assert "line 1\n" in first
     assert "line 200" not in first
-    assert "from_line=" in first
+    assert "from_line=" not in first  # Jarvis's own hint is not inside the data
+    assert note.startswith("More follows: call read_file again with from_line=")
     assert later.split("\n", 1)[1].startswith("line 200\n")
     assert "of 400" in later
 
@@ -273,16 +283,11 @@ def test_a_line_longer_than_one_part_is_read_on_from_where_it_was_cut(home: Path
 
     seen, args = "", {}
     for _part in range(20):
-        text = _read(ops, "~/Documents/data.json", **args)
-        seen += text.split("\n", 1)[1].split("\n(More follows")[0]
-        if "(More follows" not in text:
+        text, note = _read_with_note(ops, "~/Documents/data.json", **args)
+        seen += text.split("\n", 1)[1]
+        if not note:
             break
-        args = {
-            key: int(value)
-            for key, value in (
-                pair.split("=") for pair in text.rsplit("read_file with ", 1)[1][:-2].split(", ")
-            )
-        }
+        args = _read_on(note)
 
     assert seen == f"{line}\nend"  # every character once, in order
 
@@ -290,10 +295,10 @@ def test_a_line_longer_than_one_part_is_read_on_from_where_it_was_cut(home: Path
 def test_a_part_cut_inside_a_line_is_not_reported_as_whole_lines(home: Path) -> None:
     (home / "Documents" / "data.json").write_text("x" * 2400 + "\n", encoding="utf-8")
 
-    text = _read(_ops(home, max_chars=500), "~/Documents/data.json")
+    text, note = _read_with_note(_ops(home, max_chars=500), "~/Documents/data.json")
 
     assert "lines 1 to 1" not in text
-    assert "from_char=" in text
+    assert "from_char=" in note
 
 
 @pytest.mark.parametrize("from_char", [0, -1, "2"])
@@ -312,11 +317,11 @@ def _as_data(text: str) -> int:
     return len(text) + 3 * (text.count("<") + text.count(">")) + len('<data origin="file"></data>')
 
 
-def _read_on(text: str) -> dict[str, int]:
-    """Return the arguments a part's "More follows" line names, or {} at the end."""
-    if "\n(More follows: read_file with " not in text:
+def _read_on(note: str) -> dict[str, int]:
+    """Return the arguments a part's "More follows" note names, or {} at the end."""
+    if not note.startswith("More follows: call read_file again with "):
         return {}
-    named = text.rsplit("read_file with ", 1)[1].removesuffix(".)")
+    named = note.rsplit("again with ", 1)[1].removesuffix(".")
     return {key: int(value) for key, value in (pair.split("=") for pair in named.split(", "))}
 
 
@@ -335,10 +340,10 @@ def test_every_part_of_a_file_of_brackets_fits_its_room_once_wrapped(
 
     seen, args = "", {}
     for _part in range(200):
-        text = _read(ops, "~/Documents/page.html", **args)
-        assert _as_data(text) <= 600  # so the agent never cuts the line that says where to go on
-        args = _read_on(text)
-        seen += text.split("\n", 1)[1].split("\n(More follows")[0]
+        text, note = _read_with_note(ops, "~/Documents/page.html", **args)
+        assert _as_data(text) + len(note) <= 600  # the agent never cuts the data or the note
+        args = _read_on(note)
+        seen += text.split("\n", 1)[1]
         if not args:
             break
         seen += "" if "from_char" in args else "\n"
@@ -355,10 +360,10 @@ def test_a_long_path_at_the_lowest_cap_still_fits_once_wrapped(home: Path) -> No
 
     seen, args = "", {}
     for _part in range(200):
-        text = _read(ops, shown, **args)
-        assert _as_data(text) <= 500
-        args = _read_on(text)
-        seen += text.split("\n", 1)[1].split("\n(More follows")[0]
+        text, note = _read_with_note(ops, shown, **args)
+        assert _as_data(text) + len(note) <= 500
+        args = _read_on(note)
+        seen += text.split("\n", 1)[1]
         if not args:
             break
     listing = _list(ops, f"~/Documents/{'a' * 60}/{'b' * 60}")
@@ -520,7 +525,7 @@ def test_a_new_file_is_created_in_the_write_root(home: Path) -> None:
     created = home / "Documents" / "new" / "idea.md"
     assert created.read_text(encoding="utf-8") == "# Idea\n"
     assert not created.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    assert "~/Documents/new/idea.md" in said
+    assert said == "Created idea.md."  # by its name: no path to read out
 
 
 def test_a_written_file_is_named_by_its_full_path_and_link_for_the_model(home: Path) -> None:
@@ -530,9 +535,10 @@ def test_a_written_file_is_named_by_its_full_path_and_link_for_the_model(home: P
     result = op.run(op.prepare(args) if op.prepare else args)
 
     created = home / "Documents" / "game.html"
-    assert str(created) in result.text
-    assert created.as_uri() in result.text
-    assert str(home) not in result.spoken  # said aloud, the short form is enough
+    assert str(created) in result.note  # the model gets the path, beside the data
+    assert created.as_uri() in result.note
+    assert "For tools only" in result.note
+    assert str(home) not in result.text + result.spoken  # said aloud, the name is enough
 
 
 def test_a_write_holds_at_most_one_part(home: Path) -> None:
@@ -631,7 +637,7 @@ def test_the_question_names_the_file_and_how(home: Path) -> None:
 
     summary = op.spoken_summary(op.prepare(args))
 
-    assert summary == "add to todo.md in Documents (1 character)"
+    assert summary == "add to todo.md in Documents"
 
 
 def test_the_owner_can_widen_the_write_roots(home: Path) -> None:
@@ -784,8 +790,7 @@ def test_the_question_names_the_folders_a_write_would_create(home: Path) -> None
     summary = op.spoken_summary(op.prepare(args))
 
     assert summary == (
-        "create the file plan.md in Documents/work/2026 (1 character), "
-        "making the new folders Documents/work and Documents/work/2026"
+        "create the file plan.md in 2026 in work in Documents, making the new folders work and 2026"
     )
 
 
@@ -843,7 +848,7 @@ def test_the_question_for_a_replace_names_the_old_size(home: Path) -> None:
 
     summary = op.spoken_summary(op.prepare(args))
 
-    assert summary == "replace todo.md in Documents (14 B now) with 400 characters"
+    assert summary == "replace todo.md in Documents"
 
 
 def test_a_replace_of_a_file_that_changed_size_since_the_question_is_refused(home: Path) -> None:
@@ -887,10 +892,10 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
 
     monkeypatch.setattr(files_module, "_open_inner", denied)
 
-    with pytest.raises(OperationError, match="couldn't open") as refused:
+    with pytest.raises(OperationError, match="could not be opened") as refused:
         _read(_ops(home), "~/Documents/locked/a.md")
     assert "changed" not in str(refused.value)
-    assert "Permission denied" in str(refused.value)
+    assert "Permission denied" not in str(refused.value)  # the system's own text stays in the log
 
 
 # --- the review of #30: a replace keeps the mode and refuses a same-size swap -----------------
@@ -1010,7 +1015,7 @@ def test_a_replace_that_fails_partway_keeps_the_old_file_and_leaves_no_temp_file
 
     monkeypatch.setattr(files_module, "_fill", full)
 
-    with pytest.raises(OperationError, match="couldn't write"):
+    with pytest.raises(OperationError, match="could not be written"):
         _write(_ops(home), "~/Documents/todo.md", "only this", mode="replace")
     assert (home / "Documents" / "todo.md").read_text(encoding="utf-8") == "- milk\n- eggs\n"
     assert sorted(p.name for p in (home / "Documents").iterdir()) == ["todo.md"]
@@ -1059,7 +1064,7 @@ def test_an_edit_changes_the_one_passage_and_keeps_the_rest_as_it_was(home: Path
     assert (home / "Documents" / "todo.md").read_text(encoding="utf-8") == (
         "- milk\n- eggs\n- bread"  # put in as written: no line break added
     )
-    assert result.startswith("Changed ~/Documents/todo.md: 7 characters became 14.")
+    assert result.startswith("Changed todo.md.")
 
 
 @pytest.mark.parametrize(
@@ -1086,7 +1091,7 @@ def test_an_edit_whose_passage_is_missing_or_not_unique_is_refused_before_any_qu
 
 
 def test_an_edit_needs_a_file_and_a_passage(home: Path) -> None:
-    with pytest.raises(OperationError, match=r"no ~/Documents/new\.md to change"):
+    with pytest.raises(OperationError, match=r"no file at ~/Documents/new\.md to change"):
         _edit(_ops(home), "~/Documents/new.md", "x", "y")
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/todo.md", "content": "y", "mode": "edit"})
@@ -1134,7 +1139,7 @@ def test_the_question_for_an_edit_names_the_file_and_both_sizes(home: Path) -> N
 
     summary = op.spoken_summary(op.prepare(args))
 
-    assert summary == "change todo.md in Documents: 6 characters there become 5 characters"
+    assert summary == "change todo.md in Documents"
     assert "find" in op.hashed  # the audit log keeps only a hash of the passage
 
 
@@ -1159,7 +1164,8 @@ def _search(ops: FileOps, path: str = "~", **args: object) -> str:
     op = _op(ops, "search_files")
     result = op.run(validate_args(op, {"path": path, **args}))
     assert result.origin is Origin.FILE
-    return result.text
+    # The data, then Jarvis's own note beside it (what was left out and how to narrow).
+    return f"{result.text}\n{result.note}" if result.note else result.text
 
 
 @pytest.fixture

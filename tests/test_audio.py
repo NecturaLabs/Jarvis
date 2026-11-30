@@ -2341,6 +2341,34 @@ def test_a_wpctl_that_fails_raises_an_audio_error(
         audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
 
 
+def test_a_control_program_refusal_keeps_its_own_words_out_of_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "Failed to set volume: node 41 (secret)")
+
+    monkeypatch.setattr(audio_module.subprocess, "run", run)
+
+    with pytest.raises(audio_module.AudioError) as caught:
+        audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
+
+    assert str(caught.value) == "the sound server refused that"
+
+
+def test_playerctl_finding_no_player_is_told_apart_without_its_other_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "No players found\nextra words")
+
+    monkeypatch.setattr(audio_module.subprocess, "run", run)
+
+    with pytest.raises(audio_module.AudioError) as caught:
+        audio_module.playerctl(["-l"])
+
+    assert str(caught.value) == "No players found"
+
+
 def test_a_singer_program_runs_to_its_end_and_gives_its_exit_code_and_errors() -> None:
     code, errors = audio_module.run_audio_program(
         ["sh", "-c", "echo out of memory >&2; exit 3"], 5.0, lambda: False

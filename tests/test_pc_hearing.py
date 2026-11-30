@@ -19,6 +19,7 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationStoppedError,
     Registry,
     Request,
     Result,
@@ -273,7 +274,9 @@ def test_revoking_audio_authority_closes_the_window_and_an_audio_request_cannot_
 
     with (
         request_scope(foreign=True, delegated=True),
-        pytest.raises(OperationError, match="Only a direct request"),
+        pytest.raises(
+            OperationError, match="only the owner's own request can change what PC audio may do"
+        ),
     ):
         op.run({"action": "revoke"})
     assert authority.allows(100)
@@ -592,7 +595,7 @@ def test_a_stopped_request_ends_its_listen_promptly() -> None:
 
     with (
         request_scope(foreign=False, cancelled=stop.is_set),
-        pytest.raises(OperationError, match="stopped"),
+        pytest.raises(OperationStoppedError, match="stopped"),
     ):
         op.run(validate_args(op, {"seconds": MAX_LISTEN_S}))
 
@@ -611,7 +614,7 @@ def test_a_pause_while_listening_is_said() -> None:
     paused.set()
     op = _op(PcHearing(0, paused=paused.is_set))
 
-    with request_scope(foreign=False), pytest.raises(OperationError, match="paused"):
+    with request_scope(foreign=False), pytest.raises(OperationStoppedError, match="paused"):
         op.run(validate_args(op, {"seconds": 3}))
 
 
@@ -673,8 +676,9 @@ def test_a_listen_with_too_little_of_the_requests_time_left_is_refused(
 
     with (
         request_scope(foreign=False, time_left=lambda: left),
-        pytest.raises(OperationError, match="too little of this request's time"),
+        pytest.raises(OperationError, match="too little of this request's time") as refused,
     ):
         op.run(validate_args(op, {"seconds": 3, "when": when}))
 
     assert transcriber.heard == []
+    assert "ask again" not in str(refused.value)  # no closing offer for the model to repeat

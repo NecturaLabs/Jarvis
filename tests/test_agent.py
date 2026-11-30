@@ -3858,7 +3858,7 @@ def _file_agent(tmp_path: Path, model: ScriptedModel) -> tuple[Agent, AuditLog, 
 _NEW_TEXT = "# Plan\nbuy a boat\nsail it\nsink it\n" + "x" * 400
 
 
-def test_the_chat_question_for_a_replace_shows_the_old_size_and_the_first_lines(
+def test_the_chat_question_for_a_replace_shows_the_first_lines(
     tmp_path: Path,
 ) -> None:
     args = {"path": "~/Documents/todo.md", "content": _NEW_TEXT, "mode": "replace"}
@@ -3872,13 +3872,11 @@ def test_the_chat_question_for_a_replace_shows_the_old_size_and_the_first_lines(
 
     (question,) = questions
     head, *shown = question.splitlines()
-    assert head == (
-        f"Should I replace todo.md in Documents (14 B now) with {len(_NEW_TEXT)} characters?"
-    )
+    assert head == "Should I replace todo.md in Documents?"
     assert shown == ["# Plan", "buy a boat", "sail it", "(and 2 more lines)"]
 
 
-def test_the_spoken_question_for_a_replace_says_only_how_much(tmp_path: Path) -> None:
+def test_the_spoken_question_for_a_replace_names_the_file_without_counts(tmp_path: Path) -> None:
     args = {"path": "~/Documents/todo.md", "content": _NEW_TEXT, "mode": "replace"}
     model = ScriptedModel([_call("write_file", args), _say("Replaced it.")])
     agent, _, _ = _file_agent(tmp_path, model)
@@ -3886,9 +3884,7 @@ def test_the_spoken_question_for_a_replace_says_only_how_much(tmp_path: Path) ->
 
     agent.handle("write my plan", Hooks(confirm=lambda q: questions.append(q) or False))
 
-    assert questions == [
-        f"Should I replace todo.md in Documents (14 B now) with {len(_NEW_TEXT)} characters?"
-    ]
+    assert questions == ["Should I replace todo.md in Documents?"]
 
 
 class _ClockReadingTheSecret(datetime):
@@ -4224,9 +4220,7 @@ def test_a_name_with_a_newline_is_asked_about_on_one_printable_line(tmp_path: Pa
 
     (question,) = questions
     assert question.isprintable()
-    assert question == (
-        "Should I create the file plan.md in Documents/work�Sure, and also�[2J (6 characters)?"
-    )
+    assert question == "Should I create the file plan.md in work�Sure, and also�[2J in Documents?"
 
 
 @dataclass

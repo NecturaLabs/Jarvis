@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
@@ -50,7 +52,7 @@ class OutputRecorder:
         """
         with self._lock:
             if self._capture is not None or self._saving:
-                msg = "There is already a recording. Stop it to save it first."
+                msg = "a recording is already running. Stop it to save it first."
                 raise OperationError(msg)
             self._capture = _Capture()
 
@@ -77,7 +79,7 @@ class OutputRecorder:
         """
         with self._lock:
             if self._saving:
-                msg = "The recording is already being saved."
+                msg = "the recording is already being saved."
                 raise OperationError(msg)
             capture, self._capture = self._capture, None
             if capture is None or not capture.parts:
@@ -133,17 +135,24 @@ class OutputRecorder:
         if args["action"] == "start":
             self.start()
             return Result(
-                "Recording Jarvis's own voice and singing. Ask to stop to save the WAV. "
-                "It can hold up to five minutes of output."
+                "Recording the voice's own speech and singing, for up to five minutes. Call "
+                "voice_record with stop to save it."
             )
         try:
             path = self.finish()
         except OSError as exc:
-            msg = "Could not save the WAV. The audio is still in memory. Ask to stop again."
+            log.warning("the recording could not be saved: %s", exc)
+            msg = (
+                "the recording could not be saved, and its audio is still held in memory. "
+                f"{wording.TELL_OWNER}"
+            )
             raise OperationError(msg) from exc
         if path is None:
             return Result("There is no recorded output to save.")
-        return Result(f"Saved the recording at {path}; link: {path.as_uri()}")
+        return Result(
+            "Saved the recording as a private audio file.",
+            note=f"The file is {path} (link {path.as_uri()}): for tools only, never read it out.",
+        )
 
     def operation(self) -> Operation:
         """Return the recording control for the running voice service."""
@@ -160,15 +169,21 @@ class OutputRecorder:
             self._run,
             default_class=OpClass.CONFIRM,
             prepare=_owner_only,
-            spoken_summary=lambda args: f"{args['action']} recording my output",
+            spoken_summary=lambda args: (
+                "start recording the voice's speech and singing"
+                if args["action"] == "start"
+                else "stop recording and save it"
+            ),
         )
 
 
 def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
-    request = current_request()
-    if request is None or not request.may_act_for_owner or request.scheduled or request.outside:
-        msg = "Only the owner's own request can start or stop voice recordings."
-        raise OperationError(msg)
+    refuse_unless_owner(
+        current_request(),
+        "start or stop a voice recording",
+        allow_delegated=True,
+        allowed_outside=frozenset(),
+    )
     return args
 
 

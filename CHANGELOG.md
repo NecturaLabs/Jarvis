@@ -794,6 +794,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A watch alert is said by program name, with times rounded (about a minute, not 64 seconds) and no
   PID; the written form keeps both. The confirmation questions for a watch, a process stop and a
   window close read as sentences, with no PID, brackets or cost.
+- `pc_stats` now gives the model the verdict first, with its figures in words (percent, degrees Celsius,
+  gigabytes) and the rest under a "details, only if asked" line; the spoken answer is the verdict and
+  the one figure asked for (a question about the CPU or the graphics card gets that part, with the
+  temperature's scale), not every figure. The PC media tool says it asked a player to pause or skip,
+  not that the player did, and a player's name comes as process data.
+- Files: the tools' own hints (where to read on, what to narrow, the file's full path) sit beside
+  the file text, not inside it; a read shows the file's name, its size in words and a plain date;
+  a write is announced and asked about by the file's name and folder, with no path, count or size; and
+  refusals say what was refused without "I", config keys or the system's own error text.
+- Recording, PC-audio listening and its authority, and the sound and media commands follow the one
+  shape: they say what the request was instead of the owner's own, never offer to be asked again, and
+  keep the sound server's and `playerctl`'s own words in the log.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.
