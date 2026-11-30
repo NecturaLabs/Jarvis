@@ -160,11 +160,11 @@ LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. Answer the "
     "owner now from what you found, and say plainly what you could not find."
 )
-CUT_SHORT = "(That is as far as one reply goes; ask me to go on.)"
-LOOPED = "(I was repeating myself, so the rest is left out.)"  # never a claim of action
+CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
+LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
-UNDONE = "Sorry, I didn't manage to do that."
-NO_ANSWER = "Sorry, I couldn't find an answer to that."
+UNDONE = "That was not done."
+NO_ANSWER = "I couldn't find an answer to that."
 # What a request stopped before its answer leaves in the conversation, after what it did.
 STOPPED = "(The owner stopped the request here.)"
 WORDS_REMINDER = (
@@ -1461,6 +1461,12 @@ _SERIOUS_DECLINED = Result(
 _SERIOUS_HEARD = Result(
     "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
     "Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+_HEARD_UNGRANTED = Result(
+    "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
+    "there. Say that only the owner can ask for this.",
     ok=False,
     spoken="Only the owner can ask me for that.",
 )
@@ -2874,6 +2880,8 @@ class Agent:
         (`replyguard`), and a reply that loops is cut; words the owner asked to hear a number of
         times are said as they are, since the copies are made here, not by the model.
         """
+        # Memory's mark of a stopped request is never the model's to say.
+        reply = reply.replace(STOPPED, "").strip() or reply
         guarded = trimmed(reply) if guard else Trimmed(reply)
         if guarded.lead or guarded.offer:
             self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
@@ -3396,6 +3404,14 @@ class Agent:
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
         )
+        if (
+            audio_needs_consent
+            and self._bypass_consent
+            and decision.verdict in {Verdict.CONFIRM, Verdict.STRONG}
+        ):
+            # Bypassed consent is the owner's own: it never lets an ungranted caller act.
+            self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
+            return _HEARD_UNGRANTED
         decision, consent = self._consent(decision, serious, judged=op.serious is not None)
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}

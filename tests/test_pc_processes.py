@@ -1294,7 +1294,8 @@ def test_the_agent_refuses_a_stop_heard_in_pc_audio_even_with_the_key(proc: Fake
 
     assert stopper.sent == []
     assert key.asked == []
-    assert any(e["event"] == "tool_failed" and e["op"] == "stop_process" for e in audit.events)
+    # Refused before the tool runs: with consent bypassed, an ungranted call changes nothing.
+    assert any(e["event"] == "tool_denied" and e["op"] == "stop_process" for e in audit.events)
 
 
 def test_the_agent_refuses_a_stop_of_a_pid_it_did_not_find_in_the_request(proc: FakeProc) -> None:

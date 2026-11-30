@@ -439,7 +439,10 @@ def test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it(
     assert [c.tool for c in result.calls] == ["use_tools", "spotify_play"]
 
 
-def test_the_file_skill_reaches_the_model_and_counts_toward_a_file_request(tmp_path: Path) -> None:
+def test_the_file_skill_reaches_the_model_and_a_file_request_may_go_without_it(
+    tmp_path: Path,
+) -> None:
+    # A skill is read for its detail (plan decision 5): the request needs only its tool.
     skill = _call("read_skill", {"name": "files"})
     listing = _call("list_dir", {"path": "Documents"})
     result, model = _run(
@@ -460,7 +463,7 @@ def test_the_file_skill_reaches_the_model_and_counts_toward_a_file_request(tmp_p
             next(case for case in load_cases(CASES_FILE) if case.id == "list_folder"),
             [Call("list_dir", {"path": "Documents"})],
         )
-        == "no_tool"
+        == "right"
     )
 
 

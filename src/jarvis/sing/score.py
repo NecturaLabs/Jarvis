@@ -3,7 +3,8 @@
 A score is plain text, one note after another, separated by commas: `TEXT PITCH BEATS`. TEXT is a
 word or one syllable of one; a syllable ending in `-` has its word go on in the next note
 (`hap- G4 0.75, py G4 0.25`). `~` holds the sound before it on to a new pitch, and a rest is
-`_ BEATS`. PITCH is a note name with its octave (`C4` is middle C, `F#4`, `Bb3`) or a MIDI number.
+`_ BEATS`. A note written without a word (`PITCH BEATS`, as a melody is often found) is sung on
+"la". PITCH is a note name with its octave (`C4` is middle C, `F#4`, `Bb3`) or a MIDI number.
 Everything is checked here, before any sound is made: the length, the number of notes and the
 range of pitches all have caps.
 """
@@ -197,6 +198,18 @@ def _syllable(text: str) -> tuple[str, bool, bool]:
     return letters.replace("\u2019", "'"), joins_before, joins_after
 
 
+HUMMED = "la"  # what a note written without a word is sung on
+
+
+def _is_pitch(text: str) -> bool:
+    """Whether `text` reads as a pitch, so a piece of two parts is a note without a word."""
+    try:
+        pitch(text)
+    except ScoreError:
+        return False
+    return True
+
+
 class _Builder:
     """Collects notes and the words they spell while a score is read."""
 
@@ -206,6 +219,27 @@ class _Builder:
         self.notes: list[Note] = []
         self.words: list[str] = []
         self.open = False  # the last word ended in a hyphen: the next syllable joins it
+
+    def read(self, parts: list[str], where: str) -> None:
+        """Take one note of the score: a rest, a hold, a syllable or a bare note.
+
+        Raises:
+            ScoreError: it is none of them.
+        """
+        if len(parts) == 2 and parts[0].lower() in _REST:  # ruff: ignore[magic-value-comparison] - a rest and its length
+            self.rest(parts[1])
+        elif len(parts) == 3 and parts[0] in _HOLD:  # ruff: ignore[magic-value-comparison] - text, pitch, length
+            self.hold(where, (parts[1], parts[2]))
+        elif len(parts) == 3:  # ruff: ignore[magic-value-comparison] - text, pitch, length
+            self.syllable(parts[0], where, (parts[1], parts[2]))
+        elif len(parts) == 2 and _is_pitch(parts[0]):  # ruff: ignore[magic-value-comparison] - a bare note
+            self.syllable(HUMMED, where, (parts[0], parts[1]))  # a melody written without words
+        else:
+            msg = (
+                f"{where} ({' '.join(parts)!r}) is not 'TEXT PITCH BEATS' or a rest '_ BEATS'; "
+                "separate notes with commas"
+            )
+            raise ScoreError(msg)
 
     def rest(self, length: str) -> None:
         self.notes.append(Note(Kind.REST, "", 0, beats(length) * self.beat_s, -1))
@@ -254,18 +288,7 @@ def parse(notes: str, tempo: int = DEFAULT_TEMPO) -> Score:
         if len(build.notes) >= MAX_NOTES:
             msg = f"too many notes: at most {MAX_NOTES}"
             raise ScoreError(msg)
-        if len(parts) == 2 and parts[0].lower() in _REST:  # ruff: ignore[magic-value-comparison] - a rest and its length
-            build.rest(parts[1])
-        elif len(parts) == 3 and parts[0] in _HOLD:  # ruff: ignore[magic-value-comparison] - text, pitch, length
-            build.hold(where, (parts[1], parts[2]))
-        elif len(parts) == 3:  # ruff: ignore[magic-value-comparison] - text, pitch, length
-            build.syllable(parts[0], where, (parts[1], parts[2]))
-        else:
-            msg = (
-                f"{where} ({' '.join(parts)!r}) is not 'TEXT PITCH BEATS' or a rest '_ BEATS'; "
-                "separate notes with commas"
-            )
-            raise ScoreError(msg)
+        build.read(parts, where)
     score = Score(tempo, tuple(build.notes), tuple(build.words))
     if not score.words:
         msg = "the score has no words to sing"

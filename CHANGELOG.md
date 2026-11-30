@@ -9,10 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - The assistant's name, personality, traits and form of address can be set from the chat's `/config`, on a
-  new Persona tab (Enter opens a value for typing, Enter saves, Esc keeps the old one; a value that is too long
-  or not one line is refused on the row and nothing is saved), and from `jarvis setup` with `--name`,
-  `--personality`, `--traits` (up to 8, separated by semicolons, since the default traits hold commas) and
-  `--address`. Setup refuses a bad value by naming the key and its limit, before anything is written.
+  new Persona tab, and from `jarvis setup` with `--name`, `--personality`, `--traits` (up to 8, separated by
+  semicolons) and `--address`. A bad value is refused with its limit and nothing is saved.
 - Jarvis can speak Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin in its own
   voice: ask it to, and it writes and speaks that language until you ask for English again. Chinese or
   Japanese text in a reply is read as that language instead of "Chinese letter" for every character.
@@ -475,8 +473,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   longer skipped by that check.
 - Asking from PC audio to open a program that is already open elsewhere no longer suggests moving it,
   as a request heard in PC audio cannot move your window.
+- The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
+  notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
+  request you stopped is never read out as part of a later reply.
+- A melody written as bare notes, without words, is sung on "la" instead of being refused note by note, so
+  asking for a tune no longer ends in "the singing tool isn't working".
+- Revoking PC audio's authority now stops callers acting even with `bypass_consent` on: an action heard in
+  PC audio without your grant that would need a yes is refused instead of run, so a caller can no longer
+  resume or replace your music after you revoke.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
-  ("Perfect." three times), instead of being cut short as if the model were repeating itself.
+  ("Perfect." three times), instead of being cut short as a repeat.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,
   so it no longer answers as if the style you just ended still held.
 - Asking how the PC is doing no longer blocks a shell command or closing a window afterwards. The processor's

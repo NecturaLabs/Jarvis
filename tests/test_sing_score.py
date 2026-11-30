@@ -163,3 +163,18 @@ def test_each_word_is_given_the_seconds_it_is_sung_in() -> None:
 def test_a_length_too_large_or_small_for_a_number_is_refused_as_out_of_range(length: str) -> None:
     with pytest.raises(ScoreError):
         parse(f"la C4 {length}")
+
+
+def test_a_note_without_a_word_is_sung_on_la() -> None:
+    # Regression: a melody written as bare notes ("D4 1, A3 1"), as one found online is, was
+    # refused note by note, and the owner heard that singing did not work.
+    score = parse("D4 1, A3 0.5, _ 1, F4 1", 120)
+
+    assert score.words == ("la", "la", "la")
+    assert [n.midi for n in score.notes] == [62, 57, 0, 65]
+    assert score.seconds == pytest.approx(3.5 * 0.5)
+
+
+def test_a_bare_piece_that_is_not_a_pitch_is_still_refused() -> None:
+    with pytest.raises(ScoreError, match="not 'TEXT PITCH BEATS'"):
+        parse("hello 1")
