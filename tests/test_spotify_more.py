@@ -105,6 +105,40 @@ def test_a_device_no_one_has_is_refused_with_the_names_there_are(tmp_path: Path)
     assert fake.transfers == []
 
 
+BEDROOM_1 = {"id": "d3", "name": "Bedroom 1", "type": "Speaker", "is_active": False}
+BEDROOM_2 = {"id": "d4", "name": "Bedroom 2", "type": "Speaker", "is_active": False}
+
+
+@pytest.mark.parametrize("order", [(BEDROOM_1, BEDROOM_2), (BEDROOM_2, BEDROOM_1)])
+def test_two_equally_close_devices_are_asked_about_not_picked_by_list_order(
+    tmp_path: Path, order: tuple[dict[str, Any], dict[str, Any]]
+) -> None:
+    fake = FakeSpotify(state=playing_state(), devices=[dict(PC), *map(dict, order)])
+
+    with pytest.raises(OperationError, match=r"Bedroom 1 or Bedroom 2") as caught:
+        _run(find_op(build_ops(fake, tmp_path), "spotify_resume"), {"device": "the bedroom"})
+
+    assert caught.value.origin is Origin.SPOTIFY  # device names are Spotify's words
+    assert fake.transfers == []
+
+
+def test_a_device_named_in_full_wins_over_a_longer_name_that_contains_it(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(), devices=[dict(BEDROOM_1), dict(BEDROOM_2)])
+
+    _run(find_op(build_ops(fake, tmp_path), "spotify_resume"), {"device": "bedroom 2"})
+
+    assert fake.transfers == [{"device_ids": ["d4"], "play": True}]
+
+
+def test_two_devices_with_the_same_name_are_not_a_question(tmp_path: Path) -> None:
+    twin = {**KITCHEN, "id": "d9"}
+    fake = FakeSpotify(state=playing_state(), devices=[dict(KITCHEN), twin])
+
+    _run(find_op(build_ops(fake, tmp_path), "spotify_resume"), {"device": "kitchen speaker"})
+
+    assert fake.transfers == [{"device_ids": ["d2"], "play": True}]
+
+
 def test_resume_without_a_device_resumes_where_it_plays(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(playing=False))
     resume = find_op(build_ops(fake, tmp_path), "spotify_resume")
@@ -193,6 +227,22 @@ def test_adding_to_a_playlist_of_the_owners_binds_it_first(
         "add Low Tide by Glass Harbor to your playlist "
     )
     assert result.origin is Origin.SPOTIFY
+
+
+def test_two_equally_close_playlists_are_asked_about_not_picked_by_list_order(
+    tmp_path: Path,
+) -> None:
+    road_1 = {**MINE, "id": "p7", "name": "Road Trip 1"}
+    road_2 = {**MINE, "id": "p8", "name": "Road Trip 2"}
+    fake = FakeSpotify(state=playing_state(), playlists=[road_1, road_2])
+    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+
+    with pytest.raises(OperationError, match=r"Road Trip 1 or Road Trip 2") as caught:
+        _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+
+    assert caught.value.origin is Origin.SPOTIFY
+    assert not fake.calls("POST", "/playlists/p7/items")
+    assert not fake.calls("POST", "/playlists/p8/items")
 
 
 def test_a_playlist_someone_else_owns_is_not_offered(tmp_path: Path) -> None:

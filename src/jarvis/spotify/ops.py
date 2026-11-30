@@ -199,6 +199,8 @@ def best_match(
 
 
 _NAME_LIKENESS = 0.7  # how alike a said device or playlist name must be to a real one
+_NAME_TIE = 0.05  # names this near the best one are as good a match as it
+_EXACT = 0.999  # a name said in full is never a tie
 _LEADING_ARTICLE = re.compile(r"^(?:the|my|our)\s+", re.IGNORECASE)
 MAX_SEEK_S = 6 * 3600  # the longest track or episode a position may point into
 _MS = 1000
@@ -206,14 +208,32 @@ _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
 _UP_NEXT = 5  # queued songs named by now_playing(more=true)
 
 
-def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | None:
-    """Return the item whose name is most like `heard` ("the kitchen speaker"), if alike enough."""
+def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[T] | None:
+    """Return the item whose name is most like `heard` ("the kitchen speaker"), if alike enough.
+
+    When the best two are about as alike as each other ("Bedroom 1" and "Bedroom 2" for "the
+    bedroom") and neither is the name said in full, there is no best: the list of those close
+    names comes back instead, so the owner can be asked rather than the list order deciding.
+    Items with the same name are one choice.
+    """
     said = _LEADING_ARTICLE.sub("", heard.strip())
     scored = [(likeness(said, name(item)), item) for item in items]
     if not scored:
         return None
-    score, item = max(scored, key=operator.itemgetter(0))
-    return item if score >= _NAME_LIKENESS else None
+    best = max(score for score, _item in scored)
+    if best < _NAME_LIKENESS:
+        return None
+    close = [item for score, item in scored if score >= best - _NAME_TIE]
+    if best >= _EXACT or len({name(item).casefold() for item in close}) == 1:
+        return close[0]
+    return sorted(close, key=lambda item: name(item).casefold())
+
+
+def _which(close: list[str]) -> str:
+    """Return the refusal that lists names alike enough to be what was said (Spotify's words)."""
+    shown = [_spoken(n) for n in close[:_NAMED_IN_REPLY]]
+    names = f"{', '.join(shown[:-1])} or {shown[-1]}"
+    return f"that could be {names}"
 
 
 def _clock(seconds: int) -> str:
@@ -1029,13 +1049,16 @@ class SpotifyOps:
 
         Raises:
             OperationError: no listed device is called anything like that (with the names there
-                are, which are Spotify's words).
+                are, which are Spotify's words), or two or more are about equally like it.
         """
         said = str(args.get("device") or "").strip()
         if not said:
             return args
         devices = self._api.devices()
         found = _named(said, devices, lambda device: device.name)
+        if isinstance(found, list):
+            msg = _which([device.name for device in found])
+            raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
             names = ", ".join(_spoken(device.name) for device in devices)
             msg = (
@@ -1060,8 +1083,8 @@ class SpotifyOps:
 
         Raises:
             OperationError: nothing that can be saved is playing, no playlist was named or none
-                of the owner's is called that, or the login was made before Jarvis asked
-                for changing playlists.
+                of the owner's is called that, two or more are about equally like it, or the login
+                was made before Jarvis asked for changing playlists.
         """
         song = self._playing_song()
         if args["change"] == "unlike":
@@ -1082,6 +1105,9 @@ class SpotifyOps:
             and _PLAYLIST_ID.fullmatch(p["id"])  # it goes into the request's path
         ]
         found = _named(said, mine, lambda p: str(p.get("name", "")))
+        if isinstance(found, list):
+            msg = _which([str(p.get("name", "")) for p in found])
+            raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
             names = ", ".join(_spoken(p.get("name", "")) for p in mine[:_NAMED_IN_REPLY])
             msg = (

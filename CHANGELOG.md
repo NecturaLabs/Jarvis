@@ -457,6 +457,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking to move the music to "the bedroom" when there is a "Bedroom 1" and a "Bedroom 2" (or to add a song to
+  "road trip" when there are two such playlists) now asks which one, instead of taking whichever Spotify listed first.
 - Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
   hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
 - A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
