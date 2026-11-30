@@ -91,6 +91,9 @@ writable paths nobody has listed.
 
 - `dev` and `main` refuse a commit that has not passed CI. A merge commit made on `dev` is new, so push it to
   the topic branch first, let CI pass on it there, then push it to `dev`: the check belongs to the commit.
+- CI runs only on the branch prefixes `.github/workflows/ci.yml` lists (`feature/`, `bugfix/`, `docs/`,
+  `chore/` and the like). A branch named otherwise, such as `fix/`, gets no run, so its commit can never
+  reach `dev`: rename it to a listed prefix and push again.
 
 - `.lint/check.sh` on an empty index passes without checking anything. Stage first.
 - Ruff's base config ignores `PT009`/`PT027` for unittest scripts; `ruff.toml` re-selects them for pytest.
