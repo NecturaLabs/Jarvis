@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Setting the PC's volume while its sound is muted says it is still muted, instead of only the new level.
+- An announcement pushed into T3 Code whose `t3 thread send` answered too late is no longer sent again in the
+  next reply; it may already have been delivered, so it is kept as sent.
 - With PC audio on, an idle Jarvis no longer starts `pw-dump` every two seconds: one long-lived `pw-dump
   --monitor` follows PipeWire's graph and Jarvis waits for it to change. An app stream that holds no sound
   (a paused tab, a call between voices) is no longer recorded, which started and stopped a recorder every few

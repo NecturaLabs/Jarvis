@@ -22,6 +22,7 @@ import fcntl
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -47,6 +48,7 @@ MAX_SETTINGS_BYTES = 1024 * 1024
 # The arguments T3 Code runs Jarvis with: the regular provider, and the coding one.
 ACP_ARGS = (["acp"], ["acp", "--coding"])
 TIMEOUT_S = 20.0
+log = logging.getLogger(__name__)
 KEPT_TAGS = 200  # pushed announcements remembered, so two Jarvis processes send one
 MARK = "⟲ Jarvis: "
 _TAG = re.compile(r"\n\[announcement ([0-9]{1,18})-([0-9]{1,18})-([0-9a-f]{16})\]\Z")
@@ -63,6 +65,8 @@ class Ran:
 
 type Runner = Callable[[list[str], str], Ran]
 
+TIMED_OUT = -2  # `Ran.code` of a run that did not end within `TIMEOUT_S`: it may have gone through
+
 
 def run_t3(args: list[str], words: str) -> Ran:
     """Run `args` (an argument list, no shell) with `words` on its input; never raises."""
@@ -77,6 +81,8 @@ def run_t3(args: list[str], words: str) -> Ran:
             timeout=TIMEOUT_S,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        return Ran(TIMED_OUT, "")
     except OSError, subprocess.SubprocessError:
         return Ran(-1, "")
     return Ran(done.returncode, done.stdout)
@@ -342,6 +348,10 @@ class T3Push:
                 and thread.get("settled") is not True
             ):
                 sent = self._runner([self._command, "thread", "send", ident, "-"], text)
+                if sent.code == TIMED_OUT:
+                    # It may have been delivered: keep it as sent rather than show it twice.
+                    log.warning("t3 thread send did not answer in time; kept as sent")
+                    return True
                 return sent.code == 0
         return False
 

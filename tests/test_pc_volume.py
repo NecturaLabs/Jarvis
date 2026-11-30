@@ -70,6 +70,35 @@ def test_a_percentage_sets_the_volume() -> None:
     assert result.acted
 
 
+@pytest.mark.parametrize("change", [{"percent": 40}, {"delta": 15}])
+def test_a_change_on_a_muted_output_says_it_is_still_muted(change: dict[str, Any]) -> None:
+    # wpctl's volume and mute flag are separate: a new level brings no sound back.
+    wpctl = FakeWpctl("Volume: 0.25 [MUTED]\n")
+
+    result, _ = _run(wpctl, change)
+
+    assert result.spoken == "The PC's volume is now 40 percent, but it is still muted."
+    assert ["set-mute", SINK, "0"] not in wpctl.calls  # the owner's mute is theirs to lift
+
+
+def test_a_change_whose_mute_cannot_be_read_back_still_says_the_level() -> None:
+    wpctl = FakeWpctl()
+    calls = 0
+
+    def flaky(args: Sequence[str]) -> str:
+        nonlocal calls
+        calls += 1
+        if args[0] == "get-volume" and calls > 1:
+            msg = "wpctl failed"
+            raise OperationError(msg)
+        return wpctl(args)
+
+    (op,) = VolumeOps(flaky).operations()
+    result = op.run({"percent": 40})
+
+    assert result.spoken == "The PC's volume is now 40 percent."
+
+
 @pytest.mark.parametrize(
     ("now", "delta", "target"), [(25, 10, 35), (25, -10, 15), (80, 50, 100), (25, -50, 0)]
 )
@@ -96,7 +125,9 @@ def test_the_confirmed_change_sets_the_bound_target_even_if_the_volume_moved() -
 
     op.run(prepared)
 
-    assert wpctl.calls[-1] == ["set-volume", SINK, "0.35"]
+    assert [call for call in wpctl.calls if call[0] == "set-volume"] == [
+        ["set-volume", SINK, "0.35"]
+    ]
 
 
 @pytest.mark.parametrize(("mute", "flag"), [(True, "1"), (False, "0")])
