@@ -355,6 +355,13 @@ Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-
 Strata's own tuner avoids for that model family (smaller chunks read long prompts 11% to 75% slower in its
 tests).
 
+Every request also carries a small `logit_bias` against four stock openers (`replyguard.OPENERS`: "Sure",
+"Certainly", "Absolutely", "Definitely", each -2.5) where the served model's tokenizer has the word as one token,
+alone or after a space. The IDs come from the `vocab.json` in the tokenizer folder the run config names, so nothing
+model-specific is written in Jarvis; a remote server, or a tokenizer Jarvis cannot read, gets no bias, and the reply
+guard drops what gets through either way. Coding mode's model gets its own tokenizer's IDs. Strata makes the bias
+part of its engine key, so the same bias on every request keeps the shared prefix.
+
 Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`) on every request that
 sends tools. The prompt's last line is today's date, so the mark ends just before it (`{"message": 0, "chars": N}`,
 which Strata 0.1.70 takes): a new day reads only that line again, not the whole prompt and every tool schema. Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The

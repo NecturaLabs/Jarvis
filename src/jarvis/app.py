@@ -20,6 +20,7 @@ from jarvis import (
     paths,
     plugins,
     ramguard,
+    replyguard,
     services,
     skills,
 )
@@ -1298,14 +1299,17 @@ def strata_model(config: Config, key: str) -> StrataModel:
             tls_ca=config.strata.tls_ca if config.strata.tls_ca != Path() else None,
         )
     try:
-        model_file = read_run_config(config).model
+        run = read_run_config(config)
     except StrataSetupError:  # no usable run config: the server cannot start, `doctor` says why
-        model_file = Path()
+        model_file, tokenizer = Path(), None
+    else:
+        model_file, tokenizer = run.model, run.tokenizer
     return StrataModel(
         endpoint,
         key,
         model_file=model_file if model_file != Path() else None,
         ram_guard=lambda file: ramguard.server_verdict(file, config.strata),
+        logit_bias=replyguard.opener_bias(tokenizer),
     )
 
 
@@ -1317,10 +1321,12 @@ def mode_model(config: Config, key: str) -> StrataModel:
     """
     if config.strata.mode == "remote":
         return strata_model(config, key)
-    files = {
-        mode: strata_model(modes.effective(config, mode), key).model_file for mode in modes.MODES
-    }
-    return replace(strata_model(config, key), file_of=lambda: files[modes.current()])
+    clients = {mode: strata_model(modes.effective(config, mode), key) for mode in modes.MODES}
+    return replace(
+        strata_model(config, key),
+        file_of=lambda: clients[modes.current()].model_file,
+        bias_of=lambda: clients[modes.current()].logit_bias,
+    )
 
 
 def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; the rest is keyword-only

@@ -1202,3 +1202,24 @@ def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> No
     agent.forget()
 
     assert sorted(cleared) == ["coding", "normal"]
+
+
+def test_the_bias_against_openers_follows_the_model_of_the_mode_jarvis_is_in(
+    installed: Config, tmp_path: Path
+) -> None:
+    usual = tmp_path / "packs" / "q4" / "tokenizer"
+    usual.mkdir(parents=True)
+    (usual / "vocab.json").write_text(json.dumps({"Sure": 5}), encoding="utf-8")
+    coder = tmp_path / "packs" / "coder"
+    coder.mkdir()
+    (coder / "vocab.json").write_text(json.dumps({"Sure": 9}), encoding="utf-8")
+    coding = installed.strata.coding_run_config
+    data = json.loads(coding.read_text(encoding="utf-8"))
+    coding.write_text(json.dumps({**data, "tokenizer": str(coder)}), encoding="utf-8")
+
+    model = mode_model(installed, "k")
+    assert model.bias_of is not None
+    assert set(model.bias_of()) == {"5"}
+    _process(installed, _Unit()).switch("coding", lambda _line: None)
+    assert set(model.bias_of()) == {"9"}
+    _process(installed, _Unit()).switch("normal", lambda _line: None)

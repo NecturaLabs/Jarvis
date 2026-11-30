@@ -16,8 +16,23 @@ start of some text, it drops the same one from every longer text that starts the
 what was spoken stays the start of the final reply (`agent._ReplyStream`).
 """
 
+import json
+import logging
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# The words a reply most often opens with out of eagerness, as the model writes them at a reply's
+# start. Each makes the model a little less likely to write it (`opener_bias`), not unable to:
+# the guard below still drops what gets through, and a request that needs the word still gets it.
+OPENERS = ("Sure", "Certainly", "Absolutely", "Definitely")
+OPENER_BIAS = -2.5
+_SPACE = "\u0120"  # how a byte-level tokenizer writes the space before a word ("Ġ")
 
 # One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."
 _LEAD = re.compile(
@@ -57,6 +72,30 @@ class Trimmed:
     reply: str
     lead: str = ""
     offer: str = ""
+
+
+def opener_bias(tokenizer: Path | None) -> dict[str, float]:
+    """Return Strata's `logit_bias` against `OPENERS`, from the model's tokenizer folder.
+
+    Only a word that is one whole token, alone or after a space, is biased: the IDs come from the
+    tokenizer's own `vocab.json`, so nothing model-specific is written here. Without a tokenizer,
+    or one this cannot read, there is no bias and the guard alone does the work.
+    """
+    if tokenizer is None:
+        return {}
+    try:
+        vocab: object = json.loads((tokenizer / "vocab.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        log.warning("no bias against stock openers: cannot read the tokenizer's vocab (%s)", exc)
+        return {}
+    if not isinstance(vocab, dict):
+        return {}
+    ids: list[object] = [
+        cast("dict[str, object]", vocab).get(f"{space}{word}")
+        for word in OPENERS
+        for space in ("", _SPACE)
+    ]
+    return {str(i): OPENER_BIAS for i in ids if isinstance(i, int) and not isinstance(i, bool)}
 
 
 def lead_trimmed(text: str) -> str:

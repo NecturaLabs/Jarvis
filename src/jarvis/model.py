@@ -432,6 +432,10 @@ class StrataModel:
     model_file: Path | None = None  # what the server loads (the run config's `--native`)
     # ... as it is now, where what the server loads changes while this client lives (a mode)
     file_of: Callable[[], Path | None] | None = None
+    # Strata's `logit_bias` for every request (token ID to bias), from the served model's own
+    # tokenizer (`replyguard.opener_bias`), and as it is now where the model changes (a mode)
+    logit_bias: Mapping[str, float] = field(default_factory=dict[str, float])
+    bias_of: Callable[[], Mapping[str, float]] | None = None
     # Says whether the model fits in the memory free now, for the file the server loads; asked
     # before any load, and by a local server's request that must load it or finds it down.
     ram_guard: Callable[[Path | None], Verdict] | None = None
@@ -679,6 +683,8 @@ class StrataModel:
         }
         if self.config.temperature is not None:
             body["temperature"] = self.config.temperature
+        if bias := (self.logit_bias if self.bias_of is None else self.bias_of()):
+            body["logit_bias"] = dict(bias)
         if thinking is None:
             body["reasoning_effort"] = "none"
             body["chat_template_kwargs"] = {"enable_thinking": False}

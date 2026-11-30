@@ -377,6 +377,12 @@ class RunConfig:
         return Path(native) if native else Path()
 
     @property
+    def tokenizer(self) -> Path | None:
+        """The model's tokenizer folder, or None when the run config names none."""
+        value = self.data.get("tokenizer")
+        return Path(value) if isinstance(value, str) and value else None
+
+    @property
     def expert_profile(self) -> Path | None:
         """The routing profile the engine starts from (`--expert-profile`), if it takes one."""
         value = self.value_of("--expert-profile")

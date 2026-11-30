@@ -784,7 +784,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   offering more help ("Let me know if you need anything else.", "Hope that helps!"): when the model writes one
   anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
   middle of a reply, a sentence with a figure or a quote, and a reply that is nothing else are kept as written.
-  Speech still starts at the first clause.
+  Speech still starts at the first clause. With a local Strata, the model is also made a little less likely to
+  open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
 - Spotify tells the model and you less noise. Playing your liked songs no longer counts as outside text (only
   a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
   and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume

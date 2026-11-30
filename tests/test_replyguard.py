@@ -1,8 +1,22 @@
 """The guard on a reply's edges: a stock interjection before it, a stock offer after it (N7)."""
 
+import json
+from typing import TYPE_CHECKING
+
 import pytest
 
-from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
+from jarvis.replyguard import (
+    OPENER_BIAS,
+    Trimmed,
+    is_offer,
+    lead_trimmed,
+    may_lead,
+    opener_bias,
+    trimmed,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.mark.parametrize(
@@ -92,3 +106,22 @@ def test_dropping_the_interjection_keeps_what_was_spoken_the_start_of_the_reply(
 )
 def test_an_offer_is_judged_as_a_whole_sentence(sentence: str, offer: bool) -> None:
     assert is_offer(sentence) is offer
+
+
+def test_the_bias_against_openers_comes_from_the_models_own_vocab(tmp_path: Path) -> None:
+    tokenizer = tmp_path / "tokenizer"
+    tokenizer.mkdir()
+    vocab = {"Sure": 5, "ĠSure": 6, "ĠCertainly": 7, "Great": 8, "sure": 9}
+    (tokenizer / "vocab.json").write_text(json.dumps(vocab), encoding="utf-8")
+
+    assert opener_bias(tokenizer) == {"5": OPENER_BIAS, "6": OPENER_BIAS, "7": OPENER_BIAS}
+    assert OPENER_BIAS < 0
+
+
+@pytest.mark.parametrize("vocab", [None, "not json", "[1, 2]"], ids=["none", "broken", "a list"])
+def test_without_a_vocab_it_can_read_there_is_no_bias(tmp_path: Path, vocab: str | None) -> None:
+    if vocab is not None:
+        (tmp_path / "vocab.json").write_text(vocab, encoding="utf-8")
+
+    assert opener_bias(tmp_path) == {}
+    assert opener_bias(None) == {}

@@ -1040,3 +1040,15 @@ def test_a_system_prompt_ending_in_the_date_is_pinned_up_to_the_date_line() -> N
 
     assert body["strata_prefix"] == {"message": 0, "chars": len("be brief")}
     assert text.endswith("\nToday is Monday, 30 November 2026.")
+
+
+def test_the_bias_against_stock_openers_is_sent_with_every_request() -> None:
+    seen: list[httpx.Request] = []
+    handler = _answering({"role": "assistant", "content": "hello"}, seen)
+    local = ModelConfig(base_url=Config().model_base_url())
+    StrataModel(local, "key", transport=handler, logit_bias={"5": -2.5}).chat(MESSAGES, TOOLS)
+    _model(handler).chat(MESSAGES, TOOLS)
+
+    with_bias, without = (json.loads(request.content) for request in seen)
+    assert with_bias["logit_bias"] == {"5": -2.5}
+    assert "logit_bias" not in without
