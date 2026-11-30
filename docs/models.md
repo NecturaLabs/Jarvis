@@ -367,7 +367,12 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
   request. Strata writes the tool list into the prompt, so a step sent with no tools had a prompt that no
   longer matched the one it had pinned and was read again: one such call in its
   log read 2,946 tokens. Any other call the model returns on that step is not run, and where `no_action`
-  is refused the step is still sent without tools.
+  is refused the step is still sent without tools. A `no_action` without a `reply` gets one request for
+  words, as an answer without words does, and `no_action` is never refused as a repeated call.
+- **A call written as text.** A model can write a tool call into its words (`<tool_call>`,
+  `<function=…>`) instead of making it, and the server then passes it on as text. Jarvis never speaks
+  or shows that markup: the words before it are the reply, and with none the model is asked once to
+  make the call or answer. Markup in a code span or block is the reply's own words.
 - **The speech model.** Voxtype loads its model anew for every request, and with the file out of the
   system's file cache that load waits for the disk. Jarvis reads the file (the one `audio.transcribe_model`
   names, or the Whisper model Voxtype downloaded) into the cache when it starts and at each wake word, on a

@@ -32,6 +32,7 @@ CLOSED = (
     "in the background (open_app); never open it unasked."
 )
 PLAYLIST_TTL_S = 300.0
+MAX_LISTED_PLAYLISTS = 100  # names a listing gives the model; the rest are counted
 REFRESH_RETRY_S = 60.0
 QUEUE_BUDGET_S = 30.0
 LIKED_PAGES = 4  # pages of saved songs read to pick a play of liked songs from
@@ -816,6 +817,16 @@ class SpotifyOps:
             f"Queued {len(queued)} of {asked} ({', '.join(queued)}), then {why}", Origin.SPOTIFY
         )
 
+    def playlists(self, _args: dict[str, Any]) -> Result:
+        """List the owner's playlists by name, with how many songs each holds."""
+        listed = self._playlists(fresh=True)
+        if not listed:
+            return Result("You have no playlists.", Origin.TOOL_STATUS)
+        names = [_listed_playlist(p) for p in listed[:MAX_LISTED_PLAYLISTS]]
+        more = len(listed) - len(names)
+        rest = f"; and {more} more" if more else ""
+        return Result(f"Your playlists ({len(listed)}): {'; '.join(names)}{rest}.", Origin.SPOTIFY)
+
     def now_playing(self, args: dict[str, Any]) -> Result:
         """Describe what is playing; with `more`, also what is queued next and the devices."""
         result = self._playing_now()
@@ -1171,8 +1182,8 @@ class SpotifyOps:
                 "Play a track, album, artist or playlist on Spotify (query says which), or "
                 "kind=liked for the owner's saved songs (shuffled; no query). Use kind=playlist "
                 "for the owner's playlists, "
-                'with mine=true when they said "my" playlist. For "the song X by Y" set '
-                "query=X and artist=Y.",
+                'with mine=true when they said "my" playlist, and for a genre or mood ("some '
+                'rock") rather than an artist. For "the song X by Y" set query=X and artist=Y.',
                 {
                     "type": "object",
                     "properties": {
@@ -1375,6 +1386,16 @@ class SpotifyOps:
                 prepare=self._prepare_library,
             ),
             Operation(
+                "spotify_playlists",
+                "List the owner's own playlists by name and size. Use it when they ask what "
+                "playlists they have, or when a playlist they named was not found, to pick the one "
+                "they meant.",
+                _NO_ARGS,
+                self.playlists,
+                side_effect=False,
+                spoken_summary=lambda _a: "list your playlists",
+            ),
+            Operation(
                 "spotify_now_playing",
                 "Say what is playing, on which device, and the volume; with more, also what is "
                 "queued next and the devices.",
@@ -1389,3 +1410,12 @@ class SpotifyOps:
                 shortcuts=(_NOW_PLAYING,),
             ),
         ]
+
+
+def _listed_playlist(playlist: dict[str, Any]) -> str:
+    """Name a playlist with its song count, when Spotify gives one."""
+    name = " ".join(str(playlist.get("name") or "(no name)").split())
+    total = obj(playlist.get("items") or playlist.get("tracks")).get("total")
+    if not isinstance(total, int) or isinstance(total, bool):
+        return name
+    return f"{name} ({total} song{'' if total == 1 else 's'})"

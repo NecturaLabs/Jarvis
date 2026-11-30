@@ -27,6 +27,7 @@ from jarvis.agent import (
     MODEL_DOWN,
     MODEL_MISSING,
     NO_ACTION_REMINDER,
+    NO_ANSWER,
     PICTURES_OFF,
     SEEN_NEXT,
     STOPPED,
@@ -34,6 +35,7 @@ from jarvis.agent import (
     TOO_MANY_STEPS,
     UNDONE,
     WATCH_CHECK_S,
+    WORDS_REMINDER,
     Agent,
     Declined,
     Hooks,
@@ -421,6 +423,18 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "I've written it to your notes.",
         "I've removed it.",
         "I've ended it.",
+        (
+            "I found the bug in the page, so I patched it and then verified the page actually "
+            "loads in a browser."
+        ),
+        "I patched it.",
+        "I fixed the bug.",
+        "I've edited the file.",
+        "I updated the config.",
+        "I verified it loads in a browser.",
+        "I've tested it.",
+        "Found the typo and fixed it.",
+        "Read the file, then I saved it.",
     ],
 )
 def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
@@ -477,6 +491,12 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Here's what I can do - playing, pausing.",
         "I ran into a problem reading that file.",
         "I ran out of time looking for it.",
+        "I can patch it, fix the bug and test it if you like.",
+        "I read the file, so I can edit it if you want.",
+        "The fixed version is in the next release.",
+        "Should I test it in a browser?",
+        "The rain started at three and stopped at five.",
+        "She wrote the song and sent it to her label.",
     ],
 )
 def test_an_honest_answer_is_not_a_claim(reply: str) -> None:
@@ -1024,6 +1044,40 @@ def test_repeat_in_a_later_step_is_not_run_and_ends_with_a_spoken_summary() -> N
     # The tools stay in the prompt, so the server reuses the pinned prompt; only a reply may come.
     assert model.tools_offered[-1] == model.tools_offered[0] > 0
     assert model.required[-1] == "no_action"
+
+
+def test_a_reply_call_without_words_after_a_repeat_is_asked_for_words_once() -> None:
+    # Regression (#80): an empty reply call after a repeat was itself repeated, so the forced
+    # reply came back empty until the step cap.
+    counter = Counter()
+    empty = _call("no_action", {"reply": ""}, call_id="c3")
+    model = ScriptedModel([_call("look"), _call("look", call_id="c2"), empty, empty, _say("x")])
+    agent, _ = _agent(model, [counter.op("look", side_effect=False)])
+
+    reply = agent.handle("how do I look", NO_CONFIRM)
+
+    assert reply == NO_ANSWER
+    assert len(model.seen) == 4
+    assert model.seen[3][-1]["content"] == WORDS_REMINDER
+
+
+def test_a_reply_call_without_words_after_an_action_gets_words_from_the_model() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("shot"),
+            _call("shot", call_id="c2"),
+            _call("no_action", {"reply": ""}, call_id="c3"),
+            _say("You look ready for the boss."),
+        ]
+    )
+    agent, _ = _agent(model, [counter.op("shot")])
+
+    reply = agent.handle("how do I look", NO_CONFIRM)
+
+    assert reply == "You look ready for the boss."
+    assert model.seen[3][-1]["content"] == WORDS_REMINDER
+    assert len(counter.runs) == 1
 
 
 def _pc_agent(model: ScriptedModel, ops: list[Operation], clock: Clock) -> Agent:
@@ -2360,6 +2414,25 @@ def test_a_call_refused_before_it_could_run_may_be_made_again_in_a_later_message
     agent.handle("like this", NO_CONFIRM)
 
     assert counter.runs == [{"op": "like", "q": "x"}]
+
+
+def test_a_call_refused_the_same_way_twice_is_a_repeat_after() -> None:
+    # Regression: a window close refused for PC audio was made four times over, until the cap.
+    tries: list[int] = []
+
+    def never(_args: dict[str, Any]) -> dict[str, Any]:
+        tries.append(1)
+        raise OperationError("A window is closed only on the owner's own words.")
+
+    closes = [_call("close", {"q": "x"}, f"c{n}") for n in range(3)]
+    model = ScriptedModel([*closes, _say("I can't close that from what Discord heard.")])
+    agent, audit = _agent(model, [Counter().op("close", prepare=never)])
+
+    reply = agent.handle("close it", NO_CONFIRM)
+
+    assert len(tries) == 2
+    assert "tool_repeated" in _events(audit)
+    assert reply == "I can't close that from what Discord heard."
 
 
 def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:

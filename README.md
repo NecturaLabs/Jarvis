@@ -39,7 +39,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   speech and singing sent to playback to a private WAV under `~/.local/state/jarvis/recordings/`.
 - **Spotify:** play a track, album, artist, playlist or your liked songs; pause, resume, next, previous; jump
   within a song or restart it; move playback to another device; set or change the volume; shuffle; repeat; queue
-  songs; like or unlike the current song, or add it to one of your playlists (after a yes); say what is playing,
+  songs; like or unlike the current song, or add it to one of your playlists (after a yes); list your playlists;
+  say what is playing,
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
 - **Your PC:** ask how the PC is doing, in any words, for its CPU, graphics card, VRAM, memory,

@@ -110,8 +110,9 @@ class VolumeOps:
                 "pc_volume",
                 "The PC's own output volume: everything it plays (games, videos, calls, Spotify). "
                 "No argument reads it; percent sets it; delta turns it up (positive) or down; "
-                "mute true or false. For Spotify alone, use spotify_change_volume to turn it up or "
-                "down, or spotify_set_volume for a level.",
+                "mute true or false. While Spotify plays, turning the music up or down is "
+                "Spotify's own volume: use spotify_change_volume, or spotify_set_volume for a "
+                "level, unless the owner names the PC, a game or a video.",
                 {
                     "type": "object",
                     "properties": {

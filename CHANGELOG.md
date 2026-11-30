@@ -36,6 +36,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
   it back, from a terminal; it lasts until you change it, as the spoken grant does.
 - `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+- Jarvis can list your Spotify playlists by name and size (`spotify_playlists`), so it can say what
+  you have and pick the one you meant when the name you said does not match one. Asked for a
+  genre or mood ("some rock"), Jarvis now plays a playlist, not an artist that happens to be
+  named after it.
 
 - `[plugins.always_on] coding` names the skills always on in coding mode, which every channel uses
   instead of its own, so a reply style meant for talk stays out of programming work. The `craft` plugin in
@@ -444,6 +448,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,
+  installed) when no tool did is challenged like other false claims, also when the claim follows
+  "and", "so" or "then" ("I found the bug, so I patched it").
+- A tool call the model writes into its text instead of making it is never spoken or shown: the
+  words before it are the reply, and with none the model is asked once to make the call or answer.
+- A call refused before it ran (a window close heard from PC audio, say) may be made once more
+  after something changed, then counts as a repeat, so the same refusal no longer fills the turn.
+- A reply call without words is no longer refused as a repeat when the model makes it again: the
+  model is asked once for words, then the owner hears "Done." or that there is no answer, instead
+  of nothing until the step cap.
 - A request answered anew after a mode switch can still read a search result found before it, and
   its remembered turn keeps what was looked up before the switch.
 - A summary the length cap cut off keeps only its whole sentences, and one with none is not kept.

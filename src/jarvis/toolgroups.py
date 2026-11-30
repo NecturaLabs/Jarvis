@@ -52,7 +52,7 @@ GROUPS = (
     ToolGroup(
         "music",
         "Spotify: play music, pause, resume, skip, seek, volume, shuffle, repeat, the queue, "
-        "likes, the library and what is playing.",
+        "likes, the library, the owner's playlists and what is playing.",
         (
             "spotify_play",
             "spotify_pause",
@@ -67,6 +67,7 @@ GROUPS = (
             "spotify_queue",
             "spotify_like",
             "spotify_library",
+            "spotify_playlists",
             "spotify_now_playing",
         ),
     ),

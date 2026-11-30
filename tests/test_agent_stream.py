@@ -12,6 +12,7 @@ from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 from jarvis import agent as agent_module
 from jarvis import app
 from jarvis.agent import (
+    CALL_AS_TEXT,
     MAX_STREAMED_CHARS,
     UNDONE,
     Agent,
@@ -141,6 +142,44 @@ def test_a_claim_before_any_action_is_never_spoken_while_streaming() -> None:
     assert "Paused it for you." not in " ".join(ear.heard)
     assert ear.heard[-1] == UNDONE
     assert counter.runs == []
+
+
+_CALL_TEXT = (
+    "<tool_call>\n<function=pc_watch>\n<parameter=window>\n9\n</parameter>\n"
+    "<parameter=condition>\na chat line saying an item sold\n</parameter>\n</function>\n"
+    "</tool_call>"
+)
+
+
+def test_a_tool_call_written_as_text_is_never_spoken_and_the_model_is_asked_again() -> None:
+    # Regression: the model wrote a pc_watch call as text, and the voice read the markup out.
+    model = ScriptedModel([_say(_CALL_TEXT), _say("No shop is open right now.")])
+    ear = Ear(model)
+    agent, audit = _agent(model, [])
+
+    assert agent.handle("is a shop open?", ear.hooks()) == "No shop is open right now."
+
+    assert not any("<" in heard for heard in ear.heard)
+    assert model.seen[1][-1]["content"] == CALL_AS_TEXT
+    assert "call_in_text" in [e["event"] for e in audit.events]
+
+
+def test_words_before_a_tool_call_written_as_text_are_the_reply() -> None:
+    model = ScriptedModel([_say(f"I'll keep watch for a sale. {_CALL_TEXT}")])
+    ear = Ear(model)
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("watch for a sale", ear.hooks()) == "I'll keep watch for a sale."
+    assert not any("<" in heard for heard in ear.heard)
+
+
+def test_tool_call_markup_shown_as_code_is_part_of_the_reply() -> None:
+    reply = "Qwen writes a call as `<tool_call>` with `<function=name>` inside it."
+    model = ScriptedModel([_say(reply)])
+    agent, audit = _agent(model, [])
+
+    assert agent.handle("how does qwen write a call?", Ear(model).hooks()) == reply
+    assert "call_in_text" not in [e["event"] for e in audit.events]
 
 
 def test_words_before_a_tool_call_stop_but_what_was_said_plays_to_its_end() -> None:
