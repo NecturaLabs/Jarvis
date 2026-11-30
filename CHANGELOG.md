@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A chat window opened with no saved conversation no longer takes in what another chat window was asked
+  before it opened. A window reads the turns of the voice and never of another window; only the voice
+  service takes back its own earlier turns after a restart.
 - A plugin skill whose name two enabled marketplaces share is no longer read from either, so an always-on
   or hidden skill you chose cannot be replaced by another marketplace's skill of the same name.
   `jarvis doctor` names both marketplaces.

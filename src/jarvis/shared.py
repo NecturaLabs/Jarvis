@@ -11,8 +11,10 @@ it remembers, so a chat reply reaches the voice as plain words, without its Mark
 What a turn came with travels with it: the outside text its reply drew on (`Turn.outside`) and
 whether it read the owner's files (`Turn.private`), so the other agent treats it as it treats
 its own remembered turns, and an action after a page read in the chat still needs the owner's
-yes by voice. A request heard in PC audio is never shared, and nor are the tool calls and
-results a turn kept (`Turn.work`): only the request, the reply, what was done and looked up.
+yes by voice. A chat window reads the voice's turns and never another window's, not even when it
+starts; the voice reads every window's. A request heard in PC audio is never shared, and nor are
+the tool calls and results a turn kept (`Turn.work`): only the request, the reply, what was done
+and looked up.
 
 The file holds the newest `MAX_TURNS` turns, and an agent reads only turns as recent as the
 voice conversation's own idle time (`agent.memory_idle_s`), so an old talk does not come back:
@@ -167,13 +169,15 @@ class SharedTurns:
         self._fresh_s = fresh_s or math.inf
         self._clock = clock or _now
         self._epoch, self._seen = "", 0
-        # This channel's own turns written before it started: a process that keeps no saved
-        # conversation (the voice service) takes them back once, with the other channel's.
+        # The voice's own turns written before it started: the voice service keeps no saved
+        # conversation, so it takes them back once, with the chat's. A chat window never does:
+        # its earlier rows may be another window's, and a window reads only the voice's turns.
         self._own_before = 0
         with contextlib.suppress(OSError):  # an unreadable file is reported when it is used
             turns = self._read()
             self._epoch = turns[-1].epoch if turns else ""
-            self._own_before = max((t.number for t in turns if t.channel == channel), default=0)
+            if channel == "voice":
+                self._own_before = max((t.number for t in turns if t.channel == channel), default=0)
 
     @property
     def mark(self) -> str:
@@ -242,8 +246,8 @@ class SharedTurns:
     def take(self) -> list[SharedTurn]:
         """Return the other channel's turns of the last `fresh_s` written since the last call.
 
-        The first call also returns this channel's own turns from before it started, unless it
-        resumed a saved conversation that holds them (`resume`).
+        The voice's first call also returns its own turns from before it started, unless it
+        resumed a saved conversation that holds them (`resume`). A chat window's never does.
         """
         turns = self._read()
         epoch = turns[-1].epoch if turns else self._epoch

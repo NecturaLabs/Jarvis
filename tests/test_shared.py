@@ -414,8 +414,8 @@ def test_spoken_words_handed_to_the_chat_are_shared_once_as_said_aloud(tmp_path:
 
     (taken,) = SharedTurns(path, "voice").take()  # a new window on the voice side reads them
     assert taken.turn(0.0, reader="voice").request == "(said aloud) add tests"
-    # The voice kept its hand-off turn to itself: a new chat reader takes back only its own.
-    assert {t.channel for t in SharedTurns(path, "chat").take()} == {"chat"}
+    # The voice kept its hand-off turn to itself, and a new chat window takes no chat rows.
+    assert SharedTurns(path, "chat").take() == []
 
 
 def test_a_publish_waits_only_so_long_for_a_held_lock(
@@ -498,6 +498,20 @@ def test_a_restarted_channel_without_saved_talk_takes_back_its_own_recent_turns(
     assert [t.request for t in restarted.take()] == ["play some jazz", "what is playing"]
     restarted.publish(_turn("louder", "Louder."))
     assert restarted.take() == []
+
+
+def test_a_fresh_chat_window_reads_the_voice_turns_and_never_another_windows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "shared.jsonl"
+    SharedTurns(path, "voice").publish(_turn("play some jazz", "Playing jazz."))
+    SharedTurns(path, "chat").publish(_turn("typed in the first window", "Yes."))
+
+    second = SharedTurns(path, "chat")
+
+    assert [t.request for t in second.take()] == ["play some jazz"]
+    SharedTurns(path, "chat").publish(_turn("typed later in the first", "Yes."))
+    assert second.take() == []
 
 
 def test_a_channel_that_resumed_its_saved_talk_does_not_take_its_own_turns_again(
