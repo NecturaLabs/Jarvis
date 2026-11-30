@@ -36,7 +36,16 @@ also held in memory while a stream plays, each frame dropped as a newer one come
 was just said. Nothing is held while Jarvis is paused or speaks, and a pause or the end of the stream drops it
 ([ADR 0015](adr/0015-listen-to-pc-audio.md)). The words heard are not kept in the remembered conversation after
 the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's reply about them is remembered
-like every reply. `JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there
+like every reply.
+
+What people heard in PC audio may make Jarvis do, even under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)):
+answers, Spotify, the PC's volume and media keys, hearing PC audio, singing, web and Reddit searches and
+pages, pictures from the web, the time, the weather, sums, and questions about Jarvis or the OS. Everything
+else asks you by voice for each call, even with consent bypassed and right after a yes: a screenshot or screen
+watch, listing, reading or writing your files, focusing, moving or closing a window, opening or stopping a
+program, a command, reminders, and changing how Jarvis talks or which voice it uses. A serious action heard
+there is refused.
+`JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there
 (mode 0600) for debugging. Output recordings are independent of this setting.
 
 `jarvis archive PATH.zip` writes a private copy of retained request and reply text from the chat

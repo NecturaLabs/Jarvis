@@ -738,6 +738,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Under your PC-audio grant, people in the call keep answers, music, the sound, searches and
+  everyday look-ups; anything else they ask for (a screenshot, a file, a window, a program, how
+  Jarvis talks) asks you by voice for each call, even with `bypass_consent` on (#81).
+
 - With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
   or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
   to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions

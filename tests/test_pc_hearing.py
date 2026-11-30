@@ -150,13 +150,13 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
         return Result("Done.", acted=True)
 
     op = Operation(
-        "open_app",
-        "Open a fixture app.",
+        "spotify_pause",  # a call may run it under the grant; a screenshot would ask (#81)
+        "Pause a fixture player.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         run,
         default_class=OpClass.SAFE,
     )
-    model = ScriptedModel([call("open_app"), say("Okay.")] * 3)
+    model = ScriptedModel([call("spotify_pause"), say("Okay.")] * 3)
     agent = Agent(
         model,
         Registry([op, no_action_operation()]),
