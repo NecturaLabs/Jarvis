@@ -1434,7 +1434,8 @@ class FileOps:
             try:
                 info = os.lstat(given)
             except OSError as exc:
-                problem = f"cannot be read ({exc.strerror or exc})"
+                log.warning("workspace %s cannot be read: %s", given, exc)
+                problem = "cannot be read"
             else:
                 judged = (info.st_dev, info.st_ino)
         if problem:
