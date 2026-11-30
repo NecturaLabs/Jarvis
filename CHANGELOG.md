@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A `jarvis update --apply` that fails before it changes anything (a file you edited blocks the merge, say) now
+  starts the voice service it stopped again. Before, the same edit that blocked the update also blocked the
+  rollback, which left the voice service stopped.
 - `jarvis update --apply` no longer says Strata was updated while the model server is down. After the install
   it starts the model server and the voice service one by one (a server that fails to start no longer keeps
   the voice service down), and reports the update only once the server answers; otherwise it says what is

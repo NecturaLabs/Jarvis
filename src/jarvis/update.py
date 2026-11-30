@@ -460,9 +460,16 @@ class Apply:
     def restore(self) -> None:
         """Restore the old checkout and environment without discarding intervening edits.
 
+        When the update stopped before it moved HEAD or wrote a generated file (a merge an edit
+        blocked, say), there is nothing to undo in the checkout, so a dirty or changed checkout
+        cannot keep the services it stopped from coming back.
+
         Raises:
             UpdateError: The checkout changed or the update could not be undone.
         """
+        if self._unmoved():
+            self._restore_services()
+            return
         if Checkout.installed(self.checkout.branch) != self.checkout:
             msg = "the configured remote changed during the update"
             raise UpdateError(msg)
@@ -481,6 +488,16 @@ class Apply:
             )
             _sync(self.root, self.uv)
         self._restore_services()
+
+    def _unmoved(self) -> bool:
+        """Whether HEAD is still where it was and no generated file has been rewritten."""
+        try:
+            head = _read_git(self.root, "rev-parse", "--verify", "HEAD")
+        except UpdateError:
+            return False
+        return head == self.before and not (
+            self.profile.changed() or self.strata_unit.changed() or self.voice_unit.changed()
+        )
 
     def _restore_services(self) -> None:
         """Put the generated files back and the services as they were before the update.

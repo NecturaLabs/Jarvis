@@ -588,3 +588,36 @@ def test_a_strata_update_that_answers_after_the_start_is_reported(
     assert ready
     assert max(starts) < ready[0]
     assert "Strata updated" in capsys.readouterr().out
+
+
+def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    remote, local, previous = checkout
+    (remote / "extra").write_text("release", encoding="utf-8")
+    _git(remote, "add", "extra")
+    _commit(remote, "release adds a file")
+    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+
+    def edit_before_merge(
+        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
+    ) -> update.Finished:
+        if args[:2] == ("git", "merge"):
+            (local / "extra").write_text("mine", encoding="utf-8")  # blocks the fast-forward
+        return original(args, cwd=cwd, timeout=timeout, show=show)
+
+    def active(_folder: Path, unit: str) -> str:
+        return "active" if unit == "jarvis.service" else "inactive"
+
+    monkeypatch.setattr(update, "_run", edit_before_merge)
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) != 0
+
+    assert _git(local, "rev-parse", "HEAD") == previous
+    assert (local / "extra").read_text(encoding="utf-8") == "mine"
+    systemctl = [a[2:4] for a in called if a[0] == "systemctl"]
+    assert systemctl == [("stop", "jarvis.service"), ("start", "jarvis.service")]
+    assert _results() == ["rolled back"]
