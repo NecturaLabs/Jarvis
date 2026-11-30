@@ -452,6 +452,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The voice service is quieter and keeps fewer things open at the wrong time. `jarvis pause` now closes the
+  PC-audio recorders and stops looking for app streams until you resume. The service's own notices (the model
+  server keeps failing) wait while you dictate or a meeting runs, like reminders. A reply cut short by `jarvis
+  hush` or a pause is remembered as only what you heard. Saying the wake word while Jarvis waits for the confirm
+  key now takes what you say next as a new request. Speaking over Jarvis works again after the microphone
+  briefly failed during a long request.
 - Screen watches (`pc_watch`, `pc_watches`, `pc_watch_stop`) are offered by the running voice service. They
   were built only for an untagged agent, so `jarvis run` never offered them. While a watch waits at the lock
   screen, Jarvis asks whether the screen is locked less often the longer it stays locked, up to once a
