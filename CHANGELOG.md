@@ -440,6 +440,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,
+  installed) when no tool did is challenged like other false claims, also when the claim follows
+  "and", "so" or "then" ("I found the bug, so I patched it").
+- A reply call without words is no longer refused as a repeat when the model makes it again: the
+  model is asked once for words, then the owner hears "Done." or that there is no answer, instead
+  of nothing until the step cap.
 - A request answered anew after a mode switch can still read a search result found before it, and
   its remembered turn keeps what was looked up before the switch.
 - A summary the length cap cut off keeps only its whole sentences, and one with none is not kept.

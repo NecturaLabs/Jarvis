@@ -203,7 +203,8 @@ _SUBJECT = (
 _DEED = (
     r"(?:paused|resumed|resuming|playing|skipped|skipping|queued|added|saved|liked|started|"
     r"stopped|switched|done|muted|unmuted|opened|launched|wrote|written|created|appended|"
-    r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|"
+    r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|moved|"
+    r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)|"
     r"turned (?:it |the volume |shuffle |repeat )?(?:up|down|on|off)|"
     r"turned (?:on|off) (?:shuffle|repeat)|"
     r"(?:set|changed|lowered|raised|increased|decreased|upped|muted|unmuted|put) (?:it|that|this|"
@@ -219,6 +220,15 @@ _CLAIM = re.compile(_LEAD + _SUBJECT + _DEED, re.IGNORECASE)
 # After a dash only a clause with its own subject counts ("Sure - I muted it"), not a list of
 # what Jarvis can do ("Spotify - playing music, managing queues").
 _CLAIM_AFTER_DASH = re.compile(_LEAD + _SUBJECT.removesuffix("?") + _DEED, re.IGNORECASE)
+_CHANGED = r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)\b"
+# A deed reported after a joining word inside a clause: with "I" as its subject ("so I patched
+# it"), or a change made to something without one ("Found the typo and fixed it"). Other deeds
+# need the subject, so a story read out ("the rain started and stopped") is not a report.
+_CLAIM_JOINED = re.compile(
+    r"\b(?:and|so|then|but)(?: then)? +(?:(?:i've|i have|i) (?:just |now |also |then )?"
+    r"(?!(?:resuming|playing|skipping)\b)" + _DEED + "|" + _CHANGED + ")",
+    re.IGNORECASE,
+)
 # ...or a deed standing alone as the whole clause ("Sure - muted.", "Okay - paused it.").
 _BARE_DEED = re.compile(_LEAD + _DEED + r"(?: (?:it|that|this|now|for you))*[.!]?$", re.IGNORECASE)
 # A question that asks rather than reports: it opens with a question word or an auxiliary, or a
@@ -271,7 +281,8 @@ def claims_action(reply: str) -> bool:
     """Return True when a reply says that something was done.
 
     Only a sentence or clause that opens with the deed counts ("Paused.", "Sure thing, playing
-    it now.", "I set the volume to thirty.", "Sure - I muted it."). A sentence that denies
+    it now.", "I set the volume to thirty.", "Sure - I muted it."), or a past deed after a joining
+    word ("Found the bug, so I patched it", "Read it and fixed it"). A sentence that denies
     anything or names a deed as a thing never counts, nor does a question that asks ("Muted, or
     just quieter?", "Set it to what, exactly?"); in one that only closes with a question, what
     comes before it still counts ("Done, anything else?"). So an honest "I couldn't find that, so
@@ -309,7 +320,9 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
         lone = [bool(_LONE_GERUND.match(words)) for words in pieces]
         listed = sum(lone) > 1  # what Jarvis can do, not what it did
         for words, gerund in zip(pieces, lone, strict=True):
-            if index == 0:
+            if _CLAIM_JOINED.search(words):
+                claim = True
+            elif index == 0:
                 claim = bool(_CLAIM.match(words))
             else:
                 bare = not listed and not (gerund and len(pieces) > 1)
@@ -2389,8 +2402,24 @@ class Agent:
         if answer is None:
             self._cut(stream)  # the model answers again; what it said here was not its reply
             self._show_looks(turn)
+            if lone_reply and results[0].ok:
+                return self._unworded(turn)
             return None
         return self._final(turn, answer)
+
+    @staticmethod
+    def _unworded(turn: _Turn) -> str | None:
+        """Return what to say for a reply call without words, or None after asking for words once.
+
+        Left alone, the forced reply after a repeat could come back empty until the step cap. The
+        model is asked once, even after an action that succeeded (a screenshot it was to
+        describe), then the owner hears what `_wordless` says.
+        """
+        if turn.last or turn.wordless:
+            return TOO_MANY_STEPS if turn.last else "Done." if turn.succeeded else NO_ANSWER
+        turn.wordless = True
+        turn.messages.append({"role": "user", "content": WORDS_REMINDER})
+        return None
 
     def _show_looks(self, turn: _Turn) -> None:
         """Show the model the screenshots its calls took, as the next message after the results.
@@ -3206,7 +3235,8 @@ class Agent:
         if (hint := self._not_offered(op, turn)) is not None:
             return hint
         asked_for = action_hash(op.name, args)
-        if asked_for in turn.seen:
+        # A reply call changes nothing, so saying it again is an answer, not a loop.
+        if asked_for in turn.seen and op.name != NO_ACTION:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
