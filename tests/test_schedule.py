@@ -586,9 +586,9 @@ def test_the_question_about_a_scheduled_request_holds_all_of_its_words(tmp_path:
 
     ops, _ = _ops(tmp_path)
 
-    assert ops.add_summary({"text": text, "action": "do", "in_minutes": 5}).startswith(
-        f'run your request "{text}"'
-    )
+    with request_scope(foreign=False):  # asked in the owner's own request
+        summary = ops.add_summary({"text": text, "action": "do", "in_minutes": 5})
+    assert summary.startswith(f'run your request "{text}"')
 
 
 @pytest.mark.parametrize(
@@ -782,19 +782,16 @@ def test_the_questions_say_what_and_when_and_which_job(tmp_path: Path) -> None:
     ops, _ = _ops(tmp_path)
     _run(ops, "schedule_add", text="tea", in_minutes=20)
     summaries = {op.name: op.spoken_summary for op in ops.operations()}
+    add = summaries["schedule_add"]
 
-    assert summaries["schedule_add"]({"text": "call the garage", "in_minutes": 20}) == (
+    assert add({"text": "call the garage", "in_minutes": 20}) == (
         'set a reminder today at 10:20 AM saying "call the garage"'
     )
-    assert (
-        summaries["schedule_add"](
-            {"text": "play jazz", "action": "do", "at": "23:00", "repeat": "daily"}
-        )
-        == 'run your request "play jazz" every day at 11:00 PM'
-    )
-    assert summaries["schedule_add"]({"text": "play jazz", "action": "do"}) == (
-        'run your request "play jazz"'
-    )
+    with request_scope(foreign=False):  # asked in the owner's own request
+        daily = add({"text": "play jazz", "action": "do", "at": "23:00", "repeat": "daily"})
+        once = add({"text": "play jazz", "action": "do"})
+    assert daily == 'run your request "play jazz" every day at 11:00 PM'
+    assert once == 'run your request "play jazz"'
     assert summaries["schedule_cancel"]({"id": "1"}) == 'cancel the reminder "tea"'
     assert summaries["schedule_cancel"]({"id": "9"}) == "cancel job number 9"
     assert summaries["schedule_cancel"]({"id": "all"}) == (

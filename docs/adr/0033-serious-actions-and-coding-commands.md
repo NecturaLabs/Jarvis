@@ -96,6 +96,14 @@ fetch but cannot plant `core.fsmonitor`, an alias, `core.hooksPath` or a hook th
 outside the sandbox at the owner's next `git status`. `pc_shell` now refuses a scheduled request
 too, as `run_command` does.
 
+**`schedule_add`** (amended 2026-12-01, the logic audit, MA-3). A scheduled request (`do`) added by a
+request that holds outside text (a page, a file, a listing) or was heard in PC audio is serious:
+words that were not the owner's could otherwise set a request that acts again and again on its own,
+unasked under the bypass. It is asked about once, as it is added; heard in PC audio it is refused, as
+any serious call is. A reminder only says words and stays unasked. Outside text the conversation
+only remembers from an earlier request counts too, so the owner's own request is asked about once
+then; and a check made outside any request counts as serious, since nothing says whose words they are.
+
 **`pc_power`.** Suspend, restart, shut down or log out, and cancel. Every change is serious; a
 request heard in PC audio or a scheduled one is refused. After the yes, a user timer
 (`systemd-run --user --on-active=10`) runs `systemctl suspend`, `reboot` or `poweroff`, or

@@ -1212,6 +1212,22 @@ def test_hours_are_asked_for_only_when_wanted_and_a_broken_hour_is_left_out() ->
     assert by_hour.hours[0].condition == "clear"
 
 
+def test_an_hour_without_a_rain_chance_is_parsed_as_unknown() -> None:
+    hourly = {
+        "time": ["2026-11-21T00:00", "2026-11-21T01:00"],
+        "weather_code": [0, 0],
+        "temperature_2m": [1.0, 2.0],
+        "precipitation_probability": [5, None],
+    }
+    meteo, _ = _meteo(forecast={**FORECAST_ANSWER, "hourly": hourly})
+
+    hours = meteo.forecast(
+        52.5, 13.4, temperature_unit="celsius", wind_unit="kmh", hours=True
+    ).hours
+
+    assert [hour.rain_chance for hour in hours] == [5, None]  # none is made up as 0
+
+
 def test_an_answer_without_hours_when_they_were_asked_for_is_unusable() -> None:
     meteo, _ = _meteo()
     with pytest.raises(WeatherUnavailableError, match="no hours"):
@@ -1239,7 +1255,7 @@ def test_the_forecast_is_parsed_with_the_units_asked_for() -> None:
     assert forecast.now.condition == "mostly clear"
     assert forecast.now.temperature == pytest.approx(4.0)
     assert [d.condition for d in forecast.days] == ["light showers", "light rain", "light snow"]
-    assert forecast.days[2].rain_chance == 0
+    assert forecast.days[2].rain_chance is None  # Open-Meteo gave no chance: none is made up
     assert seen[0].url.params["temperature_unit"] == "fahrenheit"
     assert str(seen[0].url.copy_with(query=None)) == FORECAST
 

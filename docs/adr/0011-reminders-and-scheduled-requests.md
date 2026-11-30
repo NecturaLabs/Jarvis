@@ -55,7 +55,9 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   of text that needs a yes for every action would make most scheduled requests fail when nobody is at the
   PC, which is when they are wanted. Setting one already goes through the policy: when outside text (a web
   page, a file, PC audio) is in the conversation, `schedule_add` needs a yes, and the question reads out the
-  whole request, so a page cannot schedule one the owner did not hear.
+  whole request, so a page cannot schedule one the owner did not hear. With consent bypassed that yes was
+  skipped; since 2026-12-01 such a request is serious, so it is asked even then, and refused when heard in
+  PC audio (ADR 0033).
 - **A job keeps where its request came from** (amended 2026-11-25, #43). The
   yes when a job is added is not always asked (`boundaries.bypass_consent`), and
   a yes then is not a yes to every action the job takes later. So each job records whether its request was

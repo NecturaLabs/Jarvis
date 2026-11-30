@@ -1,8 +1,10 @@
 """The Spotify Web API client against an in-process fake: retries, errors, no replays."""
 
+import email.utils
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -379,6 +381,81 @@ def test_after_a_long_rate_limit_nothing_is_sent_until_the_wait_is_over(tmp_path
     assert len(wire.seen) == 2
 
 
+@pytest.mark.parametrize("wait", ["86400", "1e15", "1e308"])
+def test_a_huge_retry_after_blocks_for_an_hour_then_one_probe_goes_out(
+    tmp_path: Path, wait: str
+) -> None:
+    wire = Wire()
+    wire.on("GET", "/x", _error(429, **{"Retry-After": wait}), httpx.Response(204))
+    api, _, clock = _make(tmp_path, wire)
+    with pytest.raises(SpotifyError, match="again in 1 hour") as first:
+        api.request("GET", "/x")
+    assert "000000" not in str(first.value)  # never a 16-digit number of seconds
+
+    clock.now += 3599
+    with pytest.raises(SpotifyError, match="request limit"):
+        api.request("GET", "/x")
+    assert len(wire.seen) == 1
+
+    clock.now += 2
+    assert api.request("GET", "/x") is None  # the probe after the hour
+    assert len(wire.seen) == 2
+
+
+def test_a_probe_that_is_limited_again_blocks_for_another_capped_hour(tmp_path: Path) -> None:
+    wire = Wire()
+    wire.on("GET", "/x", _error(429, **{"Retry-After": "86400"}))
+    api, _, clock = _make(tmp_path, wire)
+    with pytest.raises(SpotifyError, match="again in 1 hour"):
+        api.request("GET", "/x")
+    clock.now += 3601
+
+    with pytest.raises(SpotifyError, match="again in 1 hour"):
+        api.request("GET", "/x")
+
+    assert len(wire.seen) == 2
+
+
+@pytest.mark.parametrize(
+    ("wait", "said"),
+    [("37", "37 seconds"), ("60", "1 minute"), ("90", "2 minutes"), ("1800", "30 minutes")],
+)
+def test_a_long_wait_is_spoken_in_minutes(tmp_path: Path, wait: str, said: str) -> None:
+    wire = Wire()
+    wire.on("GET", "/x", _error(429, **{"Retry-After": wait}))
+    api, _, _ = _make(tmp_path, wire)
+
+    with pytest.raises(SpotifyError, match=f"again in {said}\\."):
+        api.request("GET", "/x")
+
+
+def _http_date(seconds_ahead: float) -> str:
+    return email.utils.format_datetime(
+        datetime.now(UTC) + timedelta(seconds=seconds_ahead), usegmt=True
+    )
+
+
+def test_a_retry_after_given_as_a_date_is_read_as_that_wait(tmp_path: Path) -> None:
+    wire = Wire()
+    wire.on("GET", "/x", _error(429, **{"Retry-After": _http_date(1800)}))
+    api, _, clock = _make(tmp_path, wire)
+
+    with pytest.raises(SpotifyError, match="again in 30 minutes"):
+        api.request("GET", "/x")
+
+    assert clock.slept == []  # not the one-second default
+    assert len(wire.seen) == 1
+
+
+def test_a_retry_after_date_in_the_past_is_a_wait_of_nothing(tmp_path: Path) -> None:
+    wire = Wire()
+    wire.on("GET", "/x", _error(429, **{"Retry-After": _http_date(-3600)}), httpx.Response(204))
+    api, _, _ = _make(tmp_path, wire)
+
+    assert api.request("GET", "/x") is None  # retried once at once
+    assert len(wire.seen) == 2
+
+
 def test_a_rate_limit_with_an_unknown_wait_still_pauses_calls(tmp_path: Path) -> None:
     wire = Wire()
     wire.on("GET", "/x", _error(429, **{"Retry-After": "nan"}))
@@ -698,6 +775,36 @@ def test_a_failing_endpoint_with_no_history_is_empty(tmp_path: Path) -> None:
     api, _, _ = _make(tmp_path, wire)
 
     assert api.library()["artist"] == []
+
+
+def _failing_library_wire() -> Wire:
+    wire = Wire()
+    for path in (
+        "/me/top/artists",
+        "/me/following",
+        "/me/top/tracks",
+        "/me/player/recently-played",
+    ):
+        wire.on("GET", path, _error(500, "boom"))
+    return wire
+
+
+@pytest.mark.parametrize("max_age_s", [60.0, 100.0, 2 * 3600.0])
+def test_a_library_that_failed_entirely_is_not_asked_again_for_a_minute(
+    tmp_path: Path, max_age_s: float
+) -> None:
+    wire = _failing_library_wire()
+    api, _, clock = _make(tmp_path, wire, ttl=100.0)
+
+    api.library(max_age_s=max_age_s)
+    asked = len(wire.seen)
+    clock.now += 30
+    api.library(max_age_s=max_age_s)
+
+    assert len(wire.seen) == asked  # still inside the minute: nothing is sent again
+    clock.now += 31
+    api.library(max_age_s=max_age_s)
+    assert len(wire.seen) > asked  # a minute later it tries again, however long the caller waits
 
 
 def test_a_lost_login_is_not_hidden_by_the_library(tmp_path: Path) -> None:

@@ -127,6 +127,10 @@ then `jarvis plugins install ponytail@ponytail` (or `update`) downloads it. An a
 from the context window, so the remembered conversation (`chat.memory_tokens`) gives way automatically;
 plugin text is read once per process, so a change counts from the next chat window or `jarvis restart`.
 
+Skills are named `plugin:skill`, without the marketplace. When plugins of two enabled marketplaces give the same
+name, neither skill is read (`jarvis doctor` says so), so an `always_on` or `hide` entry never lands on a skill you
+did not choose: enable the plugin from one of them only.
+
 An always-on skill is part of the system prompt, which the model trusts, because you chose to put it there:
 Jarvis writes a heading above it and a closing line below it saying it is third-party text that grants
 nothing, and every boundary still applies. A skill the model reads on request (`read_skill`) is outside text
@@ -1122,7 +1126,7 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
@@ -1132,7 +1136,9 @@ rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other p
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
 work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
 into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
-`sh -c`). A command Jarvis cannot read for certain counts as serious. The list is a safety net: a
+`sh -c`). A command Jarvis cannot read for certain counts as serious. So does a request to run later
+(`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
+heard in PC audio; a reminder never is. The list is a safety net: a
 harmful command it does not know runs unasked with questions off. One heard in PC audio is
 refused. With no answer it is a no: a question in the chat closes after `chat.ask_timeout_s`, and the
 model goes on without the action. A `strong` serious action still needs the confirm key, so the chat
