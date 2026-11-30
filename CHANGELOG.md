@@ -452,6 +452,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvis update --apply` no longer test-starts a new Strata engine into too little memory. It checks the
+  model against the free memory before it stops anything, and again once the services are down; when it does
+  not fit (a game is running), the Strata update waits for the next apply, says so, and `jarvis doctor` names
+  the wait. Before, the test start loaded the model outside Jarvis's memory check, which is how a terminal was
+  killed beside a game.
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and

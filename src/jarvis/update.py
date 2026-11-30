@@ -580,6 +580,10 @@ def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
             services.write_strata_profile(modes.effective(cfg, modes.current()))
     except BusyError:
         raise
+    except strataupdate.NoRoomError as exc:
+        print(f"jarvis: Strata update waits for free memory. {exc}", file=sys.stderr)
+        audit.record("strata-update", result="waiting", error=str(exc)[:200])
+        return
     except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR) as exc:
         print(f"jarvis: Strata not updated ({exc})", file=sys.stderr)
         audit.record("strata-update", result="failed", error=str(exc)[:200])
@@ -599,6 +603,11 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
 
     The served profile is written again first, so the server starts on the new version's files.
 
+    The model the test start loads must fit in the free memory (`strataupdate.require_room`): it is
+    checked before anything stops, and again once the services are down, right before Strata
+    starts. Without room it raises `strataupdate.NoRoomError`, and the update waits for the next
+    apply.
+
     Raises:
         BusyError: Jarvis is handling a request.
     """
@@ -609,11 +618,13 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
             raise BusyError(msg)
         voice = _unit_state(root, services.JARVIS_UNIT) == "active"
         strata = _unit_state(root, services.STRATA_UNIT) == "active"
+        strataupdate.require_room(cfg, "strata update")
         try:
             if voice:
                 _systemctl(root, "stop", services.JARVIS_UNIT)
             if strata:
                 _systemctl(root, "stop", services.STRATA_UNIT)
+            strataupdate.require_room(cfg, "strata update test start")
             result = strataupdate.update(cfg, launch)
             if result.changed:
                 services.write_strata_profile(modes.effective(cfg, modes.current()))

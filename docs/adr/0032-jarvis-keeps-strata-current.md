@@ -23,6 +23,11 @@ only says whether Strata is behind. The update:
 
 - runs only while no request is being answered (the mode and request locks, as for Jarvis's own
   update); a busy Jarvis defers it;
+- checks the model of the test start against the free memory first (ADR 0029): before anything stops,
+  and again once the services are down, right before Strata starts. A model that does not fit
+  (`strata.allow_low_ram` off) holds the update off: it is audited (`ram_refused` from `strata update`, and
+  `strata-update` as `waiting`), said once on stderr, and noted by `jarvis doctor`; Jarvis's own update goes
+  ahead. The check cannot run between Strata's download and its test start, which are one command;
 - stops the voice and Strata services while Strata installs, and starts again only those that
   were running;
 - lets Strata test-start the new engine with a copy of Jarvis's served profile, so the test keeps

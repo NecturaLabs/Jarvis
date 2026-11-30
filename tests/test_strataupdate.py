@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis import config, paths, services, strataupdate
+from jarvis.audit import AuditLog
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -266,3 +267,12 @@ def test_the_picture_reader_comes_from_the_highest_version_not_the_last_in_text_
     found = services._reader(cfg)  # pyright: ignore[reportPrivateUsage] - the choice itself
 
     assert found.parent.name == "0.1.100-linux-x86_64-hip-rx7900"
+
+
+def test_doctor_says_when_the_last_update_waited_for_memory(cfg: config.Config) -> None:
+    AuditLog(paths.audit_file()).record("strata-update", result="waiting")
+    behind = FakeStrata({"update --check": _check(engine="available")})
+
+    (note,) = strataupdate.doctor_notes(cfg, behind)
+
+    assert "waited for free memory" in note

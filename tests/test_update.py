@@ -447,3 +447,69 @@ def test_a_request_in_flight_holds_off_the_strata_update(
         assert cli.main(["update", "--apply"]) == 75
     assert all(call[:2] != ("update", "--yes") for call in strata_calls)
     assert not called
+
+
+def _crowded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gib_free: int) -> None:
+    """Make the served model 39 GiB and the memory free `gib_free` GiB."""
+    with (tmp_path / "models" / "q4.gguf").open("wb") as file:
+        file.truncate(39 * 1024**3)
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemAvailable:   {gib_free * 1024**2} kB\n", encoding="utf-8")
+    monkeypatch.setattr(ramguard, "MEMINFO", meminfo)
+    monkeypatch.setattr(ramguard, "CGROUP_ROOT", tmp_path / "cgroup")
+
+
+def _events(name: str) -> list[dict[str, object]]:
+    rows = [
+        json.loads(line) for line in paths.audit_file().read_text(encoding="utf-8").splitlines()
+    ]
+    return [row for row in rows if row["event"] == name]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_waits_for_room_before_it_stops_anything(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _crowded(tmp_path, monkeypatch, gib_free=17)
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert not [args for args in called if args[2] in {"stop", "start"}]
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert "Strata update waits" in capsys.readouterr().err
+    (refused,) = _events("ram_refused")
+    assert refused["where"] == "strata update"
+    assert [row["result"] for row in _events("strata-update")] == ["waiting"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_game_that_starts_while_the_services_stop_holds_the_strata_update_off(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _crowded(tmp_path, monkeypatch, gib_free=17)
+    free = iter([60 * 1024**3, 17 * 1024**3])  # room at first, a game by the time they stopped
+    monkeypatch.setattr(ramguard, "available_bytes", lambda: next(free))
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert [a[3] for a in called if a[2] == "stop"] == ["jarvis.service", "jarvis-strata.service"]
+    assert {a[3] for a in called if a[2] == "start"} == {"jarvis.service", "jarvis-strata.service"}
+    assert [row["result"] for row in _events("strata-update")] == ["waiting"]
