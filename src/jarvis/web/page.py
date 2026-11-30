@@ -105,7 +105,7 @@ def _inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
     try:
         return inflater(encoding)
     except UnknownCompressionError as exc:
-        msg = "the page came in a compression Jarvis doesn't read"
+        msg = "the page came in a compression you can't read"
         raise PageError(msg) from exc
 
 

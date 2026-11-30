@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A plain "Victoria" in the time or weather tools is looked up as a city, not answered as the Australian state
+  (the state is offered beside it, as for Georgia); "Victoria, Australia" still means the state.
+- The preview server drops a connection that does not finish its request in 10 seconds and serves at most 48 at
+  once, so a program on this PC that opens many half-finished connections cannot hold a thread for each.
 - A web page that sends its answer a byte at a time is dropped when the 15 seconds for the whole read are up,
   headers included, instead of holding the request (and one of the eight connections) for as long as it likes.
 - A web page that names a charset that is not text (`hex`, `zlib`, `idna`) is read as UTF-8 instead of failing,
