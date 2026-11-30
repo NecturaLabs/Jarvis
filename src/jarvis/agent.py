@@ -1379,6 +1379,9 @@ class _Turn:
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
+    # The look-ups among `seen`: an action may change what they read, so it frees them to be
+    # made again (`_note_tried`).
+    reads: set[str] = field(default_factory=set[str])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
@@ -2770,7 +2773,8 @@ class Agent:
             {"role": "assistant", "content": _text(message), "tool_calls": [*whole, cut]}
         )
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
-        self._record(cut, Result(self._cut_note(name), ok=False), turn)
+        # It never ran, so it is no action tried: it blocks no `switch_model` or hand-off.
+        self._record(cut, Result(self._cut_note(name), ok=False), turn, tried=False)
         if self._silent(turn, results, after=1):
             hooks.quiet()
             hooks.hush()
@@ -2967,8 +2971,14 @@ class Agent:
 
     @staticmethod
     def _note_tried(turn: _Turn) -> None:
-        """Note that a call that could change something was tried, in the turn and the request."""
+        """Note that a call that could change something was tried, in the turn and the request.
+
+        What a look-up read may have changed, so it may be made again: reading, acting and reading
+        again to check is no loop.
+        """
         turn.tried = True
+        turn.seen -= turn.reads
+        turn.reads.clear()
         if turn.request is not None:
             turn.request.note_action()
 
@@ -3484,6 +3494,8 @@ class Agent:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
+        if not op.side_effect:
+            turn.reads.add(asked_for)
         if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD

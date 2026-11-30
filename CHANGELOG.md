@@ -455,6 +455,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis can read something, change it and read it again to check the change in the same request; the
+  second read was refused as a repeat, so it answered without having seen the result.
+- A tool call that was cut off for being too long, and so never ran, no longer counts as an action tried: it
+  no longer blocks a switch of model or a hand-off to the chat later in the request.
 - Typed words ("continue", "next", "stop") in the chat, in T3 Code and with `jarvis ask` always reach the
   model; only words spoken to Jarvis can pause, skip or change the volume without it. A request that
   began as you spoke over Jarvis ("Jarvis, stop" to stop the talking) no longer also pauses the music, and a

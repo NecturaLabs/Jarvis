@@ -1621,6 +1621,30 @@ def test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write
     assert "call_cut" in _events(audit)
 
 
+def test_a_call_the_cap_cut_off_is_no_action_tried() -> None:
+    """AG-9: it never ran, so it must not block switch_model or relax stay_quiet."""
+    counter = Counter()
+    acted: list[bool] = []
+
+    def peek(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        acted.append(request is not None and request.acted)
+        return Result("peeked")
+
+    peeker = Operation(
+        "peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False
+    )
+    model = ScriptedModel([_cut_write(), _call("peek", call_id="c2"), _say("Too long, sorry.")])
+    agent, audit = _agent(model, [_writer(counter), peeker], limits=Limits(reply_tokens=2048))
+
+    agent.handle("build a game", NO_CONFIRM)
+
+    assert counter.runs == []
+    assert acted == [False]
+    assert "call_cut" in _events(audit)
+    assert agent.memory.turns[-1].actions == "write -> not done; peek -> ok"
+
+
 def test_a_cut_file_write_names_the_part_limit_from_its_schema() -> None:
     write = _writer(Counter())
     props = {
@@ -2574,6 +2598,62 @@ def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
     assert model.seen[2][-1]["content"] == (
         "Not run: this exact call was already made in this request. Use its result above."
     )
+
+
+def test_a_look_up_may_be_repeated_after_an_action_to_check_it() -> None:
+    """AG-1: read, write, read again to check must work."""
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a.txt"}, "c1"),
+            _call("write_file", {"q": "a.txt"}, "c2"),
+            _call("read_file", {"q": "a.txt"}, "c3"),
+            _say("Fixed, it reads right now."),
+        ]
+    )
+    agent, audit = _agent(
+        model, [counter.op("read_file", side_effect=False), counter.op("write_file")]
+    )
+
+    reply = agent.handle("fix the typo in a.txt and check it", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["read_file", "write_file", "read_file"]
+    assert "tool_repeated" not in _events(audit)
+    assert reply == "Fixed, it reads right now."
+    assert model.required[-1] is False  # not forced to answer blind
+
+
+def test_a_look_up_repeated_with_no_action_between_is_still_a_repeat() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [_call("read_file", {"q": "a"}), _call("read_file", {"q": "a"}, "c2"), _say("It says x.")]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False)])
+
+    agent.handle("read a", NO_CONFIRM)
+
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)
+
+
+def test_an_action_repeated_after_a_look_up_is_still_a_repeat() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("write_file", {"q": "a"}),
+            _call("read_file", {"q": "a"}, "c2"),
+            _call("write_file", {"q": "a"}, "c3"),
+            _say("Written."),
+        ]
+    )
+    agent, audit = _agent(
+        model, [counter.op("read_file", side_effect=False), counter.op("write_file")]
+    )
+
+    agent.handle("write a", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["write_file", "read_file"]
+    assert "tool_repeated" in _events(audit)
 
 
 def test_a_denied_operation_never_reads_its_target() -> None:
