@@ -156,7 +156,7 @@ def test_a_second_401_says_to_log_in_again(tmp_path: Path) -> None:
     with pytest.raises(SpotifyLoginExpired, match="log in again") as caught:
         api.request("GET", "/me/player")
 
-    assert "jarvis spotify-login" in str(caught.value)
+    assert "spotify-login" not in str(caught.value)
     assert accounts.refreshes == 1
     assert len(wire.seen) == 2
 
@@ -238,7 +238,7 @@ def test_a_get_gives_up_after_the_second_gateway_error(tmp_path: Path) -> None:
     wire.on("GET", "/me/player", _error(503, "unavailable"))
     api, _, _ = _make(tmp_path, wire)
 
-    with pytest.raises(SpotifyError, match="503"):
+    with pytest.raises(SpotifyError, match="Spotify refused it: unavailable"):
         api.request("GET", "/me/player")
 
     assert len(wire.seen) == 2
@@ -331,7 +331,7 @@ def test_a_rate_limit_with_an_unusable_wait_time_is_reported_without_waiting(
     wire.on("GET", "/x", _error(429, **{"Retry-After": wait}))
     api, _, clock = _make(tmp_path, wire)
 
-    with pytest.raises(SpotifyError, match="how long to wait is unknown"):
+    with pytest.raises(SpotifyError, match="not known for how long"):
         api.request("GET", "/x")
 
     assert clock.slept == []
@@ -354,7 +354,7 @@ def test_an_exhausted_quota_is_reported_and_not_retried(tmp_path: Path) -> None:
     wire.on("GET", "/x", _error(429, "Too many requests", "QUOTA_EXCEEDED", **{"Retry-After": "1"}))
     api, _, clock = _make(tmp_path, wire)
 
-    with pytest.raises(SpotifyError, match="daily developer quota is used up"):
+    with pytest.raises(SpotifyError, match="daily request limit"):
         api.request("GET", "/x")
 
     assert len(wire.seen) == 1
@@ -370,7 +370,7 @@ def test_after_a_long_rate_limit_nothing_is_sent_until_the_wait_is_over(tmp_path
         api.request("GET", "/x")
 
     clock.now += 10
-    with pytest.raises(SpotifyError, match="try again in 27 seconds"):
+    with pytest.raises(SpotifyError, match="again in 27 seconds"):
         api.request("GET", "/y")
     assert len(wire.seen) == 1
 
@@ -383,7 +383,7 @@ def test_a_rate_limit_with_an_unknown_wait_still_pauses_calls(tmp_path: Path) ->
     wire = Wire()
     wire.on("GET", "/x", _error(429, **{"Retry-After": "nan"}))
     api, _, _ = _make(tmp_path, wire)
-    with pytest.raises(SpotifyError, match="how long to wait is unknown"):
+    with pytest.raises(SpotifyError, match="not known for how long"):
         api.request("GET", "/x")
 
     with pytest.raises(SpotifyError, match="request limit"):
@@ -396,11 +396,11 @@ def test_an_exhausted_quota_pauses_calls_for_a_long_while(tmp_path: Path) -> Non
     wire = Wire()
     wire.on("GET", "/x", _error(429, "Too many requests", "QUOTA_EXCEEDED"), httpx.Response(204))
     api, _, clock = _make(tmp_path, wire)
-    with pytest.raises(SpotifyError, match="quota is used up"):
+    with pytest.raises(SpotifyError, match="daily request limit"):
         api.request("GET", "/x")
 
     clock.now += 600
-    with pytest.raises(SpotifyError, match="quota is used up"):
+    with pytest.raises(SpotifyError, match="daily request limit"):
         api.request("GET", "/x")
     assert len(wire.seen) == 1
 
@@ -735,7 +735,7 @@ def test_ensure_login_says_so_when_there_is_no_login(tmp_path: Path) -> None:
     api, _, _ = _make(tmp_path, Wire())
     (tmp_path / "token.json").unlink()
 
-    with pytest.raises(SpotifyAuthError, match="jarvis spotify-login"):
+    with pytest.raises(SpotifyAuthError, match="log in again"):
         api.ensure_login()
 
 

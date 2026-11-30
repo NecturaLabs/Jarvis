@@ -16,6 +16,7 @@ from jarvis.askowner import (
     Outcome,
     Question,
     Questions,
+    answer_text,
     operation,
 )
 from jarvis.audit import AuditLog
@@ -105,8 +106,7 @@ def test_the_recommended_option_is_listed_first() -> None:
 @pytest.mark.parametrize(
     "arguments",
     [
-        _args() | {"recommended": None},
-        {k: v for k, v in _args().items() if k != "recommended"},  # it is required
+        _args() | {"recommended": "first"},
         {k: v for k, v in _args().items() if k != "header"},
         _args(options=[{"label": "A", "description": "", "extra": 1}, OPTIONS[0]]),
         _args(wait="yes"),
@@ -235,10 +235,14 @@ def test_nobody_is_there_to_answer_a_request_heard_in_pc_audio_or_run_by_a_sched
     for foreign, scheduled in ((True, False), (False, True)):
         with (
             request_scope(foreign=foreign, scheduled=scheduled),
-            pytest.raises(OperationError, match="typed just now"),
+            pytest.raises(
+                OperationError, match="only the owner's own request can ask them a question"
+            ),
         ):
             op.run(arguments)
-    with pytest.raises(OperationError, match="typed just now"):
+    with pytest.raises(
+        OperationError, match="only the owner's own request can ask them a question"
+    ):
         op.run(arguments)  # outside any request
 
     assert view.opened == []
@@ -248,7 +252,10 @@ def test_it_cannot_ask_without_a_window_or_while_another_question_is_open() -> N
     questions = Questions(300, Clock())
     op = operation(questions)
     arguments = validate_args(op, _args())
-    with request_scope(foreign=False), pytest.raises(OperationError, match="no chat window"):
+    with (
+        request_scope(foreign=False),
+        pytest.raises(OperationError, match="only be asked in the chat window"),
+    ):
         op.run(arguments)
 
     questions.attach(FakeView())
@@ -268,7 +275,7 @@ def test_a_pick_reaches_the_model_as_the_owner_picked_the_label() -> None:
 
     assert question.outcome is Outcome.ANSWERED
     (notice,) = view.notices
-    assert notice.text == 'Your question "Pick": the owner picked: Alpha.'
+    assert notice.text == 'Your question "Pick" was answered. The owner picked "Alpha".'
     assert notice.kind == "answer"
     assert notice.origin is Origin.TOOL_STATUS  # never the owner's own words
     assert view.closed == [(question, "You answered Pick: Alpha")]
@@ -283,8 +290,8 @@ def test_several_picks_and_an_answer_typed_under_other_come_together() -> None:
 
     (notice,) = view.notices
     assert notice.text == (
-        'Your question "Pick": the owner picked: Alpha, Charlie; '
-        "the owner answered: something &lt;else&gt;."
+        'Your question "Pick" was answered. The owner picked "Alpha" and "Charlie". '
+        'The owner answered in their own words: "something &lt;else&gt;".'
     )
 
 
@@ -372,10 +379,11 @@ def test_without_an_answer_the_question_closes_at_the_timeout_and_the_model_is_t
     assert notice.kind == "timed_out"
     assert notice.origin is Origin.TOOL_STATUS  # Jarvis's own status text, not the owner's words
     assert notice.text == (
-        'Your question "Pick": No answer to your question after 5 minutes. Go on with the best '
+        'Your question "Pick" ended. No answer came after 5 minutes. Go on with the best '
         "course that needs nothing more from the owner: the recommended option (Bravo) unless "
         "another is safer or better. Leave undone whatever needs the owner's approval or "
-        "decision, and say at the end what you chose and what is left for them."
+        "decision, and tell the owner at the end what you chose and what is left for them to "
+        "decide."
     )
     assert view.closed[0][1] == "No answer to Pick: going on with Bravo."
     assert not questions.expire()  # nothing is open any more
@@ -480,7 +488,7 @@ def test_a_waiting_question_returns_the_pick_and_counts_the_wait_as_the_owners()
     questions.answer(question, [2])
     thread.join(5)
 
-    assert out["result"].text == "the owner picked: Charlie"
+    assert out["result"].text == 'The owner picked "Charlie".'
     assert out["waited"] == pytest.approx(123.0)
     assert view.notices == []  # the answer is the tool's result: the model is not told twice
 
@@ -495,7 +503,7 @@ def test_a_waiting_question_returns_the_note_when_nobody_answers() -> None:
     thread.join(5)
 
     text = out["result"].text
-    assert text.startswith("No answer to your question after 5 minutes.")
+    assert text.startswith("No answer came after 5 minutes.")
     assert "the recommended option (Bravo)" in text
     assert out["result"].origin is Origin.TOOL_STATUS
     assert out["waited"] == pytest.approx(301.0)
@@ -622,7 +630,7 @@ def test_a_question_that_does_not_wait_lets_the_model_carry_on_and_the_answer_jo
         m["content"] for call_ in model.seen for m in call_ if str(m["content"]).startswith(NOTED)
     ]
     assert notes
-    assert all("the owner picked: Bravo." in note for note in notes)
+    assert all('The owner picked "Bravo".' in note for note in notes)
     assert any(e["event"] == "notice" and e["kind"] == "answer" for e in audit.events)
     assert seen["words"] == "sort it out"  # the pick is not one of the owner's own words
 
@@ -630,7 +638,9 @@ def test_a_question_that_does_not_wait_lets_the_model_carry_on_and_the_answer_jo
 def test_a_note_is_remembered_with_its_request_even_when_the_work_is_condensed() -> None:
     questions = Questions(300.0, Clock())
     window = Window(questions)
-    window.pending.append(Notice('Your question "Pick": the owner picked: Alpha.', "answer"))
+    window.pending.append(
+        Notice('Your question "Pick" was answered. The owner picked "Alpha".', "answer")
+    )
     questions.attach(_View(window))
     model = ScriptedModel([say("Going with Alpha.")])
     agent, _ = _agent(model, questions)
@@ -638,7 +648,10 @@ def test_a_note_is_remembered_with_its_request_even_when_the_work_is_condensed()
     agent.handle("sort it out", window.hooks())
 
     remembered = agent.memory.turns[-1].request
-    assert remembered == f"sort it out\n{NOTED} " + 'Your question "Pick": the owner picked: Alpha.'
+    assert (
+        remembered
+        == f"sort it out\n{NOTED} " + 'Your question "Pick" was answered. The owner picked "Alpha".'
+    )
 
 
 def test_a_request_begun_by_a_note_counts_none_of_it_as_the_owners_words() -> None:
@@ -714,7 +727,7 @@ def test_the_pick_is_not_the_confirmation_even_when_a_yes_is_in_its_words() -> N
     questions = Questions(60.0, Clock())
     window = Window(questions)
     questions.attach(_View(window))
-    window.pending.append(Notice("the owner picked: yes", "answer"))
+    window.pending.append(Notice('The owner picked "yes".', "answer"))
     seen: dict[str, Any] = {}
     model = ScriptedModel([call("delete_it"), say("Not done.")])
     agent, _ = _agent(model, questions, [_probe(seen, cls=OpClass.CONFIRM, name="delete_it")])
@@ -748,7 +761,7 @@ def test_a_waiting_question_pauses_the_request_without_using_its_time_or_steps()
 
     assert reply == "Went with Alpha."  # not "that took too long", and not out of steps
     result = next(m for m in model.seen[1] if m["role"] == "tool")
-    assert result["content"] == "the owner picked: Alpha"
+    assert result["content"] == 'The owner picked "Alpha".'
     assert not any(e["event"] == "notice" for e in audit.events)
 
 
@@ -905,3 +918,71 @@ def test_a_question_asked_after_reading_outside_text_is_marked() -> None:
 
     assert not first.outside
     assert view.opened[1].outside
+
+
+# The model's own pick is optional, and the answer reads as whole sentences
+
+
+def _ask_without_a_pick(questions: Questions) -> Question:
+    arguments = {k: v for k, v in _args().items() if k != "recommended"}
+    with request_scope(foreign=False):
+        op = operation(questions)
+        assert op.run(validate_args(op, arguments)).ok
+    question = questions.current
+    assert question is not None
+    return question
+
+
+def test_a_question_may_name_no_pick_and_the_options_keep_their_order() -> None:
+    questions, view, _ = _setup()
+
+    question = _ask_without_a_pick(questions)
+
+    assert question.recommended is None
+    assert question.order == (0, 1, 2)
+    questions.dismiss(question)
+    (notice,) = view.notices
+    assert "the recommended option" not in notice.text
+    assert "the option that is safest and best" in notice.text
+    assert view.closed[0][1] == "Closed Pick without an answer: going on without it."
+
+
+def test_a_pick_that_is_given_must_still_point_at_an_option() -> None:
+    questions, _, _ = _setup()
+    op = operation(questions)
+
+    with (
+        request_scope(foreign=False),
+        pytest.raises(OperationError, match="recommended must be 0 to 2"),
+    ):
+        op.run(validate_args(op, _args(recommended=5)))
+
+
+def test_the_schema_says_what_the_header_the_options_and_the_pick_take() -> None:
+    properties = operation(Questions()).parameters["properties"]
+
+    assert "at most 12 characters" in properties["header"]["description"]
+    assert "2 to 4" in properties["options"]["description"]
+    assert (
+        "at most 60 characters"
+        in properties["options"]["items"]["properties"]["label"]["description"]
+    )
+    assert "leave out when you have none" in properties["recommended"]["description"]
+
+
+def test_an_answer_holds_whole_sentences_with_the_answers_in_quotes() -> None:
+    questions, _, _ = _setup()
+    question = _ask(questions)
+    questions.answer(question, [0, 1, 2], "why not?")
+
+    assert answer_text(question) == (
+        'The owner picked "Alpha", "Bravo" and "Charlie". '
+        'The owner answered in their own words: "why not?".'
+    )
+
+
+def test_an_answer_with_nothing_in_it_still_says_so() -> None:
+    questions, _, _ = _setup()
+    question = _ask(questions)
+
+    assert answer_text(question) == "The owner gave an empty answer."

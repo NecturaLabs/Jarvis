@@ -3658,7 +3658,7 @@ def test_a_number_picks_that_row_and_the_running_request_takes_the_pick_as_a_not
 
     _run(test, scene.app)
     (notice,) = scene.notices
-    assert notice.text == 'Your question "Pick": the owner picked: Alpha.'
+    assert notice.text == 'Your question "Pick" was answered. The owner picked "Alpha".'
     assert scene.session.asked == ["sort it out"]  # one request: the answer joined it
 
 
@@ -3677,7 +3677,7 @@ def test_down_and_enter_pick_and_enter_at_first_takes_the_recommended_option() -
             await _until(pilot, lambda: bool(scene.notices))
 
         _run(test, scene.app)
-        assert f"the owner picked: {label}." in scene.notices[0].text
+        assert f'The owner picked "{label}".' in scene.notices[0].text
 
 
 def test_a_key_pressed_as_the_picker_appears_is_not_a_pick() -> None:
@@ -3716,7 +3716,10 @@ def test_an_answer_typed_under_other_is_sent_and_esc_goes_back_to_the_list() -> 
         await _until(pilot, lambda: bool(scene.notices))
 
     _run(test, scene.app)
-    assert scene.notices[0].text == ('Your question "Pick": the owner answered: Delta &lt;b&gt;.')
+    assert scene.notices[0].text == (
+        'Your question "Pick" was answered. '
+        'The owner answered in their own words: "Delta &lt;b&gt;".'
+    )
 
 
 def test_several_options_are_marked_then_sent_with_done() -> None:
@@ -3740,7 +3743,7 @@ def test_several_options_are_marked_then_sent_with_done() -> None:
         await _until(pilot, lambda: bool(scene.notices))
 
     _run(test, scene.app)
-    assert "the owner picked: Alpha, Bravo." in scene.notices[0].text
+    assert 'The owner picked "Alpha" and "Bravo".' in scene.notices[0].text
 
 
 def test_done_with_nothing_marked_sends_nothing() -> None:
@@ -3806,7 +3809,9 @@ def test_an_answer_after_the_request_ended_starts_one_with_the_pick_as_a_note() 
         await _until(pilot, lambda: _has(scene.app, "Answered."))
 
     _run(test, scene.app)
-    assert scene.session.asked[1] == 'Your question "Pick": the owner picked: Charlie.'
+    assert (
+        scene.session.asked[1] == 'Your question "Pick" was answered. The owner picked "Charlie".'
+    )
     assert scene.session.noted == ["", "answer"]
 
 
@@ -3839,7 +3844,7 @@ def test_without_an_answer_the_question_closes_at_the_timeout_and_the_request_is
     (notice,) = scene.notices
     assert notice.kind == "timed_out"
     assert notice.origin is Origin.TOOL_STATUS
-    assert "No answer to your question after 5 minutes." in notice.text
+    assert "No answer came after 5 minutes." in notice.text
 
 
 def test_a_waiting_question_pauses_the_request_until_the_pick() -> None:
@@ -3854,7 +3859,7 @@ def test_a_waiting_question_pauses_the_request_until_the_pick() -> None:
         await _until(pilot, lambda: _has(scene.app, "Went on."))
 
     _run(test, scene.app)
-    assert scene.results == ["the owner picked: Bravo"]
+    assert scene.results == ['The owner picked "Bravo".']
 
 
 def test_a_waiting_question_goes_on_after_the_timeout() -> None:
@@ -3867,7 +3872,7 @@ def test_a_waiting_question_goes_on_after_the_timeout() -> None:
         await _until(pilot, lambda: _has(scene.app, "Went on."))
 
     _run(test, scene.app)
-    assert scene.results[0].startswith("No answer to your question after 5 minutes.")
+    assert scene.results[0].startswith("No answer came after 5 minutes.")
 
 
 def test_with_no_timeout_a_question_waits_for_the_owner() -> None:
@@ -4072,12 +4077,10 @@ def test_a_header_that_looks_like_markup_neither_breaks_nor_locks_the_window(hea
 
 
 def test_an_earlier_conversation_shows_a_note_as_a_note_and_never_as_the_owners_request() -> None:
-    note = f'{NOTED} Your question "Pick": the owner picked: Alpha.'
+    note = f'{NOTED} Your question "Pick" was answered. The owner picked "Alpha".'
     memory = Conversation(budget=1000)
     memory.add(Turn(f"sort it out\n{note}", "Went with Alpha.", "", "", 1.0))
-    memory.add(
-        Turn(f"{NOTED} No answer to your question after 5 minutes.", "Went on.", "", "", 2.0)
-    )
+    memory.add(Turn(f"{NOTED} No answer came after 5 minutes.", "Went on.", "", "", 2.0))
     memory.add(Turn(f"find it\n{STEERED} the blue one", "Found.", "", "", 3.0))
     app = _app(session=FakeSession(memory=memory))
 
@@ -4086,8 +4089,8 @@ def test_an_earlier_conversation_shows_a_note_as_a_note_and_never_as_the_owners_
         asked = [w.text for w in _transcript(app) if isinstance(w, Request)]
         assert asked == ["sort it out", "find it", "the blue one"]
         assert not any(NOTED in line or "(Jarvis's note" in line for line in _shown(app))
-        assert _has(app, 'Your question "Pick": the owner picked: Alpha.')
-        assert _has(app, "No answer to your question after 5 minutes.")
+        assert _has(app, 'Your question "Pick" was answered. The owner picked "Alpha".')
+        assert _has(app, "No answer came after 5 minutes.")
         assert [who for who, _words in app._exchanges if who == "you"] == ["you"] * 3  # pyright: ignore[reportPrivateUsage] - what /export would write
 
     _run(test, app)
@@ -4148,7 +4151,9 @@ def test_an_answer_that_finds_the_window_taken_waits_its_turn_and_is_not_dropped
         await _until(pilot, lambda: len(scene.session.asked) == 2)
 
     _run(test, scene.app)
-    assert scene.session.asked[1] == 'Your question "Pick": the owner picked: Charlie.'
+    assert (
+        scene.session.asked[1] == 'Your question "Pick" was answered. The owner picked "Charlie".'
+    )
 
 
 def test_a_typed_answer_that_starts_a_request_is_the_owners_text() -> None:

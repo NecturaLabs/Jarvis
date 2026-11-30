@@ -459,7 +459,7 @@ def test_the_catalogue_lists_rvc_voices_and_set_voice_offers_them(
 
     chosen: list[voices.Voice] = []
     op = voices.VoiceControl("kokoro:bm_george", chosen.append, rvc_cfg).operation()
-    assert "rvc:test: a test voice (RVC)" in op.description
+    assert "rvc:test (test): a test voice (RVC)" in op.description
     with request_scope(foreign=False, words="Use the test voice"):
         assert op.run(validate_args(op, {"voice": "rvc:test"})).ok
     assert chosen == [added]

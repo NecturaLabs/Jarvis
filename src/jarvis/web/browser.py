@@ -812,7 +812,7 @@ class Browser:
             finally:
                 self._idle()
             if _field(rows[0], "value").strip().lower() in UNTYPABLE:
-                msg = "Jarvis doesn't type into password fields"
+                msg = "typing into a password field is not allowed"
                 raise BrowserError(msg)
             commands = [["fill", f"@{expect.ref}", "--", text]]
             if submit:
@@ -904,7 +904,7 @@ def _rows(out: str) -> list[dict[str, Any]]:
     try:
         parsed: object = json.loads(out)
     except ValueError as exc:
-        msg = "the browser gave an answer Jarvis doesn't read"
+        msg = "the browser gave an answer that could not be read"
         raise BrowserAnswerError(msg) from exc
     if not isinstance(parsed, list):
         msg = "the browser couldn't start"

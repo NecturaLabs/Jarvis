@@ -778,6 +778,35 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   work to the chat. The chat's formats each have their own length, years and model numbers get no thousands
   separator, a reply language writes numbers its own way, "undo" is no longer refused for things that can be put
   back, and your own instructions say they come first.
+- Spotify tells the model and you less noise. Playing your liked songs no longer counts as outside text (only
+  a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
+  and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
+  is at 40 percent.", "Skipped to the next track."); questions read as sentences ("Should I queue 3 different
+  songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
+  or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
+  in this request.
+- The weather and web answers read as facts in plain words: unit words instead of symbols, wind only when it is
+  strong (or when you ask about it; `weather` takes `details`), rain only when it is likely or asked about, and a
+  one-line summary before the days of a week. Spoken lines read as whole sentences ("Today will bring light
+  showers, with temperatures from 1 to 6 degrees and a 53 percent chance of rain."). A missing forecast day or
+  hour says which one, an unknown place asks which one was meant, a search or weather service that is down says
+  not to retry (no status numbers, no "try again later"), and showing a picture where there is no chat window
+  says so instead of "search first". Questions about a search or a page no longer cut a word in half or say
+  "read None". A browser page's hints on reading on follow the page instead of sitting inside it.
+- Reminders and scheduled requests read plainly. `schedule_add` says that `at` is a 24-hour HH:MM, `day` is today,
+  tomorrow or a weekday name, and what `text` holds for a reminder and for a request. A late reminder says "This
+  reminder was due 3 hours ago", a request run while you may be away is told to act or say why not and never to ask
+  a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
+  Jarvis no longer promises to check with you before a scheduled request acts when questions are off
+  (`bypass_consent`), as it does not then.
+- Smaller tools read as plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
+  answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
+  talks about you in the third person. `todo_write` tells the model where the list stands and that you already
+  see it, instead of echoing `[x]` and `[>]` marks. Every voice has a plain name ("Heart", "Emma") used in the
+  list, the question and the result, and the descriptions no longer grade voices. `calculate` says that `n%` is a
+  percentage and `mod` the remainder, and its failures say what to do next. `sing`, handing a request to the
+  chat and changing the voice use the shared wording for "only your own request", and `sing` puts "numbers in
+  words" with the lyrics instead of after the beats.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to

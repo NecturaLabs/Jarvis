@@ -66,7 +66,7 @@ class Singer(Protocol):
         ...
 
 
-STOPPED = "the song was stopped before it played (the owner spoke over Jarvis, hushed or paused it)"
+STOPPED = "the song was stopped before it played (the owner spoke over it, hushed it or paused it)"
 
 
 def _budget(request: Request | None) -> Budget:
@@ -87,13 +87,13 @@ def _score(args: dict[str, Any]) -> Score:
     try:
         score = parse(str(args["notes"]), int(args.get("tempo_bpm", DEFAULT_TEMPO)))
     except ScoreError as exc:
-        msg = f"Nothing was sung: {exc}."
+        msg = f"nothing was sung: {exc}. Call it again with the notes corrected."
         raise OperationError(msg) from exc
     times = _times(args)
     if times > 1 and score.seconds * times > MAX_LOOP_SECONDS + 1e-9:
         msg = (
-            f"Nothing was sung: {times} times {score.seconds:.0f} seconds is too long, all of it "
-            f"together at most {MAX_LOOP_SECONDS:.0f} seconds; ask for fewer times."
+            f"nothing was sung: {times} times {score.seconds:.0f} seconds is too long, all of it "
+            f"together at most {MAX_LOOP_SECONDS:.0f} seconds. Call it again with fewer times."
         )
         raise OperationError(msg)
     return score
@@ -135,11 +135,11 @@ DESCRIPTION = (
     "and over, write it once and set times."
 )
 NOTES = (
-    "The notes in order, separated by commas, each 'TEXT PITCH BEATS'. TEXT is one word, or one "
-    "syllable ending in '-' when its word goes on in the next note (hap- G4 1, py E4 1). '~' as "
-    "TEXT holds the sound before it on to a new pitch (day C5 1, ~ B4 1). A rest is '_ BEATS'. "
-    "PITCH is a note name with its octave, C2 to C6 (C4 is middle C; F#4, Bb3). BEATS is a "
-    "length in beats, 0.125 to 8 (0.5, 1, 1.5, 1/3). Write numbers in words."
+    "The notes in order, separated by commas, each 'TEXT PITCH BEATS'. TEXT is one word (numbers "
+    "in the lyrics written in words), or one syllable ending in '-' when its word goes on in "
+    "the next note (hap- G4 1, py E4 1). '~' as TEXT holds the sound before it on to a new pitch "
+    "(day C5 1, ~ B4 1). A rest is '_ BEATS'. PITCH is a note name with its octave, C2 to C6 "
+    "(C4 is middle C; F#4, Bb3). BEATS is a length in beats, 0.125 to 8 (0.5, 1, 1.5, 1/3)."
 )
 
 
@@ -185,13 +185,13 @@ class SingOps:
         except SongStoppedError as exc:
             raise OperationStoppedError(STOPPED) from exc
         except OutOfTimeError as exc:
-            msg = "I couldn't sing that: the request ran out of time while the song was made."
+            msg = "the request ran out of time while the song was made"
             raise OperationError(msg) from exc
         except OperationError:
             raise
         except Exception as exc:
             log.exception("the %s singer failed", singer.name)
-            msg = "I couldn't sing that: the singing voice failed."
+            msg = "the singing voice failed"
             raise OperationError(msg) from exc
         if budget.stopped():  # stopped as it was finished: it is not played
             raise OperationStoppedError(STOPPED)
@@ -199,8 +199,9 @@ class SingOps:
         times = _times(args)
         often = f", {times} times" if times > 1 else ""
         return Result(
-            f"Singing now ({len(score.notes)} notes, {seconds:.0f} seconds{often}): it plays after"
-            " what you have said. Do not repeat the lyrics; reply in a few words or not at all.",
+            f"The song is ready: {len(score.notes)} notes, {round(seconds)} "
+            f"second{'' if round(seconds) == 1 else 's'}{often}. It plays after your reply; "
+            "don't repeat the lyrics, and say a few words at most.",
             sound=Sound(pcm.tobytes(), rate, tuple(starmap(Lyric, score.timed_words)), times),
         )
 

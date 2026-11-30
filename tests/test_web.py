@@ -1163,7 +1163,7 @@ def test_weather_service_failure_is_reported() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json={"reason": "too many"})
 
-    with pytest.raises(WeatherUnavailableError, match="429"):
+    with pytest.raises(WeatherUnavailableError, match="gave an error"):
         OpenMeteo(_mock(handler)).find("Berlin")
 
 

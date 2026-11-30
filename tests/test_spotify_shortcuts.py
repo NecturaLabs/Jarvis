@@ -141,7 +141,32 @@ def test_like_with_nothing_playing_fails_before_any_question(tmp_path: Path) -> 
     agent.handle("put this in my favourites", Hooks(confirm=confirm))
 
     assert asked == []
-    assert "Nothing is playing." in json.dumps(model.seen[-1])
+    assert "Failed: nothing is playing." in json.dumps(model.seen[-1])
+
+
+def test_playing_liked_songs_holds_no_outside_text_but_a_playlist_name_does(
+    tmp_path: Path,
+) -> None:
+    song: dict[str, Any] = {"type": "track", "name": "Song 1", "uri": "spotify:track:1"}
+    liked = FakeSpotify(saved=[song])
+    liked_model = ScriptedModel(
+        [_call("spotify_play", {"kind": "liked"}), {"role": "assistant", "content": "Playing."}]
+    )
+    _agent(build_ops(liked, tmp_path), liked_model).handle("play my liked songs", NO_YES)
+
+    named = FakeSpotify(playlists=[{"name": "Gym", "uri": "spotify:playlist:gym"}])
+    named_model = ScriptedModel(
+        [
+            _call("spotify_play", {"kind": "playlist", "query": "Gym", "mine": True}),
+            {"role": "assistant", "content": "Playing."},
+        ]
+    )
+    _agent(build_ops(named, tmp_path), named_model).handle("play my gym playlist", NO_YES)
+
+    assert liked_model.seen[1][-1]["content"] == "Playing the owner's liked songs in random order."
+    assert named_model.seen[1][-1]["content"] == (
+        '<data origin="spotify">Gym</data>\nThe playlist above is playing now.'
+    )
 
 
 # --- The sentence each operation says for itself (7a) ---
@@ -161,11 +186,11 @@ def _run(
     [
         ("spotify_pause", {}, "Paused."),
         ("spotify_resume", {}, "Playing again."),
-        ("spotify_next", {}, "Skipped."),
-        ("spotify_previous", {}, "Back one."),
-        ("spotify_set_volume", {"percent": 40}, "Volume's at 40."),
-        ("spotify_change_volume", {"delta": 10}, "Volume's at 50."),
-        ("spotify_change_volume", {"delta": -50}, "Volume's at 0."),
+        ("spotify_next", {}, "Skipped to the next track."),
+        ("spotify_previous", {}, "Back to the previous track."),
+        ("spotify_set_volume", {"percent": 40}, "The volume is at 40 percent."),
+        ("spotify_change_volume", {"delta": 10}, "The volume is at 50 percent."),
+        ("spotify_change_volume", {"delta": -50}, "The volume is at 0 percent."),
         ("spotify_shuffle", {"on": True}, "Shuffle's on."),
         ("spotify_shuffle", {"on": False}, "Shuffle's off."),
         ("spotify_repeat", {"mode": "context"}, "Repeat's on."),
@@ -200,7 +225,7 @@ def test_now_playing_says_the_song_and_marks_the_words_as_spotifys(tmp_path: Pat
 @pytest.mark.parametrize(
     ("state", "spoken"),
     [
-        (playing_state(playing=False), "This is Low Tide by Glass Harbor, paused."),
+        (playing_state(playing=False), "It's paused on Low Tide by Glass Harbor."),
         (None, "Nothing is playing."),
         ({**playing_state(), "item": None, "currently_playing_type": "ad"}, "An ad is playing."),
         (
@@ -209,7 +234,7 @@ def test_now_playing_says_the_song_and_marks_the_words_as_spotifys(tmp_path: Pat
         ),
         (
             {**playing_state(), "item": None, "currently_playing_type": "unknown"},
-            "I can't tell what this is.",
+            "Spotify does not say what this is.",
         ),
     ],
 )
@@ -528,10 +553,10 @@ def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("said", "spoken", "method", "path"),
     [
-        ("Skip", "Skipped.", "POST", "/me/player/next"),
-        ("Jarvis, previous song", "Back one.", "POST", "/me/player/previous"),
-        ("Volume 40%", "Volume's at 40.", "PUT", "/me/player/volume"),
-        ("turn it up", "Volume's at 50.", "PUT", "/me/player/volume"),
+        ("Skip", "Skipped to the next track.", "POST", "/me/player/next"),
+        ("Jarvis, previous song", "Back to the previous track.", "POST", "/me/player/previous"),
+        ("Volume 40%", "The volume is at 40 percent.", "PUT", "/me/player/volume"),
+        ("turn it up", "The volume is at 50 percent.", "PUT", "/me/player/volume"),
         ("Shuffle off, please.", "Shuffle's off.", "PUT", "/me/player/shuffle"),
         ("play", "Playing again.", "PUT", "/me/player/play"),
         ("What's playing?", "This is Low Tide by Glass Harbor.", "GET", "/me/player"),
@@ -564,7 +589,7 @@ def test_a_shortcut_that_fails_goes_on_to_the_model(tmp_path: Path) -> None:
     reply = agent.handle("pause", NO_YES)
 
     assert model.calls == 1
-    assert "Spotify answered 500" in json.dumps(model.seen[0])
+    assert "Spotify refused it: boom" in json.dumps(model.seen[0])
     assert reply != "Paused."
 
 

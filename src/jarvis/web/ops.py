@@ -24,8 +24,17 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from jarvis import wording
 from jarvis.confirmkey import boot_clock
-from jarvis.operations import Operation, OperationError, Request, Result, current_request, cut_inert
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Request,
+    Result,
+    current_request,
+    cut_inert,
+)
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
@@ -52,15 +61,23 @@ MAX_QUERY = 200
 MAX_URL = 2000
 MAX_POST_BODY = 600
 MAX_COMMENT = 300
-NO_HOME = (
-    "I don't have a home set, so tell me a place. You can set one in the config under weather."
-)
+NO_HOME = "no home place is set. Ask the owner which place they mean."
+MAX_SAID = 60  # characters of a search or an address a question repeats
 # A web address as the owner writes one; what a sentence puts after it is cut separately.
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING = ".,;:!?)]}"
 _REDDIT_POST = re.compile(r"^/r/(?P<sub>[A-Za-z0-9_]{2,21})/comments/(?P<id>[a-z0-9]{1,12})(?:/|$)")
-_UNIT_SIGNS = {"celsius": "°C", "fahrenheit": "°F"}
-_WIND_WORDS = {"kmh": "km/h", "mph": "mph", "ms": "m/s", "kn": "knots"}
+_UNIT_WORDS = {"celsius": "degrees Celsius", "fahrenheit": "degrees Fahrenheit"}
+_WIND_WORDS = {
+    "kmh": "kilometres per hour",
+    "mph": "miles per hour",
+    "ms": "metres per second",
+    "kn": "knots",
+}
+_STRONG_WIND = {"kmh": 30, "mph": 20, "ms": 8, "kn": 16}  # from here the wind is worth saying
+WORTH_RAIN = 40  # percent chance of rain from which the rain is worth saying
+# Conditions that read as a state ("partly cloudy"); the others name what falls ("light rain").
+_STATES = frozenset({"clear", "mostly clear", "partly cloudy", "overcast", "foggy"})
 
 _TIME = Shortcut(
     r"(?:what time is it|whats the time|what is the time|tell me the time|(?:the )?time)",
@@ -91,6 +108,27 @@ _PLACE = {
 }
 _PLACE_ARG = frozenset({"place"})  # the time and weather send the model's words only in it
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 8, "description": "How many results"}
+
+
+def _brief(text: str, limit: int = MAX_SAID) -> str:
+    """Return `text` as one line of at most `limit` characters, cut between words."""
+    words = " ".join(text.split())
+    if len(words) <= limit:
+        return words
+    return words[:limit].rsplit(" ", 1)[0]
+
+
+def _host(url: str) -> str:
+    """Return the site of an address as a question names it: its host, or "that page"."""
+    try:
+        return urlsplit(url).hostname or "that page"
+    except ValueError:
+        return "that page"
+
+
+def _unavailable(exc: Exception) -> str:
+    """Return what a service that did not answer is told as: what it said, and not to retry."""
+    return f"{exc}. {wording.NO_RETRY}"
 
 
 def _round(value: float) -> int:
@@ -143,53 +181,90 @@ def _where(place: str, country: str, city: str = "") -> str:
     return f"{place} ({country})" if country else place
 
 
-def _day_line(day: Day, label: str, unit: str) -> str:
-    return (
-        f"{label}: {day.condition}, {_round(day.low)} to {_round(day.high)} {unit}, "
-        f"{day.rain_chance}% chance of rain"
-    )
+def _unit(forecast: Forecast) -> str:
+    return _UNIT_WORDS.get(forecast.temperature_unit, "degrees")
 
 
-def _weather_result(forecast: Forecast, when: str, where: str) -> Result:
+def _with_rain(chance: int, *, details: bool) -> str:
+    """Return ", N percent chance of rain" when the chance is worth saying or was asked for."""
+    return f", {chance} percent chance of rain" if details or chance >= WORTH_RAIN else ""
+
+
+def _day_line(day: Day, label: str, unit: str, *, details: bool = False) -> str:
+    rain = _with_rain(day.rain_chance, details=details)
+    return f"{label}: {day.condition}, {_round(day.low)} to {_round(day.high)} {unit}{rain}"
+
+
+def _will_be(condition: str) -> str:
+    """Return how a day is said to go: "be partly cloudy", "bring light rain"."""
+    return f"be {condition}" if condition in _STATES else f"bring {condition}"
+
+
+def _now_text(forecast: Forecast, where: str, *, details: bool) -> str:
+    """Return the weather now for the model: the facts first, wind and rain only if they matter."""
+    now, sign = forecast.now, _unit(forecast)
+    parts = [f"{_round(now.temperature)} {sign}", now.condition]
+    if abs(now.feels_like - now.temperature) >= WORTH_SAYING:
+        parts.append(f"feels like {_round(now.feels_like)} {sign}")
+    wind_unit = _WIND_WORDS.get(forecast.wind_unit, "")
+    if wind_unit and (details or now.wind >= _STRONG_WIND.get(forecast.wind_unit, float("inf"))):
+        parts.append(f"wind {_round(now.wind)} {wind_unit}")
+    if details and now.precipitation:
+        parts.append(f"{now.precipitation} millimetres of precipitation")
+    return f"Weather in {where} now: {', '.join(parts)}."
+
+
+def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
+    """Return the week for the model: a one-line summary, then a line for each day."""
+    sign = _unit(forecast)
+    days = forecast.days
+    wet = [f"{date.fromisoformat(d.date):%A}" for d in days if d.rain_chance >= WORTH_RAIN]
+    rain = f"rain likely on {_and(wet)}" if wet else "little rain expected"
+    low, high = _round(min(d.low for d in days)), _round(max(d.high for d in days))
+    summary = f"Week in {where}: {low} to {high} {sign}, {rain}."
+    lines = [
+        _day_line(day, f"{date.fromisoformat(day.date):%A}", sign, details=details) for day in days
+    ]
+    return summary + " " + "; ".join(lines) + "."
+
+
+def _weather_result(forecast: Forecast, when: str, where: str, *, details: bool = False) -> Result:
     """Word a forecast for the model and, for the owner, as one spoken sentence.
 
     Raises:
-    OperationError: the forecast lacks the day asked about.
+        OperationError: the forecast lacks the day asked about.
     """
-    sign = _UNIT_SIGNS.get(forecast.temperature_unit, "degrees")
     if when == "now":
         now = forecast.now
         differs = abs(now.feels_like - now.temperature) >= WORTH_SAYING
         feels = f", feeling like {_round(now.feels_like)}" if differs else ""
-        # Only what says something: the model tends to pass on every figure it is given.
-        text = (
-            f"Weather in {where} now: {_round(now.temperature)} {sign}, {now.condition}"
-            + (f", feels like {_round(now.feels_like)}" if differs else "")
-            + f", wind {_round(now.wind)} {_WIND_WORDS.get(forecast.wind_unit, '')}".rstrip()
-            + (f", precipitation {now.precipitation} mm" if now.precipitation else "")
-            + "."
-        )
-        spoken = f"It's {_round(now.temperature)} degrees and {now.condition}{feels}."
-        return Result(text, spoken=spoken)
+        joiner = " and " if now.condition in _STATES else ", with "
+        spoken = f"It's {_round(now.temperature)} degrees{joiner}{now.condition}{feels}."
+        return Result(_now_text(forecast, where, details=details), spoken=spoken)
     index = {"today": 0, "tomorrow": 1}.get(when)
     if index is not None:
         if len(forecast.days) <= index:
-            msg = "The forecast didn't include that day."
+            msg = f"the forecast has no data for {when}"
             raise OperationError(msg)
         day = forecast.days[index]
         label = when.capitalize()
-        text = f"Weather in {where}. " + _day_line(day, label, sign) + "."
+        text = f"Weather in {where}. " + _day_line(day, label, _unit(forecast), details=details)
+        rain = _with_rain(day.rain_chance, details=details).replace(", ", " and a ")
         spoken = (
-            f"{label} looks like {day.condition}, {_round(day.low)} to {_round(day.high)} degrees, "
-            f"with a {day.rain_chance} percent chance of rain."
+            f"{label} will {_will_be(day.condition)}, with temperatures from {_round(day.low)} "
+            f"to {_round(day.high)} degrees{rain}."
         )
-        return Result(text, spoken=spoken)
-    lines = [_day_line(day, f"{date.fromisoformat(day.date):%A}", sign) for day in forecast.days]
-    return Result(f"Weather in {where} this week. " + "; ".join(lines) + ".")
+        return Result(text + ".", spoken=spoken)
+    return Result(_week_text(forecast, where, details=details))
 
 
 def _hour_result(
-    forecast: Forecast, asked: tuple[str, int], where: str, *, twelve_hour: bool
+    forecast: Forecast,
+    asked: tuple[str, int],
+    where: str,
+    *,
+    twelve_hour: bool,
+    details: bool = False,
 ) -> Result:
     """Word the forecast for one hour of today or tomorrow (`asked` is `when` and the hour).
 
@@ -202,12 +277,12 @@ def _hour_result(
     when, hour = asked
     today = forecast.local_now[:10] or (forecast.days[0].date if forecast.days else "")
     if not today:
-        msg = "The forecast didn't include that hour."
+        msg = "the forecast does not say what day it is at that place"
         raise OperationError(msg)
     try:
         day = date.fromisoformat(today)
     except ValueError as exc:  # the service's own clock, malformed
-        msg = "The forecast didn't include that hour."
+        msg = "the forecast's date could not be read"
         raise OperationError(msg) from exc
     passed = bool(forecast.local_now) and int(forecast.local_now[11:13]) > hour
     tomorrow = when == "tomorrow" or (when == "now" and passed)
@@ -215,18 +290,18 @@ def _hour_result(
         day += timedelta(days=1)
     found = next((h for h in forecast.hours if h.time == f"{day.isoformat()}T{hour:02d}:00"), None)
     if found is None:
-        msg = "The forecast didn't include that hour."
+        msg = f"the forecast has no data for hour {hour} of {'tomorrow' if tomorrow else 'today'}"
         raise OperationError(msg)
     label = "Tomorrow" if tomorrow else "Today"
-    sign = _UNIT_SIGNS.get(forecast.temperature_unit, "degrees")
     clock = spoken_time(datetime(day.year, day.month, day.day, hour), twelve_hour=twelve_hour)  # ruff: ignore[call-datetime-without-tzinfo] - only its hour is said
+    rain = _with_rain(found.rain_chance, details=details)
     text = (
         f"Weather in {where}. {label} at {hour:02d}:00: {found.condition}, "
-        f"{_round(found.temperature)} {sign}, {found.rain_chance}% chance of rain."
+        f"{_round(found.temperature)} {_unit(forecast)}{rain}."
     )
     spoken = (
-        f"{label} at {clock} looks like {found.condition}, {_round(found.temperature)} degrees, "
-        f"with a {found.rain_chance} percent chance of rain."
+        f"{label} at {clock} will {_will_be(found.condition)}, at "
+        f"{_round(found.temperature)} degrees{rain.replace(', ', ', with a ')}."
     )
     return Result(text, spoken=spoken)
 
@@ -440,9 +515,9 @@ class WebOps:
         try:
             found = self._weather.find(place)
         except WeatherUnavailableError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(_unavailable(exc)) from exc
         if found is None:
-            msg = f"I couldn't find a place called {place}."
+            msg = f'no place called "{place}" was found. {wording.ASK_WHICH}'
             raise OperationError(msg)
         return found
 
@@ -474,7 +549,7 @@ class WebOps:
         when = str(args.get("when", "now"))
         hour = args.get("hour")
         if hour is not None and when == "week":
-            msg = "An hour goes with today or tomorrow, not the whole week."
+            msg = "an hour goes with today or tomorrow, not the whole week"
             raise OperationError(msg)
         if place:
             found = self._find(place)
@@ -491,11 +566,14 @@ class WebOps:
                 hours=hour is not None,
             )
         except WeatherUnavailableError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(_unavailable(exc)) from exc
+        details = bool(args.get("details"))
         if hour is not None:
             twelve = self._clock_config.twelve_hour
-            return _hour_result(forecast, (when, int(hour)), where, twelve_hour=twelve)
-        return _weather_result(forecast, when, where)
+            return _hour_result(
+                forecast, (when, int(hour)), where, twelve_hour=twelve, details=details
+            )
+        return _weather_result(forecast, when, where, details=details)
 
     # --- web --------------------------------------------------------------------------------
 
@@ -503,7 +581,7 @@ class WebOps:
         try:
             return self._search.search(query, limit=count, site=site)
         except SearchUnavailableError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(_unavailable(exc)) from exc
 
     def web_search(self, args: dict[str, Any]) -> Result:
         """Search the web and list the results; their addresses may then be read.
@@ -533,16 +611,16 @@ class WebOps:
         both open only what this allows.
 
         Raises:
-            OperationError: the address came from no search and not from the owner.
+            OperationRefusedError: the address came from no search and not from the owner.
         """
         if self._knows(self._found.urls, url):
             return
         if url not in _written(current_request()):
             msg = (
-                "Only a page a recent web_search returned, or an address the owner wrote in "
-                "this conversation, can be opened; search first."
+                "that address came from neither a search in this conversation nor the owner, so "
+                "it can't be opened. Search for the page first."
             )
-            raise OperationError(msg)
+            raise OperationRefusedError(msg)
         # Known from now on, like a search result, so a follow-up may read it again.
         self._remember(self._found.urls, url)
 
@@ -565,7 +643,7 @@ class WebOps:
         try:
             page = self._page(url)
         except PageError as exc:
-            msg = f"Couldn't read that page: {exc}."
+            msg = f"the page could not be read: {exc}"
             raise OperationError(msg) from exc
         host = urlsplit(page.url).hostname or ""
         title = f"{page.title} " if page.title else ""
@@ -599,7 +677,7 @@ class WebOps:
         try:
             found = self._search.images(query, limit=int(args.get("count", self._research.results)))
         except SearchUnavailableError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(_unavailable(exc)) from exc
         if not found:
             return Result("The search found no pictures.")
         lines: list[str] = []
@@ -615,40 +693,47 @@ class WebOps:
         """Fetch a picture a recent image search or read page returned and show it in the chat.
 
         Raises:
-            OperationError: the id came from no search, or the picture could not be fetched,
+            OperationRefusedError: the id came from no search or read page.
+            OperationError: the chat cannot show pictures, or the picture could not be fetched,
                 read or kept.
         """
         image_id = str(args["image_id"]).strip().lower()
         with self._found.lock:
             found = self._found.images.get(image_id)
-        if found is None or self._shown is None:
-            msg = (
-                "Only a picture a recent image_search or web_read returned can be shown; "
-                "search first."
-            )
+        if self._shown is None:
+            msg = "pictures can only be shown in the chat window"
             raise OperationError(msg)
+        if found is None:
+            msg = (
+                "that picture came from neither a picture search nor a page read in this "
+                "conversation, so it can't be shown. Search for it first."
+            )
+            raise OperationRefusedError(msg)
         try:
             data = self._pages.picture(found.image_url)
         except PageError as exc:
-            msg = f"Couldn't get that picture: {exc}."
+            msg = f"the picture could not be fetched: {exc}"
             raise OperationError(msg) from exc
         try:
             picture = prepare(data, found.title, max_side=SHOWN_SIDE)
         except PictureError as exc:
-            msg = f"That picture couldn't be shown: {exc}."
+            msg = f"the picture could not be shown: {exc}"
             raise OperationError(msg) from exc
         try:
             path = self._shown.keep(picture)
         except OSError as exc:
-            msg = f"That picture couldn't be kept to show: {exc.strerror or type(exc).__name__}."
+            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
             raise OperationError(msg) from exc
         host = urlsplit(found.page_url or found.image_url).hostname or ""
         return Result(
-            f"Shown to the owner in the chat: {found.title} ({host}), {picture.width}x"
-            f"{picture.height}. You can't see it, so say no more about it than its title does.",
+            f"{found.title} ({host}), {picture.width} by {picture.height} pixels",
             Origin.WEB,
             picture=str(path),
             caption=f"{found.title} · {host}",
+            note=(
+                "That picture is now shown to the owner in the chat. You can't see it, so say no "
+                "more about it than its title does."
+            ),
         )
 
     # --- reddit -----------------------------------------------------------------------------
@@ -662,7 +747,7 @@ class WebOps:
         query = str(args["query"])
         subreddit = str(args.get("subreddit", "")).strip().removeprefix("r/")
         if subreddit and not SUBREDDIT.fullmatch(subreddit):
-            msg = "That is not a subreddit name."
+            msg = "that is not a subreddit name. Ask the owner which subreddit they mean."
             raise OperationError(msg)
         count = int(args.get("count", self._research.results))
         site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
@@ -699,19 +784,23 @@ class WebOps:
         """Read a thread a recent reddit_search returned: the post and its top comments.
 
         Raises:
-            OperationError: the thread came from no search, or the archive failed or lacks it.
+            OperationRefusedError: the thread came from no search.
+            OperationError: the archive failed or lacks it.
         """
         post_id = str(args["post_id"]).strip().lower()
         if not self._knows(self._found.posts, post_id):
-            msg = "Only a thread a recent reddit_search returned can be read; search first."
-            raise OperationError(msg)
+            msg = (
+                "that thread did not come from a Reddit search in this conversation, so it can't "
+                "be read. Search for it first."
+            )
+            raise OperationRefusedError(msg)
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
             comments = self._reddit.top_comments(post_id, self._research.reddit_comments)
         except RedditUnavailableError as exc:
-            raise OperationError(str(exc)) from exc
+            raise OperationError(_unavailable(exc)) from exc
         if post is None:
-            msg = "The Reddit archive doesn't have that thread yet."
+            msg = "the Reddit archive does not have that thread yet"
             raise OperationError(msg)
         parts = [f"r/{post.subreddit}: {post.title} (score {post.score}, {post.comments} comments)"]
         if post.body:
@@ -742,7 +831,7 @@ class WebOps:
                 "time_now",
                 "The current time or date, here or in a city, state or country (each of its time"
                 " zones); never search the web for it."
-                " One per call: both only when asked for both.",
+                " Ask for the time or the date; call it twice only when the owner wants both.",
                 {
                     "type": "object",
                     "properties": {
@@ -782,6 +871,11 @@ class WebOps:
                             "the weather then; leave `when` out for the next such hour",
                         },
                         "place": _PLACE,
+                        "details": {
+                            "type": "boolean",
+                            "description": "Also the wind, the amount of rain and every chance of "
+                            "rain; only when the owner asked about them",
+                        },
                     },
                     "additionalProperties": False,
                 },
@@ -811,7 +905,7 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 outbound=True,
-                spoken_summary=lambda a: f"search the web for {str(a.get('query', ''))[:60]}",
+                spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
                 "web_read",
@@ -826,7 +920,7 @@ class WebOps:
                 self.web_read,
                 side_effect=False,
                 concurrent=True,
-                spoken_summary=lambda a: f"read {urlsplit(str(a.get('url', ''))).hostname}",
+                spoken_summary=lambda a: f"read {_host(str(a.get('url', '')))}",
             ),
             Operation(
                 "reddit_search",
@@ -850,7 +944,7 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 outbound=True,
-                spoken_summary=lambda a: f"search Reddit for {str(a.get('query', ''))[:60]}",
+                spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
                 "reddit_read",
@@ -889,7 +983,9 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 outbound=True,
-                spoken_summary=lambda a: f"search for pictures of {str(a.get('query', ''))[:60]}",
+                spoken_summary=lambda a: (
+                    f"search for pictures of {_brief(str(a.get('query', '')))}"
+                ),
             ),
             Operation(
                 "show_image",

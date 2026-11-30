@@ -1089,6 +1089,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
+            bypass_consent=config.boundaries.bypass_consent,
         ).operations(),
         *([read_skill(shipped)] if shipped else []),
         *(

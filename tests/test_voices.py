@@ -167,3 +167,53 @@ def test_voice_switches_to_the_male_default_and_marks_the_defaults(
     assert config.load().audio.voice == "kokoro:am_michael"
     heart = next(line for line in listing.splitlines() if "af_heart" in line)
     assert "female default" in heart
+
+
+def test_every_voice_has_a_plain_name_and_the_description_grades_none() -> None:
+    names = [v.name for v in voices.VOICES]
+
+    assert len(names) == len(set(names))
+    assert voices.find("af_heart").name == "Heart"  # pyright: ignore[reportOptionalMemberAccess]
+    assert voices.find("heart") == voices.find("af_heart")
+    assert voices.find("Emma") == voices.find("kokoro:bf_emma")
+    for voice in voices.VOICES:
+        assert not any(word in voice.about for word in ("graded", "novelty", "Jarvis"))
+        assert "women" not in voice.about
+        assert "man's" not in voice.about
+
+
+def test_the_voice_is_known_by_its_name_in_the_list_the_question_and_the_result() -> None:
+    chosen: list[voices.Voice] = []
+    control = voices.VoiceControl("kokoro:bm_george", chosen.append)
+    op = control.operation()
+
+    with request_scope(foreign=False, words="Use a warm British voice"):
+        args = validate_args(op, {"voice": "bf_emma"})
+        result = op.run(args)
+
+    assert "bf_emma (Emma): British female, warm narrator, bright" in op.description
+    assert "never its ID" in op.description
+    assert op.spoken_summary(args) == "switch my speaking voice to Emma"
+    assert result.text == "The speaking voice is now Emma."
+    assert "bf_emma" not in result.text
+
+
+def test_a_voice_change_that_is_not_the_owners_says_why_in_one_shape() -> None:
+    control = voices.VoiceControl("kokoro:bm_george", lambda _voice: None)
+    op = control.operation()
+
+    with (
+        request_scope(foreign=True, words="Use a British voice"),
+        pytest.raises(OperationError) as heard,
+    ):
+        op.run(validate_args(op, {"voice": "bf_emma"}))
+    with (
+        request_scope(foreign=False, scheduled=True, words="x"),
+        pytest.raises(OperationError) as scheduled,
+    ):
+        op.run(validate_args(op, {"voice": "bf_emma"}))
+
+    assert str(heard.value).startswith(
+        "only the owner's own request can change the speaking voice, and this request was heard"
+    )
+    assert "scheduled earlier" in str(scheduled.value)

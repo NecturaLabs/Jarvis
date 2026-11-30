@@ -15,7 +15,14 @@ import unicodedata
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from jarvis.operations import Operation, OperationError, Result, UncertainOutcomeError, cut_inert
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    UncertainOutcomeError,
+    cut_inert,
+)
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import OpClass, Origin
 from jarvis.web.browser import (
@@ -41,8 +48,18 @@ MAX_TEXT = 200  # what may be typed: about a search, like `web_search`'s query
 ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
 _SAID_NAME = 60  # characters of an element's name in a question
 _SAID_ADDRESS = 80  # characters of where a link goes, in a question
-_REF = {"type": "string", "minLength": 2, "maxLength": 12}
-_PART = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
+_REF = {
+    "type": "string",
+    "minLength": 2,
+    "maxLength": 12,
+    "description": "An element's ref from the open page, like e12",
+}
+_PART = {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": MAX_PARTS,
+    "description": "Which part of the page, counted from 1 at the top",
+}
 
 
 def _origin(url: str) -> str:
@@ -59,7 +76,7 @@ def _ref(value: object) -> str:
     """
     ref = str(value).strip().lstrip("@[").rstrip("]").lower()
     if not (ref.startswith("e") and ref[1:].isdigit()):
-        msg = "An element is named by its ref from the page, like e12."
+        msg = "an element is named by its ref from the page, like e12"
         raise OperationError(msg)
     return ref
 
@@ -193,12 +210,16 @@ class BrowserOps:
         parts = _parts(view.text, room)
         number = min(part, len(parts))
         lines = [head]
+        notes: list[str] = []
         if len(parts) > 1:
-            lines.append(f"Text, part {number} of {len(parts)} (browser_open with part for more):")
+            lines.append(f"Text, part {number} of {len(parts)}:")
+            if number < len(parts):
+                notes.append(f"Read on with browser_open and part {number + 1}.")
         if view.withheld:
-            lines.append(
-                "(Nothing of this page is shown: it is too big to check for hidden text. Try"
-                " another page or web_read.)"
+            lines.append("(Nothing of this page is shown.)")
+            notes.append(
+                "The page is too big to check for hidden text, so none of it is shown. Use "
+                "another page, or web_read."
             )
         else:
             lines.append(parts[number - 1] or "(no text)")
@@ -206,7 +227,7 @@ class BrowserOps:
             total = len(view.elements)
             more = f", the first {count} of {total}" if count < total else ""
             lines.extend((f"Elements{more}:", listed))
-        return Result(cut_inert("\n".join(lines), self._room), Origin.WEB)
+        return Result(cut_inert("\n".join(lines), self._room), Origin.WEB, note=" ".join(notes))
 
     def open(self, args: dict[str, Any]) -> Result:
         """Open an address or follow a link the page shows; with only `part`, read on.
@@ -219,12 +240,12 @@ class BrowserOps:
         link = str(args.get("link", "")).strip()
         part = int(args.get("part", 1))
         if url and link:
-            msg = "Give a url or a link from the page, not both."
+            msg = "give a url or a link from the page, not both"
             raise OperationError(msg)
         if not url and not link:
             view = self._browser.view
             if view is None:
-                msg = "No page is open in the browser; give a url."
+                msg = "no page is open in the browser, so there is nothing to read on. Give a url."
                 raise OperationError(msg)
             return self._page(view, part)
         own = bool(url and self._preview_origin) and _origin(url) == self._preview_origin
@@ -233,7 +254,7 @@ class BrowserOps:
             try:
                 return self._page(self._preview.open(url), part)
             except BrowserError as exc:
-                raise OperationError(f"Couldn't open that page: {exc}.") from exc
+                raise OperationError(f"the page could not be opened: {exc}") from exc
         if url:
             self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
@@ -241,7 +262,7 @@ class BrowserOps:
             address = self._browser.link(_ref(link)) if link else url
             return self._page(self._browser.open(address), part)
         except BrowserError as exc:
-            raise OperationError(f"Couldn't open that page: {exc}.") from exc
+            raise OperationError(f"the page could not be opened: {exc}") from exc
 
     def preview(self, args: dict[str, Any]) -> Result:
         """Open the owner's own build (a folder, or a page in it) in a preview session.
@@ -255,7 +276,7 @@ class BrowserOps:
                 page could not be opened.
         """
         if self._start_preview is None:
-            msg = "Previews are not offered here."
+            msg = "previews are not offered here"
             raise OperationError(msg)
         session, address = self._start_preview(str(args["path"]))
         self._end_preview()
@@ -264,7 +285,7 @@ class BrowserOps:
         try:
             return self._page(session.open(address), int(args.get("part", 1)))
         except BrowserError as exc:
-            raise OperationError(f"Couldn't open the preview: {exc}.") from exc
+            raise OperationError(f"the preview could not be opened: {exc}") from exc
 
     def screenshot(self, args: dict[str, Any]) -> Result:
         """Show the owner one screen of the open page in the chat.
@@ -273,8 +294,11 @@ class BrowserOps:
             OperationError: no page is open, or the picture could not be taken, read or kept.
         """
         view = self._browser.view
-        if view is None or self._shown is None:
-            msg = "No page is open in the browser; open one first."
+        if self._shown is None:
+            msg = "pictures can only be shown in the chat window"
+            raise OperationError(msg)
+        if view is None:
+            msg = "no page is open in the browser. Open one first."
             raise OperationError(msg)
         part = int(args.get("part", 1))
         try:
@@ -285,18 +309,19 @@ class BrowserOps:
             # page's words, and the picture's name reaches the model outside any data wrapper.
             look = prepare(data, f"screen {part}")
         except BrowserError as exc:
-            raise OperationError(f"Couldn't take that picture: {exc}.") from exc
+            raise OperationError(f"the picture could not be taken: {exc}") from exc
         except PictureError as exc:
-            raise OperationError(f"That picture couldn't be shown: {exc}.") from exc
+            raise OperationError(f"the picture could not be shown: {exc}") from exc
         except OSError as exc:
-            msg = f"That picture couldn't be kept to show: {exc.strerror or type(exc).__name__}."
+            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
             raise OperationError(msg) from exc
         return Result(
-            f"Shown to the owner in the chat: screen {part} of {view.host}.",
+            f"Screen {part} of {view.host}.",
             Origin.WEB,
             picture=str(path),
             caption=f"{view.title or view.host} · {view.host}",
             look=look,
+            note="That picture is now shown to the owner in the chat.",
         )
 
     # --- acting -----------------------------------------------------------------------------
@@ -307,32 +332,33 @@ class BrowserOps:
         The question names it and its page, and the call acts only if both are still there.
 
         Raises:
-            OperationError: no page is open, the page shows no such element, or text is to be
-                typed into an element that takes none, or into a password, hidden or file field
+            OperationRefusedError: text is to be typed into a password, hidden or file field
                 (refused before the question).
+            OperationError: no page is open, the page shows no such element, or text is to be
+                typed into an element that takes none.
         """
         view = self._browser.view
         ref = _ref(args.get("element", ""))
         element = view.element(ref) if view is not None else None
         if view is None or element is None:
-            msg = "The page shows no such element now; open the page again."
+            msg = "the page shows no such element now. Open the page again."
             raise OperationError(msg)
         if len(view.host) > _SAID_ADDRESS:
-            msg = "The page's host is too long to name in the confirmation."
+            msg = "the page's host is too long to name in the question to the owner"
             raise OperationError(msg)
         typing = bool(str(args.get("text", "")).strip())
         if typing and element.role not in TYPABLE:
             # Not the element's name: that is the page's words, and this message is Jarvis's own.
-            msg = f"Element {ref} takes no typing; pick a text box."
+            msg = f"element {ref} takes no typing. Pick a text box."
             raise OperationError(msg)
         if typing:
             try:
                 kind = self._browser.input_type(ref)
             except BrowserError as exc:
-                raise OperationError(f"Couldn't read that field: {exc}.") from exc
+                raise OperationError(f"the field could not be read: {exc}") from exc
             if kind in UNTYPABLE:
-                msg = "Jarvis never types into a password, hidden or file field."
-                raise OperationError(msg)
+                msg = "typing into a password, hidden or file field is not allowed"
+                raise OperationRefusedError(msg)
         bound = {
             **args,
             "element": ref,
@@ -344,9 +370,9 @@ class BrowserOps:
             try:
                 destination = self._browser.href(ref)
             except BrowserError as exc:
-                raise OperationError(f"Couldn't read that link: {exc}.") from exc
+                raise OperationError(f"the link could not be read: {exc}") from exc
             if len(urlsplit(destination).hostname or "") > _SAID_ADDRESS:
-                msg = "The link's destination host is too long to name in the confirmation."
+                msg = "the link's destination host is too long to name in the question to the owner"
                 raise OperationError(msg)
             bound["goes_to"] = destination
         return bound
@@ -372,7 +398,7 @@ class BrowserOps:
         except UncertainActionError as exc:
             raise UncertainOutcomeError(f"Not known whether that happened: {exc}.") from exc
         except BrowserError as exc:
-            raise OperationError(f"Couldn't do that on the page: {exc}.") from exc
+            raise OperationError(f"that could not be done on the page: {exc}") from exc
         return self._page(view)
 
     # --- the operations ---------------------------------------------------------------------
@@ -388,8 +414,16 @@ class BrowserOps:
                 {
                     "type": "object",
                     "properties": {
-                        "url": {"type": "string", "maxLength": MAX_URL},
-                        "link": _REF,
+                        "url": {
+                            "type": "string",
+                            "maxLength": MAX_URL,
+                            "description": "The address to open; give this or link, not both",
+                        },
+                        "link": {
+                            **_REF,
+                            "description": "The ref of a link on the open page, to follow it "
+                            "instead of a url",
+                        },
                         "part": _PART,
                     },
                     "additionalProperties": False,

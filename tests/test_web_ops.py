@@ -436,7 +436,7 @@ def test_the_weather_in_a_state_is_its_main_citys() -> None:
 def test_an_unknown_place_is_said_so() -> None:
     net = Net()
     net.geo = {}
-    with pytest.raises(OperationError, match="couldn't find a place called Atlantis"):
+    with pytest.raises(OperationError, match='no place called "Atlantis" was found'):
         _run(_ops(net), "time_now", place="Atlantis")
 
 
@@ -448,10 +448,11 @@ def test_the_weather_now_leaves_out_what_says_nothing() -> None:
     wet = Forecast(Now(8.2, 4.1, "light rain", 30.4, 1.2), (), "celsius", "kmh")
 
     assert web_ops._weather_result(calm, "now", "Berlin").text == (  # pyright: ignore[reportPrivateUsage]
-        "Weather in Berlin now: 22 °C, overcast, wind 2 km/h."
+        "Weather in Berlin now: 22 degrees Celsius, overcast."
     )
     assert web_ops._weather_result(wet, "now", "Berlin").text == (  # pyright: ignore[reportPrivateUsage]
-        "Weather in Berlin now: 8 °C, light rain, feels like 4, wind 30 km/h, precipitation 1.2 mm."
+        "Weather in Berlin now: 8 degrees Celsius, light rain, feels like 4 degrees Celsius, "
+        "wind 30 kilometres per hour."
     )
 
 
@@ -516,10 +517,11 @@ def test_today_tomorrow_and_the_week() -> None:
     ops = _ops(Net())
 
     assert _run(ops, "weather", when="today").spoken == (
-        "Today looks like light showers, 1 to 6 degrees, with a 53 percent chance of rain."
+        "Today will bring light showers, with temperatures from 1 to 6 degrees and a 53 percent "
+        "chance of rain."
     )
     assert _run(ops, "weather", when="tomorrow").spoken.startswith(
-        "Tomorrow looks like light rain, 2 to 5"
+        "Tomorrow will bring light rain, with temperatures from 2 to 5"
     )
     week = _run(ops, "weather", when="week")
     assert "Saturday: light showers" in week.text
@@ -531,9 +533,7 @@ def test_an_hour_still_to_come_today_is_answered_for_today() -> None:
 
     result = _run(_ops(net), "weather", hour=17)
 
-    assert result.spoken == (
-        "Today at 5:00 PM looks like light rain, 17 degrees, with a 17 percent chance of rain."
-    )
+    assert result.spoken == ("Today at 5:00 PM will bring light rain, at 17 degrees.")
     assert "Today at 17:00: light rain, 17" in result.text
     hourly = net.seen[0].url.params["hourly"]
     assert hourly == "temperature_2m,precipitation_probability,weather_code"
@@ -543,7 +543,7 @@ def test_an_hour_already_past_means_tomorrow_unless_today_is_said() -> None:
     ops = _ops(Net())
 
     assert _run(ops, "weather", hour=9).spoken == (
-        "Tomorrow at 9:00 AM looks like overcast, 9 degrees, with a 33 percent chance of rain."
+        "Tomorrow at 9:00 AM will be overcast, at 9 degrees."
     )
     assert _run(ops, "weather", hour=9, when="today").spoken.startswith("Today at 9:00 AM")
     assert _run(ops, "weather", hour=9, when="tomorrow").spoken.startswith("Tomorrow at 9:00 AM")
@@ -728,7 +728,7 @@ def test_an_address_no_search_returned_is_never_fetched() -> None:
     ops = _ops(net)
     _run(ops, "web_search", query="kettle")
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _run(ops, "web_read", url="https://kettles.example/descale?owner=said-this")
     assert net.hosts() == ["127.0.0.1"]
 
@@ -766,7 +766,7 @@ def test_only_the_exact_address_the_owner_wrote_counts(words: str, url: str) -> 
 
     with (
         request_scope(foreign=False, words=words),
-        pytest.raises(OperationError, match="search first"),
+        pytest.raises(OperationError, match="Search for"),
     ):
         _run(_ops(net), "web_read", url=url)
     assert net.seen == []
@@ -775,7 +775,7 @@ def test_only_the_exact_address_the_owner_wrote_counts(words: str, url: str) -> 
 def test_an_address_the_owner_wrote_is_still_checked_as_public() -> None:
     with (
         request_scope(foreign=False, words="read http://127.0.0.1:8080/admin"),
-        pytest.raises(OperationError, match="Couldn't read that page"),
+        pytest.raises(OperationError, match="the page could not be read"),
     ):
         _run(_ops(Net()), "web_read", url="http://127.0.0.1:8080/admin")
 
@@ -862,7 +862,7 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
 
 def test_a_thread_no_search_returned_is_never_fetched() -> None:
     net = Net()
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _run(_ops(net), "reddit_read", post_id="abc123")
     assert net.seen == []
 
@@ -1050,14 +1050,15 @@ def test_a_found_picture_is_fetched_shrunk_kept_and_shown(tmp_path: Path) -> Non
         assert shown.size == (1024, 512)
     assert result.caption == "Red panda · zoo.example"
     assert result.origin is Origin.WEB
-    assert "can't see it" in result.text
+    assert result.text == "Red panda (zoo.example), 1024 by 512 pixels"
+    assert "can't see it" in result.note
     assert net.hosts()[-1] == "img.example"
 
 
 def test_only_a_picture_a_search_returned_is_fetched(tmp_path: Path) -> None:
     net = Net()
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _run(_ops(net, shown=_shown(tmp_path)), "show_image", image_id="i1")
     assert net.seen == []
 
@@ -1116,7 +1117,7 @@ def test_a_made_up_picture_id_or_an_address_fetches_nothing(tmp_path: Path) -> N
     searched = len(net.seen)
 
     for made_up in ("i99", "i0", "panda"):
-        with pytest.raises(OperationError, match="search first"):
+        with pytest.raises(OperationError, match="Search for"):
             _run(ops, "show_image", image_id=made_up)
     with pytest.raises(ArgumentError):
         _run(ops, "show_image", image_id="https://img.example/panda.png")
@@ -1170,7 +1171,7 @@ def test_forgetting_the_conversation_makes_an_earlier_search_result_unreadable(
 
     agent.forget()
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
     with pytest.raises(OperationError):
         _web_run(registry, "reddit_read", post_id="abc123")
@@ -1191,7 +1192,7 @@ def test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too(
     now[0] += 7200  # past the speech's 30 idle minutes
     agent.handle("hello again", Hooks(confirm=lambda _q: False))
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
 
 
@@ -1205,7 +1206,7 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
 
     agent.forget()
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
 
 
@@ -1224,7 +1225,7 @@ def test_the_voice_registry_forgets_search_results_after_the_idle_time(
     now[0] += 7200
     agent.handle("hello again", Hooks(confirm=lambda _q: False))
 
-    with pytest.raises(OperationError, match="search first"):
+    with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
 
 
@@ -1251,5 +1252,137 @@ def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
     agent.handle("read the kettle page", Hooks(confirm=lambda _q: True), Origin.PC_AUDIO)
 
     assert sum(1 for request in net.seen if request.url.host == "kettles.example") == pages
-    assert "search first" in str(model.seen[-1][-1]["content"])
+    assert "Search for" in str(model.seen[-1][-1]["content"])
     assert "memory_expired" in [e["event"] for e in audit.events]
+
+
+# --- plain wording (prompt overhaul) -----------------------------------------------------------
+
+
+def test_a_service_that_is_down_says_not_to_retry_and_never_when_to_try_again() -> None:
+    net = Net()
+    net.down.add("api.open-meteo.com")
+    net.down.add("127.0.0.1")
+
+    for name, args in (("weather", {}), ("web_search", {"query": "kettle"})):
+        with pytest.raises(OperationError) as caught:
+            _run(_ops(net), name, **args)
+        assert str(caught.value).endswith("Don't try it again in this request.")
+        assert "later" not in str(caught.value)
+
+
+def test_the_weather_service_error_names_no_status_number() -> None:
+    net = Net()
+    net.geo = {}
+    original = net.handle
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.open-meteo.com":
+            return httpx.Response(503, text="down")
+        return original(request)
+
+    ops = _ops(net)
+    ops._weather._http = httpx.Client(transport=httpx.MockTransport(failing))  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(OperationError) as caught:
+        _run(ops, "weather")
+
+    assert not any(ch.isdigit() for ch in str(caught.value))
+
+
+def test_the_missing_hour_names_its_cause() -> None:
+    sun = Now(1.0, 1.0, "clear", 1.0, 0.0)
+    no_clock = Forecast(sun, (), "celsius", "kmh")
+    broken = Forecast(sun, (), "celsius", "kmh", local_now="xx-xx-xx")
+    no_hours = Forecast(sun, (), "celsius", "kmh", local_now="2026-11-21T15:00")
+
+    with pytest.raises(OperationError, match="does not say what day"):
+        web_ops._hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(OperationError, match="date could not be read"):
+        web_ops._hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(OperationError, match="no data for hour 17 of today"):
+        web_ops._hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_missing_day_names_the_day() -> None:
+    forecast = Forecast(Now(1.0, 1.0, "clear", 1.0, 0.0), (), "celsius", "kmh")
+
+    with pytest.raises(OperationError, match="no data for tomorrow"):
+        web_ops._weather_result(forecast, "tomorrow", "Berlin")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_week_starts_with_a_one_line_summary_and_rain_only_where_it_matters() -> None:
+    week = _run(_ops(Net()), "weather", when="week").text
+
+    assert week.startswith(
+        "Week in Berlin: 0 to 6 degrees Celsius, rain likely on Saturday and Sunday. "
+    )
+    assert "Saturday: light showers, 1 to 6 degrees Celsius, 53 percent chance of rain" in week
+    assert "Monday: clear, 0 to 3 degrees Celsius." in week
+    assert "Monday: clear, 0 to 3 degrees Celsius, " not in week
+
+
+def test_wind_and_rain_amounts_come_only_when_strong_or_asked_for() -> None:
+    calm = Forecast(Now(8.0, 8.0, "overcast", 5.0, 0.4), (), "celsius", "kmh")
+    windy = Forecast(Now(8.0, 8.0, "overcast", 45.0, 0.0), (), "celsius", "kmh")
+
+    plain = web_ops._weather_result(calm, "now", "Berlin").text  # pyright: ignore[reportPrivateUsage]
+    asked = web_ops._weather_result(calm, "now", "Berlin", details=True).text  # pyright: ignore[reportPrivateUsage]
+
+    assert plain == "Weather in Berlin now: 8 degrees Celsius, overcast."
+    assert asked == (
+        "Weather in Berlin now: 8 degrees Celsius, overcast, wind 5 kilometres per hour, "
+        "0.4 millimetres of precipitation."
+    )
+    assert "wind 45 kilometres per hour" in web_ops._weather_result(windy, "now", "Berlin").text  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_spoken_weather_line_is_a_whole_sentence_for_a_state_and_for_what_falls() -> None:
+    state = Forecast(Now(7.0, 7.0, "overcast", 1.0, 0.0), (), "celsius", "kmh")
+    falling = Forecast(Now(7.0, 7.0, "light rain", 1.0, 0.0), (), "celsius", "kmh")
+
+    assert web_ops._weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."  # pyright: ignore[reportPrivateUsage]
+    assert web_ops._weather_result(falling, "now", "Berlin").spoken == (  # pyright: ignore[reportPrivateUsage]
+        "It's 7 degrees, with light rain."
+    )
+
+
+def test_a_picture_without_a_chat_window_says_so_and_not_to_search() -> None:
+    with pytest.raises(OperationError) as caught:
+        _ops(Net()).show_image({"image_id": "i1"})
+
+    assert str(caught.value) == "pictures can only be shown in the chat window"
+
+
+def test_an_unknown_place_asks_which_one_was_meant() -> None:
+    net = Net()
+    net.geo = {}
+    with pytest.raises(OperationError, match="Ask the owner which one they mean"):
+        _run(_ops(net), "weather", place="Atlantis")
+
+
+def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
+    ops = {op.name: op for op in _ops(Net(), shown=PictureCache(Path("/nonexistent"))).operations()}
+    long_query = "how do i descale a kettle that has a thick white crust inside it after years"
+
+    questions = [
+        ops["web_search"].spoken_summary({"query": long_query}),
+        ops["reddit_search"].spoken_summary({"query": long_query}),
+        ops["image_search"].spoken_summary({"query": long_query}),
+        ops["web_read"].spoken_summary({"url": "not an address"}),
+        ops["web_read"].spoken_summary({"url": "http://[bad"}),
+        ops["web_read"].spoken_summary({"url": "https://kettles.example/descale"}),
+        ops["reddit_read"].spoken_summary({}),
+        ops["time_now"].spoken_summary({}),
+        ops["weather"].spoken_summary({}),
+        ops["show_image"].spoken_summary({}),
+    ]
+
+    for summary in questions:
+        question = f"Should I {summary}?"
+        assert "None" not in question
+        assert not any(ch in question for ch in "%:/\\_<>{}[]|~^*=+#@…")
+    assert (
+        questions[0] == "search the web for how do i descale a kettle that has a thick white crust"
+    )
+    assert questions[3] == "read that page"
+    assert questions[5] == "read kettles.example"

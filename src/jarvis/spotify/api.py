@@ -16,10 +16,17 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
+from jarvis import wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import UncertainOutcomeError
 from jarvis.policy import Origin
-from jarvis.spotify.errors import NoDeviceError, SpotifyAuthError, SpotifyError, SpotifyLoginExpired
+from jarvis.spotify.errors import (
+    LOGIN_AGAIN,
+    NoDeviceError,
+    SpotifyAuthError,
+    SpotifyError,
+    SpotifyLoginExpired,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,7 +64,7 @@ _NO_DEVICE = "NO_ACTIVE_DEVICE"
 _RESTRICTED = "restriction violated"
 _RESTRICTED_SAID = (
     "Spotify does not allow that command for what is playing now (the track, album, playlist or "
-    "device restricts it); nothing changed"
+    "device restricts it), so nothing changed"
 )
 _QUOTA = "QUOTA_EXCEEDED"
 _GATEWAY_ERRORS = frozenset(
@@ -189,7 +196,7 @@ class SpotifyApi:
             if status == HTTPStatus.UNAUTHORIZED:
                 if refreshed:
                     log.warning("Spotify %s %s: 401 again after a token refresh", method, path)
-                    msg = "Spotify rejected the login; log in again: run `jarvis spotify-login`"
+                    msg = f"Spotify no longer accepts the login. {LOGIN_AGAIN}"
                     raise SpotifyLoginExpired(msg, status=status)
                 refreshed = force = True
                 continue
@@ -242,10 +249,16 @@ class SpotifyApi:
     def _limit_message(wait: float | None) -> str:
         """Say how long to wait after a 429 that is not retried, or that it is unknown."""
         if wait is None:
-            return "Spotify's request limit was reached; how long to wait is unknown"
+            return (
+                "Spotify's request limit was reached, and it is not known for how long. "
+                f"{wording.NO_RETRY}"
+            )
         seconds = math.ceil(wait)
         plural = "" if seconds == 1 else "s"
-        return f"Spotify's request limit was reached; try again in {seconds} second{plural}"
+        return (
+            f"Spotify's request limit was reached; it allows requests again in {seconds} "
+            f"second{plural}. {wording.NO_RETRY}"
+        )
 
     def _block(self, seconds: float, *, quota: bool = False) -> None:
         """Send nothing to Spotify for `seconds` (after a 429)."""
@@ -262,7 +275,7 @@ class SpotifyApi:
         if remaining <= 0:
             return
         if self._blocked_quota:
-            msg = "Spotify's daily developer quota is used up"
+            msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
             raise SpotifyError(msg, status=HTTPStatus.TOO_MANY_REQUESTS, reason=_QUOTA)
         raise SpotifyError(self._limit_message(remaining), status=HTTPStatus.TOO_MANY_REQUESTS)
 
@@ -279,7 +292,7 @@ class SpotifyApi:
         log.warning("Spotify %s %s: 429 %s", method, path, reason)
         if reason == _QUOTA:
             self._block(QUOTA_BLOCK_S, quota=True)
-            msg = "Spotify's daily developer quota is used up"
+            msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
             raise SpotifyError(msg, status=response.status_code, reason=reason)
         try:
             wait = float(response.headers["Retry-After"])
@@ -302,9 +315,9 @@ class SpotifyApi:
             if status == HTTPStatus.FORBIDDEN and _RESTRICTED in message.casefold():
                 raise SpotifyError(_RESTRICTED_SAID, status=status, reason=reason)
             if message:
-                msg = f"Spotify answered {status}: {message}"
+                msg = f"Spotify refused it: {message}"
                 raise SpotifyError(msg, origin=Origin.SPOTIFY, status=status, reason=reason)
-            msg = f"Spotify answered {status}"
+            msg = "Spotify could not do that"
             raise SpotifyError(msg, status=status, reason=reason)
         if status == HTTPStatus.NO_CONTENT or not response.content:
             return None

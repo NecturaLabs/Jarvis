@@ -15,7 +15,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
 from jarvis.policy import OpClass
-from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, short_form
+from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, progress
 
 if TYPE_CHECKING:
     from jarvis.operations import Result
@@ -40,18 +40,25 @@ def test_a_list_replaces_the_last_one_and_the_listeners_hear_of_it() -> None:
 
     assert todos.items == (Todo("Run the tests", Status.PENDING),)
     assert [len(items) for items in heard] == [2, 1]
-    assert result.text == "Todo list updated. 0 of 1 done: [ ] Run the tests"
+    assert result.text == (
+        "The todo list is updated: 1 task, 0 done, 0 in progress and 1 still to do. "
+        "The owner already sees the list in the chat, so don't read it out."
+    )
 
 
-def test_the_model_reads_the_list_back_in_a_short_form() -> None:
+def test_the_model_is_told_where_the_list_stands_and_that_the_owner_sees_it() -> None:
     items = (
         Todo("Read it", Status.COMPLETED),
         Todo("Write <it>", Status.IN_PROGRESS),
         Todo("Test it", Status.PENDING),
     )
 
-    assert short_form(items) == "1 of 3 done: [x] Read it; [>] Write &lt;it&gt;; [ ] Test it"
-    assert short_form(()) == "The todo list is empty."
+    said = progress(items)
+
+    assert said.startswith("The todo list is updated: 3 tasks, 1 done, 1 in progress and 1 still")
+    assert "The owner already sees the list" in said
+    assert not any(mark in said for mark in ("[x]", "[>]", "[ ]", "Read it", "<"))
+    assert progress(()) == "The todo list is cleared."
 
 
 def test_an_empty_list_clears_it() -> None:

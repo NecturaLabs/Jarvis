@@ -21,11 +21,14 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
+from jarvis import wording
 from jarvis.jsonutil import objs
 from jarvis.operations import (
     Notice,
     Operation,
     OperationError,
+    OperationRefusedError,
+    Request,
     Result,
     inert,
     one_line,
@@ -66,13 +69,13 @@ class Choice:
 
 @dataclass(eq=False)
 class Question:
-    """A question open to the owner. `recommended` is the option's position in `options`."""
+    """A question open to the owner. `recommended` is the option's position, or None for none."""
 
     header: str
     text: str
     options: tuple[Choice, ...]
     multi: bool
-    recommended: int
+    recommended: int | None
     wait: bool
     opened: float
     deadline: float | None
@@ -86,8 +89,9 @@ class Question:
 
     @property
     def order(self) -> tuple[int, ...]:
-        """The options' positions as they are listed: the recommended one first."""
-        return (self.recommended, *(n for n in range(len(self.options)) if n != self.recommended))
+        """The options' positions as they are listed: the recommended one, if any, first."""
+        rest = tuple(n for n in range(len(self.options)) if n != self.recommended)
+        return rest if self.recommended is None else (self.recommended, *rest)
 
     @property
     def waited(self) -> float:
@@ -165,7 +169,7 @@ class Questions:
         text: str,
         options: Sequence[Choice],
         multi: bool,
-        recommended: int,
+        recommended: int | None,
         wait: bool,
         outside: bool = False,
     ) -> Question:
@@ -177,12 +181,15 @@ class Questions:
         with self._lock:
             view = self._view
             if view is None:
-                msg = "there is no chat window to ask in"
+                msg = (
+                    "the owner can only be asked in the chat window, and none is open. Ask in "
+                    "plain words instead."
+                )
                 raise OperationError(msg)
             if self._current is not None:
                 msg = (
-                    "another question still waits for the owner; do not ask a second one until "
-                    "it is answered or closes"
+                    "another question still waits for the owner. Don't ask a second one until it "
+                    "is answered or closes."
                 )
                 raise OperationError(msg)
             now = self._clock()
@@ -306,27 +313,39 @@ class Questions:
 
 
 def recommended_label(question: Question) -> str:
-    """Return the label of the option the model marked as its pick."""
+    """Return the label of the option the model marked as its pick ("" when it marked none)."""
+    if question.recommended is None:
+        return ""
     return _data(question.options[question.recommended].label)
 
 
+def _listed(items: Sequence[str]) -> str:
+    """Return quoted words as a list in a sentence: "A", "B" and "C"."""
+    quoted = [f'"{item}"' for item in items]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
 def answer_text(question: Question) -> str:
-    """Return what the owner chose, as the model reads it: "the owner picked: A, B"."""
+    """Return what the owner chose, as the model reads it: whole sentences, answers in quotes."""
     parts: list[str] = []
     if question.picks:
-        labels = ", ".join(_data(question.options[n].label) for n in question.picks)
-        parts.append(f"the owner picked: {labels}")
+        labels = [_data(question.options[n].label) for n in question.picks]
+        parts.append(f"The owner picked {_listed(labels)}.")
     if question.typed:
-        parts.append(f"the owner answered: {_data(question.typed)}")
-    return "; ".join(parts)
+        parts.append(f'The owner answered in their own words: "{_data(question.typed)}".')
+    return " ".join(parts) or "The owner gave an empty answer."
 
 
 def _go_on(question: Question) -> str:
+    pick = (
+        f"the recommended option ({recommended_label(question)}) unless another is safer or better"
+        if question.recommended is not None
+        else "the option that is safest and best"
+    )
     return (
-        "Go on with the best course that needs nothing more from the owner: the recommended "
-        f"option ({recommended_label(question)}) unless another is safer or better. Leave undone "
-        "whatever needs the owner's approval or decision, and say at the end what you chose and "
-        "what is left for them."
+        f"Go on with the best course that needs nothing more from the owner: {pick}. Leave "
+        "undone whatever needs the owner's approval or decision, and tell the owner at the end "
+        "what you chose and what is left for them to decide."
     )
 
 
@@ -336,7 +355,7 @@ def result_text(question: Question) -> str:
         case Outcome.ANSWERED:
             return answer_text(question)
         case Outcome.TIMED_OUT:
-            return f"No answer to your question after {span(question.limit_s)}. {_go_on(question)}"
+            return f"No answer came after {span(question.limit_s)}. {_go_on(question)}"
         case Outcome.CLOSED:
             return f"The owner closed the question without answering. {_go_on(question)}"
         case _:
@@ -345,12 +364,19 @@ def result_text(question: Question) -> str:
 
 def notice_of(question: Question) -> Notice:
     """Return the notice a question that did not wait gives the model when it ends."""
-    heading = f'Your question "{_data(question.header)}": '
+    heading = f'Your question "{_data(question.header)}"'
     text = result_text(question)
     if question.outcome is Outcome.ANSWERED:
-        return Notice(f"{heading}{text}.", "answer", words=question.typed)
+        return Notice(f"{heading} was answered. {text}", "answer", words=question.typed)
     kind = question.outcome.value if question.outcome is not None else "dropped"
-    return Notice(f"{heading}{text}", kind)
+    return Notice(f"{heading} ended. {text}", kind)
+
+
+def _going_on(question: Question) -> str:
+    """Return how the window says the model goes on without an answer."""
+    if question.recommended is None:
+        return "going on without it"
+    return f"going on with {question.options[question.recommended].label}"
 
 
 def visible_note(question: Question) -> str:
@@ -361,23 +387,27 @@ def visible_note(question: Question) -> str:
             given += [question.typed] if question.typed else []
             return f"You answered {question.header}: {', '.join(given)}"
         case Outcome.TIMED_OUT:
-            return (
-                f"No answer to {question.header}: going on with "
-                f"{question.options[question.recommended].label}."
-            )
+            return f"No answer to {question.header}: {_going_on(question)}."
         case Outcome.CLOSED:
-            return (
-                f"Closed {question.header} without an answer: going on with "
-                f"{question.options[question.recommended].label}."
-            )
+            return f"Closed {question.header} without an answer: {_going_on(question)}."
         case _:
             return f"Withdrew {question.header}."
 
 
 ABOUT = (
-    "Ask the owner to choose (2-4 options, short header). Never for permission: an "
-    "answer is never a yes. recommended: your pick, 0-based. wait: pause till answered."
+    "Ask the owner to choose between 2 to 4 options in the chat window, with a short header. "
+    "Never for permission: an answer is never a yes. recommended is where your pick sits in "
+    "options (0 when you list it first, as you should); leave it out when you have none. wait "
+    "pauses the request until the owner answers."
 )
+
+
+def _not_here(request: Request | None) -> str:
+    """Return why this request cannot put a question to the owner."""
+    because = ""
+    if request is not None:
+        because = wording.HEARD if request.foreign else wording.SCHEDULED
+    return wording.owner_only("ask them a question", because)
 
 
 def operation(questions: Questions) -> Operation:
@@ -392,8 +422,7 @@ def operation(questions: Questions) -> Operation:
     def run(args: dict[str, object]) -> Result:
         request = request_now()
         if request is None or request.foreign or request.scheduled:
-            msg = "only a request the owner typed just now can ask them a question"
-            raise OperationError(msg)
+            raise OperationRefusedError(_not_here(request))
         options = tuple(
             Choice(
                 one_line(str(row.get("label", "")))[:MAX_LABEL],
@@ -401,20 +430,26 @@ def operation(questions: Questions) -> Operation:
             )
             for row in objs(args["options"])
         )
-        recommended = int(str(args["recommended"]))
+        recommended = None if args.get("recommended") is None else int(str(args["recommended"]))
         header = one_line(str(args["header"]))[:MAX_HEADER]
         text = one_line(str(args["question"]))
         if not header or not text or any(not option.label for option in options):
-            msg = "the question, its header and every option's label need words"
+            msg = (
+                "the question, its header and every option's label need words. Call it again "
+                "with each filled in."
+            )
             raise OperationError(msg)
         if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
-            msg = f"give {MIN_OPTIONS} to {MAX_OPTIONS} options"
+            msg = f"give {MIN_OPTIONS} to {MAX_OPTIONS} options. Call it again with that many."
             raise OperationError(msg)
         if len({option.label.casefold() for option in options}) < len(options):
-            msg = "the options must differ"
+            msg = "the options must differ. Call it again with different labels."
             raise OperationError(msg)
-        if not 0 <= recommended < len(options):
-            msg = f"recommended must be 0 to {len(options) - 1}, the position of one option"
+        if recommended is not None and not 0 <= recommended < len(options):
+            msg = (
+                f"recommended must be 0 to {len(options) - 1}, the position of one option. Call "
+                "it again with one, or leave it out."
+            )
             raise OperationError(msg)
         wait = args.get("wait") is True
         question = questions.ask(
@@ -433,9 +468,9 @@ def operation(questions: Questions) -> Operation:
                 else "and nothing closes it on its own"
             )
             return Result(
-                "Asked. The answer reaches you as a message when the owner gives it, "
+                "Asked. The owner's answer reaches you as a message when they give it, "
                 f"{limit}. Carry on with what does not depend on it; if nothing is left, say "
-                "you are waiting for their answer."
+                "you are waiting for the answer."
             )
         questions.wait(question, request.cancelled)
         request.waited(question.waited)
@@ -452,23 +487,43 @@ def operation(questions: Questions) -> Operation:
         {
             "type": "object",
             "properties": {
-                "question": {"type": "string"},
-                "header": {"type": "string"},
+                "question": {"type": "string", "description": "The question, in plain words"},
+                "header": {
+                    "type": "string",
+                    "description": f"A title for the picker, at most {MAX_HEADER} characters",
+                },
                 "options": {
                     "type": "array",
+                    "description": f"{MIN_OPTIONS} to {MAX_OPTIONS} different choices",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "label": {"type": "string"},
-                            "description": {"type": "string"},
+                            "label": {
+                                "type": "string",
+                                "description": f"The choice, at most {MAX_LABEL} characters",
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "What choosing it means",
+                            },
                         },
                     },
                 },
-                "multi_select": {"type": "boolean"},
-                "recommended": {"type": "integer"},
-                "wait": {"type": "boolean"},
+                "multi_select": {
+                    "type": "boolean",
+                    "description": "Let the owner pick more than one option",
+                },
+                "recommended": {
+                    "type": "integer",
+                    "description": "The position of your pick in options, from 0; leave out when "
+                    "you have none",
+                },
+                "wait": {
+                    "type": "boolean",
+                    "description": "Pause this request until the owner answers",
+                },
             },
-            "required": ["question", "header", "options", "recommended"],
+            "required": ["question", "header", "options"],
         },
         run,
         default_class=OpClass.SAFE,
