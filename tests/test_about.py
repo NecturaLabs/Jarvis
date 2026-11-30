@@ -17,7 +17,14 @@ from jarvis.about import (
     section_of,
 )
 from jarvis.agent import Limits
-from jarvis.config import AcpConfig, BoundariesConfig, Config, PersonaConfig, StrataConfig
+from jarvis.config import (
+    AcpConfig,
+    AudioConfig,
+    BoundariesConfig,
+    Config,
+    PersonaConfig,
+    StrataConfig,
+)
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
 
@@ -51,8 +58,70 @@ def test_jarvis_names_its_version_and_the_model_its_run_config_names(tmp_path: P
     assert str(paths.config_file()) in said.text
 
 
+DETAILS = "Details, only if the owner asks:"
+
+
+def _split(text: str) -> tuple[str, str]:
+    plain, marker, details = text.partition(DETAILS)
+    assert marker, "the facts have no details block"
+    return plain, details
+
+
+def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_details(
+    tmp_path: Path,
+) -> None:
+    config = Config(
+        strata=StrataConfig(run_config=_run_config(tmp_path)),
+        audio=AudioConfig(voice="kokoro:af_heart"),
+        acp=AcpConfig(push_to_t3=True),
+    )
+
+    plain, details = _split(facts(config, "voice", LIMITS))
+
+    assert plain.splitlines()[0].startswith("Name: Jarvis. Program: Jarvis")
+    assert "some-model-q4" in plain
+    assert "Voice: Heart" in plain
+    assert "6 seconds" in plain
+    for technical in (
+        "127.0.0.1",
+        "weights.gguf",
+        str(paths.config_file()),
+        str(paths.state_dir()),
+        "GPL-3.0-or-later",
+        "bypass_consent",
+        "push_to_t3",
+        "af_heart",
+        "kokoro:",
+        "https://",
+        "`",
+        " s;",
+        " s.",
+    ):
+        assert technical not in plain
+    for kept in (
+        "127.0.0.1",
+        "weights.gguf",
+        str(paths.config_file()),
+        "GPL-3.0-or-later",
+        "bypass_consent",
+        "push_to_t3",
+        "read_jarvis_file",
+    ):
+        assert kept in details
+
+
+def test_an_unlisted_voice_is_named_as_set() -> None:
+    config = Config(audio=AudioConfig(voice="piper:en_GB-alan-medium"))
+
+    assert "Voice: piper:en_GB-alan-medium" in facts(config, "voice", LIMITS)
+
+
 def test_with_no_usable_run_config_it_says_there_is_no_model() -> None:
-    assert "Model: none usable" in facts(Config(), "voice", LIMITS)
+    plain, details = _split(facts(Config(), "voice", LIMITS))
+
+    assert "Model: none usable." in plain
+    assert "strata launch" not in plain
+    assert "strata launch" in details
 
 
 @pytest.mark.parametrize(
@@ -243,15 +312,17 @@ def _t3_line(config: Config) -> str:
     return next(line for line in facts(config, "chat", LIMITS).splitlines() if "T3 Code" in line)
 
 
+def _t3_details(config: Config) -> str:
+    return facts(config, "chat", LIMITS).partition(DETAILS)[2]
+
+
 def test_it_says_t3_code_is_not_installed_and_where_to_get_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _t3(monkeypatch, tmp_path, program=False, data=False)
 
-    line = _t3_line(Config())
-
-    assert "not installed" in line
-    assert "https://github.com/pingdotgg/t3code" in line
+    assert "not installed" in _t3_line(Config())
+    assert "https://github.com/pingdotgg/t3code" in _t3_details(Config())
 
 
 def test_it_explains_why_push_cannot_work_when_t3_code_is_absent(
@@ -261,8 +332,9 @@ def test_it_explains_why_push_cannot_work_when_t3_code_is_absent(
 
     line = _t3_line(Config(acp=AcpConfig(push_to_t3=True)))
 
-    assert "push_to_t3 is on" in line
+    assert "pushing announcements into it is on" in line
     assert "cannot work" in line
+    assert "push_to_t3" not in line
 
 
 def test_it_says_whether_pushing_into_t3_code_can_work(
@@ -276,11 +348,12 @@ def test_it_says_whether_pushing_into_t3_code_can_work(
 
     assert "installed" in off
     assert "not installed" not in off
-    assert "push_to_t3 is off" in off
-    assert "push_to_t3 is on" in on
+    assert "pushing announcements into it is off" in off
+    assert "pushing announcements into it is on" in on
     assert "a matching open Jarvis thread" in on
     assert "cannot work" in cannot
     assert "`t3` program is not on the path" in cannot
+    assert "push_to_t3, on" in _t3_details(Config(acp=AcpConfig(push_to_t3=True)))
 
 
 def test_looking_up_t3_code_runs_no_program(

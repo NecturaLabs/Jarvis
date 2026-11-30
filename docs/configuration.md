@@ -1090,7 +1090,7 @@ Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed li
 say: `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
-change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed without reading a
+change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed (plain facts first, then the paths and setting names to give only if you ask) without reading a
 file.
 
 The question before a write names the file, how much text, the folders it would make ("making the new

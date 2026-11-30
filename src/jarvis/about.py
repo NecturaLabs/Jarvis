@@ -16,7 +16,7 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import __version__, paths, services, t3push
+from jarvis import __version__, paths, services, t3push, voices
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import Origin
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent import Limits
-    from jarvis.config import Config, PersonaConfig
+    from jarvis.config import AudioConfig, Config, PersonaConfig
 
 MAX_FILE_BYTES = 256 * 1024
 HIDDEN = "(hidden)"
@@ -131,30 +131,57 @@ def _yes(value: object) -> str:
     return "on" if value else "off"
 
 
-def _model_lines(config: Config) -> list[str]:
+def _seconds(value: float) -> str:
+    return f"{value:g} second{'' if value == 1 else 's'}"
+
+
+def _voice_line(config: Config) -> str:
+    """Return the voice by its plain name ("Heart", or as it is set when the catalogue lacks it)."""
+    found = voices.find(config.audio.voice, config.audio.rvc)
+    speed = config.audio.speech_speed
+    return (
+        f"Voice: {found.name if found is not None else config.audio.voice},"
+        f" {'normal speed' if speed == 1 else f'{speed:g} times normal'}."
+    )
+
+
+def _wake_lines(audio: AudioConfig) -> tuple[str, str]:
+    """Return the wake word in plain words, and its model for the details."""
+    if audio.wake_engine == "azure":
+        model = audio.azure_keyword_model or "not set"
+        return "a custom Azure keyword", f"Wake word model (Azure): {model}."
+    names = ", ".join(word.replace("_", " ") for word in audio.wake_words)
+    return names, f"Wake word models (LiveKit): {', '.join(audio.wake_words)}."
+
+
+def _model_lines(config: Config) -> tuple[str, list[str]]:
+    """Return the model as a plain line, and the technical lines for the details."""
     if config.strata.mode == "remote":
         reader = (
             "with picture support" if config.strata.remote_pictures else "without picture support"
         )
-        return [
-            (
-                f"Model: {config.model.model}, served by Strata on the owner's network, "
-                f"context {config.strata.context} tokens, {reader}."
-            )
-        ]
+        return (
+            f"Model: {config.model.model}, served by Strata on the owner's network, {reader}.",
+            [f"Model context: {config.strata.context} tokens."],
+        )
     try:
         run = services.read_run_config(config)
     except services.StrataSetupError as exc:
-        return [f"Model: none usable ({exc})."]
+        return "Model: none usable.", [f"Why the model is not usable: {exc}."]
     reader = "with a picture reader" if services.reads_pictures(config) else "no picture reader"
     engine = str(run.data.get("exe", "")).removeprefix("component:") or "unknown engine"
     strata = config.strata
-    served = (
-        f"Model: {run.name or 'unnamed'} (file {run.model.name or 'not named'}), served by Strata"
-        f" ({engine}) on 127.0.0.1:{strata.port}, context {strata.context} tokens, {reader},"
-        f" kept loaded for {strata.idle_unload_s} s when idle."
+    return (
+        f"Model: {run.name or 'unnamed'}, served by Strata on this PC, {reader}.",
+        [
+            (
+                f"Model file {run.model.name or 'not named'}, engine {engine} on"
+                f" 127.0.0.1:{strata.port}, context {strata.context} tokens, kept loaded for"
+                f" {_seconds(strata.idle_unload_s)} when idle."
+            ),
+            f"Strata run config: {run.path}.",
+        ],
     )
-    return [served, f"Strata run config: {run.path}."]
 
 
 def _workspace_fact(config: Config) -> str:
@@ -169,86 +196,107 @@ def _workspace_fact(config: Config) -> str:
     )
 
 
-def _t3_fact(config: Config) -> str:
-    """Say whether T3 Code is installed and whether `push_to_t3` can work; looks only."""
+def _t3_facts(config: Config) -> tuple[str, str]:
+    """Say whether T3 Code is installed and whether pushing can work; looks only."""
     acp = config.acp
     if not t3push.installed(acp.t3_command):
-        push = " push_to_t3 is on, but pushing cannot work until T3 Code is installed."
+        pushing = (
+            "; pushing announcements into it is on, but cannot work until it is installed"
+            if acp.push_to_t3
+            else ""
+        )
         return (
-            "T3 Code is not installed. Install it from https://github.com/pingdotgg/t3code"
-            " to use Jarvis through `jarvis acp`, including from another device."
-            + (push if acp.push_to_t3 else "")
+            f"T3 Code: not installed{pushing}.",
+            (
+                "T3 Code is used through `jarvis acp`, including from another device. Install it"
+                " from https://github.com/pingdotgg/t3code. Pushing announcements is the setting"
+                f" push_to_t3, {_yes(acp.push_to_t3)}."
+            ),
         )
     there = t3push.T3Push(acp.t3_command).available()
     if acp.push_to_t3:
         state = (
-            "push_to_t3 is on (announcements require a matching open Jarvis thread)"
+            "pushing announcements into it is on (it needs a matching open Jarvis thread)"
             if there
-            else "push_to_t3 is on, but its `t3` program is not on the path, so pushing cannot work"
+            else "pushing announcements into it is on, but its `t3` program is not on the path,"
+            " so that cannot work"
         )
     else:
-        state = "push_to_t3 is off" + (
+        state = "pushing announcements into it is off" + (
             ""
             if there
             else " (and its `t3` program is not on the path, so turning it on would fail)"
         )
-    return f"T3 Code: installed; {state}."
+    return (
+        f"T3 Code: installed; {state}.",
+        f"Pushing announcements into T3 Code is the setting push_to_t3, {_yes(acp.push_to_t3)}.",
+    )
 
 
 def facts(config: Config, channel: str, limits: Limits) -> str:
-    """Return what Jarvis is and how it is set up, one fact per line."""
+    """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
+
+    The details hold what only a question about the setup needs: paths, a port, setting names,
+    the licence and a link.
+    """
     audio, bounds, files = config.audio, config.boundaries, config.files
-    if audio.wake_engine == "azure":
-        wake = f"the Azure keyword model {audio.azure_keyword_model or '(not set)'}"
-    else:
-        wake = "LiveKit models " + ", ".join(audio.wake_words)
+    wake, wake_detail = _wake_lines(audio)
     overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items())) or "none"
     replies = "spoken" if channel == "voice" else "written"
     engine = f", engine {audio.transcribe_engine}" if audio.transcribe_engine else ""
-    asking = "off (bypass_consent)" if bounds.bypass_consent else "on"
     where = (
         "one agent on this PC, no hosted model"
         if config.strata.mode == "remote"
         else "running only on this PC; one agent, no hosted model"
     )
-    lines = [
-        (
-            f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software under"
-            f" GPL-3.0-or-later, {where}."
-        ),
+    model, model_details = _model_lines(config)
+    t3, t3_details = _t3_facts(config)
+    plain = [
+        f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, {where}.",
         persona_line(config.persona),
         f"This conversation: the {channel}; replies are {replies}.",
-        *_model_lines(config),
-        f"Speech to text: Voxtype, model {audio.transcribe_model}{engine}.",
-        f"Voice: {audio.voice}, speed {audio.speech_speed}.",
+        model,
+        "Speech to text: Voxtype, run on this PC.",
+        _voice_line(config),
         (
-            f"Wake word: {wake}; follow-up without it for {audio.follow_up_s} s; speaking over"
-            f" Jarvis {_yes(audio.barge_in)}; listening at the lock screen"
+            f"Wake word: {wake}; a follow-up within {_seconds(audio.follow_up_s)} needs no wake"
+            f" word; speaking over Jarvis {_yes(audio.barge_in)}; listening at the lock screen"
             f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
         ),
         (
-            f"Asking before acting: {asking}; a strong action always waits for the confirm key."
-            f" Owner's class overrides: {overrides}. At most {bounds.max_actions} actions in"
-            f" {bounds.actions_window_s:.0f} s."
+            f"Asking before acting: {'off' if bounds.bypass_consent else 'on'}; a strong action"
+            f" always waits for the confirm key. Owner's class overrides: {overrides}. At most"
+            f" {bounds.max_actions} actions in {_seconds(round(bounds.actions_window_s))}."
         ),
         (
-            f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"
-            f" {', '.join(files.write_roots) or 'nowhere'}. {_workspace_fact(config)}"
-            f" Shell command: {_yes(config.shell.enabled)}."
+            "Files: reads and writes only inside the folders the owner allows, and in the"
+            f" workspace. Shell command: {_yes(config.shell.enabled)}."
         ),
         (
             f"Limits here: {limits.max_steps} model calls and {limits.max_tool_calls} tool calls"
             f" per request, {limits.reply_tokens} tokens per reply, {_memory(limits.memory_tokens)}"
             f" of remembered conversation, kept {_DETAIL[limits.memory_detail]}."
         ),
+        t3,
+    ]
+    details = [
+        "Licence: GPL-3.0-or-later.",
+        *model_details,
+        f"Speech to text model: {audio.transcribe_model}{engine}.",
+        wake_detail,
+        "Asking before acting is the setting boundaries.bypass_consent.",
+        (
+            f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"
+            f" {', '.join(files.write_roots) or 'nowhere'}. {_workspace_fact(config)}"
+        ),
         (
             f"Config file: {paths.config_file()}. State (tokens, audit log; never read):"
             f" {paths.state_dir()}. Models and voices: {config.data_dir}."
         ),
-        _t3_fact(config),
+        t3_details,
         "Readable with read_jarvis_file: " + ", ".join(jarvis_files(config)) + ".",
     ]
-    return "\n".join(lines)
+    return "\n".join([*plain, "Details, only if the owner asks:", *details])
 
 
 def _read_regular(path: Path) -> bytes:
@@ -339,7 +387,8 @@ class AboutOps:
         return [
             Operation(
                 "about_jarvis",
-                "Your own facts: version, model, voice, wake word, boundaries, limits, files.",
+                "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
+                "Paths and settings come last, to give only if the owner asks.",
                 {"type": "object", "properties": {}, "additionalProperties": False},
                 self.about,
                 side_effect=False,

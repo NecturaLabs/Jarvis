@@ -772,6 +772,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- What `about_jarvis` tells the model is plain words first (the voice by its name, seconds in words, no setting
+  names or commands), with the paths, the port, the setting names, the licence and the link kept in a short block
+  marked to give only if you ask.
 - Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
   `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
   replaces the list, so add the folder back to keep it.
