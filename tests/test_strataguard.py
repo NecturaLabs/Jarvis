@@ -5,9 +5,17 @@
 from __future__ import annotations
 
 import contextlib
+import threading
+import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
+from jarvis import cli
 from jarvis.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
+
+if TYPE_CHECKING:
+    import pytest
 
 
 @dataclass
@@ -239,3 +247,50 @@ def test_an_unknown_state_starts_nothing() -> None:
 
     assert units.starts == 0
     assert told.lines == []
+
+
+def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pause frees the model for a game; a Strata killed meanwhile waits for the resume (VB-3).
+    checks: list[bool] = []
+    paused = threading.Event()
+    paused.set()
+
+    class FakeKeeper:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            super().__init__()
+
+        @staticmethod
+        def check() -> None:
+            checks.append(paused.is_set())
+
+    monkeypatch.setattr(cli.strataguard, "Keeper", FakeKeeper)
+    monkeypatch.setattr(cli, "MODE_CHECK_S", 0.01)
+    switcher = SimpleNamespace(back_if_idle=lambda: None)
+    stop = threading.Event()
+
+    class Loop:
+        state = "idle"
+
+        @property
+        def paused(self) -> bool:
+            return paused.is_set()
+
+    thread = threading.Thread(
+        target=cli._back_when_idle,  # pyright: ignore[reportPrivateUsage]
+        args=(switcher, Loop(), stop, lambda: None, cli._Notices()),  # pyright: ignore[reportPrivateUsage]
+        kwargs={"local": True},
+        daemon=True,
+    )
+    thread.start()
+    stop.wait(0.2)
+    paused.clear()
+    end = time.monotonic() + 5
+    while not checks and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    thread.join(5)
+
+    assert checks
+    assert not any(checks)  # none while paused, and it checks again after the resume

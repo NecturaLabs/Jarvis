@@ -361,13 +361,13 @@ class ShellOps:
         """Refuse before any question unless the owner's own words, alone, asked for it.
 
         Raises:
-            OperationError: not the owner's request, or outside text came into it.
+            OperationError: not the owner's request (PC audio, a scheduled job), or outside text
+                came into it.
         """
         refuse_unless_owner(
             current_request(),
             "run a shell command",
             allow_delegated=True,
-            allow_scheduled=True,
             allowed_outside=frozenset(),
         )
         command = str(args.get("command", ""))

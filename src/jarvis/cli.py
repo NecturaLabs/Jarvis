@@ -101,7 +101,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from jarvis.app import AgentModes
-    from jarvis.audio import FallbackWake, Speaker, VoxtypeWatch, WakeWord
+    from jarvis.audio import AppAudio, FallbackWake, Speaker, VoxtypeWatch, WakeWord
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
@@ -2028,11 +2028,26 @@ def _load_for_run() -> config.Config:
     return _load_client()
 
 
+def _pc_audio(cfg: config.Config) -> AppAudio | None:
+    """Return what the voice service hears PC audio from, following PipeWire's graph; None if off.
+
+    Stopping it stops the graph's follower too.
+    """
+    from jarvis.audio import AppAudio, GraphWatch  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime
+
+    if not cfg.audio.listen_to_pc:
+        return None
+    if not cfg.audio.pc_audio_apps:
+        return AppAudio([])  # all PC output: no stream to look for
+    graph = GraphWatch()
+    graph.start()
+    return AppAudio(cfg.audio.pc_audio_apps, graph=graph)
+
+
 def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
     """Run the voice loop until stopped."""
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         MIC_STALL_S,
-        AppAudio,
         FileWarmer,
         Microphone,
         PausableMic,
@@ -2071,7 +2086,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,t
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
     speaker = _speaker(cfg, recording)
-    pc_audio = AppAudio(cfg.audio.pc_audio_apps) if cfg.audio.listen_to_pc else None
+    pc_audio = _pc_audio(cfg)
     stop_requested, refresh_stop = threading.Event(), threading.Event()
 
     def stop(_signum: int, _frame: object) -> None:
@@ -2243,6 +2258,7 @@ def _back_when_idle(  # ruff: ignore[too-many-arguments] - the voice service's p
     """Return from expired coding mode before startup warming and between requests.
 
     Each check also starts the model server again when it stopped by itself (`strataguard`).
+    No check runs while Jarvis is paused; the first after the resume catches up.
     """
     keeper = (
         strataguard.Keeper(
@@ -2258,7 +2274,9 @@ def _back_when_idle(  # ruff: ignore[too-many-arguments] - the voice service's p
     if not stop.is_set():
         warm_at_start()
     while not stop.wait(MODE_CHECK_S):
-        if str(loop.state) == "idle":
+        # Paused, the model stays free (a game may need the memory): neither a mode's return nor
+        # a restart of a model server that stopped loads it again until resume.
+        if str(loop.state) == "idle" and not loop.paused:
             _check_mode_idle(switcher)
             if keeper is not None:
                 _keep_server(keeper)
@@ -2975,14 +2993,17 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
 def _backend_report(
     cfg: config.Config, checks: list[tuple[bool, str, str]], *, wait: bool, no_service: bool
 ) -> DoctorReport:
-    """The doctor on a backend-only machine: its unit, key, model files and server, nothing else."""
+    """The doctor on a backend-only machine: its unit, key, model files, server and update."""
     if not no_service:
         if wait:
             update.wait_for(lambda: strata_status(cfg))
         checks.append(_split_model_check(cfg))
     notes = [_PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
-    return DoctorReport([*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg)], [])
+    update_notes = update.strata_notes(cfg, launch_for_update)  # `jarvis update --apply` updates it
+    return DoctorReport(
+        [*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg), *update_notes], []
+    )
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:

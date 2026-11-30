@@ -447,3 +447,177 @@ def test_a_request_in_flight_holds_off_the_strata_update(
         assert cli.main(["update", "--apply"]) == 75
     assert all(call[:2] != ("update", "--yes") for call in strata_calls)
     assert not called
+
+
+def _crowded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gib_free: int) -> None:
+    """Make the served model 39 GiB and the memory free `gib_free` GiB."""
+    with (tmp_path / "models" / "q4.gguf").open("wb") as file:
+        file.truncate(39 * 1024**3)
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemAvailable:   {gib_free * 1024**2} kB\n", encoding="utf-8")
+    monkeypatch.setattr(ramguard, "MEMINFO", meminfo)
+    monkeypatch.setattr(ramguard, "CGROUP_ROOT", tmp_path / "cgroup")
+
+
+def _events(name: str) -> list[dict[str, object]]:
+    rows = [
+        json.loads(line) for line in paths.audit_file().read_text(encoding="utf-8").splitlines()
+    ]
+    return [row for row in rows if row["event"] == name]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_waits_for_room_before_it_stops_anything(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _crowded(tmp_path, monkeypatch, gib_free=17)
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert not [args for args in called if args[2] in {"stop", "start"}]
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert "Strata update waits" in capsys.readouterr().err
+    (refused,) = _events("ram_refused")
+    assert refused["where"] == "strata update"
+    assert [row["result"] for row in _events("strata-update")] == ["waiting"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_game_that_starts_while_the_services_stop_holds_the_strata_update_off(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _crowded(tmp_path, monkeypatch, gib_free=17)
+    free = iter([60 * 1024**3, 17 * 1024**3])  # room at first, a game by the time they stopped
+    monkeypatch.setattr(ramguard, "available_bytes", lambda: next(free))
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert all(call[:2] != ("update", "--yes") for call in strata_calls)
+    assert [a[3] for a in called if a[2] == "stop"] == ["jarvis.service", "jarvis-strata.service"]
+    assert {a[3] for a in called if a[2] == "start"} == {"jarvis.service", "jarvis-strata.service"}
+    assert [row["result"] for row in _events("strata-update")] == ["waiting"]
+
+
+def _answering(monkeypatch: pytest.MonkeyPatch, *, fail: tuple[str, ...]) -> None:
+    """Every unit counts as running; a command containing all of `fail` exits 1."""
+    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+
+    def run(
+        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
+    ) -> update.Finished:
+        done = original(args, cwd=cwd, timeout=timeout, show=show)
+        if fail and all(part in args for part in fail):
+            return subprocess.CompletedProcess(args, 1, "", "")
+        return done
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_run", run)
+    monkeypatch.setattr(update, "_unit_state", active)
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_that_fails_to_start_again_does_not_keep_the_voice_service_down(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=("start", "jarvis-strata.service"))
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert ("systemctl", "--user", "start", "jarvis.service") in called
+    assert "Strata updated" not in capsys.readouterr().out
+    assert [row["result"] for row in _events("strata-update")] == ["not running"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_is_reported_only_once_the_model_server_answers(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=("ready", "strata", "voice"))
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert [a[3:] for a in called if "ready" in a] == [("ready", "strata", "voice")]
+    captured = capsys.readouterr()
+    assert "Strata updated" not in captured.out
+    assert "does not answer" in captured.err
+    assert [row["result"] for row in _events("strata-update")] == ["not running"]
+    assert all(call[:2] != ("components", "engines") for call in strata_calls)  # no cleanup yet
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_that_answers_after_the_start_is_reported(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=())
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    ready = [i for i, a in enumerate(called) if "ready" in a]
+    starts = [i for i, a in enumerate(called) if a[2:3] == ("start",)]
+    assert ready
+    assert max(starts) < ready[0]
+    assert "Strata updated" in capsys.readouterr().out
+
+
+def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    remote, local, previous = checkout
+    (remote / "extra").write_text("release", encoding="utf-8")
+    _git(remote, "add", "extra")
+    _commit(remote, "release adds a file")
+    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+
+    def edit_before_merge(
+        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
+    ) -> update.Finished:
+        if args[:2] == ("git", "merge"):
+            (local / "extra").write_text("mine", encoding="utf-8")  # blocks the fast-forward
+        return original(args, cwd=cwd, timeout=timeout, show=show)
+
+    def active(_folder: Path, unit: str) -> str:
+        return "active" if unit == "jarvis.service" else "inactive"
+
+    monkeypatch.setattr(update, "_run", edit_before_merge)
+    monkeypatch.setattr(update, "_unit_state", active)
+
+    assert cli.main(["update", "--apply"]) != 0
+
+    assert _git(local, "rev-parse", "HEAD") == previous
+    assert (local / "extra").read_text(encoding="utf-8") == "mine"
+    systemctl = [a[2:4] for a in called if a[0] == "systemctl"]
+    assert systemctl == [("stop", "jarvis.service"), ("start", "jarvis.service")]
+    assert _results() == ["rolled back"]

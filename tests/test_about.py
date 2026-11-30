@@ -104,6 +104,56 @@ def test_a_value_under_a_secrets_name_is_hidden(line: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        ('secretkey = "abc123"', ""),
+        ("accesstoken: abc123", ""),
+        ('clientSecret = "abc123"', ""),
+        ('credential = "abc123"', ""),
+        ('keys = ["abc123", "def456"]', "keys = (hidden)"),
+        ("passphrase = abc123", ""),
+        ("auth = abc123", ""),
+        ("Environment=A=1 STRATA_API_KEY=abc123 B=2", "B=2"),
+        ('Environment="A=1 SPOTIFY_SECRET=abc123" B=2', "B=2"),
+        ('{"name": "x", "api_key": "abc123", "n": 1}', '"n": 1'),
+        ('opts = { token = "abc123", n = 1 }', "n = 1"),
+        ('auth = { token = "abc123" }', ""),
+        ("ExecStart=/usr/bin/x --api-key abc123 --other", "--other"),
+        ('ExecStart=/usr/bin/x --api-key "abc123" --other', "--other"),
+        ('args = ["--api-key", "abc123", "--other"]', '"--other"'),
+        ('password = """\nabc123\nmore abc123\n"""', ""),
+        ("ExecStart=/usr/bin/x --api-key \\\n  abc123 \\\n  --other", "--other"),
+        ('"credentials": {\n  "user": "abc123",\n  "pass": "abc123"\n},\n"n": 1', '"n": 1'),
+        ('token = [\n  "abc123",\n  "abc123"\n]\nn = 1', "n = 1"),
+    ],
+)
+def test_more_ways_to_name_and_place_a_secret_are_hidden(line: str, kept: str) -> None:
+    """Regression: glued names, plurals, a second assignment on a line, inline tables, JSON on one
+    line, a flag's value and a value over several lines were all shown."""
+    shown = hide_secrets(f"[x]\n{line}\n")
+
+    assert "abc123" not in shown
+    assert HIDDEN in shown
+    assert kept in shown
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "hotkey = F9",
+        'keyboard = "us"',
+        "monkey = 1",
+        "ExecStart=/usr/bin/x --max-tokens 100 --other",
+        "Environment=A=1 B=2",
+        'opts = { size = 3, name = "x" }',
+        "authors = 3",
+    ],
+)
+def test_names_that_only_contain_a_secrets_word_are_shown(line: str) -> None:
+    assert hide_secrets(line) == line
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "memory_tokens = 9100",

@@ -10,6 +10,7 @@ from test_pc_windows import FakeDesktop
 
 from jarvis import __version__, control, modes, osskills, paths
 from jarvis import app as app_module
+from jarvis.activity import VOICE_VIA
 from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.app import (
     MAX_HINT_CHARS,
@@ -1262,6 +1263,7 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     assert all(without.get(name) is None for name in names)
     assert all(within.get(name) is not None for name in names)
     assert build(config).watch is not None
+    assert build(config, via=VOICE_VIA).watch is not None  # as `jarvis run` builds it
     assert build(config, via="ask").watch is None
     assert build(config, via="chat").watch is None
 

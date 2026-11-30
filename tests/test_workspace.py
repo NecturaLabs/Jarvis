@@ -426,7 +426,7 @@ def test_a_file_jarvis_made_is_changed_without_asking_until_someone_swaps_it(hom
     assert (workspace / "a.md").read_text(encoding="utf-8") == "two\n"
     assert _verdict(audit) == ("run", "class safe: a file Jarvis made in the workspace")
 
-    third, _ = _agent(ops, [_write("a.md", "three", "append"), DONE])
+    third, _ = _agent(ops, [_write("a.md", "three\n", "append"), DONE])
     assert _asked(third) == []
     assert (workspace / "a.md").read_text(encoding="utf-8") == "two\nthree\n"
 

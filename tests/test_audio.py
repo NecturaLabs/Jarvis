@@ -30,6 +30,7 @@ from jarvis.audio import (
     AppAudio,
     AudioError,
     FileWarmer,
+    GraphWatch,
     Microphone,
     Speaker,
     Vad,
@@ -630,7 +631,7 @@ def test_app_audio_takes_in_a_stream_the_app_starts_while_it_records() -> None:
     assert targets[0] == "42"
 
 
-def test_every_playing_stream_of_the_apps_is_followed_or_else_one_idle_one() -> None:
+def test_every_playing_stream_of_the_apps_is_followed_and_no_idle_one() -> None:
     playing = [
         _stream(1, "Discord", "Chromium", state="idle"),
         _stream(2, "Discord", "WEBRTC VoiceEngine"),
@@ -642,7 +643,7 @@ def test_every_playing_stream_of_the_apps_is_followed_or_else_one_idle_one() -> 
     ]
 
     assert playing_app_streams(playing, ["discord"]) == ["2", "3"]
-    assert playing_app_streams(idle, ["discord"]) == ["1"]
+    assert playing_app_streams(idle, ["discord"]) == []  # recorded once it plays (VB-1)
     assert playing_app_streams(playing, ["spotify"]) == []
 
 
@@ -2494,3 +2495,72 @@ def test_a_stopped_singer_ends_with_every_process_it_started(tmp_path: Path, how
         assert _gone(int(pid_file.read_text(encoding="ascii")))
     finally:
         _kill_recorded(pid_file)
+
+
+def _graph_script(*answers: object, then_s: float = 30.0) -> tuple[str, ...]:
+    """A stand-in for `pw-dump --monitor`: prints each answer, a little apart, then waits."""
+    lines = "\n".join(
+        f"print({json.dumps(json.dumps(answer, indent=2))}, flush=True); time.sleep(0.05)"
+        for answer in answers
+    )
+    return (sys.executable, "-c", f"import time\n{lines}\ntime.sleep({then_s})")
+
+
+def _until(condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    end = time.monotonic() + timeout_s
+    while not condition():
+        assert time.monotonic() < end, "the condition never came true"
+        time.sleep(0.01)
+
+
+def test_the_followed_graph_takes_changes_and_removals() -> None:
+    # One long-lived reader instead of a `pw-dump` every two seconds (VC-3).
+    first = [_stream(1, "Discord", "Chromium", state="idle"), _stream(2, "Discord", "x")]
+    running = {"id": 1, "info": {"state": "running"}}  # a change in part: merged
+    gone = {"id": 2, "info": None}
+    graph = GraphWatch(_graph_script(first, [running], [gone]))
+    graph.start()
+    try:
+        _until(lambda: (graph.objects() or [{}]) != [{}] and len(graph.objects() or []) == 1)
+        (left,) = graph.objects() or []
+    finally:
+        graph.stop()
+
+    assert left["id"] == 1
+    assert playing_app_streams([left], ["discord"]) == ["1"]  # its props kept, its state new
+    assert graph.objects() is None or graph.objects() == []
+
+
+def test_a_graph_follower_that_ended_is_started_again_and_says_it_is_down() -> None:
+    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x")], then_s=0.0))
+    graph.start()
+    try:
+        _until(lambda: graph.objects() is not None)
+        _until(lambda: graph.objects() is None)  # the reader ended: nothing is known meanwhile
+    finally:
+        graph.stop()
+
+
+def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looked: list[int] = []
+
+    def counted(objects: object, apps: list[str]) -> list[str]:
+        looked.append(1)
+        return playing_app_streams(objects, apps)
+
+    monkeypatch.setattr(audio_module, "playing_app_streams", counted)
+    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x", state="idle")]))
+    graph.start()
+    _until(lambda: graph.objects() is not None)
+    audio = AppAudio(["discord"], poll_s=0.01, graph=graph)
+    sessions = audio.sessions()
+    taken = threading.Thread(target=lambda: next(sessions, None), daemon=True)
+    taken.start()
+    time.sleep(0.3)  # thirty polls' worth without the graph
+    audio.stop()
+    graph.stop()
+    taken.join(5)
+
+    assert len(looked) == 1  # an idle stream is not recorded, and nothing changed

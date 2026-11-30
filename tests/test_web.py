@@ -7,6 +7,7 @@ the service clients talk to `httpx.MockTransport` with answers shaped like recor
 import gzip
 import socket
 import threading
+import time
 import tracemalloc
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,7 @@ from jarvis.web import guard
 from jarvis.web import page as page_module
 from jarvis.web.arctic import API, ArcticShift, RedditUnavailableError
 from jarvis.web.guard import (
+    WITHIN,
     BlockedDestinationError,
     PublicOnlyBackend,
     PublicOnlyTransport,
@@ -87,7 +89,14 @@ def _guarded(*answers: bytes) -> tuple[httpx.Client, Wire]:
 
 
 @pytest.mark.parametrize(
-    "address", ["93.184.215.14", "2606:4700::6810:84e5", "1.1.1.1", "64:ff9b::5db8:d70e"]
+    "address",
+    [
+        "93.184.215.14",
+        "2606:4700::6810:84e5",
+        "1.1.1.1",
+        "64:ff9b::5db8:d70e",
+        "::ffff:0:5db8:d70e",
+    ],
 )
 def test_public_addresses_are_public(address: str) -> None:
     assert is_public(address)
@@ -113,6 +122,8 @@ def test_public_addresses_are_public(address: str) -> None:
         "::5db8:d70e",
         "64:ff9b::a00:1",  # NAT64 for 10.0.0.1
         "64:ff9b::7f00:1",  # NAT64 for 127.0.0.1
+        "::ffff:0:7f00:1",  # the IPv4-translated form (SIIT) of 127.0.0.1
+        "::ffff:0:a00:1",  # ...and of 10.0.0.1
         "fec0::1",  # site-local, deprecated: Python calls it global, a network may still route it
         "feff:1::5",
         "not an address",
@@ -636,6 +647,77 @@ def test_a_page_that_trickles_in_is_stopped() -> None:
     assert now[0] <= READ_LIMIT_S + 2
 
 
+class _HeaderTrickle(httpcore.NetworkStream):
+    """Answers one header byte at a time, `pause` seconds apart, then a short body."""
+
+    def __init__(self, pause: float) -> None:
+        super().__init__()
+        head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nX-Pad: "
+        self._bytes = [bytes([b]) for b in head + b"a" * 30 + b"\r\n\r\nhi"]
+        self._pause = pause
+
+    @override
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        time.sleep(self._pause)
+        return self._bytes.pop(0) if self._bytes else b""
+
+    @override
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        pass
+
+    @override
+    def close(self) -> None:
+        pass
+
+
+@dataclass
+class _TrickleWire(Wire):
+    pause: float = 0.05
+
+    @override
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        self.connected.append((host, port))
+        return _HeaderTrickle(self.pause)
+
+
+def test_a_server_that_trickles_its_headers_is_stopped_at_the_read_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each read is far inside the per-read timeout, so only a total deadline can stop it: the
+    # headers take about 3 s to arrive, the deadline is 0.4 s.
+    monkeypatch.setattr(page_module, "READ_LIMIT_S", 0.4)
+    client = public_client(PublicOnlyBackend(_TrickleWire([]), resolve))
+
+    started = time.monotonic()
+    with pytest.raises(PageError, match="too long"):
+        PageReader(client).read("http://public.example/slow")
+
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_request_with_a_time_limit_stops_a_trickle_in_the_guard_itself() -> None:
+    client = public_client(PublicOnlyBackend(_TrickleWire([]), resolve))
+
+    started = time.monotonic()
+    with pytest.raises(httpx.ReadTimeout):
+        client.get("http://public.example/", extensions={WITHIN: 0.4})
+
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_request_without_a_time_limit_is_not_cut() -> None:
+    client = public_client(PublicOnlyBackend(_TrickleWire([], pause=0.0), resolve))
+
+    assert client.get("http://public.example/").text == "hi"
+
+
 def test_a_redirect_loop_counts_against_the_same_deadline() -> None:
     now = [0.0]
 
@@ -742,6 +824,20 @@ def test_a_charset_header_wins_over_the_one_the_page_declares() -> None:
     assert "Caf\u00e9 citric acid" in PageReader(client).read("http://public.example/a").text
 
 
+@pytest.mark.parametrize("name", ["hex", "base64", "zlib", "rot13", "idna", "undefined"])
+def test_a_charset_that_is_not_a_text_encoding_reads_as_utf_8(name: str) -> None:
+    # A header or a page names the codec; `hex` and `zlib` are not for text, `idna` and
+    # `undefined` fail on any body.
+    header = ARTICLE.replace(b"Citric acid", "Caf\u00e9 citric acid".encode())
+    meta = header.replace(b"<head>", f"<head><meta charset={name}>".encode())
+    for html, kind in ((header, f"text/html; charset={name}"), (meta, "text/html")):
+        client, _ = _guarded(_http("200 OK", html, Content_Type=kind))
+
+        text = PageReader(client).read("http://public.example/a").text
+
+        assert "Caf\u00e9 citric acid" in text
+
+
 def test_a_page_that_declares_no_charset_anywhere_is_read_as_utf_8() -> None:
     html = ARTICLE.replace(b"Citric acid", "Caf\u00e9 citric acid".encode())
     client, _ = _guarded(_http("200 OK", html, Content_Type="text/html"))
@@ -842,6 +938,50 @@ def test_a_page_picture_jarvis_may_not_open_is_left_out(content: str) -> None:
     client, _ = _guarded(_http("200 OK", _with_picture(content), Content_Type="text/html"))
 
     assert not PageReader(client).read("http://public.example/kettle").image
+
+
+# Addresses urlsplit accepts and httpx cannot make a request of (WEB-6).
+_UNOPENABLE = [
+    "http://a.com/\x7f",
+    "http://a.com/\x00",
+    "http://\u3002.com/",
+    "http://\xad.com/",
+    "http://xn--a.com/",
+    "http://ex\u2100mple.com/",
+]
+
+
+@pytest.mark.parametrize("url", _UNOPENABLE)
+def test_check_url_refuses_what_httpx_cannot_request(url: str) -> None:
+    with pytest.raises(PageError):
+        check_url(url)
+
+
+@pytest.mark.parametrize("url", _UNOPENABLE)
+def test_an_address_httpx_cannot_request_is_a_page_error_not_a_crash(url: str) -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(200)))
+
+    with pytest.raises(PageError):
+        PageReader(client).read(url)
+
+
+@pytest.mark.parametrize("failure", [httpx.InvalidURL("bad"), UnicodeError("bad host")])
+def test_an_address_that_fails_inside_the_request_is_a_page_error(failure: Exception) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise failure
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    with pytest.raises(PageError, match="couldn't be read"):
+        PageReader(client).read("http://public.example/")
+
+
+@pytest.mark.parametrize("location", _UNOPENABLE)
+def test_a_redirect_to_an_address_httpx_cannot_request_is_refused(location: str) -> None:
+    client, _ = _guarded(_http("302 Found", Location=location))
+
+    with pytest.raises(PageError):
+        PageReader(client).read("http://public.example/")
 
 
 @pytest.mark.parametrize(
@@ -1118,6 +1258,50 @@ def test_an_answer_over_the_cap_is_refused() -> None:
     assert read_capped(response, 2000) == b"x" * 2000
     with pytest.raises(ValueError, match="too large"):
         read_capped(httpx.Response(200, content=b"x" * 2001), 2000)
+
+
+def test_a_compressed_answer_is_cut_at_the_cap_before_it_is_inflated() -> None:
+    bomb = gzip.compress(b"a" * 20_000_000)  # a few KB that inflate to 20 MB in one chunk
+    client, _ = _guarded(
+        _http("200 OK", bomb, Content_Type="application/json", Content_Encoding="gzip")
+    )
+
+    tracemalloc.start()
+    try:
+        with (
+            client.stream("GET", "http://public.example/") as response,
+            pytest.raises(ValueError, match="too large"),
+        ):
+            read_capped(response, 100_000)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 5_000_000
+
+
+def test_a_compressed_answer_within_the_cap_is_read_whole() -> None:
+    body = b'{"a": 1}' * 1000
+    client, _ = _guarded(
+        _http(
+            "200 OK", gzip.compress(body), Content_Type="application/json", Content_Encoding="gzip"
+        )
+    )
+
+    with client.stream("GET", "http://public.example/") as response:
+        assert read_capped(response, 100_000) == body
+
+
+def test_a_broken_compressed_answer_is_a_decoding_error() -> None:
+    client, _ = _guarded(
+        _http("200 OK", b"not gzip", Content_Type="application/json", Content_Encoding="gzip")
+    )
+
+    with (
+        client.stream("GET", "http://public.example/") as response,
+        pytest.raises(httpx.DecodingError),
+    ):
+        read_capped(response, 100_000)
 
 
 def test_an_answer_that_trickles_in_is_stopped() -> None:

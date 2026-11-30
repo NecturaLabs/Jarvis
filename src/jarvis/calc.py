@@ -4,9 +4,9 @@ The model turns a sum the owner asked for, in whatever words, into an expression
 out. Only arithmetic is read: numbers, + - * / // % **, brackets, a few named functions and
 constants. The text is parsed into Python's syntax tree and walked here,
 never run: a name, attribute, call or value outside that list is refused before anything is
-worked out. Sums are kept as exact fractions (0.1 + 0.2 is 0.3); a square root, logarithm or
-other function that has no exact value gives a float. Every step is bounded, so no expression can
-hang Jarvis or fill its memory.
+worked out. Sums are kept as exact fractions, a decimal read from the digits written (0.1 + 0.2 is
+0.3); a square root, logarithm or other function that has no exact value gives a float. Every step
+is bounded, so no expression can hang Jarvis or fill its memory.
 """
 
 import ast
@@ -14,7 +14,7 @@ import math
 import re
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import wording
 from jarvis.config import FormatConfig
@@ -32,6 +32,8 @@ NEAR_ONE = (Fraction(1, 2), Fraction(2))  # where a logarithm is worked out from
 MAX_FACTORIAL = 1000
 SIGNIFICANT = 10  # digits in an answer that is not a whole number
 EXACT_DIGITS = 20  # a whole number up to this long is given in full
+SNAP_ULPS = 4  # a sin, cos or tan this close to a whole number is that number
+SNAP_LIMIT = 1e-9  # ...however large the argument
 
 type Number = Fraction | float
 
@@ -181,6 +183,36 @@ def _float_function(function: Callable[[float], float]) -> Callable[[Number], Nu
     return call
 
 
+def _snapped(value: float, argument: float) -> Number:
+    """Return the whole number `value` is within a few ulps of, else `value`.
+
+    The ulps are the argument's own (sin(pi) is 1.2e-16 because pi is a float), never more than
+    SNAP_LIMIT: a result that small beside a huge argument is not rounding noise.
+    """
+    nearest = round(value)
+    if abs(value - nearest) <= min(SNAP_ULPS * math.ulp(argument), SNAP_LIMIT):
+        return Fraction(nearest)
+    return value
+
+
+def _trigonometric(function: Callable[[float], float]) -> Callable[[Number], Number]:
+    def call(x: Number) -> Number:
+        value = _float_call(function, x)
+        return _snapped(value, float(x))
+
+    return call
+
+
+_cos = _trigonometric(math.cos)
+
+
+def _tan(x: Number) -> Number:
+    if _cos(x) == 0:
+        msg = "undefined"
+        raise CalcError(msg)
+    return _trigonometric(math.tan)(x)
+
+
 def _log10(x: Number) -> Number:
     return _log(x, Fraction(10))
 
@@ -206,9 +238,9 @@ _FUNCTIONS: dict[str, tuple[Callable[..., Number], int, int]] = {
     "log10": (_log10, 1, 1),
     "log2": (_log2, 1, 1),
     "exp": (_float_function(math.exp), 1, 1),
-    "sin": (_float_function(math.sin), 1, 1),
-    "cos": (_float_function(math.cos), 1, 1),
-    "tan": (_float_function(math.tan), 1, 1),
+    "sin": (_trigonometric(math.sin), 1, 1),
+    "cos": (_cos, 1, 1),
+    "tan": (_tan, 1, 1),
     "radians": (_float_function(math.radians), 1, 1),
     "degrees": (_float_function(math.degrees), 1, 1),
     "factorial": (_factorial, 1, 1),
@@ -278,7 +310,25 @@ def _call(node: ast.Call) -> Number:
     return function(*(_value(arg) for arg in node.args))
 
 
+_EXPONENT = re.compile(r"[eE]([-+]?[\d_]+)")
+
+
+def _written(text: str) -> Fraction:
+    """Return the decimal `text` exactly (0.1 is one tenth, 1e-20 is not 0).
+
+    Raises:
+        CalcError: its power of ten is past MAX_EXPONENT.
+    """
+    found = _EXPONENT.search(text)
+    if found and abs(int(found.group(1))) > MAX_EXPONENT:
+        msg = "the number is too big to work out"
+        raise CalcError(msg)
+    return Fraction(text)
+
+
 def _constant(value: object) -> Number:
+    if isinstance(value, Fraction):  # a decimal `_parse` read from its digits
+        return _checked(value)
     if isinstance(value, bool) or not isinstance(value, int | float):
         msg = "only numbers are worked out"
         raise CalcError(msg)
@@ -287,7 +337,7 @@ def _constant(value: object) -> Number:
     if math.isinf(value):
         msg = "the number is too big to work out"
         raise CalcError(msg)
-    return _checked(Fraction(repr(value)))  # 0.1 is one tenth, as written
+    return _checked(Fraction(repr(value)))
 
 
 def _value(node: ast.expr) -> Number:
@@ -336,10 +386,12 @@ def _postfix_factorials(text: str) -> str:
     return text
 
 
-_NUMBER = r"\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
-# 15% is fifteen hundredths, and so is 15% + 80 (the % touches its number); 17 % 5, 17 % -5 and
-# 17%5 are remainders. A % with no number or bracket after it can only be a percentage.
-_PERCENT = re.compile(rf"({_NUMBER})(?:%(?!\s*[\d(.])|\s*%(?!\s*[-+\d(.]))")
+_NUMBER = r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+# 15% is fifteen hundredths, and so is 15% + 80 (the % touches its number); 17 % 5, 17 % -5, 17%5
+# and 17 % pi are remainders. A % with no number, bracket or name after it can only be a
+# percentage. 7%-3 touches both sides and could be either, so it is refused.
+_PERCENT = re.compile(rf"({_NUMBER})(?:%(?!\s*[\d(.a-zA-Z_])|\s*%(?!\s*[-+\d(.a-zA-Z_]))")
+_PERCENT_MINUS = re.compile(rf"(?<![\w.])(?:{_NUMBER})%-(?=[\d(.a-zA-Z_])")
 _LEADING_ZERO = re.compile(r"(?<![\w.])0\d")  # 000 or 007: a thousands group read as a number
 _SPOKEN = {  # signs as people type or paste them
     "\u00d7": "*",  # multiplication sign
@@ -356,6 +408,9 @@ def _normalised(expression: str) -> str:
     for said, written in _SPOKEN.items():
         text = text.replace(said, written)
     text = re.sub(r"\bmod\b", "%", text)
+    if _PERCENT_MINUS.search(text):
+        msg = "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3"
+        raise CalcError(msg)
     text = _PERCENT.sub(r"(\1/100)", text)
     return _postfix_factorials(text)
 
@@ -387,9 +442,15 @@ def _parse(expression: str) -> ast.expr:
     except SyntaxError as exc:
         msg = f'"{expression}" is not an expression that can be read'
         raise UnreadableError(msg) from exc
-    if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_NODES:
         msg = "the expression is too long"
         raise UnreadableError(msg)
+    for node in nodes:  # a float came from the digits written: take its value from them
+        if isinstance(node, ast.Constant) and type(node.value) is float:
+            written = ast.get_source_segment(text, node)
+            if written and not math.isinf(node.value):
+                cast("Any", node).value = _written(written)  # `_constant` takes a Fraction
     return tree.body
 
 

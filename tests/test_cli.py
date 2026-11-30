@@ -2027,7 +2027,15 @@ def _cmd_run(
     switcher: SimpleNamespace | None = None,
 ) -> tuple[_Run, int]:
     run = run or _Run()
-    for name in ("Microphone", "Speaker", "Vad", "WakeWord", "AppAudio", "VoxtypeWatch"):
+    for name in (
+        "Microphone",
+        "Speaker",
+        "Vad",
+        "WakeWord",
+        "AppAudio",
+        "GraphWatch",
+        "VoxtypeWatch",
+    ):
         monkeypatch.setattr(audio_module, name, run.maker(name))
 
     def no_voice(*_args: object, **_kwargs: object) -> None:
@@ -2194,6 +2202,9 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     assert mic.started
     assert all(part.stopped.is_set() for part in (mic, speaker, pc_audio))
     assert run.loops[0]["pc"] is not None
+    (graph,) = run.kinds["GraphWatch"]  # one follower of PipeWire's graph, handed to the finder
+    assert graph.started
+    assert pc_audio.kwargs["graph"] is graph
 
 
 @pytest.mark.parametrize("mode_lock_error", [False, True])

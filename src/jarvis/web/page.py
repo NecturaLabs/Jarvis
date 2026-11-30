@@ -20,13 +20,17 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from types import ModuleType
 
 MAX_REDIRECTS = 5
-# A whole read, every redirect and chunk. A hop begun just before it may still spend its own DNS,
-# connect and read timeouts, so the worst case is about 45 s, inside the agent's 90 s.
+# A whole read, every redirect, header and chunk: the guard's connection ends each read at it, so
+# a server that sends a byte at a time cannot go past. A hop begun just before it may still spend
+# its DNS lookup (5 s) and its connect and read timeouts, cut at it: the worst case is about 20 s,
+# inside the agent's 90 s.
 READ_LIMIT_S = 15.0
 MAX_TITLE = 160
 MAX_BYTES = 2_000_000
@@ -98,18 +102,13 @@ def _inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
     Raises:
         PageError: a compression other than gzip or deflate.
     """
-    name = encoding.strip().lower()
-    if name in {"", "identity"}:
-        return None
-    if name in {"gzip", "x-gzip"}:
-        return _Gunzip()
-    if name == "deflate":
-        return zlib.decompressobj().decompress
-    msg = "the page came in a compression Jarvis doesn't read"
-    raise PageError(msg)
+    try:
+        return inflater(encoding)
+    except UnknownCompressionError as exc:
+        msg = "the page came in a compression you can't read"
+        raise PageError(msg) from exc
 
 
-_GZIP_BITS = zlib.MAX_WBITS | 16
 # A page's own word on its text encoding, in its first bytes: `<meta charset=...>` or the
 # `http-equiv` form's `content="...; charset=..."` (the HTML standard's prescan reads 1024).
 _DECLARED = re.compile(
@@ -119,34 +118,11 @@ _PRESCAN = 1024
 _BOMS = ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"))
 
 
-class _Gunzip:
-    """Inflates a gzip body member after member: one file may be several joined together."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._member = zlib.decompressobj(wbits=_GZIP_BITS)
-
-    def __call__(self, data: bytes, max_length: int) -> bytes:
-        """Return at most `max_length` bytes inflated from `data` and what came before it.
-
-        A body that is not gzip, or is broken, raises zlib's own error.
-        """
-        out = b""
-        while data and len(out) < max_length:
-            if self._member.eof:
-                if not data.strip(b"\0"):
-                    break  # zeros padding the end of the file
-                self._member = zlib.decompressobj(wbits=_GZIP_BITS)
-            out += self._member.decompress(data, max_length - len(out))
-            data = self._member.unused_data if self._member.eof else b""
-        return out
-
-
 def _charset(data: bytes, kind: str, header: str | None) -> str:
     """Return the text encoding of a body.
 
     The header's, else a byte order mark's, else the page's own declaration, else UTF-8; one
-    Python does not know counts as none.
+    Python does not know, or that is not a text encoding (`hex`, `zlib`), counts as none.
     """
     found = header
     if not found:
@@ -155,21 +131,35 @@ def _charset(data: bytes, kind: str, header: str | None) -> str:
         declared = _DECLARED.search(data[:_PRESCAN])
         found = declared.group(1).decode("ascii") if declared else None
     try:
-        return codecs.lookup(found).name if found else "utf-8"
+        if not found:
+            return "utf-8"
+        name = codecs.lookup(found).name
+        b"".decode(name)  # a LookupError for a codec that does not make text
     except LookupError:
         return "utf-8"
+    return name
+
+
+def _decoded(data: bytes, encoding: str) -> str:
+    """Return `data` as text in `encoding`, or as UTF-8 when it does not decode (`idna`)."""
+    try:
+        return data.decode(encoding, errors="replace")
+    except LookupError, UnicodeError:
+        return data.decode("utf-8", errors="replace")
 
 
 def check_url(url: str) -> str:
     """Return `url` when it is a plain http or https address Jarvis may open.
 
     Raises:
-        PageError: another scheme, a user name or password, an unusual port or no host.
+        PageError: another scheme, a user name or password, an unusual port, no host, or an
+            address the web client cannot make a request of.
     """
     try:
         parts = urlsplit(url)
         port = parts.port
-    except ValueError as exc:
+        _ = httpx.URL(url).host  # what the client will do with it, which urlsplit does not say
+    except (ValueError, httpx.InvalidURL, UnicodeError) as exc:
         msg = "that address is not a valid web address"
         raise PageError(msg) from exc
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -469,7 +459,7 @@ class PageReader:
                 has no readable text.
         """
         body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False)
-        text = body.data.decode(_charset(body.data, body.kind, body.encoding), errors="replace")
+        text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
         if body.kind == "text/plain":
             return Page(body.url, "", " ".join(text.split()))
         title, main, image = _extract(text, body.url)
@@ -553,7 +543,10 @@ class PageReader:
         """
         try:
             headers = {"Accept": accept, "Accept-Encoding": "gzip, deflate"}
-            with self._client().stream("GET", url, headers=headers) as resp:
+            # The guard's client ends the whole answer, headers too, at the deadline; a server
+            # that sends one header byte at a time never trips its per-read timeout.
+            within = {WITHIN: max(deadline - self._clock(), 0.0)}
+            with self._client().stream("GET", url, headers=headers, extensions=within) as resp:
                 return self._body(resp, kinds, limit, deadline=deadline)
         except httpx.ConnectError as exc:
             msg = "that site can't be reached from here"
@@ -561,7 +554,7 @@ class PageReader:
         except httpx.TimeoutException as exc:
             msg = "the page took too long to answer"
             raise PageError(msg) from exc
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
             msg = "the page couldn't be read"
             raise PageError(msg) from exc
 
