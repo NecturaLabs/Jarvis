@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply without words after a step that worked and one that failed, ran badly or may not have gone
+  through is no longer "Done."; and a look-up is freed to be repeated only by a step that actually ran, not
+  by an unknown tool or a refused call.
 - When the model stops answering, or the request runs out of room, after Jarvis already did something, the
   reply says what was done first, so you do not repeat a message already sent.
 - A step that may or may not have gone through (a timeout after sending) is remembered as "uncertain", not

@@ -994,6 +994,7 @@ def test_a_wake_heard_in_pc_audio_while_capturing_makes_the_request_pc_audio() -
     _run(loop)
 
     assert agent.calls == [("pause the music", Origin.PC_AUDIO)]
+    assert agent.commands == [Reach.ANY]  # PC audio keeps asking for the owner's yes (ADR 0003)
 
 
 def test_a_new_pc_wake_does_not_erase_the_mic_requests_pc_origin() -> None:
@@ -1060,6 +1061,7 @@ def test_the_direct_pc_capture_is_kept_when_the_wake_echoes_into_the_microphone(
 
     _run(loop)
 
+    assert agent.commands == [Reach.ANY]
     assert agent.calls == [("direct", Origin.PC_AUDIO)]
 
 
@@ -4440,6 +4442,7 @@ def test_a_due_request_added_beside_outside_text_runs_with_that_text_counted() -
     assert agent.calls[0][1] is Origin.OWNER_SPEECH
     assert agent.steered == [frozenset({"web"})]
     assert agent.scheduled == [True]  # its words are the model's, not the owner's own
+    assert agent.commands == [Reach.ANY]
     due = next(e for e in audit.events if e["event"] == "schedule_due")
     assert (due["foreign"], due["outside"]) == (False, ["web"])
 

@@ -1415,7 +1415,7 @@ class VoiceLoop:
         finally:
             self._mic_wake = None
 
-    def _capture_mic(self, wake_at: float, commands: Reach = Reach.ANY) -> None:
+    def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
         threading.Thread(target=self._prewarm, daemon=True).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
@@ -1483,7 +1483,7 @@ class VoiceLoop:
         wake_at: float | None = None,
         capture_s: float = 0.0,
         follow_up: bool = False,
-        commands: Reach = Reach.ANY,
+        commands: Reach = Reach.NONE,
     ) -> None:
         """Transcribe one captured request and speak the agent's reply.
 
@@ -1512,7 +1512,7 @@ class VoiceLoop:
         wake_at: float | None,
         capture_s: float,
         follow_up: bool = False,
-        commands: Reach = Reach.ANY,
+        commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
         log.debug("levels: %s", levels(samples).summary())
@@ -1586,7 +1586,7 @@ class VoiceLoop:
         scheduled: bool = False,
         input_recording: str = "",
         pc_audio_at: float | None = None,
-        commands: Reach = Reach.ANY,
+        commands: Reach = Reach.NONE,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
@@ -1898,7 +1898,9 @@ class VoiceLoop:
                 return
             origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
             self._outcome = None
-            self._think(scheduled_request(job), origin, job.outside, scheduled=True)
+            self._think(
+                scheduled_request(job), origin, job.outside, scheduled=True, commands=Reach.ANY
+            )
             outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
         finally:
             self._note_run(job, outcome)
@@ -2155,7 +2157,7 @@ class VoiceLoop:
                 if answered is not None:
                     answered.set()
             return
-        self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at)
+        self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at, commands=Reach.ANY)
 
     def run(self, should_stop: Callable[[], bool] = lambda: False) -> None:
         """Listen for the wake word and handle requests until `should_stop` is true.

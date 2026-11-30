@@ -515,11 +515,11 @@ def _out_of_time(turn: _Turn) -> str:
 
 def _nothing_said(turn: _Turn) -> str:
     """Say what the owner hears when the model had no words after a request's work."""
+    if turn.uncertain:
+        return MAYBE_DONE
     if turn.clean:
         return "Done."
-    if turn.succeeded:
-        return NOT_CLEAN
-    return MAYBE_DONE if turn.uncertain else NO_ANSWER
+    return NOT_CLEAN if turn.succeeded else NO_ANSWER
 
 
 def _after_acting(turn: _Turn, said: str) -> str:
@@ -1409,7 +1409,8 @@ class _Turn:
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
-    clean: bool = False  # an action's result was `ok` (`succeeded` also holds one that ran, not ok)
+    clean: bool = False  # an action's result was `ok` and no tried action failed or was unsure
+    spoiled: bool = False  # a tried action did not succeed: `clean` stays false from then on
     uncertain: bool = False  # an action may or may not have gone through (`Result.uncertain`)
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
@@ -2919,7 +2920,7 @@ class Agent:
         """
         if turn.last:
             return TOO_MANY_STEPS
-        if turn.clean:
+        if turn.clean and not turn.uncertain:
             return "Done."
         if turn.wordless:
             return _nothing_said(turn)
@@ -2947,7 +2948,7 @@ class Agent:
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
-        if turn.succeeded or not claims_action(reply):
+        if (turn.succeeded and not turn.uncertain) or not claims_action(reply):
             return reply
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
@@ -3013,15 +3014,16 @@ class Agent:
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
-    def _note_tried(turn: _Turn) -> None:
+    def _note_tried(turn: _Turn, *, ran: bool) -> None:
         """Note that a call that could change something was tried, in the turn and the request.
 
-        What a look-up read may have changed, so it may be made again: reading, acting and reading
-        again to check is no loop.
+        When it `ran`, what a look-up read may have changed, so it may be made again: reading,
+        acting and reading again to check is no loop. A call that never ran frees nothing.
         """
         turn.tried = True
-        turn.seen -= turn.reads
-        turn.reads.clear()
+        if ran:
+            turn.seen -= turn.reads
+            turn.reads.clear()
         if turn.request is not None:
             turn.request.note_action()
 
@@ -3064,11 +3066,13 @@ class Agent:
                 turn.looked.append(f"{name} {asked}")
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
         if tried and not going_on and (op is None or op.side_effect):
-            self._note_tried(turn)
+            self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
             turn.uncertain = turn.uncertain or result.uncertain
+            turn.spoiled = turn.spoiled or (op is not None and not result.ok)
+            turn.clean = turn.clean and not turn.spoiled
             if op is not None and (result.ok or result.acted):
                 turn.succeeded = True
-                turn.clean = turn.clean or result.ok
+                turn.clean = (turn.clean or result.ok) and not turn.spoiled
                 if result.spoken:
                     turn.done.append(result.spoken)
         text = self._with_look(result, turn)

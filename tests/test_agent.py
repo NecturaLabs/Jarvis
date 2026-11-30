@@ -6018,3 +6018,70 @@ def test_a_wordless_answer_after_an_uncertain_outcome_does_not_say_done() -> Non
     agent, _ = _agent(model, [Counter().op("send", error=UncertainOutcomeError("timeout"))])
 
     assert agent.handle("send it", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_a_wordless_answer_after_an_ok_action_then_an_uncertain_one_is_not_done() -> None:
+    model = ScriptedModel([_call("pause"), _call("send", call_id="c2"), _say(""), _say("")])
+    counter = Counter()
+    send = counter.op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [counter.op("pause"), send])
+
+    assert agent.handle("do both", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_a_wordless_answer_after_an_ok_action_then_one_that_ran_badly_is_not_done() -> None:
+    """The edit-then-failing-tests case of AG-7."""
+    model = ScriptedModel([_call("edit"), _call("run_command", call_id="c2"), _say(""), _say("")])
+    agent, _ = _agent(model, [Counter().op("edit"), _ran_but_failed()])
+
+    assert agent.handle("edit and test", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_wordless_answer_after_a_failure_then_an_ok_action_is_not_done() -> None:
+    def refuse(_args: dict[str, Any]) -> Result:
+        return Result("Refused: no.", ok=False)
+
+    nope = Operation("mute", "mute", {"type": "object", "properties": {}}, refuse)
+    model = ScriptedModel([_call("mute"), _call("pause", call_id="c2"), _say(""), _say("")])
+    agent, _ = _agent(model, [nope, Counter().op("pause")])
+
+    assert agent.handle("pause and mute", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_claim_after_an_ok_action_then_an_uncertain_one_is_still_challenged() -> None:
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _call("send", call_id="c2"),
+            _say("Sent."),
+            _say("The pause worked; the send may not have."),
+        ]
+    )
+    counter = Counter()
+    send = counter.op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [counter.op("pause"), send])
+
+    reply = agent.handle("do both", NO_CONFIRM)
+
+    assert model.seen[3][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
+    assert reply == "The pause worked; the send may not have."
+
+
+def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a"}, "c1"),
+            _call("bogus", {}, "c2"),
+            _call("read_file", {"q": "a"}, "c3"),
+            _call("bogus", {}, "c4"),
+            _call("read_file", {"q": "a"}, "c5"),
+            _say("It says x."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False)])
+
+    agent.handle("read a", NO_CONFIRM)
+
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)
