@@ -20,6 +20,7 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    Result,
     UncertainOutcomeError,
     validate_args,
 )
@@ -88,6 +89,14 @@ class FakeSpotify:
     )
     requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
     clock: Clock = field(default_factory=Clock)
+    after_skip: list[dict[str, Any] | None] = field(
+        default_factory=list[dict[str, Any] | None]
+    )  # the state each skip leads to; Spotify shows it a moment later
+    lag_reads: int = 0  # state reads after a skip that still show the state from before it
+    _arriving: list[dict[str, Any] | None] = field(
+        default_factory=list[dict[str, Any] | None], repr=False
+    )
+    _lag_left: int = field(default=0, repr=False)
 
     def script(self, method: str, path: str, *answers: Answer) -> None:
         """Answer the next requests to `method path` with `answers` before the normal route."""
@@ -133,6 +142,10 @@ class FakeSpotify:
             wanted = json.loads(request.content)["device_ids"]
             for device in self.devices:
                 device["is_active"] = device["id"] in wanted
+        skipping = method == "POST" and path in {"/me/player/next", "/me/player/previous"}
+        if skipping and self.after_skip:
+            self._arriving = [self.after_skip.pop(0)]
+            self._lag_left = self.lag_reads
         if method in {"PUT", "POST", "DELETE"}:
             return httpx.Response(204)
         return self._read(path, request)
@@ -156,6 +169,9 @@ class FakeSpotify:
             "/me/player/queue": {"currently_playing": self.playing_item, "queue": self.queue_items},
         }
         if path == "/me/player":
+            if self._arriving and self._lag_left <= 0:
+                self.state = self._arriving.pop()
+            self._lag_left -= 1
             if self.state is None:
                 return httpx.Response(204)
             return httpx.Response(200, json=self.state)
@@ -209,11 +225,13 @@ def build_ops(
         # ruff: ignore[suspicious-non-cryptographic-random-usage] - song order
         rng=random.Random(7) if seeded else None,
         clock=fake.clock,
+        sleep=fake.clock.sleep,
     )
 
 
 GLASS_HARBOR = {"name": "Glass Harbor", "uri": "spotify:artist:glassharbor"}
 LOW_TIDE = _track("Low Tide", "Glass Harbor", "spotify:track:lowtide")
+NIGHT_FERRY = _track("Night Ferry", "Glass Harbor", "spotify:track:ferry")
 
 
 @pytest.mark.parametrize("heard", ["grass harbor", "glass harbour", "glass arbor"])
@@ -546,6 +564,76 @@ def test_a_public_playlist_is_played_when_the_owner_has_none_like_it(tmp_path: P
     assert fake.played == [{"context_uri": "spotify:playlist:public"}]
 
 
+@pytest.mark.parametrize("name", ["spotify_set_volume", "spotify_change_volume"])
+def test_the_volume_descriptions_say_they_change_spotifys_volume_not_the_pcs(
+    tmp_path: Path, name: str
+) -> None:
+    # "Volume up to 75 percent on Spotify" turned up the PC instead.
+    description = find_op(build_ops(FakeSpotify(), tmp_path), name).description
+
+    assert "Spotify's own volume" in description
+    assert "not the PC's" in description
+    assert "pc_volume" in description
+
+
+def test_a_genre_request_plays_a_playlist_and_never_an_artist_named_like_it(
+    tmp_path: Path,
+) -> None:
+    rock_music = {"name": "Rock Music", "uri": "spotify:artist:rockmusic"}
+    fake = FakeSpotify(
+        search={
+            "artist": [rock_music],
+            "playlist": [{"name": "Rock Classics", "uri": "spotify:playlist:rockclassics"}],
+        }
+    )
+    play = find_op(build_ops(fake, tmp_path), "spotify_play")
+
+    args = validate_args(play, {"kind": "genre", "query": "rock music"})
+    assert play.prepare is not None
+    result = play.run(play.prepare(args))
+
+    assert result.ok
+    assert fake.played == [{"context_uri": "spotify:playlist:rockclassics"}]
+    assert [kind for _query, kind in fake.searches] == ["playlist"]
+
+
+def test_a_genre_request_prefers_the_owners_own_playlist_of_that_name(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        playlists=[{"name": "Rock", "uri": "spotify:playlist:mine"}],
+        search={"playlist": [{"name": "Rock Classics", "uri": "spotify:playlist:public"}]},
+    )
+
+    build_ops(fake, tmp_path).play({"query": "rock", "kind": "genre"})
+
+    assert fake.played == [{"context_uri": "spotify:playlist:mine"}]
+
+
+def test_a_genre_nothing_matches_says_so_after_a_playlist_search(tmp_path: Path) -> None:
+    fake = FakeSpotify()
+
+    result = build_ops(fake, tmp_path).play({"query": "zzz", "kind": "genre"})
+
+    assert not result.ok
+    assert result.text.startswith("Failed: nothing on Spotify matched")
+    assert [kind for _query, kind in fake.searches] == ["playlist"]
+
+
+def test_a_genre_is_asked_about_as_some_of_it(tmp_path: Path) -> None:
+    play = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_play")
+
+    assert play.spoken_summary({"kind": "genre", "query": "rock"}) == "play some rock"
+    found = {"kind": "genre", "query": "rock", "found": "playlist", "name": "Rock Classics"}
+    assert play.spoken_summary(found) == "play the playlist Rock Classics"
+
+
+def test_the_play_description_sends_a_genre_or_mood_to_the_genre_kind(tmp_path: Path) -> None:
+    play = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_play")
+
+    assert "genre" in play.parameters["properties"]["kind"]["enum"]
+    assert "kind=genre" in play.description
+    assert "named" in play.description  # an artist only when a person or band is named
+
+
 def test_my_playlist_never_falls_back_to_a_public_one(tmp_path: Path) -> None:
     fake = FakeSpotify(
         playlists=[{"name": "Gym", "uri": "spotify:playlist:mine"}],
@@ -639,7 +727,7 @@ def test_liked_songs_need_no_query(tmp_path: Path) -> None:
     assert fake.played == [{"uris": ["spotify:track:1"]}]
 
 
-@pytest.mark.parametrize("kind", ["track", "album", "artist", "playlist"])
+@pytest.mark.parametrize("kind", ["track", "album", "artist", "playlist", "genre"])
 def test_every_other_kind_says_to_name_what_to_play(tmp_path: Path, kind: str) -> None:
     fake = FakeSpotify()
     play = find_op(build_ops(fake, tmp_path), "spotify_play")
@@ -829,12 +917,18 @@ def inactive_pc(name: str = "pc", device_id: str = "d1") -> dict[str, Any]:
 
 
 def playing_state(
-    *, playing: bool = True, volume: int | None = 40, supports_volume: bool = True
+    *,
+    playing: bool = True,
+    volume: int | None = 40,
+    supports_volume: bool = True,
+    item: dict[str, Any] | None = None,
+    progress_ms: int = 0,
 ) -> dict[str, Any]:
     return {
         "is_playing": playing,
         "currently_playing_type": "track",
-        "item": LOW_TIDE,
+        "item": item or LOW_TIDE,
+        "progress_ms": progress_ms,
         "device": {**PC, "volume_percent": volume, "supports_volume": supports_volume},
         "shuffle_state": False,
     }
@@ -2271,7 +2365,12 @@ WIRE = list(starmap(WireCase, _WIRE_ROWS))
 
 @pytest.mark.parametrize("case", WIRE, ids=lambda c: f"{c.name}-{c.args}")
 def test_every_operation_sends_the_documented_request(tmp_path: Path, case: WireCase) -> None:
-    fake = FakeSpotify(search=WIRE_SEARCH, saved=[LOW_TIDE], state=playing_state(volume=40))
+    fake = FakeSpotify(
+        search=WIRE_SEARCH,
+        saved=[LOW_TIDE],
+        state=playing_state(volume=40),
+        after_skip=[playing_state(volume=40, item=NIGHT_FERRY)],
+    )
     operation = find_op(build_ops(fake, tmp_path, SpotifyConfig()), case.name)
 
     result = operation.run(operation.prepare(case.args) if operation.prepare else case.args)
@@ -2323,7 +2422,7 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
             "properties": {
                 "artist": {"maxLength": 120, "type": "string"},
                 "kind": {
-                    "enum": ["track", "album", "artist", "playlist", "liked"],
+                    "enum": ["track", "album", "artist", "playlist", "genre", "liked"],
                     "type": "string",
                 },
                 "mine": {"type": "boolean"},
@@ -2538,32 +2637,140 @@ def test_the_queue_size_limit_follows_the_owners_setting(tmp_path: Path) -> None
     assert queue.parameters["properties"]["count"]["maximum"] == 7
 
 
+# --- A skip says what plays now ---
+
+
+def _skip(
+    tmp_path: Path, fake: FakeSpotify, name: str, args: dict[str, Any] | None = None
+) -> Result:
+    op = find_op(build_ops(fake, tmp_path), name)
+    return op.run(validate_args(op, args or {}))
+
+
+@pytest.mark.parametrize(
+    ("name", "said", "spoken"),
+    [
+        ("spotify_next", "Skipped to the next track.", "Skipped to Night Ferry by Glass Harbor."),
+        ("spotify_previous", "Went back a track.", "Back to Night Ferry by Glass Harbor."),
+    ],
+)
+def test_a_skip_names_the_track_that_plays_now(
+    tmp_path: Path, name: str, said: str, spoken: str
+) -> None:
+    fake = FakeSpotify(state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)])
+
+    result = _skip(tmp_path, fake, name)
+
+    assert result.ok
+    assert result.text == "Night Ferry by Glass Harbor"
+    assert result.origin is Origin.SPOTIFY  # the title is Spotify's text, kept as data
+    assert result.note == f"{said} The track above is playing now."
+    assert result.spoken == spoken
+
+
+def test_a_skip_waits_for_spotify_to_show_the_new_track(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)], lag_reads=2
+    )
+    started = fake.clock.now
+
+    result = _skip(tmp_path, fake, "spotify_next")
+
+    assert result.text == "Night Ferry by Glass Harbor"
+    assert fake.clock.now - started <= 2  # a bounded wait
+
+
+def test_a_skip_that_still_shows_the_old_track_says_so_after_a_bounded_wait(
+    tmp_path: Path,
+) -> None:
+    fake = FakeSpotify(state=playing_state())
+    started = fake.clock.now
+
+    result = _skip(tmp_path, fake, "spotify_next")
+
+    assert not result.ok
+    assert result.acted  # the skip was sent
+    assert result.origin is Origin.TOOL_STATUS
+    assert result.text.startswith("Uncertain: the skip was sent, but Spotify still shows")
+    assert not result.spoken  # the model words it
+    assert fake.clock.now - started <= 3
+
+
+def test_previous_that_restarted_the_track_says_it_did_not_go_back(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        state=playing_state(progress_ms=95_000),
+        after_skip=[playing_state(progress_ms=300)],
+    )
+
+    result = _skip(tmp_path, fake, "spotify_previous")
+
+    assert not result.ok
+    assert result.acted
+    assert result.text.startswith("Failed: previous restarted the current track")
+    assert "go back a track" in result.text
+    assert "Low Tide" not in result.text  # no outside text: the owner knows what plays
+
+
+def test_a_skip_whose_new_track_cannot_be_read_still_counts_as_done(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(), after_skip=[None])
+
+    result = _skip(tmp_path, fake, "spotify_next")
+
+    assert result.ok
+    assert result.origin is Origin.TOOL_STATUS
+    assert result.text == "Skipped to the next track. Which track plays now could not be read."
+    assert result.spoken == "Skipped to the next track."
+
+
+def test_a_skip_still_names_the_track_when_the_one_before_could_not_be_read(
+    tmp_path: Path,
+) -> None:
+    fake = FakeSpotify(state=None, after_skip=[playing_state(item=NIGHT_FERRY)])
+
+    result = _skip(tmp_path, fake, "spotify_next")
+
+    assert result.ok
+    assert result.text == "Night Ferry by Glass Harbor"
+
+
+def test_a_skip_reads_the_player_only_after_sending_it(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)])
+
+    _skip(tmp_path, fake, "spotify_next")
+
+    sent = [(r.method, r.url.path.removeprefix("/v1")) for r in fake.requests]
+    assert sent[0] == ("GET", "/me/player")  # what plays before the skip
+    assert sent.index(("POST", "/me/player/next")) == 1
+    assert sent[-1] == ("GET", "/me/player")
+
+
 # --- Skipping several tracks ---
 
 
 @pytest.mark.parametrize(
-    ("name", "path", "text"),
+    ("name", "path", "said"),
     [
         ("spotify_next", "/me/player/next", "Skipped 3 tracks."),
         ("spotify_previous", "/me/player/previous", "Went back 3 tracks."),
     ],
 )
-def test_a_count_skips_that_many_tracks(tmp_path: Path, name: str, path: str, text: str) -> None:
-    fake = FakeSpotify(state=playing_state())
+def test_a_count_skips_that_many_tracks(tmp_path: Path, name: str, path: str, said: str) -> None:
+    fake = FakeSpotify(state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)])
     op = find_op(build_ops(fake, tmp_path), name)
 
     result = op.run(validate_args(op, {"count": 3}))
 
     assert result.ok
-    assert result.text == text
+    assert result.text == "Night Ferry by Glass Harbor"
+    assert result.note == f"{said} The track above is playing now."
     assert len(fake.calls("POST", path)) == 3
 
 
 def test_skipping_is_one_track_without_a_count(tmp_path: Path) -> None:
-    fake = FakeSpotify(state=playing_state())
+    fake = FakeSpotify(state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)])
     op = find_op(build_ops(fake, tmp_path), "spotify_next")
 
-    assert op.run(validate_args(op, {})).spoken == "Skipped to the next track."
+    assert op.run(validate_args(op, {})).spoken == "Skipped to Night Ferry by Glass Harbor."
     assert len(fake.calls("POST", "/me/player/next")) == 1
 
 

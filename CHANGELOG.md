@@ -565,6 +565,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   window, the line `jarvis acp` writes into a T3 Code reply, and the message pushed into a T3 Code thread
   (`[acp] push_to_t3`) all show "Jarvis: ..." and the words of the reminder. A reminder that is late still says
   how late. The pushed message's tag and format are unchanged.
+- Skipping to the next or previous track now tells you which track plays. It waits a moment for Spotify to
+  show it, says plainly when the same track is still on, and says when "previous" only restarted the track
+  (Spotify does that a few seconds in) instead of saying "Done".
+- "Volume up to 75 percent on Spotify" now changes Spotify's volume and not the PC's: the descriptions of the
+  Spotify and PC volume tools and of their tool groups each say which volume they change.
+- "Play some rock" no longer plays an artist named "Rock Music". A genre, mood or activity is its own kind
+  (`genre`) of `spotify_play` and plays a playlist for it; an artist is for a named person or band.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop

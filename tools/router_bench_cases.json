@@ -24,6 +24,21 @@
       "expect": [{"tool": "spotify_play", "args": {"kind": "playlist", "mine": true, "query": {"contains": "chill"}}}]
     },
     {
+      "id": "play_genre",
+      "group": "music",
+      "set": "typed",
+      "turns": ["Play some rock music."],
+      "expect": [{"tool": "spotify_play", "args": {"kind": "genre", "query": {"contains": "rock"}}}]
+    },
+    {
+      "id": "spotify_volume_named",
+      "group": "music",
+      "set": "typed",
+      "turns": ["Turn the volume up to 75 percent on Spotify."],
+      "expect": [{"tool": "spotify_set_volume", "args": {"percent": 75}}],
+      "forbid": ["pc_volume"]
+    },
+    {
       "id": "play_title_opener",
       "group": "music",
       "set": "typed",
@@ -468,6 +483,14 @@
           ]
         }
       ]
+    },
+    {
+      "id": "say_spotify_louder",
+      "group": "music",
+      "set": "spoken",
+      "turns": ["make spotify louder"],
+      "expect": [{"any_of": [{"tool": "spotify_change_volume", "args": {"delta": {"gt": 0}}}, {"tool": "spotify_set_volume"}]}],
+      "forbid": ["pc_volume"]
     },
     {
       "id": "say_what_song",

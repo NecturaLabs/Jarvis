@@ -188,8 +188,8 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # prompt's own text changes these on purpose: replace them with the new digests; they exist so
 # that routing never changes what "all" mode sends.
 _PROMPT_SHA256 = {
-    "voice": "b05a1a486882c0f4cb3ac2a10e08e354539e0de3dc3434d0ce443e182038337d",
-    "chat": "869337e1fcd58d8bc136a37e0fecd046e08fef85cdfe6622c1caf9f1ddacf82c",
+    "voice": "80c17d1378fcd5e25dc6ddb7baa0407e35aa891f059c285a7936ebad7a16736e",
+    "chat": "8109580535566b4ad07bf0d9d36a8ed92ecd11aea9f89613fcd3f0f50396ef05",
 }
 
 
@@ -884,9 +884,18 @@ def test_a_group_summary_names_only_what_its_offered_tools_do() -> None:
 
     voice_only = sound.offering(["pc_volume", "sing"])
 
-    assert voice_only.summary == "The PC's sound: its volume and singing."
+    assert voice_only.summary == "The PC's own sound, not Spotify's: its volume and singing."
     assert voice_only.tools == ("pc_volume", "sing")
     assert "voice" not in voice_only.summary
+
+
+def test_the_groups_say_which_one_holds_spotifys_volume() -> None:
+    music, sound = declared("music"), declared("sound")
+    assert music is not None
+    assert sound is not None
+
+    assert "Spotify's own volume" in music.summary
+    assert "not Spotify's" in sound.summary
 
 
 def test_a_group_with_every_tool_names_all_it_does() -> None:

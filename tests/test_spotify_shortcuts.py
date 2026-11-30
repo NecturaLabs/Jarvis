@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_spotify_ops import (
     EPISODE,
+    NIGHT_FERRY,
     FakeSpotify,
     build_ops,
     find_op,
@@ -186,8 +187,6 @@ def _run(
     [
         ("spotify_pause", {}, "Paused."),
         ("spotify_resume", {}, "Playing again."),
-        ("spotify_next", {}, "Skipped to the next track."),
-        ("spotify_previous", {}, "Back to the previous track."),
         ("spotify_set_volume", {"percent": 40}, "The volume is at 40 percent."),
         ("spotify_change_volume", {"delta": 10}, "The volume is at 50 percent."),
         ("spotify_change_volume", {"delta": -50}, "The volume is at 0 percent."),
@@ -206,6 +205,25 @@ def test_a_done_command_has_a_short_sentence_of_its_own(
     assert result.ok
     assert result.spoken == spoken
     assert result.origin is Origin.TOOL_STATUS
+
+
+@pytest.mark.parametrize(
+    ("name", "spoken"),
+    [
+        ("spotify_next", "Skipped to Night Ferry by Glass Harbor."),
+        ("spotify_previous", "Back to Night Ferry by Glass Harbor."),
+    ],
+)
+def test_a_skip_has_a_short_sentence_naming_the_new_track(
+    tmp_path: Path, name: str, spoken: str
+) -> None:
+    fake = FakeSpotify(state=playing_state(), after_skip=[playing_state(item=NIGHT_FERRY)])
+
+    result = _run(fake, tmp_path, name)
+
+    assert result.ok
+    assert result.spoken == spoken
+    assert result.origin is Origin.SPOTIFY  # the title is Spotify's text
 
 
 def test_like_says_what_it_saved_and_marks_the_words_as_spotifys(tmp_path: Path) -> None:
@@ -553,8 +571,13 @@ def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("said", "spoken", "method", "path"),
     [
-        ("Skip", "Skipped to the next track.", "POST", "/me/player/next"),
-        ("Jarvis, previous song", "Back to the previous track.", "POST", "/me/player/previous"),
+        ("Skip", "Skipped to Night Ferry by Glass Harbor.", "POST", "/me/player/next"),
+        (
+            "Jarvis, previous song",
+            "Back to Night Ferry by Glass Harbor.",
+            "POST",
+            "/me/player/previous",
+        ),
         ("Volume 40%", "The volume is at 40 percent.", "PUT", "/me/player/volume"),
         ("turn it up", "The volume is at 50 percent.", "PUT", "/me/player/volume"),
         ("Shuffle off, please.", "Shuffle's off.", "PUT", "/me/player/shuffle"),
@@ -566,7 +589,10 @@ def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
 def test_plain_spotify_commands_never_reach_the_model(
     tmp_path: Path, said: str, spoken: str, method: str, path: str
 ) -> None:
-    fake = FakeSpotify(state=playing_state(volume=40))
+    fake = FakeSpotify(
+        state=playing_state(volume=40),
+        after_skip=[playing_state(volume=40, item=NIGHT_FERRY)],
+    )
     agent = Agent(
         ForbiddenModel(),
         Registry(build_ops(fake, tmp_path).operations()),

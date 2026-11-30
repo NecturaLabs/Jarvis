@@ -70,8 +70,8 @@ CORE = ToolGroup(
 GROUPS = (
     ToolGroup(
         "music",
-        "Spotify: play music, pause, resume, skip, seek, volume, shuffle, repeat, the queue, "
-        "likes, the library, the owner's playlists and what is playing.",
+        "Spotify: play music, pause, resume, skip, seek, Spotify's own volume, shuffle, repeat, "
+        "the queue, likes, the library, the owner's playlists and what is playing.",
         (
             "spotify_play",
             "spotify_pause",
@@ -92,7 +92,7 @@ GROUPS = (
     ),
     ToolGroup(
         "sound",
-        "The PC's sound",
+        "The PC's own sound, not Spotify's",
         ("pc_volume", "pc_media", "pc_audio_listen", "set_voice", "sing", "voice_record"),
         (
             ("its volume", ("pc_volume",)),
