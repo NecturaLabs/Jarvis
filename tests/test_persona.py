@@ -9,7 +9,7 @@ from scripted_model import ScriptedModel, say
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Registry, request_scope, validate_args
-from jarvis.persona import MAX_STYLE, PersonaStore, style_note
+from jarvis.persona import MAX_STYLE, PersonaStore, described, style_note
 from jarvis.policy import Verdict, decide
 
 if TYPE_CHECKING:
@@ -108,3 +108,35 @@ def test_the_agent_speaks_in_the_style_set_from_the_next_request_on(tmp_path: Pa
     assert "pirate" not in first
     assert last.startswith("You are Jarvis.")
     assert "a pirate" in last
+
+
+def test_a_language_is_kept_with_the_style_until_the_owner_asks_for_english_again(
+    tmp_path: Path,
+) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with request_scope(foreign=False, words="speak Chinese from now on"):
+        result = op.run(validate_args(op, {"style": "", "language": "zh"}))
+    assert "Mandarin Chinese" in result.text
+    assert store.language() == "zh"
+    assert store.described() == "Write every reply in Mandarin Chinese."
+
+    with request_scope(foreign=False, words="sound like a pirate"):
+        op.run(validate_args(op, {"style": "a pirate"}))  # the language left out stays
+    assert store.language() == "zh"
+    assert store.described() == "a pirate Write every reply in Mandarin Chinese."
+
+    with request_scope(foreign=False, words="english again, and be yourself"):
+        op.run(validate_args(op, {"style": "", "language": ""}))
+    assert not store.language()
+    assert not store.described()
+    assert not (tmp_path / "persona.json").exists()
+
+
+def test_only_a_language_jarvis_speaks_can_be_chosen(tmp_path: Path) -> None:
+    op = PersonaStore(tmp_path / "persona.json").operation()
+
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"style": "", "language": "de"})
+    assert not described("", "de")

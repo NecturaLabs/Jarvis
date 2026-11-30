@@ -61,6 +61,7 @@ def _kokoro(
     *,
     voice: str = "bm_george",
     phoneme_map: bool = False,
+    language: str = "",
 ) -> tuple[Kokoro, _Session]:
     session = _Session(
         inputs or {"input_ids": "tensor(int64)", "style": "tensor(float)", "speed": "tensor(float)"}
@@ -75,7 +76,10 @@ def _kokoro(
     with voices.open("wb") as handle:
         packs: dict[str, Any] = {voice: rows.reshape(MAX_PHONEMES, 1, STYLE_WIDTH)}
         np.savez(handle, **packs)
-    return Kokoro(tmp_path / "model.onnx", voices, voice, phoneme_map=phoneme_map), session
+    kokoro_voice = Kokoro(
+        tmp_path / "model.onnx", voices, voice, phoneme_map=phoneme_map, language=lambda: language
+    )
+    return kokoro_voice, session
 
 
 def test_the_voice_model_uses_a_bounded_number_of_threads() -> None:
@@ -353,3 +357,40 @@ class _LoudTimedSession(_TimedSession):
     def run(self, _outputs: None, feed: dict[str, Any]) -> list[Any]:
         audio, steps = super().run(_outputs, feed)
         return [np.full_like(audio, 0.5), steps]
+
+
+def test_each_piece_is_phonemized_in_its_own_language_with_the_same_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[tuple[str, str]] = []
+
+    def phonemes(text: str, voice: str) -> list[str]:
+        read.append((text.strip(), voice))
+        return ["ab"]
+
+    monkeypatch.setattr(kokoro, "_espeak_phonemes", phonemes)
+    voice, session = _kokoro(tmp_path, monkeypatch, voice="am_test")
+
+    voice.synthesize("\u4f60\u597d Hello")
+
+    assert read == [("\u4f60\u597d", "cmn"), ("Hello", "en-us")]
+    styles = {feed["style"].tobytes() for feed in session.feeds}
+    assert len(session.feeds) == 2  # one piece each
+    assert len(styles) == 1  # the same voice for both
+
+
+def test_latin_text_is_read_in_the_language_the_owner_chose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[str] = []
+
+    def phonemes(_text: str, voice: str) -> list[str]:
+        read.append(voice)
+        return ["ab"]
+
+    monkeypatch.setattr(kokoro, "_espeak_phonemes", phonemes)
+    voice, _session = _kokoro(tmp_path, monkeypatch, language="es")
+
+    voice.synthesize("Hola")
+
+    assert read == ["es"]

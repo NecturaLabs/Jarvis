@@ -1,0 +1,120 @@
+"""The languages Jarvis speaks with a Kokoro voice, and which one each piece of a reply is in.
+
+Kokoro reads espeak-ng's phonemes, and the espeak-ng data that comes with `piper-tts` holds every
+language Kokoro was trained on, so a language needs no voice of its own: the speaking voice's
+style reads the other language's sounds, and keeps its own timbre (an RVC voice converts it after).
+
+Which language a piece of text is in comes from its script where the script says it: Han
+characters are Mandarin, or Japanese when kana is in the sentence or Japanese is chosen; kana is
+Japanese; Devanagari is Hindi. Latin text is read in the language the owner chose
+(`set_persona`'s `language`), else in the voice's English. Without this, English espeak reads
+each Han character as the words "Chinese letter".
+"""
+
+import functools
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@dataclass(frozen=True, slots=True)
+class Language:
+    """One language: its name, and the espeak-ng voice that reads it."""
+
+    name: str
+    espeak: str
+
+
+# Kokoro's own languages besides English (its voice pack's e, f, h, i, j, p and z voices).
+LANGUAGES: dict[str, Language] = {
+    "es": Language("Spanish", "es"),
+    "fr": Language("French", "fr"),
+    "hi": Language("Hindi", "hi"),
+    "it": Language("Italian", "it"),
+    "ja": Language("Japanese", "ja"),
+    "pt-br": Language("Brazilian Portuguese", "pt-br"),
+    "zh": Language("Mandarin Chinese", "cmn"),
+}
+
+_HAN = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_KANA = r"\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f"
+_DEVANAGARI = r"\u0900-\u097f"
+_CJK_PUNCT = r"\u3000-\u303f\uff01-\uff0f\uff1a-\uff20"  # ideographic and full-width marks
+# A run of one script, with the punctuation and spaces that follow it.
+_RUN = re.compile(
+    rf"(?P<han>[{_HAN}{_KANA}][{_HAN}{_KANA}{_CJK_PUNCT}\s]*)"
+    rf"|(?P<deva>[{_DEVANAGARI}][{_DEVANAGARI}\s]*)"
+    rf"|(?P<other>[^{_HAN}{_KANA}{_DEVANAGARI}]+)"
+)
+_HAS_KANA = re.compile(rf"[{_KANA}]")
+# espeak's Mandarin marks tones with digits after a syllable; Kokoro learnt them as arrows.
+_TONES = str.maketrans({"1": "→", "2": "↗", "3": "↓", "4": "↘", "5": None})
+# Japanese vowels espeak marks as centralised or lowered; Kokoro knows the plain ones.
+_JAPANESE = str.maketrans({"\u00e4": "a", "\u031e": None})  # ä, and the lowering mark
+# Full-width punctuation as the ASCII marks espeak ends clauses at.
+_PUNCT = str.maketrans(
+    {
+        "\u3002": ".",  # ideographic full stop
+        "\u3001": ",",  # ideographic comma
+        "\uff0c": ",",
+        "\uff01": "!",
+        "\uff1f": "?",
+        "\uff1a": ":",
+        "\uff1b": ";",
+        "\uff08": "(",
+        "\uff09": ")",
+    }
+)
+_DANDA = str.maketrans({"\u0964": ".", "\u0965": "."})  # Devanagari's sentence marks
+
+
+def language_name(code: str) -> str:
+    """Return the name of a language code, "English" for "" and unknown codes."""
+    found = LANGUAGES.get(code)
+    return "English" if found is None else found.name
+
+
+def runs(text: str, chosen: str, english: str) -> Iterator[tuple[str, str]]:
+    """Yield each piece of `text` with the espeak voice that reads it.
+
+    `chosen` is the language code the owner chose ("" for English) and `english` the espeak
+    voice of the speaking voice's English (`en-us` or `en-gb-x-rp`).
+    """
+    latin = LANGUAGES[chosen].espeak if chosen in LANGUAGES else english
+    japanese = chosen == "ja" or bool(_HAS_KANA.search(text))
+    for match in _RUN.finditer(text):
+        piece = match.group()
+        if match.lastgroup == "han":
+            code = "ja" if japanese else "zh"
+            yield LANGUAGES[code].espeak, piece.translate(_PUNCT)
+        elif match.lastgroup == "deva":
+            yield LANGUAGES["hi"].espeak, piece.translate(_DANDA)
+        elif piece.strip():
+            yield latin, piece.translate(_PUNCT)
+
+
+@functools.cache
+def _kakasi() -> Any:  # ruff: ignore[any-type] - pykakasi has no types
+    import pykakasi  # ruff: ignore[import-outside-top-level] - loads its dictionaries, only for Japanese
+
+    return pykakasi.kakasi()
+
+
+def prepared(text: str, espeak_voice: str) -> str:
+    """Return `text` as espeak reads it best: Japanese kanji written in kana."""
+    if espeak_voice != LANGUAGES["ja"].espeak:
+        return text
+    items = cast("list[dict[str, str]]", _kakasi().convert(text))
+    return "".join(item["hira"] for item in items)
+
+
+def phonemes_for_kokoro(phonemes: str, espeak_voice: str) -> str:
+    """Return espeak's phonemes of one language in the symbols Kokoro was trained on."""
+    if espeak_voice == LANGUAGES["zh"].espeak:
+        return phonemes.translate(_TONES)
+    if espeak_voice == LANGUAGES["ja"].espeak:
+        return phonemes.translate(_JAPANESE)
+    return phonemes

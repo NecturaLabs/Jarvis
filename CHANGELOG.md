@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis can speak Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin in its own
+  voice: ask it to, and it writes and speaks that language until you ask for English again. Chinese or
+  Japanese text in a reply is read as that language instead of "Chinese letter" for every character.
 - Add local RVC v1 and v2 models to the voice catalogue and select them with `jarvis voice` or
   by spoken request. Jarvis keeps the selected model loaded between sentences and uses the base
   Kokoro or Piper voice when conversion fails.

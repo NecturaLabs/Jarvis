@@ -28,6 +28,7 @@ dependencies = [
     "piper-tts==1.8.0",
     "praat-parselmouth==0.4.7",
     "pydantic==2.14.4",
+    "pykakasi==2.3.0",
     "textual==8.2.8",
     "textual-image==0.14.4",
     "tomlkit==0.15.2",
