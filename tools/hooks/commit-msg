@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Git commit-msg hook: refuses a subject that is not a Conventional Commit (`type(scope)?!?: summary`,
-# the types in CONTRIBUTING.md) and warns when there is no Signed-off-by line. It never changes the
-# message. Merge, Revert, fixup! and squash! subjects pass.
+# the types in CONTRIBUTING.md), refuses one longer than tools/check_pr_commits.py allows, and warns
+# when there is no Signed-off-by line. It never changes the message. Merge, Revert, fixup! and
+# squash! subjects pass (the pull request check never reads a merge commit).
 # Opt in with tools/install-hooks.sh, which copies this file into the repository's own hooks folder.
 # jarvis-hook: installed by tools/install-hooks.sh
 set -euo pipefail
@@ -19,6 +20,9 @@ while IFS= read -r line || [[ -n ${line} ]]; do
   [[ ${line} =~ ^Signed-off-by:\ .+ ]] && signed_off=true
 done <"${message_file}"
 
+# The most characters of a subject: the same number as MAX_SUBJECT in tools/check_pr_commits.py,
+# which tests/test_hooks.py holds it to.
+max_subject=72
 types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
 conventional="^(${types})(\\([^()[:space:]]+\\))?!?: [^[:space:]].*\$"
 
@@ -32,6 +36,17 @@ case "${subject}" in
         echo "Use: <type>(<scope>)<!>: <summary>, with type one of:"
         echo "  ${types//|/, }"
         echo "Example: feat(spotify): queue several songs in one request"
+      } >&2
+      exit 1
+    fi
+    # Characters, not bytes, without the trailing blanks git drops from the subject.
+    trimmed=${subject%"${subject##*[![:space:]]}"}
+    length=$(printf '%s' "${trimmed}" | LC_ALL=C.UTF-8 wc -m)
+    if ((length > max_subject)); then
+      {
+        echo "commit-msg: the subject is ${length} characters, over the ${max_subject} the pull request check allows:"
+        echo "  ${subject}"
+        echo "Write it in at most ${max_subject} characters, and put the rest in the body."
       } >&2
       exit 1
     fi

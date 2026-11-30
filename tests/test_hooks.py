@@ -6,12 +6,14 @@ Each repo lives in `tmp_path` with its own HOME and git config.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
+import check_pr_commits as cpc
 import pytest
 
 if TYPE_CHECKING:
@@ -460,6 +462,62 @@ def test_commit_msg_refuses(sandbox: Sandbox, subject: str) -> None:
     assert done.returncode == 1
     assert "not a Conventional Commit" in done.stderr
     assert "feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert" in done.stderr
+
+
+def _subject_of(length: int, fill: str = "x") -> str:
+    prefix = "feat: "
+    return prefix + fill * (length - len(prefix))
+
+
+def test_commit_msg_accepts_a_subject_of_the_most_characters_the_pull_request_check_allows(
+    sandbox: Sandbox,
+) -> None:
+    done = sandbox.run(COMMIT_MSG, str(_message(sandbox, _subject_of(cpc.MAX_SUBJECT) + _SIGNED)))
+
+    assert done.returncode == 0, done.stderr
+
+
+def test_commit_msg_counts_characters_not_bytes(sandbox: Sandbox) -> None:
+    done = sandbox.run(
+        COMMIT_MSG, str(_message(sandbox, _subject_of(cpc.MAX_SUBJECT, "é") + _SIGNED))
+    )
+
+    assert done.returncode == 0, done.stderr
+
+
+def test_commit_msg_refuses_a_subject_over_the_limit(sandbox: Sandbox) -> None:
+    subject = _subject_of(cpc.MAX_SUBJECT + 1)
+
+    done = sandbox.run(COMMIT_MSG, str(_message(sandbox, subject + _SIGNED)))
+
+    assert done.returncode == 1
+    assert f"at most {cpc.MAX_SUBJECT} characters" in done.stderr
+    assert f"{cpc.MAX_SUBJECT + 1} characters" in done.stderr
+    assert not cpc.subject_ok(subject)  # the pull request check refuses it too
+
+
+def test_commit_msg_ignores_trailing_blanks_in_the_length(sandbox: Sandbox) -> None:
+    subject = _subject_of(cpc.MAX_SUBJECT) + "   "
+
+    done = sandbox.run(COMMIT_MSG, str(_message(sandbox, subject + _SIGNED)))
+
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("prefix", ["Merge branch ", 'Revert "', "fixup! ", "squash! "])
+def test_commit_msg_lets_the_exempt_subjects_be_long(sandbox: Sandbox, prefix: str) -> None:
+    subject = prefix + "x" * 100
+
+    done = sandbox.run(COMMIT_MSG, str(_message(sandbox, subject + _SIGNED)))
+
+    assert done.returncode == 0, done.stderr
+
+
+def test_commit_msg_and_the_pull_request_check_share_one_limit() -> None:
+    hook = COMMIT_MSG.read_text(encoding="utf-8")
+    found = re.search(r"^max_subject=(\d+)$", hook, re.MULTILINE)
+    assert found is not None
+    assert int(found.group(1)) == cpc.MAX_SUBJECT
 
 
 def test_commit_msg_reads_the_first_line_that_is_not_a_comment(sandbox: Sandbox) -> None:
