@@ -130,6 +130,25 @@ def test_a_device_named_in_full_wins_over_a_longer_name_that_contains_it(tmp_pat
     assert fake.transfers == [{"device_ids": ["d4"], "play": True}]
 
 
+LONG_1 = {"id": "d5", "name": "Living Room Soundbar Left 1", "type": "Speaker", "is_active": False}
+LONG_2 = {"id": "d6", "name": "Living Room Soundbar Left 2", "type": "Speaker", "is_active": False}
+
+
+@pytest.mark.parametrize("order", [(LONG_1, LONG_2), (LONG_2, LONG_1)])
+@pytest.mark.parametrize(
+    ("said", "picked"),
+    [("living room soundbar left 1", "d5"), ("living room soundbar left 2", "d6")],
+)
+def test_a_long_name_said_in_full_wins_over_its_near_twin_in_any_order(
+    tmp_path: Path, order: tuple[dict[str, Any], dict[str, Any]], said: str, picked: str
+) -> None:
+    fake = FakeSpotify(state=playing_state(), devices=[*map(dict, order)])
+
+    _run(find_op(build_ops(fake, tmp_path), "spotify_resume"), {"device": said})
+
+    assert fake.transfers == [{"device_ids": [picked], "play": True}]
+
+
 def test_two_devices_with_the_same_name_are_not_a_question(tmp_path: Path) -> None:
     twin = {**KITCHEN, "id": "d9"}
     fake = FakeSpotify(state=playing_state(), devices=[dict(KITCHEN), twin])

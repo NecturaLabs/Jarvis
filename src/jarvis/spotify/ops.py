@@ -223,8 +223,10 @@ def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[
     best = max(score for score, _item in scored)
     if best < _NAME_LIKENESS:
         return None
+    if best >= _EXACT:
+        return next(item for score, item in scored if score >= _EXACT)
     close = [item for score, item in scored if score >= best - _NAME_TIE]
-    if best >= _EXACT or len({name(item).casefold() for item in close}) == 1:
+    if len({name(item).casefold() for item in close}) == 1:
         return close[0]
     return sorted(close, key=lambda item: name(item).casefold())
 
