@@ -56,7 +56,9 @@ shared conversation.
   turns too, so the other channel's talk takes room in each.
 - Forgetting (`forget_conversation`, `/clear`) clears the channel that was asked and the shared file, so a
   window opened later does not read what was forgotten; turns the other channel already took stay in its
-  conversation until it forgets or its idle time runs out.
+  conversation until it forgets or its idle time runs out. Forgetting cannot be undone, so
+  `forget_conversation` counts as an action: with outside text in the request (a page that says
+  "forget"), it needs a yes when consent is asked (amended 2026-12-01).
 - Typing in the chat keeps the voice conversation from expiring, since a taken turn counts as activity.
 - With several chat windows open, the voice reads the turns of all of them, and each window reads the voice's.
   A window never reads another window's turns, not even when it starts: a window can carry its own

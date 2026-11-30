@@ -480,6 +480,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   highest thinking effort `thinking_max` allows, and the model is told that small text is easy to misread
   and to say when it is unsure. Screenshot reads of small game text were wrong with confidence until the
   model thought harder. Such a question now takes longer to answer.
+- A tool call whose text holds a broken character (half of an escaped emoji) is now refused with a
+  reason the model can fix, instead of failing later as an internal error when it is written or sent.
+- Text on a web page or in a file can no longer make Jarvis forget your conversation without asking:
+  forgetting now counts as an action, so with consent asked it waits for your yes.
 - A model server that is slow to send the start of its answer, or sends a whole answer a byte at a
   time, no longer holds a request past `model.request_timeout_s`: the time limit now covers the whole
   call, not only the streamed words.
