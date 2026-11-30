@@ -100,7 +100,12 @@ too, as `run_command` does.
 request heard in PC audio or a scheduled one is refused. After the yes, a user timer
 (`systemd-run --user --on-active=10`) runs `systemctl suspend`, `reboot` or `poweroff`, or
 `uwsm stop`, ten seconds later, so Jarvis can answer first and the owner can still say cancel.
-logind decides whether the session may.
+logind decides whether the session may. Amended 2026-11-30 (the logic audit, PCF-4, PCF-10): a
+cancel runs without a question whatever the consent setting (`Operation.unasked`), as a question
+could outlast the ten seconds and a cancel only makes things safer; the operation's lowest class is
+`safe` for that, and every change stays asked because it is serious. The timer is made with
+`--collect`, so a change the system refused leaves no failed unit to block the next one, and a
+cancel stops the timer and the service one at a time and clears a failed service.
 
 **Audio authority from the command line.** `jarvis pc-audio --authority on|off` sets the same
 saved grant the spoken `pc_audio_authority` sets (ADR 0031), lasting until changed. It is
