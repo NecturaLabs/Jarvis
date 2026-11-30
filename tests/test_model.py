@@ -4,6 +4,7 @@ import itertools
 import json
 import threading
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
@@ -20,6 +21,7 @@ from jarvis.model import (
     ModelMissingError,
     StrataModel,
     Thinking,
+    date_line,
 )
 
 if TYPE_CHECKING:
@@ -1028,3 +1030,13 @@ def test_a_request_too_long_for_the_context_is_its_own_error_with_the_prompt_siz
         model.chat(MESSAGES, TOOLS)
 
     assert raised.value.prompt_tokens == 52113
+
+
+def test_a_system_prompt_ending_in_the_date_is_pinned_up_to_the_date_line() -> None:
+    # Pinning the whole system message would make the first request of each day read the prompt
+    # and every tool schema again; the pin ends where the date line starts (decision 7).
+    text = f"be brief{date_line(date(2026, 11, 30))}"
+    body = _sent([{"role": "system", "content": text}, *MESSAGES], TOOLS)
+
+    assert body["strata_prefix"] == {"message": 0, "chars": len("be brief")}
+    assert text.endswith("\nToday is Monday, 30 November 2026.")

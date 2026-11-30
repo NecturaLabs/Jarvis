@@ -355,8 +355,9 @@ Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-
 Strata's own tuner avoids for that model family (smaller chunks read long prompts 11% to 75% slower in its
 tests).
 
-Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`, one message) on every
-request that sends tools. Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
+Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`) on every request that
+sends tools. The prompt's last line is today's date, so the mark ends just before it (`{"message": 0, "chars": N}`,
+which Strata 0.1.70 takes): a new day reads only that line again, not the whole prompt and every tool schema. Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
 Qwen3.6 engine in Strata 0.1.62 does not use that mark, so every request still reads the whole prompt. An engine that ignores the mark is harmless; the 4.5 s above is that cost.
 Strata's own tracker has it as [issue #5145](https://github.com/Niko1221/Strata/issues/5145): the Qwen3.6
 engine drops the mark and keeps no checkpoints between requests, which its author calls a new feature, not

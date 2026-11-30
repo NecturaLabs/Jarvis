@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -51,7 +51,14 @@ from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig
 from jarvis.jsonutil import objs
 from jarvis.memory import tokens
-from jarvis.model import Delta, ModelContextError, ModelError, ModelMissingError, Thinking
+from jarvis.model import (
+    Delta,
+    ModelContextError,
+    ModelError,
+    ModelMissingError,
+    Thinking,
+    date_line,
+)
 from jarvis.operations import (
     REMEMBERED_LISTING,
     Lyric,
@@ -234,6 +241,7 @@ def _agent(
     limits: Limits | None = None,
     memory_file: Path | None = None,
     pictures: bool = False,
+    today: Callable[[], date] = date.today,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation()])
@@ -250,6 +258,7 @@ def _agent(
         limits=limits,
         memory_file=memory_file,
         pictures=pictures,
+        today=today,
     )
     return agent, audit
 
@@ -259,6 +268,7 @@ def _events(audit: AuditLog) -> list[object]:
 
 
 NO_CONFIRM = Hooks(confirm=lambda _q: False)
+DAY = date(2026, 11, 30)  # the date a test's prompt ends with, when it reads the whole prompt
 
 
 def test_tool_call_runs_and_reply_is_returned() -> None:
@@ -3524,7 +3534,7 @@ def test_a_glance_with_a_garbled_reply_is_a_no() -> None:
 
 def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_action() -> None:
     model = ScriptedModel([_say("what is this?"), _answer("NO")])
-    agent, audit = _agent(model, [Counter().op("pause")], pictures=True)
+    agent, audit = _agent(model, [Counter().op("pause")], pictures=True, today=lambda: DAY)
     agent.handle("hello", NO_CONFIRM)
 
     agent.glance(SHOT, "a dialog")
@@ -3533,7 +3543,7 @@ def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_act
     assert model.tools_offered[1] == model.tools_offered[0] > 0  # the request's own tool list
     assert model.required[1] == "no_action"
     assert [m["role"] for m in messages] == ["system", "user"]  # nothing remembered
-    assert messages[0]["content"] == "system"  # the agent's own prompt, so the prefix is shared
+    assert messages[0]["content"] == f"system{date_line(DAY)}"  # the agent's own, so it is shared
     parts = objs(messages[1]["content"])
     assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
     words = str(parts[-1]["text"])
@@ -5458,14 +5468,14 @@ def test_words_added_while_it_works_are_kept_once_when_its_work_is_kept() -> Non
 
 def test_the_system_prompt_can_change_between_requests() -> None:
     model = ScriptedModel([_say("One."), _say("Two.")])
-    agent, _ = _agent(model, [])
+    agent, _ = _agent(model, [], today=lambda: DAY)
 
     agent.handle("one", NO_CONFIRM)
     agent.set_system("write at length")
     agent.handle("two", NO_CONFIRM)
 
-    assert model.seen[0][0]["content"] == "system"
-    assert model.seen[1][0]["content"] == "write at length"
+    assert model.seen[0][0]["content"] == f"system{date_line(DAY)}"
+    assert model.seen[1][0]["content"] == f"write at length{date_line(DAY)}"
 
 
 def test_a_resumed_conversation_keeps_actions_behind_a_yes(tmp_path: Path) -> None:
@@ -5582,3 +5592,21 @@ def test_stay_quiet_beside_an_action_that_went_as_asked_still_ends_in_silence() 
 
     assert not reply
     assert quiet == ["q"]
+
+
+def test_todays_date_is_the_last_line_of_the_system_prompt_after_the_notes() -> None:
+    # The web skill tells the model the date is there; the date changes daily, so it is last,
+    # after everything the server keeps pinned (`jarvis.model`).
+    model = ScriptedModel([_say("Hi."), _say("Hi again.")])
+    days = iter([date(2026, 11, 30), date(2026, 12, 1)])
+    agent, _ = _agent(model, [], today=lambda: next(days))
+
+    agent.handle("hello", NO_CONFIRM)
+    agent.handle("hello", NO_CONFIRM)
+
+    first, second = model.seen[0][0]["content"], model.seen[1][0]["content"]
+    assert first.endswith("\nToday is Monday, 30 November 2026.")
+    assert second.endswith("\nToday is Tuesday, 1 December 2026.")
+    assert first.removesuffix(date_line(date(2026, 11, 30))) == second.removesuffix(
+        date_line(date(2026, 12, 1))
+    )

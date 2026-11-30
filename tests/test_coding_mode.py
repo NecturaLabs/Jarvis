@@ -27,6 +27,7 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.cli import main
 from jarvis.config import Config
+from jarvis.model import TODAY
 from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
@@ -99,7 +100,8 @@ class _Model:
         thinking: Thinking | None = None,
     ) -> dict[str, Any]:
         del require_tool, timeout_s, on_delta, load_s, thinking
-        self.systems.append(str(messages[0]["content"]))
+        # Which prompt was sent, without the date line every one ends with (`jarvis.model`).
+        self.systems.append(str(messages[0]["content"]).rsplit(TODAY, 1)[0])
         self.seen.append([dict(message) for message in messages])
         self.max_tokens.append(max_tokens)
         self.tools.append([tool["function"]["name"] for tool in tools])

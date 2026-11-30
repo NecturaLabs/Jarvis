@@ -795,6 +795,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   request already was, and a chat reply reaches the voice without its Markdown, so neither copies the other's
   way of answering.
 - Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
+- The system prompt ends with today's date, so the model knows the year for a search without asking for the
+  time; Strata keeps everything before that line read, so a new day costs one line, not the whole prompt.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

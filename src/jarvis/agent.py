@@ -15,6 +15,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from datetime import date
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -41,6 +42,7 @@ from jarvis.model import (
     ModelMissingError,
     RemoteModelError,
     Thinking,
+    date_line,
 )
 from jarvis.operations import (
     REMEMBERED,
@@ -1476,6 +1478,7 @@ class Agent:
         actions: ActionRate | None = None,
         modes: Modes | None = None,
         shared: SharedTurns | None = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1493,7 +1496,7 @@ class Agent:
         minutes. With `modes`, the agent follows the mode Jarvis is in (the prompt, operations
         and limits given here are the normal mode's), and the model may ask to switch it. With
         `shared` (`[channels] shared`), the other channel's turns join this conversation before
-        each request, and this one's go to it.
+        each request, and this one's go to it. `today` gives the date the prompt's last line says.
         """
         super().__init__()
         self._model = model
@@ -1505,6 +1508,7 @@ class Agent:
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
         self._folder = ""  # the note naming the project folder the conversation is about
         self._style = style  # the passing style's prompt note (`jarvis.persona`), read each request
+        self._today = today
         self._styled = ""  # the style note the prompt holds now
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
@@ -1601,8 +1605,11 @@ class Agent:
         self._memory.budget = self._call.budget = self._memory_budget()
 
     def _instructions(self) -> str:
-        """Return the system prompt with the project folder's and the style's notes, if any."""
-        return self._system + self._folder + self._styled
+        """Return the system prompt with the project folder's and the style's notes, if any.
+
+        Today's date is its last line, after everything the server keeps pinned (`date_line`).
+        """
+        return self._system + self._folder + self._styled + date_line(self._today())
 
     def _follow_style(self) -> None:
         """Take up the style the owner set since the last request (`jarvis.persona`)."""

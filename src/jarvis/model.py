@@ -20,7 +20,8 @@ from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN, private_endpoi
 from jarvis.jsonutil import obj, objs, unbroken_json
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Mapping
+    from datetime import date
     from pathlib import Path
 
     from jarvis.config import ModelConfig
@@ -394,6 +395,31 @@ class _Probes:
             self._status, self._at = status, now
 
 
+TODAY = "\nToday is "  # how the system prompt's last line begins (`date_line`)
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+
+
+def date_line(day: date) -> str:
+    """Return the line that ends the system prompt: today's date, in English whatever the locale."""
+    return f"{TODAY}{_DAYS[day.weekday()]}, {day.day} {_MONTHS[day.month - 1]} {day.year}."
+
+
+def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
+    """Return the `strata_prefix` mark: the system prompt and tools, up to its date line.
+
+    The date changes daily, so the pin ends just before it, and a new day reads only that line
+    again rather than the whole prompt and every tool schema (Strata 0.1.70: a mark it cannot
+    place is logged and ignored, never refused).
+    """
+    text = system.get("content")
+    cut = text.rfind(TODAY) if isinstance(text, str) else -1
+    return {"message": 0, "chars": cut} if cut > 0 else {"messages": 1}
+
+
 @dataclass(frozen=True, slots=True)
 class StrataModel:
     """Talks to `strata serve` over its OpenAI API."""
@@ -666,7 +692,7 @@ class StrataModel:
             if len(messages) > 1 and messages[0].get("role") == "system":
                 # Strata keeps the system prompt and tools read once, pinned, so a request reads
                 # only its own words (an engine without pin support ignores the mark).
-                body["strata_prefix"] = {"messages": 1}
+                body["strata_prefix"] = _pinned(messages[0])
         limit = self.config.request_timeout_s + load_s
         if timeout_s is not None:
             limit = min(limit, timeout_s)
