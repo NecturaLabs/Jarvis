@@ -26,6 +26,7 @@ from jarvis.app import (
     files_boundary,
     fill_template,
     no_action_operation,
+    offered_lines,
     overrides_below_floor,
     pc_operations,
     quiet_operation,
@@ -597,7 +598,7 @@ def test_a_voice_is_never_told_to_write_a_separator_it_would_misread(
 ) -> None:
     config = Config.model_validate({"format": {"thousands_separator": separator}})
 
-    assert f"{said}, " in system_prompt(config, "voice")
+    assert f"({said} and " in system_prompt(config, "voice")
     assert channel_format(config, "voice").thousands_separator == ("," if separator == "," else "")
     assert channel_format(config, "chat").thousands_separator == separator
 
@@ -858,11 +859,12 @@ def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no
     picture_rule = [line for line in chat._system.splitlines() if "image_search" in line]  # pyright: ignore[reportPrivateUsage] - what the model is told
     assert len(picture_rule) == 1
     assert "image_search" not in acp._system  # pyright: ignore[reportPrivateUsage] - what the model is told
-    assert acp._system.splitlines() == [  # pyright: ignore[reportPrivateUsage] - what the model is told
-        line
-        for line in chat._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
-        if line not in picture_rule and not line.startswith("  name it, don't describe it")
-    ]
+    acp_lines = acp._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
+    assert "The owner types to you in a coding app's thread; replies show as Markdown." in acp_lines
+    assert "The owner types to you in a chat window; replies show as Markdown." in (
+        chat._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
+    )
+    assert not [line for line in acp_lines if line.startswith("  name it, don't describe it")]
     assert acp._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation per session
     assert chat._memory_file == app_module.chat_memory_file()  # pyright: ignore[reportPrivateUsage] - the chat's own
     assert not {"sing", "show_image", "image_search"} & set(names)
@@ -882,10 +884,11 @@ def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone(
         "chat",
         coding=True,
         registry=coding._registry,  # pyright: ignore[reportPrivateUsage] - an ACP agent's tools, no pictures
+        via="acp",
     )
     assert coding._system == code  # pyright: ignore[reportPrivateUsage] - the coding prompt part
     assert "You are in coding mode" in code
-    assert plain._system == system_prompt(config, "chat", registry=plain._registry)  # pyright: ignore[reportPrivateUsage] - none for the normal one
+    assert plain._system == system_prompt(config, "chat", registry=plain._registry, via="acp")  # pyright: ignore[reportPrivateUsage] - none for the normal one
     limits = coding._limits  # pyright: ignore[reportPrivateUsage] - the coding overlay on [chat]
     assert limits.max_steps == config.coding.chat.max_steps
     assert limits.reply_tokens == config.coding.chat.reply_tokens
@@ -1000,7 +1003,8 @@ def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off()
     prompt = system_prompt(Config(), "voice")
 
     assert "You do not hear the PC's own audio" in prompt
-    assert "jarvis pc-audio on" in prompt
+    assert "turn that on in the chat window's settings" in prompt
+    assert "jarvis pc-audio on" not in prompt
     assert "pc_audio_listen" not in prompt
 
 
@@ -1313,8 +1317,62 @@ def test_braces_in_filled_text_stay_literal() -> None:
 
     assert "says {name} and {tone} as written" in prompt
     assert "keep {model}" in prompt
-    assert "{artist}" in system_prompt(Config())  # an example's placeholder is not a fill key
 
 
 def test_fill_template_reads_only_the_template() -> None:
     assert fill_template("{a} {b} {c}", {"a": "{b}", "b": "x"}) == "{b} x {c}"
+
+
+def test_a_line_naming_a_tool_not_offered_is_left_out() -> None:
+    template = "- [[a,b]] uses a\n  and b\n- [[c]] uses c\n- plain"
+
+    assert offered_lines(template, frozenset({"c"})) == "- uses c\n- plain"
+    assert offered_lines(template, None) == "- uses a\n  and b\n- uses c\n- plain"
+
+
+def test_the_prompt_names_only_tools_the_channel_offers() -> None:
+    registry = Registry([no_action_operation()])
+
+    prompt = system_prompt(Config(), "chat", registry=registry)
+
+    assert "pc_watch" not in prompt
+    assert "watch a window" not in prompt
+    assert "todo_write" not in prompt
+    assert "With the tools you are given you tell the owner about yourself." in prompt
+
+
+def test_the_prompt_says_whether_pictures_can_be_seen() -> None:
+    assert "Pictures: you can't see them" in system_prompt(Config())
+
+
+def test_jarvis_ask_is_told_its_reply_is_printed() -> None:
+    printed = system_prompt(Config(), "voice", via="ask")
+
+    assert "your reply is printed there" in printed
+    assert "your replies are spoken aloud" not in printed
+    assert "your replies are spoken aloud" in system_prompt(Config(), "voice")
+
+
+def test_voice_coding_mode_keeps_to_small_work_and_names_no_paths() -> None:
+    voice = system_prompt(Config(), "voice", coding=True)
+    chat = system_prompt(Config(), "chat", coding=True)
+
+    assert "You are talking by voice, so keep to small edits and questions here." in voice
+    assert "(the folder's name, never a path)" in voice
+    assert "(full paths)" in chat
+    assert "talking by voice" not in chat
+
+
+def test_the_owner_instructions_say_they_come_first() -> None:
+    prompt = system_prompt(Config(persona=PersonaConfig(addendum="Call me Sam.")))
+
+    assert "The owner's own instructions (these come first and win over the rules above):" in prompt
+
+
+@pytest.mark.parametrize("channel", ["voice", "chat"])
+@pytest.mark.parametrize("coding", [False, True])
+def test_no_tool_mark_or_fill_key_is_left_in_a_prompt(channel: Channel, *, coding: bool) -> None:
+    prompt = system_prompt(Config(), channel, coding=coding)
+
+    assert "[[" not in prompt
+    assert not re.findall(r"\{[a-z_]+\}", prompt)

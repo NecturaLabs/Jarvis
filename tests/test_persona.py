@@ -165,3 +165,7 @@ def test_changing_only_the_language_keeps_the_style(tmp_path: Path) -> None:
     assert store.style() == "a pirate"
     assert store.language() == "fr"
     assert result.text.startswith("From now on you write and speak French.")
+
+
+def test_a_language_says_how_to_write_its_numbers() -> None:
+    assert "write numbers the way people write them in French" in style_note("", "fr")

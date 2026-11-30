@@ -51,7 +51,9 @@ def style_note(style: str, language: str = "") -> str:
     if language in LANGUAGES:
         note += (
             f"\n\nReply in {language_name(language)}, spoken and written, until the owner asks "
-            "for English again. The examples above are in English only to show the register."
+            "for English again, and write numbers the way people write them in "
+            f"{language_name(language)}, not the English way above. The examples above are in "
+            "English only to show the register."
         )
     return note
 

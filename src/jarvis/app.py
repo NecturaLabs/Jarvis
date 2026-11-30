@@ -327,6 +327,92 @@ def fill_template(template: str, fill: Mapping[str, str]) -> str:
     return re.sub(r"\{(" + keys + r")\}", lambda found: fill[found.group(1)], template)
 
 
+_OFFERED = re.compile(r"^- \[\[(?P<tools>[a-z_,]+)\]\] ")
+
+
+def offered_lines(template: str, offered: frozenset[str] | None) -> str:
+    """Return `template` without the bullets that name a tool `offered` lacks.
+
+    A bullet that starts `- [[tool,other]] ` is kept, without its mark, only when every tool it
+    names is offered; its indented lines go with it. With `offered` None every bullet is kept.
+    """
+    out: list[str] = []
+    dropping = False
+    for line in template.split("\n"):
+        if line.startswith("  ") and dropping:
+            continue
+        dropping = False
+        if found := _OFFERED.match(line):
+            tools = found.group("tools").split(",")
+            if offered is not None and not all(tool in offered for tool in tools):
+                dropping = True
+                continue
+            out.append("- " + line[found.end() :])
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+# What the model can do, each with the tool it needs: the prompt names only what is offered.
+ABILITIES = (
+    ("spotify_play", "run the owner's Spotify"),
+    ("time_now", "tell the time"),
+    ("weather", "tell the weather"),
+    ("web_search", "look things up on the web"),
+    ("reddit_search", "find what people say on Reddit"),
+    ("pc_stats", "report how the PC is doing"),
+    ("calculate", "work out sums"),
+    ("read_file", "list, search and read the owner's files"),
+    ("write_file", "write files"),
+    ("open_app", "open a program the owner names"),
+    ("pc_watch", "watch a window for a change or a freeze"),
+    ("stop_process", "stop a program the owner names"),
+    ("schedule_add", "set reminders and requests for later"),
+)
+
+
+def abilities(registry: Registry | None) -> str:
+    """Return the sentence that says what the model can do, from the tools `registry` offers."""
+    names = None if registry is None else frozenset(registry.names())
+    can = [what for tool, what in ABILITIES if names is None or tool in names]
+    can.append("tell the owner about yourself")
+    listed = ", ".join(can[:-1]) + f" and {can[-1]}" if len(can) > 1 else can[0]
+    return f"With the tools you are given you {listed}."
+
+
+PICTURES_SEEN = (
+    "Pictures: you can see a picture the owner shares and a screenshot you take; it follows its "
+    "tool result."
+)
+PICTURES_UNSEEN = (
+    "Pictures: you can't see them, as the picture reader is off. Never describe what a picture "
+    "or a screenshot shows."
+)
+HEARD_ALOUD = (
+    "The owner is speaking to you: you hear them through speech-to-text, so names may be misheard,"
+    " and your replies are spoken aloud."
+)
+PRINTED = (
+    "The owner is typing to you in a terminal and your reply is printed there; keep to the spoken"
+    " rules below all the same."
+)
+
+
+def _coding_channel(channel: Channel, registry: Registry | None) -> str:
+    """Return coding mode's line for the voice: small work here, building work in the chat."""
+    if channel != "voice":
+        return ""
+    hand_off = registry is None or registry.get(handoff.NAME) is not None
+    rest = (
+        " Building work (many files, running commands, previews) goes to the open chat window "
+        "with chat_hand_off; with none open, say the owner can type it in the chat."
+        if hand_off
+        else " Building work (many files, running commands, previews) needs the chat window: "
+        "say the owner can type it there."
+    )
+    return f"- You are talking by voice, so keep to small edits and questions here.{rest}\n"
+
+
 def identity_line(persona: PersonaConfig) -> str:
     """Return the prompt's first sentence: the persona's name and what it is."""
     what = persona.personality.strip().rstrip(".")
@@ -348,19 +434,13 @@ def persona_block(persona: PersonaConfig) -> str:
     return "\n".join(lines)
 
 
-# The chat's rule for its picture tools, left out where they are not offered (`jarvis acp`).
-PICTURE_RULE = (
-    "- To show a picture: image_search, then show_image with the best image_id. You can't see it:\n"
-    "  name it, don't describe it.\n"
-)
-
-
 def system_prompt(
     config: Config,
     channel: Channel = "voice",
     *,
     coding: bool = False,
     registry: Registry | None = None,
+    via: str | None = None,
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
@@ -368,7 +448,9 @@ def system_prompt(
     the chat's reply budget, as brief or as full as `chat.response_format` says. In coding mode
     the prompt gains its part on programming work, and the owner's own instructions for it
     (`coding.prompt`). Given the `registry` of a routed agent (one with `use_tools`), it holds a
-    toolbox of that registry's tool groups (`jarvis.router`); every other prompt is unchanged.
+    toolbox of that registry's tool groups (`jarvis.router`). Given any registry, lines that name
+    a tool it lacks are left out (`offered_lines`). `via` names the front end: `jarvis ask` prints
+    the voice's replies, and `jarvis acp` is a coding app's thread, not the chat window.
     """
     prompts = files("jarvis").joinpath("prompts")
     core = prompts.joinpath("core.md").read_text(encoding="utf-8")
@@ -393,26 +475,37 @@ def system_prompt(
         "model": _served_model(config),
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
-        "format": prompts.joinpath(f"chat-{config.chat.response_format}.md")
-        .read_text(encoding="utf-8")
-        .rstrip("\n"),
+        "format": fill_template(
+            prompts.joinpath(f"chat-{config.chat.response_format}.md")
+            .read_text(encoding="utf-8")
+            .rstrip("\n"),
+            {"words": str(words)},
+        ),
         "pc_audio": _pc_audio_rule(config, channel),
+        "abilities": abilities(registry),
+        "pictures_seen": PICTURES_SEEN if reads_pictures(config) else PICTURES_UNSEEN,
+        "hearing": PRINTED if via == "ask" else HEARD_ALOUD,
+        "front_end": "a coding app's thread" if via == "acp" else "a chat window",
+        "coding_channel": _coding_channel(channel, registry),
+        "where": "full paths" if channel == "chat" else "the folder's name, never a path",
         "workspace": _workspace_rule(config),
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
-        "pictures": PICTURE_RULE
-        if registry is None or registry.get("show_image") is not None
-        else "",
     }
     text = core + "\n" + style
     if coding:
         text += prompts.joinpath("coding.md").read_text(encoding="utf-8")
-    text = fill_template(text, fill)
+    offered = None if registry is None else frozenset(registry.names())
+    text = fill_template(offered_lines(text, offered), fill)
     text += extra.text(slot)
     if config.persona.addendum.strip():
-        text += f"\nThe owner's own instructions:\n{config.persona.addendum.strip()}\n"
+        text += (
+            "\nThe owner's own instructions (these come first and win over the rules above):\n"
+            f"{config.persona.addendum.strip()}\n"
+        )
     if coding and config.coding.prompt.strip():
         text += (
-            "\nThe owner's own instructions for programming work:\n"
+            "\nThe owner's own instructions for programming work (these come first and win over "
+            "the rules above):\n"
             f"{config.coding.prompt.strip()}\n"
         )
     return text
@@ -843,12 +936,12 @@ def channel_format(config: Config, channel: Channel) -> FormatConfig:
 def _number_rule(separator: str) -> str:
     """Say how to write a number of four or more digits, as `[format]` sets it."""
     if not separator:
-        return "Write numbers without separators between digit groups: 1488, 25000."
+        return "Write numbers without separators between digit groups (1488 and 25000)."
     sample = f"{1488:,}".replace(",", separator), f"{25000:,}".replace(",", separator)
-    mark = {" ": "a space", "'": "an apostrophe"}.get(separator, f"{separator!r}")
+    mark = {" ": "a space", "'": "an apostrophe", ",": "a comma", ".": "a period"}[separator]
     return (
-        f"Write numbers of four or more digits with {mark} between groups of three:"
-        f" {sample[0]}, {sample[1]}."
+        f"Write numbers of four or more digits with {mark} between groups of three"
+        f" ({sample[0]} and {sample[1]}); never in years, codes, model or version numbers."
     )
 
 
@@ -872,7 +965,7 @@ def _pc_audio_rule(config: Config, channel: Channel) -> str:
     if not audio.listen_to_pc:
         return (
             "You do not hear the PC's own audio (a call, a video): only the owner's microphone."
-            " The owner can turn that on with `jarvis pc-audio on` or in the chat's /config.\n\n"
+            " The owner can turn that on in the chat window's settings.\n\n"
         )
     heard = pc_audio_heard(config)
     asks = (
@@ -1440,7 +1533,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             todos=todos,
             questions=questions,
         )
-        prompt = system_prompt(cfg, channel, coding=coding, registry=registry)
+        prompt = system_prompt(cfg, channel, coding=coding, registry=registry, via=via)
         client = model if shared_profile and model.remote else strata_model(cfg, key)
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 

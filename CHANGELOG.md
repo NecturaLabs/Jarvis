@@ -770,6 +770,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
+  deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
+  examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat
+  or `jarvis acp` really offers, says whether Jarvis can see pictures, tells `jarvis ask` its reply is printed and
+  `jarvis acp` that it is a coding app's thread, and in voice coding mode keeps to small edits and hands building
+  work to the chat. The chat's formats each have their own length, years and model numbers get no thousands
+  separator, a reply language writes numbers its own way, "undo" is no longer refused for things that can be put
+  back, and your own instructions say they come first.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to

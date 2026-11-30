@@ -183,12 +183,13 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
     assert [g.tools for g in registry.groups()] == [("weather", "calculate")]
 
 
-# The shipped prompt with no skills listed, version "0" and the default persona, as it was before
-# the router (`{toolbox}` empty). Changing the prompt's own text changes these on purpose: replace
-# them with the new digests; they exist so that routing never changes what "all" mode sends.
+# The shipped prompt with no skills listed, version "0" and the default persona, for the
+# channel's every-tool registry, as it was before the router (`{toolbox}` empty). Changing the
+# prompt's own text changes these on purpose: replace them with the new digests; they exist so
+# that routing never changes what "all" mode sends.
 _PROMPT_SHA256 = {
-    "voice": "f5830d93a4945a4e743330708265f109fa2055f6a0c0240205ebe762170e5762",
-    "chat": "4d0c8269feac0220430fb41b5fffe67a5b91cb97540d00b60ad84947b6fbe195",
+    "voice": "ddf4239f9826ef51f3a08e4462b83169781be95cfb2d6554853e433200a93889",
+    "chat": "80cacde497e83586cb62cbeb56f763d299c9e7b554b1abf7e04728d8a1ee738a",
 }
 
 
@@ -222,9 +223,8 @@ def test_all_mode_prompt_bytes_are_the_ones_pinned_before_the_router(
 ) -> None:
     everything = _registry(monkeypatch, tmp_path, channel)
 
-    for registry in (None, everything):
-        text = _bare_prompt(monkeypatch, channel, registry)
-        assert hashlib.sha256(text.encode()).hexdigest() == _PROMPT_SHA256[channel]
+    text = _bare_prompt(monkeypatch, channel, everything)
+    assert hashlib.sha256(text.encode()).hexdigest() == _PROMPT_SHA256[channel]
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])
@@ -235,7 +235,9 @@ def test_the_prompt_has_the_toolbox_only_when_routed(
 
     box = system_prompt(Config(), channel, registry=routed)
 
-    assert box.replace(toolbox_section(routed), "", 1) == system_prompt(Config(), channel)
+    assert box.replace(toolbox_section(routed), "", 1) == system_prompt(
+        Config(), channel, registry=_registry(monkeypatch, tmp_path, channel)
+    )
     assert toolbox_section(routed) in box
     assert box.index("Your toolbox") < box.index("Skills:")
 
