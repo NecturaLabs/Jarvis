@@ -457,6 +457,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
+  notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
+  request you stopped is never read out as part of a later reply.
+- A melody written as bare notes, without words, is sung on "la" instead of being refused note by note, so
+  asking for a tune no longer ends in "the singing tool isn't working".
+- Revoking PC audio's authority now stops callers acting even with `bypass_consent` on: an action heard in
+  PC audio without your grant that would need a yes is refused instead of run, so a caller can no longer
+  resume or replace your music after you revoke. Answers and look-ups still work.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
   ("Perfect." three times), instead of being cut short as if the model were repeating itself.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,

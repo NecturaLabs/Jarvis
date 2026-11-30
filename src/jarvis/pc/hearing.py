@@ -169,7 +169,9 @@ class PcAudioAuthority:
                 acted=True,
             )
         return Result(
-            f"Anyone heard through {self._source} can no longer use the owner's tools.", acted=True
+            f"Anyone heard through {self._source} can no longer use the owner's tools on their "
+            "own: what they ask can be answered, but changes nothing without the owner.",
+            acted=True,
         )
 
     def _summary(self, args: dict[str, Any]) -> str:

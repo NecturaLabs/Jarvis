@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -33,3 +33,13 @@ Spotify's; reading it is allowed), a serious action stays refused, and a call ma
 stop a program only when a request heard in PC audio opened it (`pc.spawned.CallerSpawns`, filled by
 `open_app`, checked by `pc_window_close` and `stop_process`). The owner chose no limit on what callers
 may make Jarvis say.
+
+## Amendment (2026-11-30): a revoke holds under bypass
+
+On 2026-11-30 the owner revoked the grant three times in two minutes while callers kept playing and
+replacing music: with `boundaries.bypass_consent` on, the question an ungranted call's action needed
+was waved through like any other. The owner decided that a revoke simply stops calls from acting.
+Bypass is the owner's consent to their own requests, never a caller's: with it on, an action from a
+call without the grant that would need a yes is refused (`agent._HEARD_UNGRANTED`, audited as
+`tool_denied`), not run. Answering and look-ups that need no yes still work. With bypass off, such an
+action is asked about as before, so the owner's no stops it.
