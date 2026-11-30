@@ -23,6 +23,7 @@ from jarvis.app import (
     channel_registry,
     chat_pictures,
     echoes_hint,
+    files_boundary,
     no_action_operation,
     overrides_below_floor,
     pc_operations,
@@ -217,6 +218,24 @@ def test_the_chat_memory_gives_way_when_thinking_needs_more_room(
     assert Config().chat.memory_tokens is None  # what fits
     assert budgets[0] >= CHAT_MEMORY_FLOOR
     assert 0 < budgets[1] < budgets[0]
+
+
+def test_read_jarvis_file_reads_the_config_it_lists_but_still_masks_and_refuses_secrets() -> None:
+    # The file tools never touch Jarvis's config folder; its own reader names those files and
+    # must read them (it lists them as readable), with secrets masked.
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    paths.config_file().write_text('[persona]\nname = "Jarvis"\napi_key = "s3cret"\n')
+    (paths.config_dir() / "voxtype.toml").write_text("[whisper]\n")
+    config = Config()
+    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
+    read = registry.get("read_jarvis_file")
+    assert read is not None
+
+    text = read.run({"file": "config"}).text
+    assert 'name = "Jarvis"' in text
+    assert "s3cret" not in text
+    assert "[whisper]" in read.run({"file": "voxtype"}).text
+    assert files_boundary(config).secret(paths.config_file())  # read_file still refuses it
 
 
 def test_the_chat_reads_a_page_to_its_own_room(tmp_path: Path) -> None:
@@ -834,7 +853,15 @@ def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no
     chat = build(config, via="chat", session="s2").agent
 
     names = acp._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
-    assert acp._system == chat._system  # pyright: ignore[reportPrivateUsage] - the chat's written style
+    # The chat's written style, without the picture rule: an ACP client is not offered the tools.
+    picture_rule = [line for line in chat._system.splitlines() if "image_search" in line]  # pyright: ignore[reportPrivateUsage] - what the model is told
+    assert len(picture_rule) == 1
+    assert "image_search" not in acp._system  # pyright: ignore[reportPrivateUsage] - what the model is told
+    assert acp._system.splitlines() == [  # pyright: ignore[reportPrivateUsage] - what the model is told
+        line
+        for line in chat._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
+        if line not in picture_rule and not line.startswith("  name it, don't describe it")
+    ]
     assert acp._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation per session
     assert chat._memory_file == app_module.chat_memory_file()  # pyright: ignore[reportPrivateUsage] - the chat's own
     assert not {"sing", "show_image", "image_search"} & set(names)
@@ -849,10 +876,15 @@ def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone(
     coding = build(config, via="acp", session="s1", mode="coding").agent
     plain = build(config, via="acp", session="s2").agent
 
-    code = system_prompt(modes.effective(config, "coding"), "chat", coding=True)
+    code = system_prompt(
+        modes.effective(config, "coding"),
+        "chat",
+        coding=True,
+        registry=coding._registry,  # pyright: ignore[reportPrivateUsage] - an ACP agent's tools, no pictures
+    )
     assert coding._system == code  # pyright: ignore[reportPrivateUsage] - the coding prompt part
     assert "You are in coding mode" in code
-    assert plain._system == system_prompt(config, "chat")  # pyright: ignore[reportPrivateUsage] - none for the normal one
+    assert plain._system == system_prompt(config, "chat", registry=plain._registry)  # pyright: ignore[reportPrivateUsage] - none for the normal one
     limits = coding._limits  # pyright: ignore[reportPrivateUsage] - the coding overlay on [chat]
     assert limits.max_steps == config.coding.chat.max_steps
     assert limits.reply_tokens == config.coding.chat.reply_tokens

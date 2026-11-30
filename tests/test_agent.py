@@ -497,10 +497,21 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Should I test it in a browser?",
         "The rain started at three and stopped at five.",
         "She wrote the song and sent it to her label.",
+        # Spotify's library is called Liked Songs: a name, not a deed (an echoed instruction).
+        '"My X playlist": kind=playlist, mine=true; liked songs \u2192 kind=liked.',
+        "Liked songs are in your library.",
     ],
 )
 def test_an_honest_answer_is_not_a_claim(reply: str) -> None:
     assert not claims_action(reply)
+
+
+@pytest.mark.parametrize("reminder", [NO_ACTION_REMINDER, FAILED_REMINDER, LOOKED_REMINDER])
+def test_a_challenged_reply_is_asked_for_again_in_full(reminder: str) -> None:
+    # The owner never sees the reply that was challenged, so the next one must stand alone,
+    # not point back at it ("that was the full echo").
+    assert "has not seen" in reminder
+    assert "in full" in reminder
 
 
 def test_no_action_choice_does_not_count_as_acting() -> None:

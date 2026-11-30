@@ -314,6 +314,13 @@ def _served_model(config: Config) -> str:
     return f"the {name} model" if name else "a local model"
 
 
+# The chat's rule for its picture tools, left out where they are not offered (`jarvis acp`).
+PICTURE_RULE = (
+    "- To show a picture: image_search, then show_image with the best image_id. You can't see it:\n"
+    "  name it, don't describe it.\n"
+)
+
+
 def system_prompt(
     config: Config,
     channel: Channel = "voice",
@@ -357,6 +364,9 @@ def system_prompt(
         "pc_audio": _pc_audio_rule(config, channel),
         "workspace": _workspace_rule(config),
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
+        "pictures": PICTURE_RULE
+        if registry is None or registry.get("show_image") is not None
+        else "",
     }
     text = core + "\n" + style
     if coding:
@@ -677,6 +687,18 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     )
 
 
+def _own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
+    """Return what `read_jarvis_file` refuses: what the file tools do, but its own config folder.
+
+    The file tools never touch Jarvis's config folder; `read_jarvis_file` reads only the files
+    `about.jarvis_files` names there and masks their secrets. Secret names, `files.deny` and
+    Jarvis's state stay refused.
+    """
+    config_dir = Path(os.path.realpath(paths.config_dir()))
+    own = replace(boundary, protected=tuple(p for p in boundary.protected if p != config_dir))
+    return own.secret
+
+
 def _wpctl(args: Sequence[str]) -> str:
     """Run `wpctl` for `pc_volume`; a failure is said as an OperationError.
 
@@ -925,7 +947,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),
             channel,
             limits,
-            refused=files_boundary(config).secret,
+            refused=_own_files_refused(files_boundary(config)),
         ).operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),

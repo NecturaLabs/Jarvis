@@ -181,7 +181,8 @@ CALL_AS_TEXT = (
 )
 NO_ACTION_REMINDER = (
     "System check: you called no tool in this request, so nothing has changed. If I asked for an "
-    "action, call the right tool now. Otherwise answer without saying that anything was done."
+    "action, call the right tool now. Otherwise answer without saying that anything was done. "
+    "The owner has not seen your last reply, so give your answer in full."
 )
 SUMMARY_PROMPT = (
     "You keep the memory of a conversation between the owner and their assistant. Write a "
@@ -192,7 +193,8 @@ SUMMARY_PROMPT = (
 )
 FAILED_REMINDER = (
     "System check: no action in this request succeeded, so nothing has changed. Say plainly "
-    "what went wrong, without saying that anything was done."
+    "what went wrong, without saying that anything was done. The owner has not seen your last "
+    "reply, so give your answer in full."
 )
 NO_SOUND = (
     "Nothing was played: this channel has no sound, so a song can only be sung when the owner"
@@ -201,7 +203,7 @@ NO_SOUND = (
 LOOKED_REMINDER = (
     "System check: the tools you called in this request only look things up, so nothing has "
     "changed. If I asked for an action, call the right tool now. Otherwise answer without saying "
-    "that anything was done."
+    "that anything was done. The owner has not seen your last reply, so give your answer in full."
 )
 
 _LEAD = (
@@ -214,8 +216,9 @@ _SUBJECT = (
     r"(?:playback|the (?:music|song|track)) (?:is |has been )?(?:now )?)?"
 )
 _DEED = (
-    r"(?:paused|resumed|resuming|playing|skipped|skipping|queued|added|saved|liked|started|"
-    r"stopped|switched|done|muted|unmuted|opened|launched|wrote|written|created|appended|"
+    r"(?:paused|resumed|resuming|playing|skipped|skipping|queued|added|saved|"
+    r"liked(?! songs\b)|started|stopped|switched|done|muted|unmuted|opened|launched|wrote|"
+    r"written|created|appended|"
     r"ran(?! (?:into|out|across|over)\b)|closed|killed|ended|deleted|removed|sent|moved|"
     r"(?:patched|fixed|edited|updated|verified|tested|installed|renamed)|"
     r"turned (?:it |the volume |shuffle |repeat )?(?:up|down|on|off)|"
