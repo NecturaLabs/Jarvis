@@ -490,6 +490,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   be run by naming it; the model is told there is no such tool.
 - The project folder a coding app opens a conversation in now reaches the model as the app's data, so
   an odd folder name cannot pass for Jarvis's own instructions.
+- Jarvis no longer starts a voice recording when you ask it to sing or speak: `voice_record` is for when you
+  ask to record, save or keep the audio. It still asks first (and runs unasked with `bypass_consent` on, as it
+  records only what Jarvis itself says or sings, and writes nothing until it is stopped).
+- Giving PC audio your tool access now waits for your confirm key, even with `bypass_consent` on: a spoken
+  yes is not enough, since a caller's voice played through the speakers can reach the microphone and say
+  one. Taking the access back is still never asked about. Where there is no confirm key (the chat window,
+  `jarvis ask`), use `jarvis pc-audio --authority on`.
 - Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
   on: the extra question could outlast the ten seconds before the change. Every change is still asked.
 - A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is

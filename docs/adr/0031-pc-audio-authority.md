@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -57,3 +57,19 @@ Bypass is the owner's consent to their own requests, never a caller's: with it o
 call without the grant that would need a yes is refused (`agent._HEARD_UNGRANTED`, audited as
 `tool_denied`), not run. Answering and look-ups that need no yes still work. With bypass off, such an
 action is asked about as before, so the owner's no stops it.
+
+## Amendment (2026-12-01): a grant waits for the confirm key
+
+Jarvis hears the owner's microphone and PC audio separately and has no echo cancellation, so a
+caller's voice played through the speakers can reach the microphone and run as the owner's own
+speech, "yes" included. The grant was `safe` and gated only by the request's origin, so an echo
+could have given callers full authority. The grant is now a serious call
+(`Operation.serious`, [ADR 0033](0033-serious-actions-and-coding-commands.md)) of an operation
+shipped as `strong`: it is asked about whatever the consent mode (`boundaries.bypass_consent`
+included), and it waits for the confirm key, which a voice cannot press. Where there is no key (the
+chat window, `jarvis ask`) a grant is refused; `jarvis pc-audio --authority on` is the way there.
+A revoke stays unasked: it only removes authority, so `Operation.unasked` lowers it to `safe`
+(`policy.decide` now lowers a `strong` as well as a `confirm` for an operation that names such a
+call; none did before). An owner who sets `boundaries.classes.pc_audio_authority` to a lower class
+gets a spoken question for a grant instead of the key, never none: a serious call is always asked.
+The check stays at the operation, so it still fails closed.

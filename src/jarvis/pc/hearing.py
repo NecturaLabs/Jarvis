@@ -174,6 +174,20 @@ class PcAudioAuthority:
             acted=True,
         )
 
+    @staticmethod
+    def _serious(args: dict[str, Any]) -> str:
+        """A grant is serious: it hands the owner's tools to whatever PC audio plays.
+
+        It is asked about whatever the consent mode, and as a `strong` call it waits for the
+        confirm key, which an echo of a caller's voice cannot press (ADR 0031).
+        """
+        return "" if args.get("action") == "revoke" else "it gives PC audio the owner's tools"
+
+    @staticmethod
+    def _unasked(args: dict[str, Any]) -> str:
+        """A revoke needs no question: it only removes authority (`_set` does nothing else)."""
+        return "it only takes authority away" if args.get("action") == "revoke" else ""
+
     def _summary(self, args: dict[str, Any]) -> str:
         if args["action"] == "revoke":
             return f"stop letting anyone heard through {self._source} use your tools"
@@ -187,7 +201,8 @@ class PcAudioAuthority:
         return Operation(
             "pc_audio_authority",
             "Grant or revoke owner-level tool access for people heard on the monitored audio."
-            " A grant stays on until revoked. Call only when the owner asks by microphone.",
+            " A grant stays on until revoked and waits for the owner's confirm key; a revoke needs"
+            " no question. Call only when the owner asks by microphone.",
             {
                 "type": "object",
                 "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
@@ -196,8 +211,13 @@ class PcAudioAuthority:
             },
             self._set,
             prepare=self._owner_only,
-            default_class=OpClass.SAFE,
+            default_class=OpClass.STRONG,
+            # Safe only so a revoke can run unasked (`unasked`): every grant is serious, so it
+            # is asked about whatever class the owner gives the operation.
+            lowest_class=OpClass.SAFE,
             spoken_summary=self._summary,
+            serious=self._serious,
+            unasked=self._unasked,
         )
 
 

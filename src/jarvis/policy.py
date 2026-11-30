@@ -133,8 +133,10 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
 
     `private_in_context` says text read from the owner's files is in the conversation.
     `unasked` is the operation's reason this one call needs no question: it lowers a `confirm`
-    the owner did not set themselves to `safe` and whose `lowest_class` allows it, and outside
-    text in the conversation raises it back to `confirm` below, as it does any side effect.
+    or `strong` the owner did not set themselves to `safe` and whose `lowest_class` allows it,
+    and outside text in the conversation raises it back to `confirm` below, as it does any side
+    effect. Lowering a `strong` is for an operation shipped as `strong` whose only call that
+    makes things safer is named (`pc_audio_authority`'s revoke).
     """
     if op is None:
         return Decision(Verdict.DENY, f"unknown operation {name!r}", None)
@@ -142,7 +144,7 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
     reason = f"class {cls.value}"
     lowered = ""
     floor = _RANK[op.lowest_class] <= _RANK[OpClass.SAFE]
-    if unasked and cls is OpClass.CONFIRM and name not in overrides and floor:
+    if unasked and cls in {OpClass.CONFIRM, OpClass.STRONG} and name not in overrides and floor:
         cls, lowered = OpClass.SAFE, unasked
         reason = f"class safe: {unasked}"
     below_confirm = _RANK[cls] < _RANK[OpClass.CONFIRM]

@@ -16,6 +16,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis.policy import OpClass
 from jarvis.recording import OutputRecorder
 
 if TYPE_CHECKING:
@@ -187,3 +188,23 @@ def test_the_questions_read_as_sentences(tmp_path: Path) -> None:
         "start recording the voice's speech and singing"
     )
     assert op.spoken_summary({"action": "stop"}) == "stop recording and save it"
+
+
+def test_the_description_starts_a_recording_only_when_asked_to_record_never_for_a_sound(
+    tmp_path: Path,
+) -> None:
+    """Regression: `voice_record` started unasked on "sing me a song" (3 of 3 calls in the logs)."""
+    text = OutputRecorder(tmp_path / "recordings").operation().description
+
+    assert "only when the owner asks to record, save or keep" in text
+    assert "Never start it because a song or a sound is about to play" in text
+    assert "Start before making the sound" not in text
+
+
+def test_starting_a_recording_stays_a_confirm_action(tmp_path: Path) -> None:
+    # It records only the PCM Jarvis sends to its player and writes nothing until a stop, so it
+    # is not a serious action (ADR 0033): with consent bypassed it runs unasked, by design.
+    op = OutputRecorder(tmp_path / "recordings").operation()
+
+    assert op.default_class is OpClass.CONFIRM
+    assert op.serious is None

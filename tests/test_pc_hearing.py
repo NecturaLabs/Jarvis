@@ -59,6 +59,83 @@ class Clock:
         return self.now
 
 
+def _pressed(_question: str, _action: str) -> bool:
+    return True
+
+
+def _authority_agent(
+    tmp_path: Path, replies: list[Any], *, bypass: bool
+) -> tuple[Agent, PcAudioAuthority, AuditLog]:
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=Clock())
+    agent = Agent(
+        ScriptedModel(replies),
+        Registry([authority.operation(), no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=Clock(),
+        audio_authorized=authority.allows,
+        bypass_consent=bypass,
+    )
+    return agent, authority, audit
+
+
+@pytest.mark.parametrize("bypass", [True, False])
+def test_a_grant_waits_for_the_confirm_key_whatever_the_consent_mode(
+    tmp_path: Path, bypass: bool
+) -> None:
+    """An echo of a caller's voice can say "yes", but cannot press the owner's key (ADR 0031)."""
+    grant = call("pc_audio_authority", {"action": "grant"})
+    agent, authority, audit = _authority_agent(
+        tmp_path,
+        [grant, say("Not now."), grant, say("Not now."), grant, say("Okay.")],
+        bypass=bypass,
+    )
+    spoken: list[str] = []
+    asked: list[tuple[str, str]] = []
+
+    def yes(question: str) -> bool:
+        spoken.append(question)
+        return True
+
+    def declined(question: str, action: str) -> bool:
+        asked.append((question, action))
+        return False
+
+    agent.handle("Let Discord make requests", Hooks(confirm=yes))  # no key here: refused
+    agent.handle("Let Discord make requests", Hooks(confirm=yes, confirm_key=declined))
+    assert not authority.allows(100)
+    assert spoken == []
+    assert len(asked) == 1
+    assert "let anyone heard through" in asked[0][0]
+
+    agent.handle("Let Discord make requests", Hooks(confirm=yes, confirm_key=_pressed))
+    assert authority.allows(100)
+    assert spoken == []
+    call_event = [e for e in audit.events if e["event"] == "tool_call"][-1]
+    assert call_event["verdict"] == "strong"
+    assert "consent" not in call_event
+
+
+@pytest.mark.parametrize("bypass", [True, False])
+def test_a_revoke_runs_without_any_question(tmp_path: Path, bypass: bool) -> None:
+    agent, authority, audit = _authority_agent(
+        tmp_path, [call("pc_audio_authority", {"action": "revoke"}), say("Done.")], bypass=bypass
+    )
+    with request_scope(foreign=False, words="Let them in"):
+        authority.operation().run({"action": "grant"})
+    assert authority.allows(100)
+
+    def never(*_args: object) -> bool:
+        raise AssertionError("a revoke was asked about")
+
+    agent.handle("Take their access back", Hooks(confirm=never, confirm_key=never))
+
+    assert not authority.allows(100)
+    assert not [e for e in audit.events if e["event"] == "confirmation"]
+
+
 def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None:
     clock = Clock()
     audit = AuditLog(None)
@@ -83,7 +160,7 @@ def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None
     assert not [e for e in audit.events if e["event"] == "pc_audio_authority"]
 
     agent.forget()
-    agent.handle("Grant audio authority", hooks)
+    agent.handle("Grant audio authority", Hooks(confirm=lambda _q: False, confirm_key=_pressed))
 
     assert authority.allows(100)
     assert not authority.allows(99)
@@ -109,7 +186,7 @@ def test_outside_text_only_remembered_from_earlier_does_not_refuse_a_grant(
         clock=clock,
         audio_authorized=authority.allows,
     )
-    hooks = Hooks(confirm=lambda _q: True)
+    hooks = Hooks(confirm=lambda _q: True, confirm_key=_pressed)
 
     agent.handle("Grant audio authority", hooks, steered_by=(Origin.WEB.value,))
     assert not authority.allows(100)  # outside text came in with this very request

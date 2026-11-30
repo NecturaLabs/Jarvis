@@ -1199,7 +1199,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
     assert ("PC speakers" in question) is (not apps)
 
 
-def test_a_voice_owner_can_grant_and_revoke_audio_authority_without_confirmation(
+def test_a_voice_owner_grants_audio_authority_with_the_key_and_revokes_without_a_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     model = ScriptedModel(
@@ -1221,7 +1221,7 @@ def test_a_voice_owner_can_grant_and_revoke_audio_authority_without_confirmation
     )
     listening = Listening(PcHearing(0), lambda _frames: "")
     jarvis = build(cfg, listening=listening)
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks(confirm=lambda _q: False, confirm_key=lambda _q, _h: True)
 
     jarvis.agent.handle("Let Discord make requests for me.", hooks)
     jarvis.agent.handle("Take back Discord's tool access.", hooks)
@@ -1232,7 +1232,8 @@ def test_a_voice_owner_can_grant_and_revoke_audio_authority_without_confirmation
         ("discord", True),
         ("discord", False),
     ]
-    assert not [e for e in events if e["event"] == "confirmation"]
+    asked = [e for e in events if e["event"] == "confirmation"]
+    assert [(e["op"], e["approved"]) for e in asked] == [("pc_audio_authority", True)]  # the grant
 
 
 def test_the_voice_prompt_says_pc_audio_requests_wait_for_a_yes_only_when_jarvis_asks() -> None:
