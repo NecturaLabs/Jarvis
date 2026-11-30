@@ -457,6 +457,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
+  screenshot: under the owner's grant it can, as the docs for that grant already said.
+- Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player
+  the system listed first, and the owner could only refuse it.
 - A screen watch for a freeze says that the window's picture has not changed for so long and that the
   program may be frozen, not that it is: an idle program that shows the same picture looks the same.
 - A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
