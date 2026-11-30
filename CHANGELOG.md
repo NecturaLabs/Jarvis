@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvis update --apply` no longer says Strata was updated while the model server is down. After the install
+  it starts the model server and the voice service one by one (a server that fails to start no longer keeps
+  the voice service down), and reports the update only once the server answers; otherwise it says what is
+  not running and keeps the old Strata versions.
 - `jarvis update --apply` no longer test-starts a new Strata engine into too little memory. It checks the
   model against the free memory before it stops anything, and again once the services are down; when it does
   not fit (a game is running), the Strata update waits for the next apply, says so, and `jarvis doctor` names

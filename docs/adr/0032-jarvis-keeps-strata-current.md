@@ -29,7 +29,10 @@ only says whether Strata is behind. The update:
   `strata-update` as `waiting`), said once on stderr, and noted by `jarvis doctor`; Jarvis's own update goes
   ahead. The check cannot run between Strata's download and its test start, which are one command;
 - stops the voice and Strata services while Strata installs, and starts again only those that
-  were running;
+  were running, each on its own (a failed Strata start does not skip the voice start). The update counts
+  only once the model server answers (the same `ready` check Jarvis's own update ends with), because a start
+  the unit's memory check skips still exits 0; if it does not answer, the old versions stay and the
+  failure is audited as `strata-update` `not running`;
 - lets Strata test-start the new engine with a copy of Jarvis's served profile, so the test keeps
   Jarvis's VRAM reserve beside a running game; the copy writes no learned expert profile;
 - rewrites the served profile afterwards, because Strata's run configs name versioned folders.

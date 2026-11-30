@@ -513,3 +513,78 @@ def test_a_game_that_starts_while_the_services_stop_holds_the_strata_update_off(
     assert [a[3] for a in called if a[2] == "stop"] == ["jarvis.service", "jarvis-strata.service"]
     assert {a[3] for a in called if a[2] == "start"} == {"jarvis.service", "jarvis-strata.service"}
     assert [row["result"] for row in _events("strata-update")] == ["waiting"]
+
+
+def _answering(monkeypatch: pytest.MonkeyPatch, *, fail: tuple[str, ...]) -> None:
+    """Every unit counts as running; a command containing all of `fail` exits 1."""
+    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+
+    def run(
+        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
+    ) -> update.Finished:
+        done = original(args, cwd=cwd, timeout=timeout, show=show)
+        if fail and all(part in args for part in fail):
+            return subprocess.CompletedProcess(args, 1, "", "")
+        return done
+
+    def active(_folder: Path, _unit: str) -> str:
+        return "active"
+
+    monkeypatch.setattr(update, "_run", run)
+    monkeypatch.setattr(update, "_unit_state", active)
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_that_fails_to_start_again_does_not_keep_the_voice_service_down(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=("start", "jarvis-strata.service"))
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert ("systemctl", "--user", "start", "jarvis.service") in called
+    assert "Strata updated" not in capsys.readouterr().out
+    assert [row["result"] for row in _events("strata-update")] == ["not running"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_is_reported_only_once_the_model_server_answers(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    strata_calls = _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=("ready", "strata", "voice"))
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert [a[3:] for a in called if "ready" in a] == [("ready", "strata", "voice")]
+    captured = capsys.readouterr()
+    assert "Strata updated" not in captured.out
+    assert "does not answer" in captured.err
+    assert [row["result"] for row in _events("strata-update")] == ["not running"]
+    assert all(call[:2] != ("components", "engines") for call in strata_calls)  # no cleanup yet
+
+
+@pytest.mark.usefixtures("checkout")
+def test_a_strata_update_that_answers_after_the_start_is_reported(
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    _answering(monkeypatch, fail=())
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    ready = [i for i, a in enumerate(called) if "ready" in a]
+    starts = [i for i, a in enumerate(called) if a[2:3] == ("start",)]
+    assert ready
+    assert max(starts) < ready[0]
+    assert "Strata updated" in capsys.readouterr().out

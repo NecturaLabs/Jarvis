@@ -54,6 +54,10 @@ class BusyError(UpdateError):
     """An update or a request is already in progress."""
 
 
+class NotRunningError(UpdateError):
+    """A service that ran before the update is not running, or not answering, after it."""
+
+
 # These variables can redirect Git to another checkout or rewrite its view of ancestry.
 _GIT_CONTEXT = {
     "GIT_DIR",
@@ -580,6 +584,10 @@ def _update_strata(cfg: config.Config, audit: AuditLog, *, quiet: bool) -> None:
             services.write_strata_profile(modes.effective(cfg, modes.current()))
     except BusyError:
         raise
+    except NotRunningError as exc:
+        print(f"jarvis: Strata installed, but {exc}; the old versions stay", file=sys.stderr)
+        audit.record("strata-update", result="not running", error=str(exc)[:200])
+        return
     except strataupdate.NoRoomError as exc:
         print(f"jarvis: Strata update waits for free memory. {exc}", file=sys.stderr)
         audit.record("strata-update", result="waiting", error=str(exc)[:200])
@@ -602,6 +610,8 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
     """Run `strata update` with Jarvis's services stopped, then start the ones that ran.
 
     The served profile is written again first, so the server starts on the new version's files.
+    Each service that ran is started on its own, and the install counts only once the model
+    server answers (a start the unit's memory check skips still exits 0).
 
     The model the test start loads must fit in the free memory (`strataupdate.require_room`): it is
     checked before anything stops, and again once the services are down, right before Strata
@@ -610,8 +620,10 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
 
     Raises:
         BusyError: Jarvis is handling a request.
+        NotRunningError: a service that ran did not start again or does not answer.
     """
     root = Path.home()
+    checkout = _root()  # the updated Jarvis's ready check runs from there
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
             msg = "Jarvis is handling a request; try the update again when it is idle"
@@ -628,12 +640,47 @@ def _install_strata(cfg: config.Config, launch: Launch) -> strataupdate.Result:
             result = strataupdate.update(cfg, launch)
             if result.changed:
                 services.write_strata_profile(modes.effective(cfg, modes.current()))
-            return result
         finally:
-            if strata:
-                _systemctl(root, "start", services.STRATA_UNIT)
-            if voice:
-                _systemctl(root, "start", services.JARVIS_UNIT)
+            started = _start_again(root, strata=strata, voice=voice)
+        if not started:
+            msg = "a service that ran before the update did not start again"
+            raise NotRunningError(msg)
+        _answers(checkout, strata=strata, voice=voice)
+        return result
+
+
+def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
+    """Start the services that ran, each on its own, so one that fails does not hold back the other.
+
+    Return whether every start went through; each failure is said on stderr.
+    """
+    started = True
+    for unit, ran in ((services.STRATA_UNIT, strata), (services.JARVIS_UNIT, voice)):
+        if not ran:
+            continue
+        try:
+            _systemctl(root, "start", unit)
+        except UpdateError as exc:
+            print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
+            started = False
+    return started
+
+
+def _answers(checkout: Path, *, strata: bool, voice: bool) -> None:
+    """Wait until the model server (and the voice service, if it ran) answers.
+
+    A started unit can still be skipped by its memory check, so `systemctl start` is no proof.
+
+    Raises:
+        NotRunningError: a service that ran does not answer.
+    """
+    if not (strata or voice):
+        return
+    try:
+        _worker(checkout, "ready", "strata", *(["voice"] if voice else []))
+    except UpdateError as exc:
+        msg = "the model server or the voice service does not answer (jarvis doctor says why)"
+        raise NotRunningError(msg) from exc
 
 
 def _timer(cfg: config.Config, *, on: bool) -> None:
