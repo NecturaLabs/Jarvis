@@ -21,6 +21,7 @@ from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, Registry, Result, validate_args
 from jarvis.policy import Origin
+from jarvis.shortcuts import Reach
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -478,6 +479,10 @@ def test_every_listed_phrasing_maps_to_its_operation(
         "volume 40 and play jazz",
         "set the volume",
         "pause the music in the kitchen",
+        "would you like this song",
+        "will you like this song",
+        "volume -10",
+        "set the volume to -10",
     ],
 )
 def test_anything_else_is_left_to_the_model(registry: Registry, said: str) -> None:
@@ -531,6 +536,7 @@ class ForbiddenModel:
 
 
 NO_YES = Hooks(confirm=lambda _q: False)
+SPOKEN = Hooks(confirm=lambda _q: False, commands=Reach.ANY)  # said to Jarvis, after its name
 
 
 def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
@@ -544,7 +550,7 @@ def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
         names=("Jarvis",),
     )
 
-    reply = agent.handle("Jarvis, pause please", NO_YES)
+    reply = agent.handle("Jarvis, pause please", SPOKEN)
 
     assert reply == "Paused."
     assert len(fake.calls("PUT", "/me/player/pause")) == 1
@@ -576,7 +582,7 @@ def test_plain_spotify_commands_never_reach_the_model(
         names=("Jarvis",),
     )
 
-    assert agent.handle(said, NO_YES) == spoken
+    assert agent.handle(said, SPOKEN) == spoken
     assert fake.calls(method, path)
 
 
@@ -586,7 +592,7 @@ def test_a_shortcut_that_fails_goes_on_to_the_model(tmp_path: Path) -> None:
     model = ScriptedModel([{"role": "assistant", "content": "Spotify is having trouble."}])
     agent = _agent(build_ops(fake, tmp_path), model)
 
-    reply = agent.handle("pause", NO_YES)
+    reply = agent.handle("pause", SPOKEN)
 
     assert model.calls == 1
     assert "Spotify refused it: boom" in json.dumps(model.seen[0])
@@ -598,7 +604,7 @@ def test_a_volume_that_validation_refuses_goes_on_to_the_model(tmp_path: Path) -
     model = ScriptedModel([{"role": "assistant", "content": "That's too loud."}])
     agent = _agent(build_ops(fake, tmp_path), model)
 
-    agent.handle("volume 101", NO_YES)
+    agent.handle("volume 101", SPOKEN)
 
     assert model.calls == 1
     assert not fake.calls("PUT", "/me/player/volume")
@@ -621,7 +627,23 @@ def test_a_shortcut_like_is_still_confirmed_when_the_owner_wants_it(tmp_path: Pa
         names=("Jarvis",),
     )
 
-    reply = agent.handle("like this", Hooks(confirm=confirm))
+    reply = agent.handle("like this", Hooks(confirm=confirm, commands=Reach.ANY))
 
     assert asked == ["Should I save Low Tide by Glass Harbor to your library?"]
     assert reply == "Saved Low Tide by Glass Harbor to your library."
+
+
+@pytest.mark.parametrize("typed", ["continue", "next", "stop", "play", "previous"])
+def test_typed_words_never_drive_spotify_without_the_model(tmp_path: Path, typed: str) -> None:
+    """TL-9: a typed "continue" answers the model's question, it does not start the music."""
+    fake = FakeSpotify(state=playing_state())
+    model = ScriptedModel([{"role": "assistant", "content": "Going on."}])
+    agent = _agent(build_ops(fake, tmp_path), model)
+
+    assert agent.handle(typed, NO_YES) == "Going on."
+
+    assert model.calls == 1
+    assert not fake.calls("PUT", "/me/player/play")
+    assert not fake.calls("PUT", "/me/player/pause")
+    assert not fake.calls("POST", "/me/player/next")
+    assert not fake.calls("POST", "/me/player/previous")

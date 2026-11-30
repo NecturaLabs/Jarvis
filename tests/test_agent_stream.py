@@ -3,7 +3,7 @@ made before the action, nothing twice, and nothing after the owner speaks over J
 
 import json
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
@@ -27,7 +27,7 @@ from jarvis.model import Delta
 from jarvis.operations import Operation, Registry
 from jarvis.replyguard import trimmed
 from jarvis.sentences import first_clause_end, sentence_end, split_sentences
-from jarvis.shortcuts import Shortcut
+from jarvis.shortcuts import Reach, Shortcut
 
 
 @dataclass
@@ -348,7 +348,7 @@ def test_a_shortcut_reply_is_spoken_through_the_hook() -> None:
     pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause"),))
     agent, _ = _agent(model, [pause])
 
-    assert agent.handle("pause", ear.hooks()) == "Paused."
+    assert agent.handle("pause", replace(ear.hooks(), commands=Reach.ANY)) == "Paused."
     assert ear.heard == ["Paused."]
     assert model.seen == []
 

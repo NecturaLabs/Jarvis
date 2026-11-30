@@ -77,7 +77,7 @@ from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture
 from jarvis.policy import OpClass, Origin, action_hash
 from jarvis.ratelimit import ActionRate
-from jarvis.shortcuts import Shortcut
+from jarvis.shortcuts import Reach, Shortcut
 from jarvis.sing.ops import SingOps
 
 if TYPE_CHECKING:
@@ -268,6 +268,7 @@ def _events(audit: AuditLog) -> list[object]:
 
 
 NO_CONFIRM = Hooks(confirm=lambda _q: False)
+SPOKEN = Hooks(confirm=lambda _q: False, commands=Reach.ANY)  # words said to Jarvis
 DAY = date(2026, 11, 30)  # the date a test's prompt ends with, when it reads the whole prompt
 
 
@@ -1878,7 +1879,7 @@ def test_a_plain_command_runs_without_a_yes_despite_remembered_outside_data() ->
     )
 
     agent.handle("search", NO_CONFIRM)
-    reply = agent.handle("pause", NO_CONFIRM)
+    reply = agent.handle("pause", SPOKEN)
 
     assert reply == "Paused."
     assert [r["op"] for r in counter.runs] == ["search", "pause"]
@@ -2589,13 +2590,34 @@ def test_a_denied_operation_never_reads_its_target() -> None:
 PAUSE = Shortcut("pause(?: it)?")
 
 
+def test_typed_words_reach_the_model_even_when_they_are_a_plain_command() -> None:
+    """TL-9: "continue" typed in a chat is an answer to the model, not a Spotify command."""
+    counter = Counter()
+    model = ScriptedModel([_call("no_action"), _say("Going on.")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+
+    assert agent.handle("pause", Hooks(confirm=lambda _q: False)) == "Going on."
+    assert counter.runs == []
+    assert len(model.seen) == 2
+
+
+def test_a_one_word_command_heard_without_the_wake_word_goes_to_the_model() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("no_action"), _say("Who, me?")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+    follow_up = Hooks(confirm=lambda _q: False, commands=Reach.MULTI_WORD)
+
+    assert agent.handle("pause", follow_up) == "Who, me?"
+    assert counter.runs == []
+
+
 def test_a_plain_command_runs_without_the_model() -> None:
     counter = Counter()
     woke: list[bool] = []
     model = ScriptedModel([_call("no_action"), _say("You're welcome.")], loaded=False)
     op = counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))
     agent, audit = _agent(model, [op], names=("Jarvis",))
-    hooks = Hooks(confirm=lambda _q: False, waking=lambda: woke.append(True))
+    hooks = Hooks(confirm=lambda _q: False, waking=lambda: woke.append(True), commands=Reach.ANY)
 
     assert agent.handle("Jarvis, pause it please.", hooks) == "Paused."
     assert counter.runs == [{"op": "pause"}]
@@ -2628,7 +2650,7 @@ def _load_op() -> Operation:
 
 def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() -> None:
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
-    window = Hooks(confirm=lambda _q: False, draft=lambda _text: None)
+    window = Hooks(confirm=lambda _q: False, draft=lambda _text: None, commands=Reach.ANY)
 
     assert agent.handle("load", window) == "All well.\n\n- **CPU**: 12%"
 
@@ -2636,11 +2658,16 @@ def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() ->
 def test_a_plain_command_that_is_spoken_or_printed_plain_keeps_the_sentence() -> None:
     heard: list[str] = []
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
-    voice = Hooks(confirm=lambda _q: False, speak=heard.append, draft=lambda _text: None)
+    voice = Hooks(
+        confirm=lambda _q: False,
+        speak=heard.append,
+        draft=lambda _text: None,
+        commands=Reach.ANY,
+    )
 
     assert agent.handle("load", voice) == "The CPU is at twelve percent."
     assert heard == ["The CPU is at twelve percent."]
-    assert agent.handle("load", NO_CONFIRM) == "The CPU is at twelve percent."
+    assert agent.handle("load", SPOKEN) == "The CPU is at twelve percent."
 
 
 def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
@@ -2648,7 +2675,7 @@ def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
     model = ScriptedModel([_say("Nothing was playing, so I left it.")])
     agent, _ = _agent(model, [counter.op("pause", shortcuts=(PAUSE,))])
 
-    assert agent.handle("pause", NO_CONFIRM) == "Nothing was playing, so I left it."
+    assert agent.handle("pause", SPOKEN) == "Nothing was playing, so I left it."
     assert counter.runs == [{"op": "pause"}]
     assert model.seen[0][-1]["role"] == "tool"
     assert model.required == [False]
@@ -2660,7 +2687,7 @@ def test_a_plain_command_from_pc_audio_still_needs_the_owners_yes() -> None:
     model = ScriptedModel([])
     op = counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))
     agent, _ = _agent(model, [op])
-    hooks = Hooks(confirm=lambda q: asked.append(q) or False)
+    hooks = Hooks(confirm=lambda q: asked.append(q) or False, commands=Reach.ANY)
 
     reply = agent.handle("pause", hooks, origin=Origin.PC_AUDIO)
 
@@ -3153,7 +3180,7 @@ def test_a_plain_command_is_not_kept_waiting_for_a_summary(tmp_path: Path) -> No
     agent, audit = _agent(model, [pause], limits=Limits(memory_tokens=700), memory_file=saved)
     assert agent.memory.over_budget()
 
-    assert agent.handle("pause", NO_CONFIRM) == "Paused."
+    assert agent.handle("pause", SPOKEN) == "Paused."
 
     assert model.seen == []
     assert "memory_summarized" not in _events(audit)
@@ -3168,7 +3195,7 @@ def test_a_plain_command_that_needs_the_model_after_all_gets_a_conversation_that
     for number in range(4):
         agent.handle(f"request {number}", NO_CONFIRM)
 
-    assert agent.handle("pause", NO_CONFIRM) == "Nothing played."
+    assert agent.handle("pause", SPOKEN) == "Nothing played."
 
     assert "memory_summarized" in _events(audit)
     worded = model.seen[-1]
@@ -3299,7 +3326,7 @@ def test_a_plain_command_runs_unasked_on_the_voice_channel_after_outside_text() 
     agent, _ = _agent(model, [counter.op("search", origin=Origin.WEB), pause], limits=limits)
 
     agent.handle("search", NO_CONFIRM)
-    reply = agent.handle("pause", NO_CONFIRM)
+    reply = agent.handle("pause", SPOKEN)
 
     assert reply == "Paused."
     assert [r["op"] for r in counter.runs] == ["search", "pause"]
@@ -3984,7 +4011,9 @@ def test_with_consent_bypassed_the_31st_side_effect_in_ten_minutes_is_refused() 
     counter = Counter()
     agent, audit = _bypassing(ScriptedModel([]), [_pause_op(counter)])
 
-    replies = [agent.handle("pause", Hooks(confirm=_never_asked)) for _ in range(31)]
+    replies = [
+        agent.handle("pause", Hooks(confirm=_never_asked, commands=Reach.ANY)) for _ in range(31)
+    ]
 
     assert len(counter.runs) == 30
     assert replies[:30] == ["Paused."] * 30
@@ -4008,7 +4037,7 @@ def test_actions_may_run_again_once_the_window_has_passed() -> None:
         bypass_consent=True,
         actions=rate,
     )
-    hooks = Hooks(confirm=_never_asked)
+    hooks = Hooks(confirm=_never_asked, commands=Reach.ANY)
 
     for _ in range(3):
         agent.handle("pause", hooks)

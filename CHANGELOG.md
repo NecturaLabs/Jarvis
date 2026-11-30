@@ -455,6 +455,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Typed words ("continue", "next", "stop") in the chat, in T3 Code and with `jarvis ask` always reach the
+  model; only words spoken to Jarvis can pause, skip or change the volume without it. A request that
+  began as you spoke over Jarvis ("Jarvis, stop" to stop the talking) no longer also pauses the music, and a
+  lone word heard without the wake word ("stop", "next") is left to the model. "Volume -10" and "would you
+  like this song" now reach the model too, instead of setting volume 10 and saving the song.
 - A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
 - A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
   be run by naming it; the model is told there is no such tool.

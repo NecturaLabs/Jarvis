@@ -1216,7 +1216,9 @@ class Hooks:
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     `heard_reply` waits for the voice channel to finish playback and returns the part heard
     if it was interrupted by a new request. `progress` hears how each answer is being written
-    (`Progress`), so a window can show it is not stalled.
+    (`Progress`), so a window can show it is not stalled. `commands` says how far the way the
+    request was made lets it take a plain command (`shortcuts.Reach`): none by default, so typed
+    words always reach the model, and the voice sets it for words spoken to Jarvis.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1244,6 +1246,7 @@ class Hooks:
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
+    commands: shortcuts.Reach = shortcuts.Reach.NONE
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -2120,7 +2123,9 @@ class Agent:
         hit = (
             None
             if pictures or outside
-            else shortcuts.match(text, self._registry.shortcuts(), self._names)
+            else shortcuts.match(
+                text, self._registry.shortcuts(), self._names, reach=hooks.commands
+            )
         )
         self._expire(started)
         self._take_shared(foreign=foreign, scheduled=request.scheduled)

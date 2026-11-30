@@ -31,6 +31,7 @@ from jarvis.pc.hearing import PcHearing
 from jarvis.policy import OpClass, Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
 from jarvis.shared import SharedTurns
+from jarvis.shortcuts import Reach
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
@@ -304,6 +305,7 @@ class Agent:
     called: threading.Event = field(default_factory=threading.Event)
     steered: list[frozenset[str]] = field(default_factory=list[frozenset[str]])
     scheduled: list[bool] = field(default_factory=list[bool])
+    commands: list[Reach] = field(default_factory=list[Reach])
 
     def handle(
         self,
@@ -318,6 +320,7 @@ class Agent:
         self.calls.append((text, origin))
         self.steered.append(frozenset(steered_by))
         self.scheduled.append(scheduled)
+        self.commands.append(hooks.commands)
         self.called.set()
         reply = self.reply(text, hooks, origin)
         if hooks.speak is not None and reply and not hooks.cancelled():
@@ -2176,6 +2179,26 @@ def test_speech_right_after_a_reply_is_the_next_request_without_the_wake_word() 
     ]
     assert speaker.said == ["Done.", "Done."]
     assert speaker.chimes == 1  # only the wake word is greeted
+
+
+def test_only_a_request_after_the_wake_word_takes_any_plain_command() -> None:
+    """A word to the room or over Jarvis's own speech must not pause the music (GP-5)."""
+    agent = Agent()
+
+    _run(_follow_loop(agent, Mic(*REQUEST, *FOLLOW_UP_REQUEST), Speaker(), "pause", "stop"))
+
+    assert agent.commands == [Reach.ANY, Reach.MULTI_WORD]
+
+
+def test_a_request_that_began_over_jarvis_s_speech_takes_no_plain_command() -> None:
+    reply, _ = _replies("Here is a long answer.", "Skipped.")
+    agent = Agent(reply)
+    speaker = Playing()
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker))
+
+    assert agent.commands == [Reach.ANY, Reach.NONE]
 
 
 def test_a_follow_up_opens_another_window() -> None:

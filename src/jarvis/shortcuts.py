@@ -3,9 +3,11 @@
 An operation may list the exact phrasings that mean it (`Shortcut`). A request that is nothing but
 one of them goes straight to that operation, through the same policy, confirmation and audit as a
 call the model proposes, and skips the model: no load, no thinking time. Anything else, however
-close, is left to the model, so a shortcut can only ever save time, never guess.
+close, is left to the model, so a shortcut can only ever save time, never guess. Only words spoken
+to Jarvis take one (`Reach`): typed words always reach the model.
 """
 
+import enum
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -14,17 +16,28 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 MAX_REQUEST_CHARS = 80
+MULTI_WORD = 2  # the fewest words of a phrasing heard without the wake word
+# "would you" and "will you" ask something ("would you like this song?"): they stay in the words.
 _OPENERS = re.compile(
-    r"^(?:(?:hey |ok |okay )?(?:please |now |just )*"
-    r"(?:(?:can|could|would|will) you (?:please |just )?)?)"
+    r"^(?:(?:hey |ok |okay )?(?:please |now |just )*(?:(?:can|could) you (?:please |just )?)?)"
 )
 _CLOSERS = re.compile(r"(?: please| now| for me| thanks| thank you)+$")
 _KEPT = re.compile(r"[^a-z0-9% ]+")
+_MINUS = re.compile(r"(?<![a-z0-9])[-\u2212](?=\d)")  # a sign before a number, not a hyphen
+
+
+class Reach(enum.Enum):
+    """How far the way a request was made lets it take a shortcut."""
+
+    NONE = "none"  # typed words, or a request that began over Jarvis's own speech
+    MULTI_WORD = "multi_word"  # heard without the wake word: only a phrasing of two words or more
+    ANY = "any"  # spoken to Jarvis after its wake word
 
 
 def normalise(text: str, names: Iterable[str] = ()) -> str:
     """Return a request as bare lowercase words: no punctuation, politeness or assistant's name."""
-    words = _KEPT.sub(" ", text.casefold().replace("'", "").replace("\u2019", ""))
+    heard = _MINUS.sub(" minus ", text.casefold().replace("'", "").replace("\u2019", ""))
+    words = _KEPT.sub(" ", heard)
     words = " ".join(words.split())
     for name in names:
         bare = " ".join(_KEPT.sub(" ", name.casefold()).split())
@@ -57,17 +70,22 @@ class Matched:
 
 
 def match(
-    text: str, shortcuts: Iterable[tuple[str, Shortcut]], names: Iterable[str] = ()
+    text: str,
+    shortcuts: Iterable[tuple[str, Shortcut]],
+    names: Iterable[str] = (),
+    *,
+    reach: Reach = Reach.ANY,
 ) -> Matched | None:
     """Return the one operation `text` plainly asks for, or None to leave it to the model.
 
     `shortcuts` pairs operation names with their phrasings. A request that fits two different
-    calls is ambiguous and matches nothing.
+    calls is ambiguous and matches nothing. A `reach` of `MULTI_WORD` leaves a one-word request
+    to the model, and `NONE` leaves every one.
     """
-    if len(text) > MAX_REQUEST_CHARS:
+    if reach is Reach.NONE or len(text) > MAX_REQUEST_CHARS:
         return None
     words = normalise(text, names)
-    if not words:
+    if not words or (reach is Reach.MULTI_WORD and len(words.split()) < MULTI_WORD):
         return None
     found: list[Matched] = []
     for operation, shortcut in shortcuts:
