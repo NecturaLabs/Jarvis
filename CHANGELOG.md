@@ -455,6 +455,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
+  asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
+  words could set a repeating request that then acted on its own. Reminders are not affected.
+- A forecast with no chance of rain for a day or hour no longer says "0 percent chance of rain", and a
+  week with none at all no longer says "little rain expected".
+
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.

@@ -1239,7 +1239,7 @@ def test_the_forecast_is_parsed_with_the_units_asked_for() -> None:
     assert forecast.now.condition == "mostly clear"
     assert forecast.now.temperature == pytest.approx(4.0)
     assert [d.condition for d in forecast.days] == ["light showers", "light rain", "light snow"]
-    assert forecast.days[2].rain_chance == 0
+    assert forecast.days[2].rain_chance is None  # Open-Meteo gave no chance: none is made up
     assert seen[0].url.params["temperature_unit"] == "fahrenheit"
     assert str(seen[0].url.copy_with(query=None)) == FORECAST
 
