@@ -335,8 +335,10 @@ class RvcSpeech:
         if size > MAX_REPLY_BYTES:
             msg = "the RVC worker sent an oversized reply"
             raise RvcError(msg)
-        # Once a reply has begun, its rest follows at once, so it is read without cancelling.
-        return status, rate, self._read(size, deadline, _never)
+        # Once a reply has begun, its rest follows at once, so it is read without cancelling and
+        # with a deadline of its own: a late reply's deadline may have passed while it waited,
+        # and a reply larger than the pipe arrives in pieces as it is read.
+        return status, rate, self._read(size, self._clock() + self._cfg.timeout_s, _never)
 
     def _read(self, size: int, deadline: float, stopped: Callable[[], bool]) -> bytes:
         proc = self._proc
