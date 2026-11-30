@@ -4679,6 +4679,34 @@ def test_the_lock_is_asked_once_per_few_seconds_while_a_check_is_waited_for() ->
     assert len(locks) == 2  # once while locked, once after the answer went stale
 
 
+def test_the_lock_is_asked_less_often_while_the_screen_stays_locked() -> None:
+    # A watch due while the owner is away must not start the lock query every few seconds
+    # for the whole night: the answer is kept longer each time it is still "locked".
+    screens = Screens()
+    locks: list[int] = []
+    flags = {"locked": True}
+
+    def locked() -> bool:
+        locks.append(1)
+        return flags["locked"]
+
+    clock = Clock()
+    steps: list[Step] = []
+    for _ in range(720):  # an hour, five seconds at a time
+        steps += [SILENCE, clock.advance(5)]
+    mic = Mic(
+        *steps,
+        lambda: flags.update({"locked": False}),
+        clock.advance(voice.SCREEN_LOCK_MAX_S),
+        Idle(lambda: screens.checks == 1),
+    )
+
+    _run(_loop(Agent(), mic, Speaker(), watching=screens, locked=locked, clock=clock))
+
+    assert len(locks) <= 3600 / voice.SCREEN_LOCK_MAX_S + 10  # not 720
+    assert screens.checks == 1  # once unlocked, the check still runs
+
+
 def test_no_check_starts_within_a_few_seconds_of_a_request() -> None:
     screens = Screens()
     speaker = Speaker()

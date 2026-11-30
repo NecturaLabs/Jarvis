@@ -1,6 +1,7 @@
 # 0033. Serious actions, bypass as "skip permissions", and commands for coding work
 
-Status: accepted (2026-11-29)  
+Status: accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
+makes a coding command serious, and git's own configuration is read-only in the sandbox  
 Date: 2026-11-29  
 Amends: [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -52,6 +53,23 @@ what runs in `$( )`, backticks and `<( )`, inside `if`, `for` and `{ }` blocks, 
 `find -exec`, and a git verb after git's own options. A command that cannot be parsed is serious.
 This is a safety net, not the boundary: a harmful command it does not know still runs unasked.
 
+*Amended 2026-11-30 (the logic audit found the check read commands differently from bash, so
+`echo a#b; sudo reboot`, a second `find -exec`, `c=rm; $c -rf ~` and `watch 'sudo reboot'` ran
+unasked):* the command is read as bash reads it (quotes, escapes, a backslash-newline, `#` only
+at the start of a word, a keyword only where a command starts), and it fails closed. Serious
+besides the list above: a command it cannot read for certain (a quote or `$( )` left open, a
+here-document, a process substitution, a command word the shell expands or globs, an expanded
+word among the arguments of a program whose arguments decide, such as `systemctl $verb` or
+`git $verb`); a wrapper's command string (`watch '…'`, `flock -c`, `env -S`, `ssh host '…'`),
+read again; every `find -exec`; a shell or interpreter reading code from input or handed it as
+text (`| bash -x`, `python -c`, `perl -e`, `node -e`, awk calling `system`); `xargs` running a
+shell or such a program; git's own files (a path through `.git`) and configuration writes
+(`git config`, `init --template`, `clone -c`); and the names it lacked (`systemctl hybrid-sleep`,
+`isolate`, `kill`, `fuser -k`, `hyprctl dispatch killactive`, Omarchy's system and package
+commands, `git branch -d -f`, `npm unpublish`, `uv publish`, `twine upload`, `docker push`,
+`rm *`). An expanded argument of a program whose arguments do not decide (`echo $f`, `git commit
+-m "$(cat msg)"`) stays readable, so everyday loops and messages are not asked about.
+
 **`run_command`, for coding work.** In coding mode, in the chat (ADR 0023's T3 Code threads
 included), the model gets `run_command`: one shell command in a project folder the file
 operations may write. It is `confirm`, so with bypass it runs unasked unless serious. The boundary
@@ -67,6 +85,16 @@ scope),
 a clean environment with `CI=1` so tools run headless, and commits made in Jarvis's name. When it
 ends, everything it started is killed. It is refused for a request that is not the owner's own
 (PC audio, a scheduled job) and offered only where `bwrap` is installed.
+
+*Amended 2026-11-30:* a command in a request that outside text came into (a page, a file, an
+issue) is serious, so under bypass it is asked, not run: the text may have asked for it. It is
+asked rather than refused, since coding work reads issues and docs all the time. And in the
+sandbox the project's `.git` folder is a mount point of its own with its `config`,
+`config.worktree`, `hooks` and `info` read-only (the same in submodules' and worktrees' git
+folders; a missing `hooks` or `info` is an empty read-only one), so a command can commit and
+fetch but cannot plant `core.fsmonitor`, an alias, `core.hooksPath` or a hook that would run
+outside the sandbox at the owner's next `git status`. `pc_shell` now refuses a scheduled request
+too, as `run_command` does.
 
 **`pc_power`.** Suspend, restart, shut down or log out, and cancel. Every change is serious; a
 request heard in PC audio or a scheduled one is refused. After the yes, a user timer
@@ -89,8 +117,15 @@ default browser (`omarchy-launch-browser`) and file manager (Nautilus) beside Sp
 - The serious list is words, so a harmful command it does not know runs unasked under bypass.
   For `run_command` the sandbox bounds the harm to the project folder and the network; for
   `pc_shell` it is the owner's choice to turn the shell on.
-- `run_command` can write files that run later outside the sandbox: `.git/hooks`, `package.json`
-  scripts, `.envrc`. They run the next time the owner uses git or bun in that folder.
+- `run_command` can write files that run later outside the sandbox: `package.json` scripts,
+  `.envrc`, and the git configuration of a repository the command made itself (the read-only
+  binds cover repositories that existed when it started). They run the next time the owner uses
+  bun, direnv or git in that folder. A command that writes `.git` paths or git configuration by
+  its words is serious, and one after outside text is asked.
+- The fence is by port, not by address: the home network and the tailnet are reachable on ports
+  53, 80 and 443, which the web tools refuse. A stricter fence (a network namespace that drops
+  private ranges) would cost a dependency and break local package mirrors and LAN services a
+  project may use on purpose.
 - The fence covers TCP connects and abstract sockets, not UDP.
 - `pc_power` acts after Jarvis has answered, so a change the system then refuses (an inhibitor
   holding off a suspend) is not reported.

@@ -355,10 +355,11 @@ class ShellOps:
         """Refuse before any question unless the owner's own words, alone, asked for it.
 
         Raises:
-            OperationError: not the owner's request, or outside text came into it.
+            OperationError: not the owner's request (PC audio, a scheduled job), or outside text
+                came into it.
         """
         request = current_request()
-        if request is None or not request.may_act_for_owner:
+        if request is None or not request.may_act_for_owner or request.scheduled:
             msg = "a shell command runs only on the owner's own request, never from PC audio"
             raise OperationError(msg)
         if request.outside:
