@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -22,3 +22,13 @@ use tools that ordinarily need owner authorization, subject to their configured 
 boundaries, action limits and confirmations. It stays out of the owner's conversation and cannot
 change audio authority or hand its words off to chat as the owner's. Anyone or any recording on
 the monitored streams can make a request during the grant.
+
+## Amendment (2026-11-30): what a granted call may do
+
+On 2026-11-29, callers under the grant took screenshots of the owner's screen (once for a stranger
+asking for the owner's card number), closed the owner's game window and switched Jarvis's language.
+The owner decided (#81) that a granted call keeps answers, music, the PC's sound, searches and
+everyday look-ups, and that every other operation asks the owner by voice for each call, even with
+`boundaries.bypass_consent` on and right after a yes. The list is an allowlist in code
+(`agent.HEARD_FREELY`), so a new operation asks until it is added. The owner chose no limit on what
+callers may make Jarvis say.
