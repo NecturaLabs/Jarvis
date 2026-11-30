@@ -452,6 +452,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Reminders: a reminders file that cannot be read (left readable by others after a restore, say) is no
+  longer read as empty and then written over by the next reminder; Jarvis says it could not be read and leaves
+  it as it is. A damaged file is kept beside the new one as `schedule.json.damaged`. A job whose time passed
+  while the voice service was down is listed as overdue, not as an upcoming time. A weekly job set to start
+  "tomorrow" repeats on tomorrow's weekday, not today's. A job number in other digits ("²") is refused as not a
+  number instead of failing. Setting the clock back no longer stops Jarvis from seeing new or due jobs for that
+  long.
+- A due job is marked started in the same write that takes it from the file, so one Jarvis is stopped before
+  saying is still listed. A repeating job that comes due again while you dictate or a meeting runs is said
+  once afterwards, not once per time it came due; how late a held job is counts up to when it runs, so one kept
+  waiting behind another too long is missed rather than run late. A reminder due just as Jarvis stops is kept as
+  stopped, not done.
 - With PC audio on, an idle Jarvis no longer starts `pw-dump` every two seconds: one long-lived `pw-dump
   --monitor` follows PipeWire's graph and Jarvis waits for it to change. An app stream that holds no sound
   (a paused tab, a call between voices) is no longer recorded, which started and stopped a recorder every few

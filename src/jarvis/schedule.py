@@ -269,7 +269,8 @@ def plan(args: dict[str, Any], now: float, ident: int) -> Job:
             raise ArgumentError(msg)
         days = _DAYS_OF.get(repeat, _EVERY_DAY)
         if repeat == "weekly":
-            days = (DAY_NAMES.index(when.day) if when.day in DAY_NAMES else _local(now).weekday(),)
+            start = _local(now) + timedelta(days=1 if when.day == "tomorrow" else 0)
+            days = (DAY_NAMES.index(when.day) if when.day in DAY_NAMES else start.weekday(),)
         first = _next_on(days, when.clock, now)
         return Job(ident, action, text, repeat, when.clock, days, 0, first)
     if when.minutes is not None:
@@ -315,10 +316,13 @@ def _repeating(job: Job, now: float, clock: str) -> str | None:
         hours, minutes = divmod(job.every, _HOUR)
         step = f"{hours} hours" if hours and not minutes else f"{job.every} minutes"
         moment = _local(job.next)
-        next_one = (
-            f"at {clock}" if moment.date() == _local(now).date() else _on_day(moment, now, clock)
-        )
-        return f"every {'hour' if job.every == _HOUR else step}, next {next_one}"
+        if job.next < now:
+            next_one = f"overdue since {_since(moment, now, clock)}"
+        elif moment.date() == _local(now).date():
+            next_one = f"next at {clock}"
+        else:
+            next_one = f"next {_on_day(moment, now, clock)}"
+        return f"every {'hour' if job.every == _HOUR else step}, {next_one}"
     if job.repeat == "daily":
         return f"every day at {clock}"
     if job.repeat in {"weekdays", "weekends"}:
@@ -328,13 +332,28 @@ def _repeating(job: Job, now: float, clock: str) -> str | None:
     return None
 
 
+def _since(moment: datetime, now: float, clock: str) -> str:
+    """Return a past `moment` as said from `now`: "9:00 AM", "yesterday at 9:00 AM"."""
+    days = (_local(now).date() - moment.date()).days
+    if days == 0:
+        return clock
+    if days == 1:
+        return f"yesterday at {clock}"
+    return f"{moment:%A} {moment.day} {moment:%B} at {clock}"
+
+
 def spoken_when(job: Job, now: float, *, twelve_hour: bool) -> str:
-    """Return when a job is due as it is said: "today at 7:30 AM", "every day at 7:30 AM"."""
+    """Return when a job is due as it is said: "today at 7:30 AM", "every day at 7:30 AM".
+
+    A job whose time passed with nothing to take it (the voice service was down) is overdue.
+    """
     moment = _local(job.next)
     clock = spoken_time(moment, twelve_hour=twelve_hour)
     repeating = _repeating(job, now, clock)
     if repeating is not None:
         return repeating
+    if job.next < now:
+        return f"overdue since {_since(moment, now, clock)}"
     seconds = round(job.next - now)
     if 0 < seconds < _IN_SECONDS_UNDER:
         return f"in {seconds} second{'' if seconds == 1 else 's'}"
@@ -352,7 +371,8 @@ class JobStore:
         self._seen: tuple[int, int, int] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
-        self._foreign = False  # the file was written by another version of Jarvis: never overwrite
+        self._hands_off: str | None = None  # why the file as read must never be written over
+        self._damaged = False  # the file as read held no jobs file: kept aside before replacing it
         self._results: list[Ran] = []  # as the file held them at the last read
 
     @contextlib.contextmanager
@@ -369,18 +389,29 @@ class JobStore:
     def _read(self) -> tuple[int, list[Job]]:
         """Return the next free id and the jobs; a missing or damaged file holds none.
 
-        A file of another version holds none either, and is kept as it is (see `_write`).
+        A file of another version, or one that could not be read (not private, say), holds none
+        either and is kept as it is; a damaged one is kept aside when it is replaced (`_write`).
         """
-        self._foreign = False
+        self._hands_off = None
+        self._damaged = False
         self._results = []
         try:
             text = read_private(self._path)
-            data = obj(json.loads(text or "{}"))
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             log.warning("the jobs file could not be read: %s", exc)
+            self._hands_off = f"the reminders file could not be read, so it is left as it is: {exc}"
+            return 1, []
+        try:
+            data = obj(json.loads(text or "{}"))
+        except ValueError as exc:
+            log.warning("the jobs file is damaged: %s", exc)
+            self._damaged = True
             return 1, []
         if data.get("version") not in {None, FILE_VERSION}:
-            self._foreign = True
+            self._hands_off = (
+                "the reminders file was written by a newer version of Jarvis, so this one "
+                "leaves it alone; update Jarvis to change reminders"
+            )
             return 1, []
         jobs: list[Job] = []
         for item in objs(data.get("jobs")):
@@ -394,17 +425,19 @@ class JobStore:
         return max([start, *(job.id + 1 for job in jobs)]), jobs
 
     def _write(self, free: int, jobs: list[Job]) -> None:
-        """Save the jobs, unless the file is another version's, which would lose its jobs.
+        """Save the jobs, unless that would lose the jobs of a file this store could not read.
 
         Raises:
-            OperationError: the file was written by a newer (or unknown) version of Jarvis.
+            OperationError: the file was written by a newer (or unknown) version of Jarvis, or
+                could not be read.
         """
-        if self._foreign:
-            msg = (
-                "the reminders file was written by a newer version of Jarvis, so this one "
-                "leaves it alone; update Jarvis to change reminders"
-            )
-            raise OperationError(msg)
+        if self._hands_off is not None:
+            raise OperationError(self._hands_off)
+        if self._damaged:
+            aside = self._path.with_name(self._path.name + ".damaged")
+            log.warning("the damaged jobs file is kept as %s", aside)
+            self._path.replace(aside)
+            self._damaged = False
         data = {
             "version": FILE_VERSION,
             "next_id": free,
@@ -479,7 +512,7 @@ class JobStore:
     def may_be_due(self) -> bool:
         """Check whether taking due jobs could find work, without taking any."""
         now = self._clock()
-        if now - self._looked < POLL_S:
+        if 0 <= now - self._looked < POLL_S:  # a clock set back looks at once
             return False
         if self._changed() or (self._soonest is not None and now >= self._soonest):
             return True
@@ -504,6 +537,10 @@ class JobStore:
                 elif (later := following(job, now)) is not None:
                     kept.append(replace(job, next=later))
             if due:
+                # Each is noted as started in the write that takes it, so a one-off job Jarvis
+                # is stopped before saying still tells of itself in the list.
+                taken = [Ran(item.job, "started", now) for item in due]
+                self._results = [*taken, *self._results]
                 self._write(free, kept)
             self._soonest = min((job.next for job in kept), default=None)
             self._seen = self._stamp()
@@ -686,7 +723,7 @@ class ScheduleOps:
             OperationError: `id` is neither a number nor `all` (the model is told so).
         """
         which = str(args["id"]).strip().lower()
-        if which != "all" and not which.isdigit():
+        if which != "all" and not (which.isascii() and which.isdigit()):
             msg = "id must be a job's number from schedule_list, or all"
             raise OperationError(msg)
         gone = self._store.cancel(None if which == "all" else int(which))
