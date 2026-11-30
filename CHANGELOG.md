@@ -772,6 +772,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The processor's name `pc_stats` reads from the system reaches the model as outside text (`process`), as program
+  names already did, so a name that holds instructions is data. A result with no name and no programs stays the
+  tool's own words.
 - Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
   deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
   examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat
