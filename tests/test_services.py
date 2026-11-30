@@ -948,6 +948,25 @@ def test_turned_off_the_projection_is_left_out_whole(tmp_path: Path, *, user_arg
     assert "--vision" in _strings(profile["args"])  # nothing else goes
 
 
+def test_a_vector_strata_writes_with_its_scale_is_found(tmp_path: Path) -> None:
+    # Strata's setup writes the projection as `--control-vector-scaled FILE:1.0`; the file check
+    # read the scale as part of the name, so every such run config was refused as missing a file.
+    cfg = _config(tmp_path)
+    vector = tmp_path / "v.gguf"
+    vector.write_bytes(b"GGUF")
+    path = cfg.strata.run_config
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["args"] = [*data["args"], "--control-vector-scaled", f"{vector}:1.0,{vector}:-0.5"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    args = _strings(services.strata_profile(cfg)["args"])
+
+    assert f"{vector}:1.0,{vector}:-0.5" in args
+    vector.unlink()
+    with pytest.raises(services.StrataSetupError, match=r"missing: \S*v\.gguf;"):
+        services.strata_profile(cfg)
+
+
 def test_a_scaled_vector_in_both_option_lists_is_left_out_whole_when_off(tmp_path: Path) -> None:
     cfg = _config(tmp_path, speed_projection=False)
     (tmp_path / "v.gguf").write_bytes(b"GGUF")

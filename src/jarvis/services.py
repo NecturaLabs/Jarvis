@@ -428,9 +428,26 @@ def fills_the_card(run: RunConfig) -> bool:
     return run.value_of("--expert-cache") == "auto"
 
 
+def _scaled_files(value: str) -> list[str]:
+    """Return the files of a `--control-vector-scaled` value, `FILE:SCALE[,FILE:SCALE...]`."""
+    files: list[str] = []
+    for part in value.split(","):
+        name, colon, scale = part.rpartition(":")
+        try:
+            float(scale)
+        except ValueError:
+            colon = ""
+        files.append(name if colon else part)
+    return files
+
+
 def missing_files(run: RunConfig) -> list[str]:
     """Return the files the run config names that are not there (a drive not mounted, a move)."""
-    named = [*run.args, *(str(f) for f in (run.picture_reader,) if f is not None)]
+    named = [str(f) for f in (run.picture_reader,) if f is not None]
+    after_scaled = False
+    for arg in run.args:
+        named.extend(_scaled_files(arg) if after_scaled else [arg])
+        after_scaled = arg == "--control-vector-scaled"
     return sorted({a for a in named if a.startswith("/") and not Path(a).exists()})
 
 
