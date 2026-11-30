@@ -457,6 +457,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - An ACP client such as T3 Code is no longer told to show pictures with tools it is not offered.
 - A short follow-up is read in light of the conversation: a name said right after a style change
   is taken as a style to try rather than played on Spotify.
+- A call heard in PC audio keeps its own conversation, so a caller's follow-up ("from now on in Chinese",
+  "and the second one?") has what was said before it; every request from the call used to start with no
+  history. It is kept in RAM, never mixed with yours, and forgotten after 5 minutes of quiet (ADR 0003).
 - A turn the other channel finished while a request here was running is remembered before that
   request's turn, in the order the two happened, instead of after it.
 - A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,

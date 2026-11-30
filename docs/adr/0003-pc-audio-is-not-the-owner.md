@@ -74,6 +74,20 @@ default (`audio.listen_to_pc`). When it is on:
   reaches the microphone is heard as the owner's. Headphones or PipeWire echo cancellation close that gap
   (`docs/configuration.md`, "Speakers and other apps' speech").
 
+## Amendment (2026-11-30): the call's own conversation
+
+With every PC-audio request starting from no history, a call could not hold a conversation: under the
+owner's grant a caller asked for an answer in Chinese "from now on", and the next request from the call had
+forgotten it, and the owner found Jarvis forgetting "after two seconds". Requests heard in PC audio and the
+replies to them are now kept in a conversation of the call's own (`Agent._call`), which only later PC-audio
+requests read. The history exclusion above still holds: nothing of the call reaches the owner's conversation,
+the memory file or the shared turns, and the call never reads the owner's turns. The call's conversation is
+in RAM only, keeps the words and what was done but not the tool results, drops its oldest turns at the
+memory budget instead of summarizing them, and is forgotten after `CALL_IDLE_S` (300 s) without a request,
+when the owner asks to forget the conversation and when Jarvis stops. This keeps a caller's words longer than
+one request, which [ADR 0015](0015-listen-to-pc-audio.md) avoided for what `pc_audio_listen` hears; the owner
+chose the conversation over that, and the confirmation, grant and refusals apply to every request as before.
+
 ## Related
 
 - `docs/adr/0002-typed-operation-policy.md`: provenance and confirmation
