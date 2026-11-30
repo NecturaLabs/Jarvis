@@ -31,7 +31,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.ownerrequest import refuse_unless_owner
-from jarvis.pc.spawned import SPAWNS, CallerSpawns
+from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -60,6 +60,12 @@ class Placed:
     title: str
     fullscreen: bool = False
     pid: int = 0
+    stable: str = ""  # Hyprland's stable id, "" when it gave none
+
+    @property
+    def identity(self) -> WindowId:
+        """What tells this window apart from a later one at the same address."""
+        return WindowId(self.address, self.stable, self.klass, self.pid)
 
 
 class Compositor(Protocol):
@@ -94,7 +100,7 @@ class HyprlandCompositor:
         placed: list[Placed] = []
         for client in clients:
             address, klass, title = client.get("address"), client.get("class"), client.get("title")
-            name = obj(client.get("workspace")).get("name")
+            name, stable = obj(client.get("workspace")).get("name"), client.get("stableId")
             full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
             # An odd field takes a harmless default: a fullscreen window is never missed.
             placed.append(
@@ -105,6 +111,9 @@ class HyprlandCompositor:
                     title if isinstance(title, str) else "",
                     fullscreen=any(isinstance(f, int) and f > 0 for f in full),
                     pid=pid if isinstance(pid := client.get("pid"), int) else 0,
+                    stable=stable
+                    if isinstance(stable, str) and hyprland.STABLE_ID.fullmatch(stable)
+                    else "",
                 )
             )
         return placed
@@ -150,6 +159,35 @@ def _spare_fullscreen(windows: list[Placed], workspace: str, outcome: str) -> No
         raise OperationRefusedError(
             msg, origin=Origin.PROCESS, note="Ask the owner for another workspace."
         )
+
+
+def _already_open(
+    name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool
+) -> Result:
+    """Say where the open program is; offer to move it when it is not where the owner asked.
+
+    A second window could not be told from the first by class, so none is opened. A request
+    heard in PC audio cannot move the owner's window, so it is not offered the move.
+    """
+    workspace = SPECIAL if place == BACKGROUND else place
+    text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
+    note = ""
+    if not foreign and all(w.workspace != workspace for w in already):
+        note = f"If the owner wants it {_where(place)}, move it there with pc_window."
+    return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note)
+
+
+def _not_shown(name: str, origin: Origin, *, cut_short: bool) -> Result:
+    """Say the program was started but its window was not seen, nor how it went."""
+    how = (
+        "the wait for its window was cut short"
+        if cut_short
+        else f"no window of it showed within {OPEN_WAIT_S:g} seconds"
+    )
+    text = wording.line(
+        wording.UNCERTAIN, f"{name} was started, but {how}; it may still be starting"
+    )
+    return Result(text, origin, ok=False, acted=True)
 
 
 def _where(place: str) -> str:
@@ -241,26 +279,21 @@ class AppOps:
         mine = self._mine(app)
         windows = self._compositor.windows()
         already = [w for w in windows if mine(w)]
-        if already:  # by class: a browser tab named after the program is not the program
-            text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
-            return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text)
         workspace = SPECIAL if place == BACKGROUND else place
+        if already:  # by class: a browser tab named after the program is not the program
+            return _already_open(name, place, already, origin, foreign=request.foreign)
         _spare_fullscreen(windows, workspace, f"{name} was not opened")
         # A program can ignore where it was sent and open where the owner is looking.
         for shown in sorted(self._compositor.showing()):
             _spare_fullscreen(windows, shown, f"{name} was not opened, as it could open there")
         launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
+        since = self._spawns.moment()  # a program running before this is not the call's
         if not self._compositor.run(f"hl.exec_cmd({launch})"):
             msg = f"the desktop did not take the command, so {name} was not opened."
             raise OperationError(msg, origin=origin, note=wording.TELL_OWNER)
         # None of its windows was open, so each one that shows is the new program.
-        if self._wait(mine) is None:
-            text = wording.line(
-                wording.UNCERTAIN,
-                f"{name} was started, but no window of it showed within {OPEN_WAIT_S:g} seconds; "
-                "it may still be starting",
-            )
-            return Result(text, origin, ok=False, acted=True)
+        if self._wait(mine, request.cancelled) is None:
+            return _not_shown(name, origin, cut_short=request.cancelled())
         self._gather(mine, workspace)
         self._sleep(SETTLE_S)
         strays = self._gather(mine, workspace)
@@ -278,24 +311,30 @@ class AppOps:
             )
             return Result(text, origin, ok=False, acted=True)
         if request.foreign:
-            self._note_spawned(mine)
+            self._note_spawned(mine, since)
         text = f"Opened {name} {_where(place)}."
         return Result(text, origin, spoken=text)
 
-    def _note_spawned(self, mine: Callable[[Placed], bool]) -> None:
-        """Note the program's windows as opened from PC audio, which may then close them."""
+    def _note_spawned(self, mine: Callable[[Placed], bool], since: int) -> None:
+        """Note the program's windows as opened from PC audio, which may then change them.
+
+        Its process counts as opened only if it started at or after `since`.
+        """
         for window in self._read():
             if mine(window):
-                self._spawns.add(window.address, window.pid)
+                self._spawns.add(window.identity, since=since)
 
-    def _wait(self, mine: Callable[[Placed], bool]) -> Placed | None:
-        """Return the program's first window once it shows, None after `OPEN_WAIT_S`."""
+    def _wait(self, mine: Callable[[Placed], bool], cancelled: Callable[[], bool]) -> Placed | None:
+        """Return the program's first window once it shows.
+
+        None after `OPEN_WAIT_S`, or as soon as the request is cut short (`cancelled`).
+        """
         deadline = self._clock() + OPEN_WAIT_S
         while True:
             found = [w for w in self._read() if mine(w) and not w.fullscreen]
             if found:
                 return found[0]
-            if self._clock() >= deadline:
+            if self._clock() >= deadline or cancelled():
                 return None
             self._sleep(POLL_S)
 

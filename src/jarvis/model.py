@@ -608,7 +608,8 @@ class StrataModel:
         waits and tries again, up to `attempts` times; a 503 that says `Retry-After` is waited
         out for that long (1 to 30 seconds) instead of the usual two. A load reads the whole model
         and can take minutes when it is not in the page cache, so the request waits for it. Each
-        attempt first asks `keep_going`, so a load nobody wants any more (a pause came) stops.
+        attempt first asks `keep_going`, so a load nobody wants any more (a pause came) stops, and
+        checks the free memory again, so a load is never sent into memory taken during a wait.
         """
         if self.remote or self._load_refused():
             return False
@@ -618,20 +619,30 @@ class StrataModel:
             wait = WARM_RETRY_S
             # Answering, even with no model listed while it restarts; still wanted after the check.
             if self._listing()[0] and keep_going():
-                try:
-                    with self._loads.asking(), self._client(LOAD_TIMEOUT_S) as client:
-                        response = client.post("/load", json={})
-                except httpx.ReadTimeout:
-                    return True  # still loading on the server's side
-                except httpx.HTTPError:
-                    pass
-                else:
-                    if response.is_success:
-                        return True
-                    if response.status_code == SERVICE_UNAVAILABLE:
-                        wait = _retry_after(response) or wait
+                # Memory may have been taken since the last attempt (a game started meanwhile).
+                if self._load_refused():
+                    return False
+                over, asked = self._ask_load()
+                if over:
+                    return True
+                wait = asked or wait
             self.sleep(wait)
         return False
+
+    def _ask_load(self) -> tuple[bool, float | None]:
+        """Send one load for `warm`; return whether it is over and the wait a 503 asked for."""
+        try:
+            with self._loads.asking(), self._client(LOAD_TIMEOUT_S) as client:
+                response = client.post("/load", json={})
+        except httpx.ReadTimeout:
+            return True, None  # still loading on the server's side
+        except httpx.HTTPError:
+            return False, None
+        if response.is_success:
+            return True, None
+        return False, _retry_after(
+            response
+        ) if response.status_code == SERVICE_UNAVAILABLE else None
 
     def unload(self) -> bool:
         """Ask the server to free the model now; return whether it did."""

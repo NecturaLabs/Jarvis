@@ -9,10 +9,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - The assistant's name, personality, traits and form of address can be set from the chat's `/config`, on a
-  new Persona tab (Enter opens a value for typing, Enter saves, Esc keeps the old one; a value that is too long
-  or not one line is refused on the row and nothing is saved), and from `jarvis setup` with `--name`,
-  `--personality`, `--traits` (up to 8, separated by semicolons, since the default traits hold commas) and
-  `--address`. Setup refuses a bad value by naming the key and its limit, before anything is written.
+  new Persona tab, and from `jarvis setup` with `--name`, `--personality`, `--traits` (up to 8, separated by
+  semicolons) and `--address`. A bad value is refused with its limit and nothing is saved.
 - Jarvis can speak Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin in its own
   voice: ask it to, and it writes and speaks that language until you ask for English again. Chinese or
   Japanese text in a reply is read as that language instead of "Chinese letter" for every character.
@@ -470,8 +468,78 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tried less and less often, up to the normal refresh period, instead of every minute for ever.
 - After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
   refresh period, re-sends all four requests on every play): it is asked again a minute later.
+- A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
+  asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
+  words could set a repeating request that then acted on its own. Reminders are not affected.
+- A forecast with no chance of rain for a day or hour no longer says "0 percent chance of rain", and a
+  week missing any day's chance no longer says "little rain expected".
+- A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
+- A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
+  be run by naming it; the model is told there is no such tool.
+- The project folder a coding app opens a conversation in now reaches the model as the app's data, so
+  an odd folder name cannot pass for Jarvis's own instructions.
+- Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
+  on: the extra question could outlast the ten seconds before the change. Every change is still asked.
+- A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is
+  waiting; calling it off now also clears what such a change left behind.
+- A question that opened while you were being asked about an action no longer gets extra time for the
+  part of that wait before it opened.
+- A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
+  `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
+  is still in coding mode and switches it back, or answers with why it cannot.
+- Pressing Esc in the chat while `/model` waits for a request to end now stops a switch that has not begun
+  yet instead of switching the model anyway afterwards, and the chat says "Stopped." (the request is checked
+  once, under the locks, so a switch already under way finishes).
+- A call that starts while a request has let its mark go for its own mode switch (the prompt read ahead, a
+  summary) now takes the mark itself and waits for the switch, instead of counting as holding it and having
+  the model server restarted under it.
+- A switch to coding or normal mode no longer says "loaded in N seconds" when the model was not loaded:
+  it says "still loading" when the server was still loading it, and "model server restarted" when the
+  model was left unloaded, and it keeps a load time only when the server reported the model loaded.
+- A coding-mode switch that fails now puts the old model back in memory when it was loaded before, and keeps
+  its note until the old server answers again, so a restart systemd accepted but the server skipped is
+  made whole by the next switch instead of being forgotten. A model server that stops answering right after
+  its load counts as not back, instead of "still loading".
+- Waking the model at start no longer sends a load into memory a game took while it waited to retry.
+- The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
+  screenshot: under the owner's grant it can, as the docs for that grant already said.
+- Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player
+  the system listed first, and the owner could only refuse it.
+- A screen watch for a freeze says that the window's picture has not changed for so long and that the
+  program may be frozen, not that it is: an idle program that shows the same picture looks the same.
+- A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
+  slept between two checks: time asleep does not count as waiting.
+- Asking how the CPU is doing again later gives its load right now, not an average since you last asked
+  (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
+  Jarvis call an idle CPU overloaded.
+- A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
+  program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
+  identity instead of by address or PID, both of which get reused, so a call can no longer close or stop
+  something of yours that took over an old address or PID, or a program that was already running.
+- Stopping a program is refused when one of its windows shares a workspace with another program's
+  fullscreen window, as closing that window already was (a game there can crash). The fullscreen
+  program itself can still be stopped.
+- Closing a window no longer fails just because its title changed while you were asked (a browser tab,
+  say), when Hyprland gives the window a stable id that proves it is the same window.
+- A process watch no longer says a program exited when its process entry merely could not be read; that
+  counts as a failed check. A program that exits in the middle of a check is reported as exited.
+- Opening a program stops waiting for its window as soon as you talk over Jarvis or hush it, and asking
+  to open a program that is already open on another workspace now offers to move that window.
+- Stopping a program is refused when Hyprland does not answer, because a fullscreen game cannot then be
+  ruled out; it used to go ahead as if none was open. A fullscreen window with an unreadable field is no
+  longer skipped by that check.
+- Asking from PC audio to open a program that is already open elsewhere no longer suggests moving it,
+  as a request heard in PC audio cannot move your window.
+- The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
+  notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
+  request you stopped is never read out as part of a later reply.
+- A melody written as bare notes, without words, is sung on "la" instead of being refused note by note, so
+  asking for a tune no longer ends in "the singing tool isn't working".
+- Revoking PC audio's authority now stops callers acting even with `bypass_consent` on: an action heard in
+  PC audio without your grant that would need a yes is refused instead of run, so a caller can no longer
+  resume or replace your music after you revoke.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
-  ("Perfect." three times), instead of being cut short as if the model were repeating itself.
+  ("Perfect." three times), instead of being cut short as a repeat.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,
   so it no longer answers as if the style you just ended still held.
 - Asking how the PC is doing no longer blocks a shell command or closing a window afterwards. The processor's

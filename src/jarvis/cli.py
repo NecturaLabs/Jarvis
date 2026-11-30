@@ -1579,7 +1579,12 @@ def _claim_stdio() -> tuple[TextIO, TextIO]:
 
 
 class _CodingFirst:
-    """Puts the model server on the coding model once, before a `jarvis acp --coding` request."""
+    """Puts the model server on the coding model before a `jarvis acp --coding` request.
+
+    Once is enough while the server stays in coding mode; a request that finds it moved to
+    another mode (`jarvis model normal`, coding mode's idle return) switches it back first, or
+    answers with why it cannot, so no request is answered by the wrong model.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -1589,8 +1594,16 @@ class _CodingFirst:
     def ready(self, hooks: Hooks) -> tuple[config.Config | None, str]:
         """Return the config ready to use and any line from the first switch."""
         with self._lock:
-            if hooks.cancelled() or self._ready is not None:
+            if hooks.cancelled():
                 return self._ready, ""
+            if self._ready is not None:
+                state = modes.read_state()
+                # Without a model of its own, coding mode leaves the server as it is.
+                if not modes.own_model(self._ready) or (
+                    state.mode == "coding" and state.pending is None
+                ):
+                    return self._ready, ""
+                self._ready = None  # the server was moved off the coding model since
             cfg = config.load()
             if not modes.own_model(cfg):
                 self._ready = cfg
@@ -1888,7 +1901,9 @@ def _run_chat_window() -> int:
         next_tool_setting=_next_tool_setting,
         # The config as it is now: `jarvis setup` or /config may have changed coding mode since.
         model_report=lambda: model_report(config.load()),
-        switch_model=lambda to, say: switch_model(config.load(), to, say, "chat"),
+        switch_model=lambda to, say, only_if: switch_model(
+            config.load(), to, say, "chat", only_if=only_if
+        ),
         model_choices=_model_choices,
         shared=_shared_settings,
         set_shared=_set_shared,
@@ -3500,7 +3515,7 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
     )
     if done.error:
         return done.error
-    if done.mode != wanted:
+    if done.stopped:
         return ""  # the request was stopped before the switch
     name = modes.model_name(cfg, done.mode)
     if cfg.strata.mode == "remote":
@@ -3511,7 +3526,15 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
         )
     if not done.changed:
         return f"Already in {done.mode} mode ({name})."
-    took = f", loaded in {done.seconds:.0f} s" if done.restarted else ""
+    took = (
+        f", loaded in {done.seconds:.0f} s"
+        if done.loaded
+        else ", still loading"
+        if done.loading
+        else ", model server restarted"
+        if done.restarted
+        else ""
+    )
     return f"Now in {done.mode} mode: {name}{took}."
 
 

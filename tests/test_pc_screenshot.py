@@ -306,6 +306,19 @@ def test_a_request_heard_in_pc_audio_takes_no_screenshot(
     assert copied == []
 
 
+def test_a_call_heard_under_the_owners_grant_takes_a_screenshot(
+    desktop: FakeDesktop, tmp_path: Path
+) -> None:
+    grim = Grim(desktop)
+    shots, _, copied = _ops(desktop, tmp_path, grim)
+
+    with request_scope(foreign=True, delegated=True):
+        shots.screenshot({"of": "screen"})
+
+    assert grim.calls == [[]]
+    assert len(copied) == 1
+
+
 def test_a_workspace_under_a_shown_special_workspace_is_made_from_its_windows(
     desktop: FakeDesktop, tmp_path: Path
 ) -> None:

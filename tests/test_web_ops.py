@@ -32,7 +32,7 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import match
 from jarvis.web import ops as web_ops
 from jarvis.web.arctic import ArcticShift
-from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Forecast, Now, OpenMeteo
+from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis.web.ops import (
     NO_HOME,
     PAGE_KEPT_S,
@@ -1458,3 +1458,40 @@ def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
     )
     assert questions[3] == "read that page"
     assert questions[5] == "read kettles.example"
+
+
+def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
+    # WEB-8: Open-Meteo gives no probability for some places and days; it is not "0 percent".
+    day = Day("2026-11-28", "cloudy", 6.0, 1.0, None)
+    forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (day, day), "celsius", "kmh")
+
+    result = web_ops._weather_result(forecast, "today", "Berlin", details=True)  # pyright: ignore[reportPrivateUsage]
+    week = web_ops._weather_result(forecast, "week", "Berlin", details=True)  # pyright: ignore[reportPrivateUsage]
+
+    assert "chance of rain" not in result.text
+    assert "chance" not in result.spoken
+    assert "chance of rain" not in week.text
+    assert "rain" not in week.text.splitlines()[0]  # not "little rain expected" either
+
+
+def test_an_hour_without_a_rain_chance_says_nothing_about_rain() -> None:
+    hour = Hour("2026-11-28T15:00", "cloudy", 5.0, None)
+    forecast = Forecast(
+        Now(4.0, 3.0, "cloudy", 5.0, 0.0), (), "celsius", "kmh", (hour,), "2026-11-28T09:00"
+    )
+
+    hour_result = web_ops._hour_result  # pyright: ignore[reportPrivateUsage]
+    result = hour_result(forecast, ("today", 15), "Berlin", twelve_hour=False, details=True)
+
+    assert "chance" not in result.text
+
+
+def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
+    # One dry day known and the rest without a chance: the week's rain is not known.
+    dry = Day("2026-11-28", "cloudy", 6.0, 1.0, 5)
+    unknown = Day("2026-11-29", "cloudy", 6.0, 1.0, None)
+    forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (dry, unknown), "celsius", "kmh")
+
+    week = web_ops._weather_result(forecast, "week", "Berlin")  # pyright: ignore[reportPrivateUsage]
+
+    assert "little rain" not in week.text

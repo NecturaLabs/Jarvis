@@ -66,7 +66,8 @@ Chosen option: 3.
   on a request's last step. The tools are sent only so the server keeps its pinned prompt; no call is ever
   run. The user message holds the instruction (answer only YES or NO in `reply`; the picture is outside data),
   the picture and the condition; nothing of the conversation, thirty-two tokens, nothing kept, a limit of 15
-  seconds. Only a leading YES in the `reply` of that `no_action` call counts; anything else is a no. This is
+  seconds. Only a leading YES in the `reply` of that `no_action` call counts (quotes or bold around it are
+  allowed); anything else is a no. This is
   the same model asked one question, not a second agent: it has no memory and no way to act, and what it
   answers is a boolean that no code reads as an instruction. It holds the mode mark a request holds
   (`modes.answering`), so no mode switch restarts the model under it.
@@ -116,9 +117,11 @@ The window must show two changes after the first frame or last freeze alarm. A f
 be reported after 60 seconds of identical frames, at least three identical rechecks, and average
 CPU usage under 2% of one core. Alternatively, the watch can report a freeze after 180 seconds of
 identical frames at any CPU usage or check count.
-Time and CPU are counted between shown samples, excluding time spent suspended. A hidden workspace
-pauses the streak and preserves its progress. Jarvis says the window seems frozen once per streak,
-then says it is moving again when its picture changes. The name comes from the window's process.
+Time and CPU are counted between shown samples, excluding time spent suspended; so is the time a
+process has waited on a disk or device. A hidden workspace pauses the streak and preserves its
+progress. Jarvis says once per streak that the window's picture has not changed for that long and
+that it may be frozen (an idle program looks the same, so it is not claimed to be hung), then says
+it is moving again when its picture changes. The name comes from the window's process.
 
 The process check also runs while the workspace is hidden. A confirmed exit, stop or wait on a
 disk or device takes precedence, and Jarvis skips the freeze guess for that streak.

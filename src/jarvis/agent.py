@@ -151,7 +151,10 @@ WATCH_NOTE = (
 )
 WATCH_ANSWER_TOKENS = 32  # `{"reply": "YES"}` and a little spare
 WATCH_CHECK_S = 15.0
-_YES = re.compile(r"\s*yes\b", re.IGNORECASE)
+_YES = re.compile(  # quotes, bold or italics around it: still a yes
+    r"[\s\"'*_`]*yes(?![a-z0-9])", re.IGNORECASE
+)
+_NO_SUCH_TOOL = "Not run: there is no tool with that name. Use one of the tools offered."
 TOO_LONG = "That took too long, so I stopped."
 RAN_OUT = "Then I ran out of time."
 ACTED_THEN_TOO_LONG = "I made a change, then ran out of time before I could finish."
@@ -160,11 +163,11 @@ LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. Answer the "
     "owner now from what you found, and say plainly what you could not find."
 )
-CUT_SHORT = "(That is as far as one reply goes; ask me to go on.)"
-LOOPED = "(I was repeating myself, so the rest is left out.)"  # never a claim of action
+CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
+LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
-UNDONE = "Sorry, I didn't manage to do that."
-NO_ANSWER = "Sorry, I couldn't find an answer to that."
+UNDONE = "That was not done."
+NO_ANSWER = "I couldn't find an answer to that."
 # What a request stopped before its answer leaves in the conversation, after what it did.
 STOPPED = "(The owner stopped the request here.)"
 WORDS_REMINDER = (
@@ -1386,6 +1389,7 @@ class _Turn:
     offered: tuple[str, ...] = ()  # ... of which the last model call was offered the tools
     plain: bool = False  # a plain command runs (`_shortcut`): the owner's own words, no model call
     refused: int = 0  # calls to tools the model was not offered: no actions, but tries all the same
+    hidden: set[int] = field(default_factory=set[int])  # id() of calls refused as not offered now
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
 
@@ -1461,6 +1465,12 @@ _SERIOUS_DECLINED = Result(
 _SERIOUS_HEARD = Result(
     "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
     "Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+_HEARD_UNGRANTED = Result(
+    "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
+    "there. Say that only the owner can ask for this.",
     ok=False,
     spoken="Only the owner can ask me for that.",
 )
@@ -1619,9 +1629,11 @@ class Agent:
         repo") are about that folder. Whether Jarvis may read or write there is still the file
         boundary's to decide.
         """
+        # The path is the coding app's (ACP's cwd), not the owner's words: data, made inert.
         self._folder = (
-            f"\n\nThis conversation was opened in the project folder {folder}: requests about "
-            "the project, its code or its files mean that folder unless they name another."
+            f'\n\nThis conversation was opened in the project folder <data origin="client">'
+            f"{inert(folder)}</data>: requests about the project, its code or its files mean "
+            "that folder unless they name another."
             if folder
             else ""
         )
@@ -1685,7 +1697,9 @@ class Agent:
         self._call.clear()
         self._reset_operations()
         self._last_used = 0
-        if self._shared is not None:  # one conversation: the other channel forgets it too
+        # One conversation: the shared turns go too, so the other channel reads none of them again;
+        # what it already took stays until it forgets or its idle time runs out (ADR 0030).
+        if self._shared is not None:
             try:
                 self._shared.clear()
             except OSError as exc:
@@ -2874,6 +2888,8 @@ class Agent:
         (`replyguard`), and a reply that loops is cut; words the owner asked to hear a number of
         times are said as they are, since the copies are made here, not by the model.
         """
+        # Memory's mark of a stopped request is never the model's to say.
+        reply = reply.replace(STOPPED, "").strip() or reply
         guarded = trimmed(reply) if guard else Trimmed(reply)
         if guarded.lead or guarded.offer:
             self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
@@ -2972,8 +2988,9 @@ class Agent:
         name = str(obj(call.get("function")).get("name", ""))
         op = self._registry.get(name)
         # A call refused as not offered did nothing and is no action tried: the model may still
-        # ask for the group and call it, or switch modes.
-        refused = op is not None and self._unoffered(op, turn)
+        # ask for the group and call it, or switch modes. Whether it was offered is what the
+        # screen found before it ran: one that ran stays an action if hidden by now (chat closed).
+        refused = op is not None and (id(call) in turn.hidden or self._routed_away(op, turn))
         going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
         turn.refused += refused
         if going_on:
@@ -3154,11 +3171,17 @@ class Agent:
         return [g for g in cast("list[object]", groups) if isinstance(g, str)]
 
     def _unoffered(self, op: Operation, turn: _Turn) -> bool:
-        """Whether `op` is a tool the model was not offered in its last call (routed only).
+        """Whether `op` is a tool the model was not offered in its last call.
 
-        A tool runs when its group is core or was loaded before the model call that wrote the
-        call. A plain command matched in code (`_shortcut`) is the owner's own and never refused.
+        One whose `offered` says no now (`chat_hand_off` without a chat window) is never offered.
+        Routed, a tool runs when its group is core or was loaded before the model call that wrote
+        the call. A plain command matched in code (`_shortcut`) is the owner's own and never
+        refused for its group.
         """
+        return (op.offered is not None and not op.offered()) or self._routed_away(op, turn)
+
+    def _routed_away(self, op: Operation, turn: _Turn) -> bool:
+        """Whether routing kept `op`'s group from the model's last call (see `_unoffered`)."""
         if not self._routed or turn.plain:
             return False
         group = group_name(op.name)
@@ -3173,10 +3196,8 @@ class Agent:
             return None
         group = group_name(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
-        if group is None:
-            return Result(
-                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
-            )
+        if group is None or (op.offered is not None and not op.offered()):
+            return Result(_NO_SUCH_TOOL, ok=False)
         return Result(
             f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
             f'use_tools with groups ["{group}"] (with any other group the request needs), then '
@@ -3354,9 +3375,7 @@ class Agent:
         if op is None:
             reason = decide(None, name, self._overrides, untrusted_in_context=True).reason
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
-            return Result(
-                "Not run: there is no tool with that name. Use one of the tools offered.", ok=False
-            )
+            return Result(_NO_SUCH_TOOL, ok=False)
         try:
             args = validate_args(op, self._arguments(function))
         except ArgumentError as exc:
@@ -3396,6 +3415,14 @@ class Agent:
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
         )
+        if (
+            audio_needs_consent
+            and self._bypass_consent
+            and decision.verdict in {Verdict.CONFIRM, Verdict.STRONG}
+        ):
+            # Bypassed consent is the owner's own: it never lets an ungranted caller act.
+            self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
+            return _HEARD_UNGRANTED
         decision, consent = self._consent(decision, serious, judged=op.serious is not None)
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
@@ -3444,6 +3471,7 @@ class Agent:
             return parsed
         op, args = parsed
         if (hint := self._not_offered(op, turn)) is not None:
+            turn.hidden.add(id(call))
             return hint
         asked_for = action_hash(op.name, args)
         # A reply call changes nothing, so saying it again is an answer, not a loop.

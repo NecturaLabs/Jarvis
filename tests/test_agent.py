@@ -3505,6 +3505,12 @@ def _answer(text: str) -> dict[str, Any]:
         ("I think YES", False),
         ("", False),
         ("no, yes", False),
+        ('"YES"', True),  # PCD-7: quoted or marked up, it is still a leading yes
+        ("**YES**", True),
+        ("'yes' - a dialog", True),
+        ('"no" yes', False),
+        ("_YES_", True),  # italics, as the prefix already allows
+        ("Yes2", False),
     ],
 )
 def test_a_glance_is_a_yes_only_when_the_answer_starts_with_one(answer: str, shows: bool) -> None:
@@ -3649,14 +3655,48 @@ def test_consent_bypassed_or_not_takes_effect_from_the_next_decision() -> None:
     assert counter.runs == [{"op": "pause"}]
 
 
-def test_with_consent_bypassed_pc_audio_runs_unasked() -> None:
+def test_with_consent_bypassed_pc_audio_without_the_owners_grant_changes_nothing() -> None:
+    # Regression: with consent bypassed, a caller in a call kept playing music after the owner
+    # revoked PC audio's authority, since the question it needed was waved through.
+    counter = Counter()
+    model = ScriptedModel([_call("spotify_resume"), _say("Only the owner can ask for that.")])
+    agent, audit = _bypassing(model, [counter.op("spotify_resume")])
+
+    agent.handle("play", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+
+    assert counter.runs == []
+    tool = next(m for m in model.seen[1] if m["role"] == "tool")
+    assert tool["content"].startswith("Refused: the owner has not let requests heard in PC audio")
+    assert any(e.get("reason") == "heard without the owner's grant" for e in audit.events)
+
+
+def test_with_consent_bypassed_pc_audio_under_the_owners_grant_runs_unasked() -> None:
     counter = Counter()
     model = ScriptedModel([_call("spotify_pause"), _say("Paused.")])
-    agent, _ = _bypassing(model, [counter.op("spotify_pause")])
+    agent = Agent(
+        model,
+        Registry([counter.op("spotify_pause"), no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        clock=Clock(),
+        bypass_consent=True,
+        audio_authorized=lambda _at: True,
+    )
 
-    agent.handle("spotify_pause", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+    agent.handle("pause", Hooks(confirm=_never_asked, pc_audio_at=1.0), Origin.PC_AUDIO)
 
     assert counter.runs == [{"op": "spotify_pause"}]
+
+
+def test_with_consent_bypassed_pc_audio_may_still_look_things_up() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("weather"), _say("Cloudy.")])
+    agent, _ = _bypassing(model, [counter.op("weather", side_effect=False)])
+
+    agent.handle("weather?", Hooks(confirm=_never_asked), Origin.PC_AUDIO)
+
+    assert counter.runs == [{"op": "weather"}]
 
 
 def _serious_op(counter: Counter, cls: OpClass) -> Operation:
@@ -5644,3 +5684,60 @@ def test_an_offer_in_the_middle_of_a_reply_is_spoken_after_all() -> None:
     _, heard = _streamed(ScriptedModel([_say(text)]))
 
     assert " ".join(heard) == text
+
+
+def test_the_mark_of_a_stopped_request_copied_into_a_reply_is_never_said() -> None:
+    # Regression: the model copied memory's "(The owner stopped the request here.)" into a reply.
+    model = ScriptedModel([_say(f"Lisbon is the capital. {STOPPED}")])
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("capital of Portugal?", NO_CONFIRM) == "Lisbon is the capital."
+
+
+def test_a_call_to_an_operation_that_is_not_offered_now_is_not_run() -> None:
+    # AG-8: chat_hand_off is hidden while no chat is open; naming it must not run it.
+    ran: list[str] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        ran.append("x")
+        return Result("did it")
+
+    op = Operation(
+        "chat_hand_off", "x", {"type": "object", "properties": {}}, run, offered=lambda: False
+    )
+    model = ScriptedModel([_call("chat_hand_off"), _say("Done.")])
+    agent, audit = _agent(model, [op])
+
+    agent.handle("hand off", NO_CONFIRM)
+
+    assert ran == []
+    assert any(e["event"] == "tool_not_offered" for e in audit.events)
+    result = next(m for m in model.seen[1] if m.get("role") == "tool")
+    assert "no tool with that name" in str(result["content"])
+
+
+def test_a_call_that_ran_is_an_action_even_if_it_stops_being_offered_while_it_runs() -> None:
+    # The chat window closing during a hand-off must not file the hand-off that ran as refused.
+    open_chat = [True]
+
+    def run(_args: dict[str, Any]) -> Result:
+        open_chat[0] = False
+        return Result("handed")
+
+    op = Operation(
+        "chat_hand_off",
+        "x",
+        {"type": "object", "properties": {}},
+        run,
+        offered=lambda: open_chat[0],
+    )
+    model = ScriptedModel(
+        [_call("chat_hand_off"), _say("Handed."), _call("no_action"), _say("Ok.")]
+    )
+    agent, audit = _agent(model, [op])
+
+    agent.handle("hand off", NO_CONFIRM)
+    agent.handle("thanks", NO_CONFIRM)
+
+    assert not any(e["event"] == "tool_not_offered" for e in audit.events)
+    assert model.seen[2][2]["content"].startswith("[actions taken: chat_hand_off -> ok]")
