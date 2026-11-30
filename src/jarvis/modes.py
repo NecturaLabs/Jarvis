@@ -451,7 +451,9 @@ class Switched:
     `changed` is false when Jarvis already was in that mode; `restarted` says the model server
     was restarted, and `seconds` how long the switch took, the model's load included. `loaded`
     says the server reported the model loaded; `loading` that the load was asked for and had not
-    finished when the switch ended (it carries on in the server).
+    finished when the switch ended (it carries on in the server). `stopped` says `only_if` refused
+    the switch under the locks (the request was cancelled), so nothing was asked of the server and
+    the mode shown is only the one that was in force.
     """
 
     mode: Mode
@@ -461,6 +463,7 @@ class Switched:
     error: str = ""
     loaded: bool = False
     loading: bool = False
+    stopped: bool = False
 
 
 def _texts() -> tuple[str | None, str | None]:
@@ -589,7 +592,7 @@ class Switcher:
                     if not free or self._busy():
                         return Switched(state.mode, error=BUSY)
                     if not only_if():
-                        return Switched(read_state().mode)
+                        return Switched(read_state().mode, stopped=True)
                     return self._switch(to, by, say, state, waiting)
             finally:
                 rehold()
@@ -773,8 +776,13 @@ class Switcher:
             return True  # only the server restarted: no load time was measured
         if not server.load():
             return False
-        # The server's own word: a load that outlasted the request is still going on in it.
-        self._loaded = server.status() == "loaded"
+        # The server's own word: a load that outlasted the request is still going on in it. A
+        # server that no longer answers is serving no mode: the restart is not confirmed, the old
+        # mode is put back, and the state is never left claiming a load that nothing carries on.
+        state = server.status()
+        if state is None:
+            return False
+        self._loaded = state == "loaded"
         self._loading = not self._loaded
         return True
 
@@ -794,11 +802,18 @@ class Switcher:
         before the switch, that model loaded again. Only then is the note of the switch cleared:
         a restart systemd took can still leave the server down (the unit's start condition), and a
         note that stays has the next request for a mode make it whole.
+
+        The note says the server runs the old files, not that its model is in memory: a load that
+        is still going on counts (a note kept for it would have the next request restart the
+        server and cut that load), a load the server did not accept, or a server that stopped
+        answering after it, does not.
         """
         if not self._write_back(state.mode, restart=True):
             return False
         server = self._server(effective(self._config, state.mode))
-        if not self._answers(server) or (was_loaded and not server.load()):
+        if not self._answers(server):
+            return False
+        if was_loaded and not (server.load() and server.status() is not None):
             return False
         self._settle(dataclasses.replace(state, pending=None))
         return True

@@ -735,6 +735,23 @@ def test_the_switch_line_says_only_what_the_server_reported(
     assert said in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("installed")
+def test_a_switch_stopped_by_only_if_is_not_reported_as_already_there(
+    stopped_server: list[tuple[str, ...]],
+) -> None:
+    # The state is out of step (a killed switch's note) with its mode the one asked for: the
+    # request was cancelled before the switch, which is not "Already in normal mode".
+    cfg = config.load()
+    modes._write_state(modes.State("normal", pending="coding"))  # pyright: ignore[reportPrivateUsage]
+    said: list[str] = []
+
+    line = cli.switch_model(cfg, "normal", said.append, "chat", only_if=lambda: False)
+
+    assert not line
+    assert (said, stopped_server) == ([], [])
+    assert modes.read_state().pending == "coding"  # nothing was changed
+
+
 @pytest.mark.usefixtures("stopped_server")
 def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Config) -> None:
     assert main(["model", "coding"]) == 0

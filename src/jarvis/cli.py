@@ -3515,7 +3515,7 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
     )
     if done.error:
         return done.error
-    if done.mode != wanted:
+    if done.stopped:
         return ""  # the request was stopped before the switch
     name = modes.model_name(cfg, done.mode)
     if cfg.strata.mode == "remote":

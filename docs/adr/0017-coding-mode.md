@@ -37,9 +37,9 @@ Option 3, with the owner's switch and a typed tool.
   the model server's profile and unit, and restarts the server only when either changed. The old engine has
   ended before the new one starts, so two models are never in memory together. It then waits for the server
   and loads the model; the time the load took is kept only when the server reported the model loaded (a load that
-  outlasted the request is "still loading" and measures nothing). If the server does not come back, the previous
+  outlasted the request is "still loading" and measures nothing; a server that stops answering right after the load has not come back). If the server does not come back, the previous
   profile is restored, the server restarted on it and, when its model was in memory before, that model loaded
-  again; the switch's note is cleared only once the server answers again (amended 2026-11-30). Every switch is
+  again; the switch's note is cleared only once the server answers again, a load still going on included, since the note says which files the server runs (amended 2026-11-30). Every switch is
   audited (`mode_switched`: from, to, by whom, the model, the seconds). A switch is refused while any
   Jarvis process answers a request: requests are held off first (the shared lock below), then the voice
   service is asked whether it is hearing or saying one. Asking for the mode Jarvis is already in changes

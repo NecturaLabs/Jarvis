@@ -1080,6 +1080,23 @@ def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another
     assert acp.agent.asked == ["one", "two"]
 
 
+def test_acp_coding_without_a_model_of_its_own_never_switches_on_later_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acp = _Acp()
+    acp.run(monkeypatch, "--coding")
+    assert acp.made is not None
+    session = acp.made("s1")
+    hooks = Hooks(confirm=lambda _q: False)
+    session.handle("one", hooks)
+    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+
+    assert session.handle("two", hooks) == "answer"
+
+    assert acp.switched == []  # the one model serves both modes: there is nothing to put back
+    assert acp.agent.asked == ["one", "two"]
+
+
 def test_acp_coding_says_so_when_the_server_cannot_go_back_to_coding_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

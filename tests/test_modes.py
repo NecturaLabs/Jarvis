@@ -895,6 +895,181 @@ def test_a_failed_switch_keeps_its_note_while_the_old_server_does_not_answer(
     assert modes.read_state().pending == "coding"
 
 
+@dataclass
+class _Dies(_Server):
+    """A model server that answers until its model is loaded, then goes away."""
+
+    @override
+    def load(self) -> bool:
+        super().load()
+        self.state = None
+        return True
+
+
+def test_a_server_that_died_right_after_the_load_is_not_reported_loading(tmp_path: Path) -> None:
+    # `load` answered, but the server no longer does: the new mode is not being served, so the
+    # switch has failed (and the old mode is put back), never "still loading".
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    clock = _Clock()
+
+    done = _switcher(cfg, _Units(), _Dies(), _Audit(), clock=clock).switch("coding", "owner")
+
+    assert done.error
+    assert (done.changed, done.loaded, done.loading) == (False, False, False)
+    assert modes.current() == "normal"
+    assert modes.read_state().pending == "coding"  # nothing confirmed the old server is back
+
+
+def test_a_load_that_goes_on_in_the_server_is_reported_loading(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Unloaded(_Server):
+        @override
+        def load(self) -> bool:
+            self.state = "unloaded"  # the server answers and the load carries on
+            return True
+
+    done = _switcher(cfg, _Units(), _Unloaded(), _Audit()).switch("coding", "owner")
+
+    assert (done.error, done.loaded, done.loading) == ("", False, True)
+
+
+def test_a_failed_switch_whose_old_model_cannot_be_loaded_again_keeps_its_note(
+    tmp_path: Path,
+) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    @dataclass
+    class _Refuses(_Server):
+        @override
+        def load(self) -> bool:
+            self.loads += 1
+            return False
+
+    server = _Refuses(state="loaded")
+
+    done = _switcher(cfg, _Once(), server, _Audit()).switch("coding", "owner")
+
+    assert done.error
+    assert "not confirmed back" in done.error
+    assert modes.read_state().pending == "coding"
+
+
+def test_a_failed_switch_whose_old_server_dies_after_its_load_keeps_its_note(
+    tmp_path: Path,
+) -> None:
+    # `load` also says yes when it joined another load or timed out: only the server answering
+    # afterwards confirms the old mode is back.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    done = _switcher(cfg, _Once(), _Dies(state="loaded"), _Audit()).switch("coding", "owner")
+
+    assert "not confirmed back" in done.error
+    assert modes.read_state().pending == "coding"
+
+
+def test_a_failed_switch_whose_old_model_is_still_loading_clears_its_note(tmp_path: Path) -> None:
+    # The old files are back and the server answers; its load carries on, so a later request for a
+    # mode must not restart it (and cut that load) for a note that is no longer true.
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    @dataclass
+    class _Once(_Units):
+        @override
+        def restart(self) -> bool:
+            self.restarts += 1
+            return self.restarts > 1
+
+    @dataclass
+    class _Slow(_Server):
+        @override
+        def load(self) -> bool:
+            self.loads += 1
+            self.state = "loading"
+            return True
+
+    done = _switcher(cfg, _Once(), _Slow(state="loaded"), _Audit()).switch("coding", "owner")
+
+    assert done.error
+    assert "not confirmed back" not in done.error
+    assert modes.read_state().pending is None
+
+
+def test_a_failed_switch_whose_old_files_cannot_be_written_back_keeps_its_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    units = _Units(takes=False)  # the restart on the new files fails, so the old mode is put back
+    real = services.write_strata_profile
+    writes: list[Config] = []
+
+    def refuse_old(config: Config) -> None:
+        writes.append(config)
+        if len(writes) > 1:  # the first write is the switch's own
+            msg = "disk full"
+            raise OSError(msg)
+        real(config)
+
+    monkeypatch.setattr(services, "write_strata_profile", refuse_old)
+
+    done = _switcher(cfg, units, _Server(), _Audit()).switch("coding", "owner")
+
+    assert "not confirmed back" in done.error
+    assert modes.read_state().pending == "coding"
+    assert units.restarts == 1  # the server was not restarted on files that were not written
+
+
+def test_a_switch_stopped_by_only_if_says_it_was_stopped_not_that_nothing_changed(
+    tmp_path: Path,
+) -> None:
+    # A killed switch left a note for the mode Jarvis is in: asking for that mode again would
+    # make the files whole, but only_if says no, so it is stopped (not "already in that mode").
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    modes._write_state(modes.State("normal", pending="coding"))  # pyright: ignore[reportPrivateUsage]
+    units = _Units()
+
+    done = _switcher(cfg, units, _Server(), _Audit()).switch(
+        "normal", "owner", only_if=lambda: False
+    )
+
+    assert (done.stopped, done.changed, done.restarted, done.error) == (True, False, False, "")
+    assert (units.restarts, modes.read_state().pending) == (0, "coding")
+
+
+def test_a_switch_that_is_made_or_refused_is_not_stopped(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    made = _switcher(cfg, _Units(), _Server(), _Audit()).switch("coding", "owner")
+    busy = _switcher(cfg, _Units(), _Server(), _Audit(), busy=lambda: True).switch(
+        "normal", "owner"
+    )
+
+    assert (made.stopped, busy.stopped) == (False, False)
+
+
 def test_a_switch_that_could_not_be_put_back_is_made_whole_when_a_mode_is_asked_for(
     tmp_path: Path,
 ) -> None:
@@ -948,6 +1123,14 @@ def test_a_mark_two_calls_hold_is_not_let_go_for_the_switch_of_one(tmp_path: Pat
     assert not let_go
     assert done.error == modes.BUSY
     assert (modes.current(), units.restarts) == ("normal", 0)
+
+
+def test_a_mark_that_is_not_held_is_not_let_go() -> None:
+    mark = modes.Answering()
+    assert not mark.release()  # no request is being answered
+    with mark:
+        assert mark.release()
+        assert not mark.release()  # already let go: a second call has nothing to give up
 
 
 def test_a_call_that_begins_while_the_mark_is_let_go_takes_the_mark_itself() -> None:
