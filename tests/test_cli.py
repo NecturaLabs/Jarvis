@@ -2186,6 +2186,41 @@ def _cmd_run(
     return run, main(["run"])
 
 
+def test_a_second_voice_service_refuses_to_start_before_it_opens_the_microphone(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two would both listen and act on the same request.
+    lock = cli.voice_service_lock()
+    assert lock is not None
+
+    def body(_run: _Run, _should_stop: Callable[[], bool]) -> None:
+        pytest.fail("the voice loop ran")
+
+    try:
+        run, code = _cmd_run(monkeypatch, body)
+    finally:
+        os.close(lock)
+
+    assert code == 1
+    assert not run.kinds.get("Microphone")
+    assert "already running" in capsys.readouterr().err
+
+
+def test_a_voice_service_can_start_again_once_the_last_one_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[bool] = []
+
+    def body(_run: _Run, _should_stop: Callable[[], bool]) -> None:
+        ran.append(True)
+
+    for _ in range(2):
+        _, code = _cmd_run(monkeypatch, body)
+        assert code == 0
+
+    assert ran == [True, True]
+
+
 @pytest.mark.parametrize("installed", [True, False])
 def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
     monkeypatch: pytest.MonkeyPatch, *, installed: bool

@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A second `jarvis run` no longer starts listening beside the first: it takes a lock before it opens the
+  microphone, and when another voice service is running it says so and exits instead of both acting on the
+  same request.
 - `jarvis setup` no longer saves a run config it then fails to serve: it checks the usual and the coding
   profile and renders the units first, and a refused setup leaves your saved settings as they were.
 - `jarvis consent ask` and `jarvis consent bypass` now exit with an error when the voice service could not

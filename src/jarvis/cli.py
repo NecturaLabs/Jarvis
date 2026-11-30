@@ -2224,8 +2224,51 @@ def _pc_audio(cfg: config.Config) -> AppAudio | None:
     return AppAudio(cfg.audio.pc_audio_apps, graph=graph)
 
 
-def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
-    """Run the voice loop until stopped."""
+def voice_service_lock() -> int | None:
+    """Take the voice-service lock, or return None if another voice service holds it.
+
+    Two voice services would both listen and both act on a request. The caller closes the
+    descriptor when the service stops.
+
+    Raises:
+        OSError: the state directory or lock could not be opened or locked.
+    """
+    folder = paths.state_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder / "voice-service.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def cmd_run(_args: argparse.Namespace) -> int:
+    """Run the voice loop until stopped; a second voice service refuses to start."""
+    setup_logging()
+    try:
+        lock = voice_service_lock()
+    except OSError as exc:
+        print(f"jarvis: cannot take the voice-service lock: {exc}", file=sys.stderr)
+        return 1
+    if lock is None:
+        print(
+            "jarvis: the voice service is already running; stop it first "
+            f"(`systemctl --user stop {JARVIS_UNIT}`).",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        return _run_voice_service()
+    finally:
+        os.close(lock)
+
+
+def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         MIC_STALL_S,
         FileWarmer,
@@ -2238,7 +2281,6 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,t
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
-    setup_logging()
     cfg = _load_for_run()
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.
