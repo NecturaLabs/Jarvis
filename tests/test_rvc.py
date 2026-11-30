@@ -86,6 +86,9 @@ class VC:
         if pcm.startswith(b"slow"):
             time.sleep(0.5)
             return "ok", (40000, np.frombuffer(b"\\x10\\x27" * 4000, dtype=np.int16))
+        if pcm.startswith(b"late"):
+            time.sleep(0.5)
+            return "ok", (40000, np.zeros(40000 * 5, dtype=np.int16))
         if pcm.startswith(b"long"):
             return "ok", (40000, np.zeros(40000 * 5, dtype=np.int16))
         return "ok", (40000, np.frombuffer(b"\\xd0\\x07" * 4000, dtype=np.int16))
@@ -243,6 +246,30 @@ def test_a_cancelled_sentence_returns_at_once_and_its_late_reply_is_not_used(
 
     # The abandoned sentence's audio (SLOW) is read and dropped; this sentence gets its own.
     assert speech.convert(SOURCE, SOURCE_RATE, _never) == (CONVERTED, TARGET_RATE)
+
+
+def test_a_late_reply_bigger_than_the_pipe_is_read_after_its_deadline_passed(
+    checkout: Path, tmp_path: Path
+) -> None:
+    now = [100.0]
+    voice = _voice(tmp_path)
+    speech = RvcSpeech(_rvc(checkout, voice), voice, clock=lambda: now[0])
+    try:
+        speech.start()
+        pid = speech.worker_pid
+        stop = threading.Event()
+        threading.Timer(0.1, stop.set).start()
+        late = b"late" + SOURCE
+        assert speech.convert(late, SOURCE_RATE, stop.is_set) == (late, SOURCE_RATE)
+        # The worker writes its 400 kB reply, far more than a pipe holds, while the owner is
+        # quiet for longer than a sentence may take.
+        time.sleep(1.0)
+        now[0] += 60  # well past the 5 s `_rvc` allows a sentence
+
+        assert speech.convert(SOURCE, SOURCE_RATE, _never) == (CONVERTED, TARGET_RATE)
+        assert speech.worker_pid == pid
+    finally:
+        speech.close()
 
 
 def test_hush_ends_a_conversion_before_anything_plays(speech: RvcSpeech, checkout: Path) -> None:
