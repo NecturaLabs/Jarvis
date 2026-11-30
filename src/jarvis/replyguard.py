@@ -16,6 +16,7 @@ start of some text, it drops the same one from every longer text that starts the
 what was spoken stays the start of the final reply (`agent._ReplyStream`).
 """
 
+import functools
 import json
 import logging
 import re
@@ -45,15 +46,32 @@ _LEAD = re.compile(
 )
 # A last sentence that only offers more or hopes it helped: "Let me know if you need anything
 # else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence.
+# What an offer offers: more help in general, never a named thing ("anything else", "any other
+# questions", "more help").
+_MORE = (
+    r"(?:anything(?:\s+else)?|something\s+else|more(?:\s+help)?|"
+    r"(?:any\s+)?(?:more\s+|other\s+|further\s+)?(?:questions|help))"
+)
+# "you need anything else", "there's anything else I can help with".
+_NEED = (
+    rf"(?:you\s+(?:need|want|have|'d\s+like)\s+{_MORE}|"
+    r"there(?:'s|\s+is)\s+anything\s+else(?:\s+i\s+can\s+(?:do|help\s+with)(?:\s+for\s+you)?)?)"
+)
+# A last sentence that only offers more or hopes it helped: "Let me know if you need anything
+# else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence, and each
+# form ends in a closed set of words: a sentence that goes on to name something is an answer.
 _OFFER = re.compile(
     r"\A(?:"
-    r"(?:just\s+)?let\s+me\s+know\s+if\s+(?:you|there(?:'s|\s+is)|anything)\b.*|"
+    rf"(?:just\s+)?let\s+me\s+know\s+if\s+{_NEED}|"
     r"(?:i\s+)?hope\s+(?:this|that|it)\s+helps(?:\s+(?:you|a\s+bit|a\s+little))?|"
-    r"feel\s+free\s+to\s+(?:ask|reach\s+out|let\s+me\s+know)\b.*|"
+    r"feel\s+free\s+to\s+(?:ask|reach\s+out|let\s+me\s+know)"
+    rf"(?:\s+(?:if\s+{_NEED}|any\s*time|again|me\s+anything))?|"
     r"(?:is\s+there\s+)?anything\s+else"
-    r"(?:\s+(?:i\s+can|you\s+(?:need|want|'d\s+like)|for\s+you)\b.*)?|"
-    r"(?:if\s+you\s+)?need\s+anything\s+else\b.*|"
-    r"(?:i'?m\s+)?(?:always\s+)?happy\s+to\s+help\b.*|"
+    r"(?:\s+(?:i\s+can\s+(?:do|help\s+with)(?:\s+for\s+you)?|you\s+(?:need|want|'d\s+like)|"
+    r"for\s+you))?|"
+    r"(?:if\s+)?(?:you\s+)?need\s+anything\s+else,?(?:\s+(?:just\s+)?(?:let\s+me\s+know|ask))?|"
+    r"(?:i'?m\s+)?(?:always\s+)?happy\s+to\s+help"
+    r"(?:\s+(?:with\s+anything\s+else|any\s*time|further|more))?|"
     r"enjoy\b[^.!?]{0,20}"
     r")[.!?]*\Z",
     re.IGNORECASE | re.DOTALL,
@@ -83,19 +101,25 @@ def opener_bias(tokenizer: Path | None) -> dict[str, float]:
     """
     if tokenizer is None:
         return {}
+    return dict.fromkeys(map(str, _opener_ids(tokenizer)), OPENER_BIAS)
+
+
+@functools.cache
+def _opener_ids(tokenizer: Path) -> tuple[int, ...]:
+    """Return the token IDs of `OPENERS` in `tokenizer`'s vocab, read once per folder (a few MB)."""
     try:
         vocab: object = json.loads((tokenizer / "vocab.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
         log.warning("no bias against stock openers: cannot read the tokenizer's vocab (%s)", exc)
-        return {}
+        return ()
     if not isinstance(vocab, dict):
-        return {}
+        return ()
     ids: list[object] = [
         cast("dict[str, object]", vocab).get(f"{space}{word}")
         for word in OPENERS
         for space in ("", _SPACE)
     ]
-    return {str(i): OPENER_BIAS for i in ids if isinstance(i, int) and not isinstance(i, bool)}
+    return tuple(i for i in ids if isinstance(i, int) and not isinstance(i, bool))
 
 
 def lead_trimmed(text: str) -> str:

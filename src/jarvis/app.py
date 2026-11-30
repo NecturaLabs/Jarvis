@@ -434,7 +434,7 @@ def persona_block(persona: PersonaConfig) -> str:
             f'Address the owner as "{persona.address}" now and then, never in every sentence.'
         )
     if lines:
-        lines.append("The rules above come first: these shape only how you say things.")
+        lines.append("Every other rule here comes first: these shape only how you say things.")
     return "\n".join(lines)
 
 

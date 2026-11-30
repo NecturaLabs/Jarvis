@@ -23,7 +23,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import OpClass
 from jarvis.speechlang import LANGUAGES, language_name
-from jarvis.wording import owner_only
+from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,6 +103,8 @@ class PersonaStore:
         request = current_request()
         if request is None or not request.may_act_for_owner or request.scheduled:
             raise OperationRefusedError(owner_only("change how you talk"))
+        if "style" not in args and "language" not in args:
+            return _changed(args, "", "")  # nothing to change: nothing is written
         # Left out, the style and the language each stay as they are; "" ends them.
         style = str(args["style"]).strip() if "style" in args else self.style()
         language = str(args["language"]) if "language" in args else self.language()
@@ -111,17 +113,7 @@ class PersonaStore:
         except OSError as exc:
             msg = "the style could not be saved. Tell the owner in a few words."
             raise OperationError(msg) from exc
-        if language and "language" in args:
-            return Result(
-                f"From now on you write and speak {language_name(language)}. Answer this "
-                "request in it, without saying that you switched."
-            )
-        if not style and not language:
-            return Result("Back to your own way of talking. Say so in a few words or not at all.")
-        return Result(
-            "From now on you talk in that style. Answer this request in it, without saying that "
-            "you switched."
-        )
+        return _changed(args, style, language)
 
     def operation(self) -> Operation:
         """Return `set_persona`."""
@@ -167,3 +159,25 @@ class PersonaStore:
                 else "talk as usual"
             ),
         )
+
+
+def _changed(args: dict[str, Any], style: str, language: str) -> Result:
+    """Return what the model is told after `set_persona`: what changed, and nothing else."""
+    parts: list[str] = []
+    if "style" in args:
+        parts.append("you talk in that style" if style else "you talk in your own way again")
+    if "language" in args:
+        said = language_name(language) if language else "English"
+        parts.append(f"you write and speak {said}{'' if language else ' again'}")
+    if not parts:
+        return Result(
+            line(NOT_RUN, "nothing was given to change", "Give a style, a language or both."),
+            ok=False,
+        )
+    news = ("style" in args and style) or ("language" in args and language)
+    step = (
+        "Answer this request that way, without saying that you switched."
+        if news
+        else "Say so in a few words or not at all."
+    )
+    return Result(f"From now on {' and '.join(parts)}. {step}")

@@ -62,7 +62,7 @@ from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
-from jarvis.replyguard import is_offer, lead_trimmed, may_lead, trimmed
+from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
@@ -2546,7 +2546,7 @@ class Agent:
             if lone_reply and results[0].ok:
                 return self._unworded(turn, WORDS_REMINDER)
             return None
-        return self._final(turn, answer)
+        return self._final(turn, answer, guard=not self._repeated(calls))
 
     @staticmethod
     def _unworded(turn: _Turn, reminder: str) -> str | None:
@@ -2865,18 +2865,20 @@ class Agent:
         )
         return None
 
-    def _final(self, turn: _Turn, reply: str) -> str | None:
+    def _final(self, turn: _Turn, reply: str, *, guard: bool = True) -> str | None:
         """Return the reply to speak, or None after asking the model to correct a false claim.
 
         A reply that says something was done when no tool succeeded is challenged once; if the
-        model says it again, the owner hears that it was not done instead. A stock interjection
-        before the answer and a closing offer of more help are dropped first (`replyguard`).
+        model says it again, the owner hears that it was not done instead. With `guard`, a stock
+        interjection before the answer and a closing offer of more help are dropped first
+        (`replyguard`), and a reply that loops is cut; words the owner asked to hear a number of
+        times are said as they are, since the copies are made here, not by the model.
         """
-        guarded = trimmed(reply)
+        guarded = trimmed(reply) if guard else Trimmed(reply)
         if guarded.lead or guarded.offer:
             self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
             reply = guarded.reply
-        if (at := looped_at(reply)) is not None:
+        if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
         if turn.succeeded or not claims_action(reply):
@@ -3301,6 +3303,18 @@ class Agent:
                 "Not run: this request ran out of time. Tell the owner what is left.", ok=False
             )
         return self._decided(call, hooks, turn, taint=taint)
+
+    @staticmethod
+    def _repeated(calls: list[dict[str, Any]]) -> bool:
+        """Whether a lone `no_action` call asks for its reply more than once (`repeat`)."""
+        if len(calls) != 1:
+            return False
+        try:
+            args = obj(Agent._arguments(obj(calls[0].get("function"))))
+        except ValueError, RecursionError:
+            return False
+        count = args.get("repeat", 1)
+        return isinstance(count, int) and count > 1
 
     @staticmethod
     def _arguments(function: Mapping[str, Any]) -> object:

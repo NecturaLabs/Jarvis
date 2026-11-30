@@ -17,7 +17,7 @@ film, studio or character. The prompt was also filled by a chain of text replace
   `address` (a form of address used now and then, empty by default so the public default stays neutral). Each is
   one printable line with a length limit.
 - The prompt opens "You are {name}, {personality}." and closes the core rules with "How you come across: …", then
-  "The rules above come first: these shape only how you say things." The traits never override what Jarvis does,
+  "Every other rule here comes first: these shape only how you say things." The traits never override what Jarvis does,
   its boundaries or the reply length.
 - The old `tone` is read for one release as one more trait; `jarvis doctor` says to move it.
 - The wake word stays its own setting and does not follow the name.

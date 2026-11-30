@@ -24,6 +24,13 @@
       "expect": [{"tool": "spotify_play", "args": {"kind": "playlist", "mine": true, "query": {"contains": "chill"}}}]
     },
     {
+      "id": "play_title_opener",
+      "group": "music",
+      "set": "typed",
+      "turns": ["Play the album Definitely Maybe by Oasis."],
+      "expect": [{"tool": "spotify_play", "args": {"kind": "album", "query": {"contains": "definitely maybe"}}}]
+    },
+    {
       "id": "skip_two",
       "group": "music",
       "set": "typed",

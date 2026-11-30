@@ -44,6 +44,24 @@ if TYPE_CHECKING:
             "Absolutely.",
             "Feel free to ask again.",
         ),
+        (
+            "Paused. Let me know if you have any other questions.",
+            "Paused.",
+            "",
+            "Let me know if you have any other questions.",
+        ),
+        (
+            "Paused. If you need anything else, just let me know.",
+            "Paused.",
+            "",
+            "If you need anything else, just let me know.",
+        ),
+        (
+            "Paused. Let me know if there's anything else I can help with.",
+            "Paused.",
+            "",
+            "Let me know if there's anything else I can help with.",
+        ),
     ],
 )
 def test_a_stock_interjection_and_a_closing_offer_are_dropped(
@@ -63,6 +81,11 @@ def test_a_stock_interjection_and_a_closing_offer_are_dropped(
         "It costs 40 euros. Let me know if 40 is too much.",  # it carries a figure
         "Sure enough, it rained.",
         "The match ends at 9. Enjoy the rest of your evening with the family tonight.",
+        # A closing sentence that goes on to name something the owner may want is an answer.
+        "I found two copies. Let me know if you want the one in Downloads, which is older.",
+        "It is in the downloads folder. If you need anything else, the settings are under Network.",
+        "The file is not in Documents. Let me know if you want me to search the whole home folder.",
+        "Two windows are open. Feel free to ask which one holds the draft.",
     ],
 )
 def test_what_is_not_a_stock_edge_is_kept_whole(reply: str) -> None:

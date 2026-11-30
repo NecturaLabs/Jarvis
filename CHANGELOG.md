@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Words you ask to hear a number of times are said that many times even when they make a whole sentence
+  ("Perfect." three times), instead of being cut short as if the model were repeating itself.
+- After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,
+  so it no longer answers as if the style you just ended still held.
 - A screen watch's alert now shows in the chat window and T3 Code as well as being said, as a
   reminder does, written with the program's PID and the exact seconds the spoken line leaves out.
 - Setting the PC's volume while its sound is muted says it is still muted, instead of only the new level.
@@ -894,8 +898,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A reply no longer opens with a stock word of eagerness ("Sure!", "Of course,", "Great question.") or ends by
   offering more help ("Let me know if you need anything else.", "Hope that helps!"): when the model writes one
   anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
-  middle of a reply, a sentence with a figure or a quote, and a reply that is nothing else are kept as written.
-  Speech still starts at the first clause. With a local Strata, the model is also made a little less likely to
+  middle of a reply, a sentence with a figure or a quote, a closing sentence that names something you may want,
+  words you asked to hear a number of times, and a reply that is nothing else are kept as written. Speech still
+  starts at the first clause. With a local Strata, the model is also made a little less likely to
   open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
 - Spotify's results are shorter and plainer, for the model and for you. Playing your liked songs no longer counts as outside text (only
   a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album

@@ -192,6 +192,8 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
 
 `--runs 3` repeats each request, `--channel`, `--tools`, `--set` and `--only` narrow the run (`--only music`,
 `--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
+`--tokenizer` (the served model's tokenizer folder) sends Jarvis's bias against stock openers as Jarvis does,
+at the strength `--opener-bias` gives.
 One JSON file per variant lands in `DIR` (every call, its arguments, the model calls with their prompt tokens
 and times); the Markdown printed at the end is the table below. A request counts as right when it called what it
 needed, with the right arguments, and nothing else; the other columns say how it went wrong: a wrong tool, wrong

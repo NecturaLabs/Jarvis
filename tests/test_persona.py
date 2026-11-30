@@ -169,3 +169,42 @@ def test_changing_only_the_language_keeps_the_style(tmp_path: Path) -> None:
 
 def test_a_language_says_how_to_write_its_numbers() -> None:
     assert "write numbers the way people write them in French" in style_note("", "fr")
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "says", "never"),
+    [
+        # The style ends while a language stays: the result says the style ended.
+        ({"style": "a pirate", "language": "fr"}, {"style": ""}, "your own way", "that style"),
+        # The language goes back to English while a style stays.
+        ({"style": "a pirate", "language": "fr"}, {"language": ""}, "English", "French"),
+        # Both set at once: both are named.
+        ({"style": ""}, {"style": "a pirate", "language": "fr"}, "that style", "your own way"),
+        ({"style": ""}, {"style": "a pirate", "language": "fr"}, "French", "English"),
+    ],
+)
+def test_the_result_says_what_changed_and_nothing_that_did_not(
+    tmp_path: Path, first: dict[str, str], then: dict[str, str], says: str, never: str
+) -> None:
+    # Regression: clearing the style beside a kept language said "you talk in that style".
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+    with request_scope(foreign=False, words="first"):
+        op.run(validate_args(op, first))
+
+    with request_scope(foreign=False, words="then"):
+        result = op.run(validate_args(op, then))
+
+    assert says in result.text
+    assert never not in result.text
+
+
+def test_a_call_that_changes_nothing_is_not_run(tmp_path: Path) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with request_scope(foreign=False, words="be yourself"):
+        result = op.run(validate_args(op, {}))
+
+    assert not result.ok
+    assert result.text.startswith("Not run:")

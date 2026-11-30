@@ -336,9 +336,9 @@ def prompt_section(skills: tuple[Skill, ...]) -> str:
         else ""
     )
     return (
-        "- Skills: when a task one of these covers needs its detail, call read_skill with its "
-        "name and follow it. Read it once per request: what you read is not kept for the next "
-        f"one.{third}\n{lines}\n"
+        "- Skills: before a task one of these covers, call read_skill with its name and follow "
+        "it. Read it once per request, and again in a later request that needs it."
+        f"{third}\n{lines}\n"
     )
 
 

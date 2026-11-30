@@ -29,6 +29,7 @@ Exit status: 0 measured, 2 refused (nothing could be measured), 3 measured with 
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import math
 import os
@@ -48,7 +49,7 @@ from unittest import mock
 
 from first_audio import percentile
 
-from jarvis import app, config
+from jarvis import app, config, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
@@ -1122,6 +1123,18 @@ def connect(
     return client, status
 
 
+def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatModel:
+    """Return `model` sending Jarvis's bias against stock openers (`app.strata_model`) at `bias`.
+
+    Only a Strata client takes it; any other model is returned as it is.
+    """
+    if not isinstance(model, StrataModel):
+        return model
+    ids = replyguard.opener_bias(tokenizer)
+    print(f"router_bench: bias {bias} on {len(ids)} tokens", file=sys.stderr)
+    return dataclasses.replace(model, logit_bias=dict.fromkeys(ids, bias))
+
+
 def _positive(text: str) -> int:
     number = int(text)
     if number < 1:
@@ -1193,6 +1206,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--timeout", type=float, default=240.0, help="seconds one model call may take"
     )
+    parser.add_argument(
+        "--tokenizer",
+        type=Path,
+        help="the served model's tokenizer folder: send Jarvis's bias against stock openers",
+    )
+    parser.add_argument(
+        "--opener-bias",
+        type=float,
+        default=replyguard.OPENER_BIAS,
+        help="the bias against each stock opener, with --tokenizer (default: Jarvis's own)",
+    )
     return parser
 
 
@@ -1230,6 +1254,8 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"router_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    if args.tokenizer is not None:
+        model = with_opener_bias(model, args.tokenizer, args.opener_bias)
     context = args.context or status.context or 0
     report = Report(
         args.label or status.name or args.model, today(), args.runs, args.thinking, context

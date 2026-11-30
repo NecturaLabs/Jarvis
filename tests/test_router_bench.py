@@ -31,7 +31,7 @@ from router_bench import (
 from test_agent import Clock, ScriptedModel
 
 from jarvis import config
-from jarvis.model import ModelStatus
+from jarvis.model import ModelStatus, StrataModel
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
 
@@ -945,3 +945,17 @@ def test_a_request_over_http_keeps_the_prompt_tokens_the_server_streams_back(
     assert [c.prompt_tokens for c in result.turns[0].model_calls] == [8000, 8100]
     assert bodies[0]["stream_options"] == {"include_usage": True}
     assert len(bodies[0]["tools"]) > 40
+
+
+def test_the_opener_bias_is_sent_at_the_strength_asked_for(tmp_path: Path) -> None:
+    (tmp_path / "vocab.json").write_text(json.dumps({"Sure": 5, "ĠSure": 6, "the": 7}))
+    endpoint = config.ModelConfig().model_copy(update={"base_url": "http://127.0.0.1:1/v1"})
+    client = StrataModel(endpoint, "k")
+
+    biased = router_bench.with_opener_bias(client, tmp_path, -10.0)
+
+    assert isinstance(biased, StrataModel)
+    assert biased.logit_bias == {"5": -10.0, "6": -10.0}
+    assert not client.logit_bias  # the client given is left as it was
+    other = ScriptedModel([])
+    assert router_bench.with_opener_bias(other, tmp_path, -10.0) is other

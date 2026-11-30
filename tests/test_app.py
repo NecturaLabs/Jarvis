@@ -278,6 +278,26 @@ def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies
     assert len(model.seen) == 1
 
 
+@pytest.mark.parametrize("word", ["Okay.", "Sure!", "Perfect."])
+def test_words_asked_for_by_count_are_said_that_many_times_even_a_stock_opener(word: str) -> None:
+    # Regression: the reply guard took the first copy for a stock interjection and dropped it.
+    config = Config()
+    limits = channel_limits(config, "voice")
+    registry = channel_registry(config, [], limits, "voice")
+    model = _Model([_tool(NO_ACTION, {"reply": word, "repeat": 3})])
+    agent = Agent(
+        model, registry, system_prompt(config, "voice"), AuditLog(None), {}, limits=limits
+    )
+    spoken: list[str] = []
+
+    reply = agent.handle(
+        "Say it three times", Hooks(confirm=lambda _question: False, speak=spoken.append)
+    )
+
+    assert reply == " ".join([word] * 3)
+    assert " ".join(spoken) == reply
+
+
 def test_expanded_spoken_repetitions_obey_the_reply_character_limit() -> None:
     config = Config()
     limits = channel_limits(config, "voice")
@@ -1404,7 +1424,7 @@ def test_the_default_prompt_describes_an_assistant_not_a_butler() -> None:
         assert "butler" not in prompt.lower()
         assert prompt.startswith("You are Jarvis, an AI assistant who runs this computer")
         assert "How you come across: composed and unflappable" in prompt
-        assert "The rules above come first: these shape only how you say things." in prompt
+        assert "Every other rule here comes first: these shape only how you say things." in prompt
         assert "Address the owner as" not in prompt
 
 
