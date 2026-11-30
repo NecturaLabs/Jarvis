@@ -1,5 +1,6 @@
 """The calculator: exact arithmetic on an expression the model writes, and nothing else."""
 
+import math
 import subprocess
 import sys
 
@@ -304,3 +305,85 @@ def test_a_double_factorial_is_refused_rather_than_guessed() -> None:
 def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
     with pytest.raises(CalcError, match="too close to 1"):
         evaluate("log(5, 1 + 1/10**400)")
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        # A decimal is read from the digits written, never from a binary float (WEB-1).
+        ("123456789012345678.5 - 123456789012345678", "0.5"),
+        ("1.00000000000000000001 - 1", "1e-20"),
+        ("0.1234567890123456789 * 10**19", "1234567890123456789"),
+        ("1e-400 * 10**400", "1"),
+        ("1e-400", "1e-400"),
+        ("1_000.5 * 2", "2001"),
+        ("1.e2 + .5", "100.5"),
+    ],
+)
+def test_a_decimal_literal_is_exact_to_every_digit_written(expression: str, value: str) -> None:
+    assert evaluate(expression) == value
+
+
+@pytest.mark.parametrize("expression", ["1e999999999", "1e-999999999", "5e-20000"])
+def test_a_literal_with_a_huge_exponent_is_refused_at_once(expression: str) -> None:
+    with pytest.raises(CalcError, match="too big"):
+        evaluate(expression)
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        # A result that is a whole number to within the argument's own rounding is that number
+        # (WEB-3).
+        ("sin(pi)", "0"),
+        ("cos(radians(90))", "0"),
+        ("sin(radians(180))", "0"),
+        ("sin(radians(90))", "1"),
+        ("tan(pi / 4)", "1"),
+        ("tan(pi)", "0"),
+        ("sin(radians(30))", "0.5"),
+        ("sin(pi) * 10 ** 10", "0"),
+        ("sin(1e-16)", "1e-16"),  # tiny because the argument is, not through rounding
+        ("sin(1e15)", f"{math.sin(1e15):.10g}"),  # a huge argument is never snapped
+    ],
+)
+def test_a_trig_answer_that_is_whole_is_not_shown_with_float_noise(
+    expression: str, value: str
+) -> None:
+    assert evaluate(expression) == value
+
+
+@pytest.mark.parametrize("expression", ["tan(radians(90))", "tan(pi / 2)", "tan(radians(270))"])
+def test_a_tangent_at_an_odd_multiple_of_a_quarter_turn_is_undefined(expression: str) -> None:
+    with pytest.raises(CalcError, match="undefined"):
+        evaluate(expression)
+
+
+def test_a_snapped_zero_is_a_real_zero_afterwards() -> None:
+    with pytest.raises(CalcError, match="divide by zero"):
+        evaluate("1 / sin(pi)")
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        # `mod` or `%` before a name or function is a remainder (WEB-4).
+        ("17 mod sqrt(4)", "1"),
+        ("17 mod e", f"{17 % math.e:.10g}"),
+        ("17 % pi", f"{17 % math.pi:.10g}"),
+        ("17 %pi", f"{17 % math.pi:.10g}"),
+        ("17%sqrt(4)", "1"),
+        (".5% * 80", "0.4"),
+        ("7 % -3", "-2"),
+        ("7 %-3", "-2"),
+        ("7% -3", "-2.93"),  # a percentage touching its number, then a minus
+    ],
+)
+def test_a_percent_sign_before_a_name_is_a_remainder(expression: str, value: str) -> None:
+    assert evaluate(expression) == value
+
+
+@pytest.mark.parametrize("expression", ["7%-3", "20%-5", "7%-(1 + 1)", "7%-pi", "10 mod 4%-3"])
+def test_a_percent_touching_a_minus_sign_is_refused_as_unclear(expression: str) -> None:
+    with pytest.raises(CalcError, match="unclear"):
+        evaluate(expression)

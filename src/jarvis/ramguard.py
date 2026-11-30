@@ -22,14 +22,14 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from jarvis import config, paths, services
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
 MEMINFO = Path("/proc/meminfo")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
@@ -223,6 +223,16 @@ def switch_reason(cfg: config.Config) -> str:
     return reload_reason(cfg, "mode switch")
 
 
+def run_model(path: Path, data: dict[str, object]) -> tuple[Path | None, bool]:
+    """Return the model a profile (`data`, read from `path`) serves and whether it is resident.
+
+    The model is None when the profile names none.
+    """
+    args = tuple(str(a) for a in cast("Iterable[object]", data.get("args", ())))
+    run = services.RunConfig(path, data, args)
+    return (run.model if run.model != Path() else None), "--resident-experts" in run.args
+
+
 def _profile_model(path: Path) -> tuple[Path | None, bool]:
     """Return the model the written profile serves and whether it is served in resident mode.
 
@@ -232,8 +242,7 @@ def _profile_model(path: Path) -> tuple[Path | None, bool]:
         data = obj(json.loads(path.read_text(encoding="utf-8")))
     except OSError, ValueError:
         return None, False
-    run = services.RunConfig(path, data, tuple(str(a) for a in data.get("args", ())))
-    return (run.model if run.model != Path() else None), "--resident-experts" in run.args
+    return run_model(path, data)
 
 
 def _check(argv: Sequence[str] | None) -> int:

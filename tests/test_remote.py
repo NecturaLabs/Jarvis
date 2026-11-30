@@ -767,6 +767,50 @@ def test_the_doctor_report_on_a_backend_leaves_out_the_client_checks(
     assert not any(word in text for word in ("Spotify", "wake", "Voxtype"))
 
 
+def test_the_doctor_report_on_a_backend_says_when_its_strata_is_behind(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_subprocess(monkeypatch)
+    install_engine(home / "data")
+    cfg = config.Config(
+        strata=config.StrataConfig.model_validate(
+            {"mode": "backend", "run_config": engine_run_config(home), "components_parent": home}
+        )
+    )
+    config.save(cfg)
+    control = services.strata_components(cfg) / "control"
+    control.mkdir(parents=True)
+    (control / "active.json").write_text('{"folder": "0.1.70"}', encoding="utf-8")
+    write_private(paths.backend_strata_key_file(), f"STRATA_API_KEY={KEY}\n")
+    _fake_strata(
+        monkeypatch,
+        httpx.MockTransport(lambda _request: httpx.Response(200, json={"data": [LISTED]})),
+    )
+    asked: list[tuple[str, ...]] = []
+
+    def feed(
+        args: tuple[str, ...], **_kwargs: object
+    ) -> SimpleNamespace:  # the signed update feed: a newer engine
+        asked.append(args[1:])
+        answer = {
+            "ok": True,
+            "engine": {
+                "installed": {"version": "0.1.66"},
+                "offered": {"version": "0.1.69"},
+                "status": "available",
+            },
+            "control": {"installed": "0.1.70", "offered": "0.1.70", "status": "current"},
+        }
+        return SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
+
+    monkeypatch.setattr(cli, "launch_for_update", feed)
+
+    report = cli.doctor_report(_DOCTOR_ARGS)
+
+    assert asked == [("update", "--check", "--json")]
+    assert any("Strata is out of date" in note for note in report.notes)
+
+
 @pytest.mark.parametrize(
     ("mode", "voice", "strata"), [("remote", True, False), ("backend", False, True)]
 )

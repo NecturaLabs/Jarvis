@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis import config, paths, services, strataupdate
+from jarvis.audit import AuditLog
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -266,3 +267,111 @@ def test_the_picture_reader_comes_from_the_highest_version_not_the_last_in_text_
     found = services._reader(cfg)  # pyright: ignore[reportPrivateUsage] - the choice itself
 
     assert found.parent.name == "0.1.100-linux-x86_64-hip-rx7900"
+
+
+def test_doctor_says_when_the_last_update_waited_for_memory(cfg: config.Config) -> None:
+    AuditLog(paths.audit_file()).record("strata-update", result="waiting")
+    behind = FakeStrata({"update --check": _check(engine="available")})
+
+    (note,) = strataupdate.doctor_notes(cfg, behind)
+
+    assert "waited for free memory" in note
+
+
+def _served(cfg: config.Config, tmp_path: Path, *names: str, coding: bool = False) -> config.Config:
+    """Return `cfg` serving a run config that names `names` as `--control-vector-scaled` files."""
+    run = tmp_path / ("coding.json" if coding else "normal.json")
+    args = [a for name in names for a in ("--control-vector-scaled", f"{name}:1.0")]
+    run.write_text(json.dumps({"exe": "component:strata-engine", "args": args}), encoding="utf-8")
+    key = "coding_run_config" if coding else "run_config"
+    return cfg.model_copy(update={"strata": cfg.strata.model_copy(update={key: run})})
+
+
+@pytest.mark.parametrize("coding", [False, True])
+def test_an_old_control_that_a_run_config_still_needs_is_not_removed(
+    cfg: config.Config, tmp_path: Path, *, coding: bool
+) -> None:
+    root = services.strata_components(cfg)
+    old = root / "control" / "0.1.66"
+    (old / "data").mkdir(parents=True)
+    (old / "data" / "only-here.gguf").touch()
+    cfg = _served(cfg, tmp_path, str(old / "data" / "only-here.gguf"), coding=coding)
+
+    removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
+
+    assert removed == []
+    assert (old / "data" / "only-here.gguf").exists()
+
+
+def test_an_old_control_goes_when_the_one_in_use_has_what_the_run_config_names(
+    cfg: config.Config, tmp_path: Path
+) -> None:
+    root = services.strata_components(cfg)
+    old = root / "control" / "0.1.66"
+    (old / "data").mkdir(parents=True)
+    (old / "data" / "v.gguf").touch()
+    (root / "control" / "0.1.70" / "data" / "v.gguf").touch()
+    cfg = _served(cfg, tmp_path, str(old / "data" / "v.gguf"))
+
+    removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
+
+    assert removed == ["Control 0.1.66"]
+
+
+def test_an_old_engine_that_a_run_config_still_names_is_not_removed(
+    cfg: config.Config, tmp_path: Path
+) -> None:
+    root = services.strata_components(cfg)
+    named = root / "engine" / OLD_ENGINE / "tokenizer.bin"
+    named.parent.mkdir(parents=True)
+    named.touch()
+    cfg = _served(cfg, tmp_path, str(named))
+    engines = {
+        "ok": True,
+        "families": [{"engines": [_engine_row(ENGINE, newest=True), _engine_row(OLD_ENGINE)]}],
+    }
+    fake = FakeStrata({"components engines": engines})
+
+    assert strataupdate.remove_old(cfg, fake) == []
+    assert all(call[:2] != ("components", "remove") for call in fake.calls)
+
+
+def test_the_engine_before_an_unproven_one_stays_across_later_updates(cfg: config.Config) -> None:
+    result = {
+        "ok": True,
+        "results": [
+            {
+                "component": "engine",
+                "status": "updated",
+                "installed_after": {"version": "0.1.69", "folder": ENGINE},
+                "test_start": {"mode": "binary-only"},
+            }
+        ],
+    }
+    strataupdate.update(cfg, FakeStrata({"update --yes": result}))
+    engines = {
+        "ok": True,
+        "families": [{"engines": [_engine_row(ENGINE, newest=True), _engine_row(OLD_ENGINE)]}],
+    }
+    fake = FakeStrata({"components engines": engines})
+
+    # The next apply knows nothing of that install but its file: the old engine still stays.
+    assert strataupdate.remove_old(cfg, fake) == []
+    assert strataupdate.remove_old(cfg, fake) == []
+    assert all(call[:2] != ("components", "remove") for call in fake.calls)
+
+    # Once the new engine has run on a later apply, it is proven and the old one can go.
+    running = {
+        "ok": True,
+        "families": [
+            {
+                "engines": [
+                    _engine_row(ENGINE, newest=True, running=True),
+                    _engine_row(OLD_ENGINE),
+                ]
+            }
+        ],
+    }
+    assert strataupdate.remove_old(cfg, FakeStrata({"components engines": running})) == [
+        f"engine {OLD_ENGINE}"
+    ]

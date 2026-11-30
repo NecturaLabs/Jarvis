@@ -1421,3 +1421,53 @@ def _read_line(conn: socket.socket) -> bytes:
             break
         data += chunk
     return data
+
+
+def test_a_client_that_drips_one_byte_at_a_time_still_gets_one_deadline_for_its_line(
+    served: tuple[control.ControlServer, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, seen = served
+    monkeypatch.setattr(control, "TIMEOUT_S", 0.4)  # each byte lands well inside it
+    closed_after = None
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.connect(str(server.path))
+        conn.settimeout(0.25)
+        started = time.monotonic()
+        for _ in range(12):
+            conn.sendall(b" ")
+            try:
+                if conn.recv(16) == b"":
+                    closed_after = time.monotonic() - started
+                    break
+            except TimeoutError:
+                continue
+    assert closed_after is not None, "the connection was still open after 3 s of one byte a time"
+    assert closed_after < 1.5
+    assert seen == []
+
+
+def test_only_so_many_connections_are_served_at_once(
+    served: tuple[control.ControlServer, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, seen = served
+    monkeypatch.setattr(control, "MAX_CONNECTIONS", 3)
+    idle: list[socket.socket] = []
+    try:
+        for _ in range(3):
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.connect(str(server.path))
+            idle.append(sock)
+
+        refused = control.send("status", server.path)
+
+        assert refused is not None
+        assert refused["ok"] is False
+        assert "too many" in str(refused["error"])
+        assert seen == []
+    finally:
+        for sock in idle:
+            sock.close()
+    deadline = time.monotonic() + WAIT_S
+    while control.send("status", server.path) != {"ok": True, "state": "idle"}:
+        assert time.monotonic() < deadline  # the room comes back once they are gone
+        time.sleep(0.05)

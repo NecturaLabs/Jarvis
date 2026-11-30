@@ -23,6 +23,8 @@ from jarvis.jsonutil import obj
 from jarvis.secretfile import read_api_key, read_private, remote_key, write_private_json
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from jarvis.config import Config, StrataConfig
 
 STRATA_UNIT = "jarvis-strata.service"
@@ -265,21 +267,25 @@ def _split_scale(part: str) -> tuple[str, str]:
     return (name, colon + scale) if colon else (part, "")
 
 
-def _current_path(config: Config, value: str) -> str:
-    """Return `value` moved to the version in use; each file of a `FILE:SCALE,...` value moves."""
+def _current_path(config: Config, value: str, gone: Path | None = None) -> str:
+    """Return `value` moved to the version in use; each file of a `FILE:SCALE,...` value moves.
+
+    `gone` is a version folder about to be removed, treated as already gone.
+    """
     parts = [_split_scale(part) for part in value.split(",")]
     if len(parts) == 1 and not parts[0][1]:
-        return _moved_path(config, value)
-    return ",".join(_moved_path(config, name) + scale for name, scale in parts)
+        return _moved_path(config, value, gone)
+    return ",".join(_moved_path(config, name, gone) + scale for name, scale in parts)
 
 
-def _moved_path(config: Config, value: str) -> str:
+def _moved_path(config: Config, value: str, gone: Path | None = None) -> str:
     """Return `value` moved to the version in use when it names a Strata version that is gone.
 
     A run config `strata launch` wrote names files inside the Control and engine of its day
     (`control/0.1.66/data/...`); once an update has removed that version, the same file of the
     Control in use, or of the newest engine of the same build, stands in for it. A path whose
-    version is still installed, or whose file the newer version lacks, is left as it is.
+    version is still installed, or whose file the newer version lacks, is left as it is. A version
+    folder `gone` counts as removed already, to tell before a removal what would still name it.
     """
     root = strata_components(config)
     prefix = f"{root}/"
@@ -295,16 +301,52 @@ def _moved_path(config: Config, value: str) -> str:
     if len(parts) <= at:
         return value
     parent = root.joinpath(*parts[:at])
-    if (parent / parts[at]).exists():
+    if (parent / parts[at]).exists() and parent / parts[at] != gone:
         return value
     if parts[0] == "control":
         current = control_folder(config)
     else:
         build = parts[at].partition("-")[2]
-        same = [d.name for d in parent.glob(f"*-{build}") if d.is_dir()] if build else []
+        same = (
+            [d.name for d in parent.glob(f"*-{build}") if d.is_dir() and d != gone] if build else []
+        )
         current = max(same, key=version_key, default="")
     moved = parent.joinpath(current, *parts[at + 1 :]) if current else None
     return str(moved) if moved is not None and moved.exists() else value
+
+
+def _texts(value: object) -> Iterator[str]:
+    """Yield every text in a loaded JSON value."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in cast("list[object]", value):
+            yield from _texts(item)
+    elif isinstance(value, dict):
+        for item in cast("dict[str, object]", value).values():
+            yield from _texts(item)
+
+
+def stranded_files(config: Config, gone: Path) -> list[str]:
+    """Return what the run configs still name inside `gone`, a Strata version folder to remove.
+
+    It reads the run configs of both modes (`strata.run_config` and `strata.coding_run_config`)
+    as `strata launch` wrote them. A text that `_moved_path` would move to the version in use is no
+    problem; one it could not (the file is not in the version in use) would be a missing file after
+    the removal, so the folder has to stay.
+    """
+    stranded: list[str] = []
+    for path in {config.strata.run_config, config.strata.coding_run_config} - {Path()}:
+        try:
+            loaded: object = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError, RecursionError:
+            continue
+        for text in _texts(loaded):
+            if str(gone) in text:
+                moved = _current_path(config, text, gone)
+                if moved == str(gone) or f"{gone}/" in moved:
+                    stranded.append(text)
+    return stranded
 
 
 def _current_paths(config: Config, value: object) -> object:

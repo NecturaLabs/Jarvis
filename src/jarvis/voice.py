@@ -292,6 +292,7 @@ RESUME_AFTER_S = 2.0
 PC_ECHO_WAIT_S = 2 * FRAME_S  # give the PC wake detector two frames to catch up to the mic
 SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speech or a line
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
+PAUSED_POLL_S = 1.0  # how often a paused PC-audio watcher looks whether Jarvis was resumed
 SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
 SORRY_INTERNAL = "Sorry, something went wrong on my side."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
@@ -689,6 +690,7 @@ class VoiceLoop:
         self._screens = None if watching is None else _Screens(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when
+        self._held_notices: list[str] = []  # the service's own lines, waiting the same way
         self._asleep_s = asleep_s
         self._after_sleep = after_sleep
         self._asleep = asleep_s()  # the sleep seen so far
@@ -735,10 +737,14 @@ class VoiceLoop:
         self._watch()
 
     def _watch(self) -> None:
-        """Start the wake watcher for an active request unless barge-in is off."""
+        """Start the wake watcher for an active request unless barge-in is off.
+
+        A watcher whose thread ended (its microphone read failed) is replaced, so speaking over
+        Jarvis works again for the rest of the request.
+        """
         if self._cfg.barge_in:
             with self._watch_lock:
-                if self._watcher is None:
+                if self._watcher is None or not self._watcher[0].is_alive():
                     done = threading.Event()
                     watcher = threading.Thread(
                         target=self._watch_speech, args=(done,), name="jarvis-barge-in", daemon=True
@@ -1022,6 +1028,11 @@ class VoiceLoop:
         self._note_told()
         self._said_nothing = True
 
+    @property
+    def paused(self) -> bool:
+        """Whether Jarvis is paused (`jarvis pause`): it holds no microphone and no model."""
+        return self._paused()
+
     def _cancelled(self) -> bool:
         return self._should_stop() or self._paused() or self._barged_at is not None
 
@@ -1210,7 +1221,11 @@ class VoiceLoop:
             if not keys.open(waiting):
                 return "no longer waiting (timed out, pressed too soon or cancelled)"
             if self._wake.heard(frame):
+                wake_at = self._clock()
+                if self._direct_pc_wake(wake_at):
+                    continue
                 log.info("the wake word while waiting for the confirm key; counting it as no")
+                self._barged_at = wake_at  # what follows it is the next request
                 return "the wake word"
         return "the microphone ended"
 
@@ -1567,7 +1582,9 @@ class VoiceLoop:
                 playback_errors.append(exc)
             playback_s += time.perf_counter() - began
             heard = self._speaker.take_heard()
-            return " ".join(heard) if self._barged_request is not None else None
+            # Cut short (spoken over, hushed, paused): only what was heard is kept (ADR 0008).
+            cut = self._barged_request is not None or self._silent()
+            return " ".join(heard) if cut else None
 
         self._work_label, self._told = None, False
         self._watch_work()
@@ -1633,15 +1650,20 @@ class VoiceLoop:
         return [replace(item, late_s=item.late_s + now - at) for item, at in held]
 
     def _served_due(self) -> bool:
-        """Serve each job whose time came, and each notice of the service; return whether any."""
-        notices = self._take_notices()
-        for text in notices:
-            self._serve(functools.partial(self._say_notice, text))
-        if not self._held and not self._schedule_ready():
-            return bool(notices)
+        """Serve each job whose time came, and each notice of the service; return whether any.
+
+        A notice waits as a due job does: while the owner dictates, a meeting runs or a mode
+        switch or an update holds the voice, it is kept and said once that is over.
+        """
+        self._held_notices.extend(self._take_notices())
+        if not self._held_notices and not self._held and not self._schedule_ready():
+            return False
         with modes.voice_request() as admitted:
             if not admitted:
                 return False
+            notices = self._ready_notices()
+            for text in notices:
+                self._serve(functools.partial(self._say_notice, text))
             due = self._take_due()
             for item in due:
                 self._serve(functools.partial(self._run_due, item))
@@ -1766,6 +1788,13 @@ class VoiceLoop:
         except Exception:
             log.exception("could not keep how job %d ran", job.id)
 
+    def _ready_notices(self) -> list[str]:
+        """Return the held notices that may be said now: none while dictating or in a meeting."""
+        if not self._held_notices or self._dictating() is True or self._meeting():
+            return []
+        notices, self._held_notices = self._held_notices, []
+        return notices
+
     def _take_notices(self) -> list[str]:
         """Return the service's own lines waiting to be said (none if they cannot be read)."""
         try:
@@ -1836,14 +1865,30 @@ class VoiceLoop:
                 return
 
     def _watch_sessions(self, should_stop: Callable[[], bool]) -> None:
+        """Watch each PC-audio stream in turn; while paused, hold none open and look for none."""
         pc = self._pc
         assert pc is not None  # ruff: ignore[assert] - only started with a listener
         with contextlib.closing(pc.audio.sessions()) as sessions:
-            for session in sessions:
+            while self._resumed(should_stop):
+                session = next(sessions, None)
+                if session is None:
+                    return
+                if self.state is State.CONFIRM:
+                    # A stream that starts now (a call) may be what answers: its first frames are
+                    # held back while its recorder is checked, so its start counts as PC speech.
+                    log.info("a PC audio stream started while waiting for an answer")
+                    self._pc_speech += 1
                 with contextlib.closing(session):
                     frames = session if pc.hearing is None else self._heard(pc.hearing, session)
                     if self._watch_session(pc, frames, should_stop):
                         return
+
+    def _resumed(self, should_stop: Callable[[], bool]) -> bool:
+        """Wait while Jarvis is paused; return False once it is stopping."""
+        waiting = threading.Event()
+        while self._paused() and not should_stop():
+            waiting.wait(PAUSED_POLL_S)
+        return not should_stop()
 
     def _heard(
         self, hearing: _Hearing, frames: Iterator[NDArray[np.int16]]
@@ -1880,8 +1925,7 @@ class VoiceLoop:
             if should_stop():
                 return True
             if self._paused():
-                blocked = True
-                continue
+                return False  # the stream's recorders close; none is opened until resume
             state = self.state
             if self._pc_answer_window(pc, frame, state):
                 blocked = True

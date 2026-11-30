@@ -89,6 +89,38 @@ def test_what_cannot_be_sung_is_refused_with_what_to_change(notes: str, says: st
         parse(notes)
 
 
+@pytest.mark.parametrize(
+    "word",
+    [
+        "\u043f\u0440\u0438\u0432\u0435\u0442",
+        "\u3053\u3093\u306b\u3061\u306f",
+        "\u4f60\u597d",
+        "\u05e9\u05dc\u05d5\u05dd",
+        "\u03b3\u03b5\u03b9\u03ac",
+        "la\u043f\u0440\u0438",
+    ],
+)
+def test_a_word_not_in_latin_letters_is_refused_as_singing_is_in_english(word: str) -> None:
+    """Regression: both engines read such a word as the names of its letters, and it was sung."""
+    with pytest.raises(ScoreError, match="in English"):
+        parse(f"{word} C4 1")
+
+
+def test_a_word_with_accents_is_still_latin_and_sung() -> None:
+    assert parse("caf\u00e9 C4 1, se\u00f1or D4 1, na\u00efve E4 1").words == (
+        "caf\u00e9",
+        "se\u00f1or",
+        "na\u00efve",
+    )
+
+
+def test_fullwidth_latin_letters_are_folded_to_plain_ones() -> None:
+    score = parse("\uff4c\uff41 C4 1, \uff28i D4 1")
+
+    assert score.words == ("la", "Hi")
+    assert [n.text for n in score.notes] == ["la", "Hi"]
+
+
 def test_more_than_the_most_notes_is_refused() -> None:
     parse(", ".join(["la C4 0.25"] * MAX_NOTES), 200)
     with pytest.raises(ScoreError, match="too many notes"):

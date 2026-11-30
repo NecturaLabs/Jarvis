@@ -702,14 +702,13 @@ def test_no_pc_frame_is_heard_while_nothing_listens_or_jarvis_speaks() -> None:
 def test_a_pause_drops_what_pc_audio_listen_holds_and_hears_nothing_meanwhile() -> None:
     hearing = Hearing()
     paused = threading.Event()
-    pc = PcAudio(SPEECH, paused.set, SPEECH, SPEECH, paused.clear, WAKE, *[SILENCE] * 2)
-    mic = Mic(Idle(pc.ended.is_set), *[SILENCE] * 3)
+    pc = PcAudio(SPEECH, paused.set, SPEECH, SPEECH)
+    mic = Mic(Idle(lambda: bool(hearing.forgot_after)), *[SILENCE] * 10)
 
     _run(_loop(Agent(), mic, Speaker(), pc=pc, hearing=hearing, paused=paused.is_set))
 
-    assert hearing.forgot_after[0] == 1  # once for the pause, not once a frame
-    assert hearing.forgot_after.count(1) == 1
-    assert hearing.fed[:2] == [1, 2]
+    assert hearing.forgot_after == [1]  # once for the pause, not once a frame
+    assert hearing.fed == [1]  # the stream closed at the pause: nothing more was read
 
 
 class EndingPcAudio:
@@ -770,12 +769,12 @@ def test_a_pc_capture_cut_short_by_a_pause_logs_why_it_was_dropped(
     paused = threading.Event()
     agent = Agent()
     pc = PcAudio(WAKE, SPEECH, SPEECH, paused.set, *[SILENCE] * 5)
-    mic = Mic(Idle(pc.ended.is_set), *[SILENCE] * 3)
+    dropped = "dropped a PC audio request: Jarvis was paused meanwhile"
+    mic = Mic(Idle(lambda: dropped in caplog.messages), *[SILENCE] * 3)
 
     _run(_loop(agent, mic, Speaker(), pc=pc, paused=paused.is_set))
 
     assert agent.calls == []
-    assert any("Jarvis was paused meanwhile" in message for message in caplog.messages)
 
 
 def test_the_pc_queue_keeps_the_earliest_requests_when_full(
@@ -3424,7 +3423,8 @@ def test_the_wait_for_the_key_ends_when_its_time_is_up() -> None:
 def test_the_wake_word_while_waiting_for_the_key_is_a_no() -> None:
     clock, key_clock = Clock(), Clock()
     key = ConfirmKey(clock=key_clock)
-    agent = Agent(_asking_for_the_key())
+    answers: list[bool | Declined] = []
+    agent = Agent(_asking_for_the_key(answers=answers))
     speaker = Speaker()
     loop = _key_loop(
         agent,
@@ -3436,7 +3436,28 @@ def test_the_wake_word_while_waiting_for_the_key_is_a_no() -> None:
 
     _run(loop)
 
-    assert speaker.said[-1] == "declined"
+    assert answers[0] is False  # the press after the wake word did not count
+    assert "declined" not in speaker.said  # the wake word began the next request instead
+
+
+def test_a_request_said_after_the_wake_word_while_waiting_for_the_key_is_answered() -> None:
+    # The wake word ends the wait as a no, and what follows it is the next request (VC-4).
+    clock, key_clock = Clock(), Clock()
+    key = ConfirmKey(clock=key_clock)
+    answers: list[bool | Declined] = []
+    agent = Agent(_asking_for_the_key(answers=answers))
+    loop = _key_loop(
+        agent,
+        Mic(*REQUEST, SILENCE, *REQUEST, Idle(lambda: len(agent.calls) == 2)),
+        Speaker(),
+        key,
+        clock,
+    )
+
+    _run(loop)
+
+    assert answers[0] is False
+    assert len(agent.calls) == 2
 
 
 def test_hush_while_waiting_for_the_key_is_a_no() -> None:
@@ -4242,6 +4263,45 @@ def test_a_notice_of_the_service_is_said_after_a_chime_and_published(
     assert [(a.kind, a.text) for a in hub.recent()] == [
         ("service", "The model server keeps failing to start.")
     ]
+
+
+def test_a_notice_of_the_service_waits_while_the_owner_dictates() -> None:
+    # Held like a reminder (VC-1): not said over dictation or a meeting, but kept, and said once
+    # it is over.
+    speaker = Speaker()
+    waiting = ["The model server keeps failing to start."]
+    busy = {"dictating": True}
+
+    def notices() -> list[str]:
+        taken, waiting[:] = list(waiting), []
+        return taken
+
+    mic = Mic(
+        *[SILENCE] * 5,
+        lambda: _nothing_said(speaker),
+        lambda: busy.update({"dictating": False}),
+        *[SILENCE] * 3,
+    )
+    _run(_loop(Agent(), mic, speaker, notices=notices, dictating=lambda: busy["dictating"]))
+
+    assert speaker.said == ["The model server keeps failing to start."]
+
+
+def test_a_notice_of_the_service_waits_while_a_meeting_runs() -> None:
+    speaker = Speaker()
+    waiting = ["The model server keeps failing to start."]
+
+    def notices() -> list[str]:
+        taken, waiting[:] = list(waiting), []
+        return taken
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, notices=notices, meeting=lambda: True))
+
+    assert speaker.said == []
+
+
+def _nothing_said(speaker: Speaker) -> None:
+    assert speaker.said == []
 
 
 def test_the_reply_to_a_scheduled_request_is_published_too(
@@ -5071,3 +5131,146 @@ def test_a_request_heard_in_pc_audio_gets_no_working_line() -> None:
     loop._think("pause the music", Origin.PC_AUDIO)  # pyright: ignore[reportPrivateUsage]
 
     assert speaker.said == []
+
+
+class _StallingMic:
+    """A microphone whose first capture stalls (an `AudioError`), then gives silence."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened = 0
+
+    def frames(self) -> Iterator[NDArray[np.int16]]:
+        self.opened += 1
+        if self.opened == 1:
+            msg = "no audio from the microphone for 5 s"
+            raise AudioError(msg)
+        yield from ()
+
+    def drain(self) -> None:
+        pass
+
+
+def test_a_barge_in_watcher_that_died_is_started_again() -> None:
+    # A stalled capture ended the watcher; the next watch of the same request must start a new
+    # one, or speaking over Jarvis is dead until the request ends (VB-6).
+    mic = _StallingMic()
+    loop = _loop(Agent(), mic, Speaker(busy=True))  # pyright: ignore[reportArgumentType]
+    loop._watch()  # pyright: ignore[reportPrivateUsage]
+    first = loop._watcher  # pyright: ignore[reportPrivateUsage]
+    assert first is not None
+    first[0].join(WAIT_S)
+    assert not first[0].is_alive()
+
+    loop._watch()  # pyright: ignore[reportPrivateUsage]
+    second = loop._watcher  # pyright: ignore[reportPrivateUsage]
+
+    assert second is not None
+    assert second[0] is not first[0]
+    second[1].set()
+    second[0].join(WAIT_S)
+    assert mic.opened == 2
+
+
+def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Path) -> None:
+    # ADR 0008: only what the owner heard is kept. A `jarvis hush` cuts the reply as speaking
+    # over it does (VB-4).
+    path = tmp_path / "shared.jsonl"
+    model = ScriptedModel([say("First point. Second point. Third point."), say("Okay.")])
+    agent = RealAgent(
+        model,
+        Registry([no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        shared=SharedTurns(path, "voice"),
+    )
+    speaker = Playing()
+    chat = SharedTurns(path, "chat")
+    loops: list[VoiceLoop] = []
+
+    def hush_key() -> None:
+        speaker.heard.append("First point.")  # one sentence began to play
+        loops[0].hush()  # what `jarvis hush` does through the control socket
+
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), hush_key, *[REQUEST[-1]] * 3)
+    loops.append(_loop(agent, mic, speaker))
+    _run(loops[0])
+
+    assert [turn.reply for turn in chat.take()] == [f"First point. {STOPPED}"]
+
+
+class CountingPcAudio:
+    """PC audio that opens a stream whenever asked, and says how many are open and were opened."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened = 0
+        self.open = 0
+
+    def sessions(self) -> Generator[Generator[NDArray[np.int16]]]:
+        while True:
+            self.opened += 1
+            yield self._session()
+
+    def _session(self) -> Generator[NDArray[np.int16]]:
+        self.open += 1
+        try:
+            pause = threading.Event()
+            while True:
+                pause.wait(0.002)
+                yield SILENCE
+        finally:
+            self.open -= 1
+
+    def drain(self) -> None:
+        pass
+
+
+def test_a_pause_closes_the_pc_audio_streams_until_resume() -> None:
+    # `jarvis pause` lets go of the microphone; PC audio must let go too, and look for no new
+    # streams, until resume (VB-2).
+    pc = CountingPcAudio()
+    paused = threading.Event()
+    seen: dict[str, int] = {}
+
+    def note_paused() -> None:
+        seen["open"], seen["opened"] = pc.open, pc.opened
+
+    mic = Mic(
+        Idle(lambda: pc.open == 1),
+        paused.set,
+        Idle(lambda: pc.open == 0),
+        *[SILENCE] * 20,
+        note_paused,
+        paused.clear,
+        Idle(lambda: pc.open == 1),
+    )
+
+    _run(_loop(Agent(), mic, Speaker(), pc=pc, paused=paused.is_set))  # pyright: ignore[reportArgumentType]
+
+    assert seen == {"open": 0, "opened": 1}  # closed, and no stream looked for while paused
+    assert pc.opened == 2  # opened again after the resume
+
+
+class OneStreamPcAudio:
+    """PC audio with one short stream, then none."""
+
+    @staticmethod
+    def sessions() -> Generator[Generator[NDArray[np.int16]]]:
+        yield (frame for frame in (SILENCE, SILENCE))
+
+    def drain(self) -> None:
+        pass
+
+
+def test_a_pc_stream_that_starts_during_a_confirmation_counts_as_pc_speech() -> None:
+    # A call that starts while Jarvis waits for a yes may be what says "yes"; its first frames
+    # are held back while its recorder is checked, so its start counts (VC-2).
+    loop = _loop(Agent(), Mic(), Speaker(), pc=OneStreamPcAudio())  # pyright: ignore[reportArgumentType]
+    loop.state = State.CONFIRM
+    before = loop._pc_speech  # pyright: ignore[reportPrivateUsage]
+
+    loop._watch_sessions(lambda: False)  # pyright: ignore[reportPrivateUsage]
+
+    assert loop._pc_speech == before + 1  # pyright: ignore[reportPrivateUsage]
