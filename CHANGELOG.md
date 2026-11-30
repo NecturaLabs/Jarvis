@@ -455,6 +455,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A long request in the chat no longer looks stalled: its working line, at every verbosity, now starts with
+  the step it is on and the last thing it did ("step 9 · Created game.js · Thinking · about 1.2k tokens").
+  When you stop a request with Esc, the reply says what it had done so far (the newest five actions, or
+  that it had only looked things up) instead of nothing; a spoken request that is stopped stays quiet.
 - Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
   on: the extra question could outlast the ten seconds before the change. Every change is still asked.
 - A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is

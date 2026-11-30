@@ -155,6 +155,9 @@ _YES = re.compile(r"\s*yes\b", re.IGNORECASE)
 TOO_LONG = "That took too long, so I stopped."
 RAN_OUT = "Then I ran out of time."
 ACTED_THEN_TOO_LONG = "I made a change, then ran out of time before I could finish."
+STOPPED_REPLY = "Stopped."
+STOPPED_AFTER_LOOKING = "Stopped. I had only looked things up so far, so nothing was changed."
+MAX_DONE_SHOWN = 5  # the newest actions a stopped request's reply lists
 TOO_MANY_STEPS = "That needed too many steps, so I stopped."
 LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. Answer the "
@@ -494,6 +497,23 @@ def _out_of_time(turn: _Turn) -> str:
     return ACTED_THEN_TOO_LONG
 
 
+def _stopped_words(turn: _Turn, hooks: Hooks) -> str:
+    """Say what a request the owner stopped had done, for a window that shows the reply.
+
+    The sentences of the actions that went through, the newest few. A request that only looked
+    things up says nothing was changed. "" when it had done nothing, and for a voice, where a
+    stopped request goes quiet.
+    """
+    if hooks.draft is None or hooks.speak is not None:
+        return ""
+    if turn.done:
+        shown = turn.done[-MAX_DONE_SHOWN:]
+        earlier = len(turn.done) - len(shown)
+        before = f" ({earlier} earlier not listed)" if earlier else ""
+        return f"{STOPPED_REPLY} Done so far{before}: {' '.join(shown)}"
+    return STOPPED_AFTER_LOOKING if turn.actions and not turn.tried else ""
+
+
 def _whole_sentences(text: str) -> str:
     """Return `text` up to the end of its last whole sentence; "" when none ended."""
     ends = list(_SENTENCE_STOP.finditer(text))
@@ -578,12 +598,16 @@ class Progress:
 
     `doing` is "thinking", "reply", or the name of the tool call being written. `tokens` counts,
     roughly, everything the model wrote in this answer so far, its thinking included; `seconds`
-    is the time since the answer's first piece.
+    is the time since the answer's first piece. `step` is the number of this model call in the
+    request (1 for the first) and `last` the sentence the last action done in it gave ("Created
+    game.js."), "" before any; 0 and "" where a caller does not know them.
     """
 
     doing: str
     tokens: int
     seconds: float
+    step: int = 0
+    last: str = ""
 
     @property
     def rate(self) -> float:
@@ -594,10 +618,14 @@ class Progress:
 class _Meter:
     """Count an answer's streamed pieces and pass `Progress` on, at most every PROGRESS_EVERY_S."""
 
-    def __init__(self, tell: Callable[[Progress], None], clock: Callable[[], float]) -> None:
+    def __init__(
+        self, tell: Callable[[Progress], None], clock: Callable[[], float], step: int, last: str
+    ) -> None:
         super().__init__()
         self._tell = tell
         self._clock = clock
+        self._step = step
+        self._last_done = last
         self._chars = 0
         self._first: float | None = None
         self._last = -PROGRESS_EVERY_S
@@ -622,7 +650,7 @@ class _Meter:
         self._last = now
         tokens = round(self._chars / CHARS_PER_TOKEN)
         try:
-            self._tell(Progress(doing, tokens, now - self._first))
+            self._tell(Progress(doing, tokens, now - self._first, self._step, self._last_done))
         except Exception:
             log.exception("could not show how the answer is going")
 
@@ -2318,13 +2346,14 @@ class Agent:
         )
 
     def _listener(
-        self, stream: _ReplyStream | None, hooks: Hooks
+        self, stream: _ReplyStream | None, hooks: Hooks, turn: _Turn, step: int
     ) -> Callable[[Delta], None] | None:
         """Return what hears each piece of the next answer: its reply stream and its progress."""
         shown = None if stream is None else stream.feed
         if hooks.progress is None:
             return shown
-        meter = _Meter(hooks.progress, self._clock).feed
+        last = turn.done[-1] if turn.done else ""
+        meter = _Meter(hooks.progress, self._clock, step + 1, last).feed
         return meter if shown is None else _both(shown, meter)
 
     def _reply_allowed(self) -> bool:
@@ -2368,7 +2397,7 @@ class Agent:
             for step in range(self._limits.max_steps):
                 if hooks.cancelled():
                     turn.stopped = True
-                    return ""
+                    return _stopped_words(turn, hooks)
                 if self._clock() - turn.started > turn.limit_s:
                     turn.failed = not turn.succeeded
                     return _out_of_time(turn)
@@ -2446,7 +2475,7 @@ class Agent:
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
-        on_delta = self._listener(stream, hooks)
+        on_delta = self._listener(stream, hooks, turn, step)
         began = self._clock()
         try:
             message = self._model.chat(
@@ -2473,7 +2502,7 @@ class Agent:
             spoken = stream.spoken if stream is not None else ""
             turn.wrote = turn.wrote or bool(spoken)  # those words may repeat outside text too
             turn.stopped = True
-            return spoken
+            return spoken or _stopped_words(turn, hooks)
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)

@@ -656,6 +656,60 @@ def test_the_working_line_says_how_far_a_long_answer_is() -> None:
     _run(test, app)
 
 
+def test_the_working_line_keeps_the_step_and_the_last_action_while_the_work_changes() -> None:
+    """Regression: a 331 s request's line stayed on one label with no sign of progress."""
+    tail = FakeTail()
+    release = threading.Event()
+    shown = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1320, 20.0, 9, "Created game.js."))
+        shown.wait(5)
+        tail.entries.append({"event": "tool_call", "op": "web_search", "session": SESSION})
+        release.wait(5)
+        return ""
+
+    app = _app(tail, FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        await _type(pilot, "build it")
+        await _until(
+            pilot, lambda: "step 9 · Created game.js · Thinking" in _plain(working.content)
+        )
+        shown.set()
+        await _until(pilot, lambda: "Searching the web" in _plain(working.content))
+        assert "step 9 · Created game.js · Searching the web" in _plain(working.content)
+        release.set()
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_a_stopped_request_shows_the_words_the_agent_gave_for_what_it_did() -> None:
+    started = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        started.set()
+        for _ in range(500):
+            if hooks.cancelled():
+                return "Stopped. Done so far: Created game.js."
+            threading.Event().wait(0.01)
+        return ""
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "build it")
+        await _until(pilot, started.is_set)
+        await pilot.press("escape")
+        await _until(pilot, lambda: _has(app, "Done so far: Created game.js."))
+        assert not _has(app, NO_REPLY)
+
+    _run(test, app)
+
+
 def test_esc_stops_the_request() -> None:
     seen: list[bool] = []
     started = threading.Event()

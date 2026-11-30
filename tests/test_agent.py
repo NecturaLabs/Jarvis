@@ -21,6 +21,7 @@ from jarvis.agent import (
     FAILED_REMINDER,
     LOOKED_REMINDER,
     MAX_CALLS_PER_TURN,
+    MAX_DONE_SHOWN,
     MAX_SECONDS,
     MAX_STEPS,
     MAX_TOOL_TEXT,
@@ -33,6 +34,7 @@ from jarvis.agent import (
     QUIET_OVERRULED,
     SEEN_NEXT,
     STOPPED,
+    STOPPED_AFTER_LOOKING,
     TOO_LONG,
     TOO_MANY_STEPS,
     UNDONE,
@@ -1547,6 +1549,76 @@ def test_a_request_stopped_after_a_look_up_is_remembered_with_what_it_looked_up(
     assert STOPPED in remembered
     (answered,) = [e for e in audit.events if e["event"] == "reply" and not e["text"]]
     assert answered["stopped"] is True
+
+
+def test_a_request_stopped_in_a_window_says_what_it_did_so_far() -> None:
+    """Regression: Esc after 14 actions gave an empty reply, so nothing said what was done."""
+    stopping: list[bool] = []
+    model = ScriptedModel(
+        [_call("make", {"q": "a"}, "c1"), _call("make", {"q": "b"}, "c2"), _say("unused")]
+    )
+    make = Counter().op("make", spoken="Created game.js.", then=lambda: stopping.append(True))
+    agent, audit = _agent(model, [make], limits=Limits())
+    hooks = Hooks(confirm=lambda _q: False, draft=lambda _t: None, cancelled=lambda: bool(stopping))
+
+    reply = agent.handle("build the game", hooks)
+
+    assert reply == "Stopped. Done so far: Created game.js."
+    (answered,) = [e for e in audit.events if e["event"] == "reply"]
+    assert answered["stopped"] is True
+    assert answered["text"] == reply
+
+
+def test_a_stopped_request_lists_only_its_newest_actions() -> None:
+    stopping: list[bool] = []
+    names = [f"f{n}.js" for n in range(MAX_DONE_SHOWN + 2)]
+    model = ScriptedModel([_call("make", {"q": name}, f"c{n}") for n, name in enumerate(names)])
+
+    def spoken_then_stop(args: dict[str, Any]) -> Result:
+        if args["q"] == names[-1]:
+            stopping.append(True)
+        return Result("made", spoken=f"Created {args['q']}.")
+
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}}
+    make = Operation("make", "make", schema, spoken_then_stop)
+    agent, _ = _agent(model, [make], limits=Limits())
+    hooks = Hooks(confirm=lambda _q: False, draft=lambda _t: None, cancelled=lambda: bool(stopping))
+
+    reply = agent.handle("build it all", hooks)
+
+    newest = " ".join(f"Created {name}." for name in names[-MAX_DONE_SHOWN:])
+    assert reply == f"Stopped. Done so far (2 earlier not listed): {newest}"
+
+
+def test_a_request_stopped_after_only_looking_says_nothing_was_changed() -> None:
+    stopping: list[bool] = []
+    model = ScriptedModel([_call("search", {"q": "x"}), _say("unused")])
+    search = Counter().op(
+        "search", origin=Origin.WEB, side_effect=False, then=lambda: stopping.append(True)
+    )
+    agent, _ = _agent(model, [search], limits=Limits())
+    hooks = Hooks(confirm=lambda _q: False, draft=lambda _t: None, cancelled=lambda: bool(stopping))
+
+    assert agent.handle("find it", hooks) == STOPPED_AFTER_LOOKING
+
+
+def test_a_request_stopped_before_it_did_anything_has_no_words_of_its_own() -> None:
+    agent, _ = _agent(ScriptedModel([_say("Hi.")]), [], limits=Limits())
+    hooks = Hooks(confirm=lambda _q: False, draft=lambda _t: None, cancelled=lambda: True)
+
+    assert not agent.handle("hello", hooks)
+
+
+def test_a_stopped_request_heard_aloud_stays_quiet() -> None:
+    stopping: list[bool] = []
+    model = ScriptedModel([_call("make"), _say("unused")])
+    make = Counter().op("make", spoken="Created game.js.", then=lambda: stopping.append(True))
+    agent, _ = _agent(model, [make], limits=Limits())
+    said: list[str] = []
+    hooks = Hooks(confirm=lambda _q: False, speak=said.append, cancelled=lambda: bool(stopping))
+
+    assert not agent.handle("build the game", hooks)
+    assert not said
 
 
 def test_a_request_stopped_before_any_look_up_is_still_remembered() -> None:
