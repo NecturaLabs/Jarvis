@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from jarvis import wording
+from jarvis import announce, wording
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
@@ -137,7 +137,7 @@ _IN_MINUTES_UNDER = 90  # a delay shorter than this many minutes is said in minu
 def reminder_words(due: Due) -> str:
     """Return what Jarvis says for a due reminder: its words, and how late it is when it is late."""
     if due.late_s <= _SAYS_LATE_S:
-        return f"Reminder: {due.job.text}"
+        return f"{announce.REMINDER_LABEL}{due.job.text}"
     minutes = round(due.late_s / 60)
     if minutes < _IN_MINUTES_UNDER:
         ago = f"{minutes} minutes"

@@ -35,6 +35,7 @@ SERVICE = "service"  # the voice service's own notice, such as a model server it
 KINDS = frozenset({REMINDER, SCHEDULE, WATCH, PROCESS, SERVICE})
 KEEP = 50  # announcements the ring remembers
 QUEUE = 100  # lines one subscriber may have waiting before its oldest is dropped
+REMINDER_LABEL = "Reminder: "  # how the words of a reminder that is on time start (`schedule`)
 MAX_TEXT = 2000  # characters of one announcement
 
 

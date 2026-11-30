@@ -160,9 +160,22 @@ def _mac(key: bytes, number: int, at: int, words: str) -> str:
     return hmac.new(key, f"{number}\n{at}\n{words}".encode(), hashlib.sha256).hexdigest()[:16]
 
 
+def pushed_words(item: Announcement) -> str:
+    """Return the words that are pushed for `item`: its text on one line.
+
+    A reminder on time does not keep its "Reminder: " label: the mark in front of the words already
+    says Jarvis is telling the thread, and "Jarvis: Reminder: ..." read as a doubled label. The
+    words are what the tag covers, so the message format is the same.
+    """
+    words = clean(item.text)
+    if item.kind == announce.REMINDER and words.startswith(announce.REMINDER_LABEL):
+        return words.removeprefix(announce.REMINDER_LABEL).strip() or words
+    return words
+
+
 def message(item: Announcement) -> str:
     """Return the message that pushes `item`: its words, then a tag only Jarvis can make."""
-    words = clean(item.text)
+    words = pushed_words(item)
     at = int(item.at)
     return f"{MARK}{words}\n[announcement {item.id}-{at}-{_mac(_key(), item.id, at, words)}]"
 
