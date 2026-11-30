@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A Strata run config that names its model by a relative path is refused with a clear message, instead of
+  reaching the Strata unit, the RAM check and the doctor as different places.
 - Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis
   voice` that ran while `jarvis consent ask` was saving could put consent back to bypassed. A save now writes
   only what that command changed, and the chat's settings screen does the same. The same save is also
