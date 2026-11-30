@@ -16,6 +16,7 @@ import socket
 import sys
 import threading
 import time
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
@@ -32,6 +33,7 @@ MAX_ANSWER_BYTES = 1_000_000
 # The whole of one answer from a fixed service, however slowly it arrives (`TIMEOUT` is per read).
 ANSWER_LIMIT_S = 15.0
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")  # IPv4-translated (SIIT), RFC 2765
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 # Deprecated (RFC 3879), and Python calls it global, but a network may still route it as its own.
 _SITE_LOCAL = ipaddress.ip_network("fec0::/10")
@@ -46,6 +48,9 @@ _LOW_32_BITS = 0xFFFFFFFF
 # Generic on purpose: no request names the owner, this machine or the project.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) voice-assistant"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+# A request extension: the seconds the whole answer, headers included, may take. `TIMEOUT` is per
+# read, so a server that sends a byte every few seconds would otherwise hold a request for hours.
+WITHIN = "within"
 
 type Resolver = Callable[..., list[tuple[Any, ...]]]
 type _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -76,7 +81,8 @@ def is_public(address: str) -> bool:
     """Return whether an IP address is a public (global unicast) one.
 
     An IPv4 address carried in IPv6 is judged as that IPv4 address: mapped (`::ffff:10.0.0.1`,
-    which Python does itself) and NAT64 (`64:ff9b::a00:1`). The deprecated IPv4-compatible form
+    which Python does itself), NAT64 (`64:ff9b::a00:1`) and IPv4-translated (`::ffff:0:a00:1`).
+    The deprecated IPv4-compatible form
     (`::10.0.0.1`) is refused outright.
     """
     try:
@@ -86,7 +92,7 @@ def is_public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
         if ip in _IPV4_COMPATIBLE or ip in _SITE_LOCAL:
             return False
-        if ip in _NAT64:
+        if ip in _NAT64 or ip in _TRANSLATED:
             return is_public(str(ipaddress.IPv4Address(int(ip) & _LOW_32_BITS)))
     return ip.is_global and not ip.is_multicast
 
@@ -189,7 +195,7 @@ def _on_own_network(address: str, networks: list[_Network]) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
         embedded = (
             ipaddress.IPv4Address(int(ip) & _LOW_32_BITS)
-            if ip in _NAT64
+            if ip in _NAT64 or ip in _TRANSLATED
             else ip.ipv4_mapped or ip.sixtofour
         )
     return any(ip in net or (embedded is not None and embedded in net) for net in networks)
@@ -247,6 +253,107 @@ def public_addresses(host: str, port: int, resolve: Resolver | None = None) -> l
         msg = f"{host!r} is on this PC's own network, not out on the internet"
         raise BlockedDestinationError(msg)
     return addresses
+
+
+# When the request this thread is working on must be done (a `time.monotonic` time), or None.
+_ENDS = threading.local()
+
+
+@contextmanager
+def _ending_at(end: float | None) -> Generator[None]:
+    before = getattr(_ENDS, "at", None)
+    _ENDS.at = end
+    try:
+        yield
+    finally:
+        _ENDS.at = before
+
+
+def _left(timeout: float | None, late: type[httpcore.TimeoutException]) -> float | None:
+    """Return `timeout` cut to the time this thread's request has left; none left raises `late`."""
+    end: float | None = getattr(_ENDS, "at", None)
+    if end is None:
+        return timeout
+    left = end - time.monotonic()
+    if left <= 0:
+        msg = "the answer took too long to arrive"
+        raise late(msg)
+    return left if timeout is None else min(timeout, left)
+
+
+class _TimedStream(httpcore.NetworkStream):
+    """A connection whose every read, write and handshake stops at its request's end."""
+
+    def __init__(self, inner: httpcore.NetworkStream) -> None:
+        super().__init__()
+        self._inner = inner
+
+    @override
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, _left(timeout, httpcore.ReadTimeout))
+
+    @override
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, _left(timeout, httpcore.WriteTimeout))
+
+    @override
+    def close(self) -> None:
+        self._inner.close()
+
+    @override
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        secured = self._inner.start_tls(
+            ssl_context, server_hostname, _left(timeout, httpcore.ConnectTimeout)
+        )
+        return _TimedStream(secured)
+
+    @override
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class _TimedBackend(httpcore.NetworkBackend):
+    """Gives each connection of `inner` a `_TimedStream`."""
+
+    def __init__(self, inner: httpcore.NetworkBackend) -> None:
+        super().__init__()
+        self._inner = inner
+
+    @override
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        stream = self._inner.connect_tcp(
+            host,
+            port,
+            timeout=_left(timeout, httpcore.ConnectTimeout),
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+        return _TimedStream(stream)
+
+    @override
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        return _TimedStream(self._inner.connect_unix_socket(path, timeout, socket_options))
+
+    @override
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
 
 
 class PublicOnlyBackend(httpcore.NetworkBackend):
@@ -319,15 +426,22 @@ def _as_httpx_errors(request: httpx.Request) -> Generator[None]:
 
 
 class _Body(httpx.SyncByteStream):
-    def __init__(self, stream: Iterable[bytes], request: httpx.Request) -> None:
+    def __init__(self, stream: Iterable[bytes], request: httpx.Request, end: float | None) -> None:
         super().__init__()
         self._stream = stream
         self._request = request
+        self._end = end
 
     @override
     def __iter__(self) -> Iterator[bytes]:
         with _as_httpx_errors(self._request):
-            yield from self._stream
+            chunks = iter(self._stream)
+            while True:
+                with _ending_at(self._end):  # only while reading: the caller's thread goes on
+                    chunk = next(chunks, None)
+                if chunk is None:
+                    return
+                yield chunk
 
     @override
     def close(self) -> None:
@@ -347,7 +461,7 @@ class PublicOnlyTransport(httpx.BaseTransport):
             max_connections=8,
             max_keepalive_connections=4,
             keepalive_expiry=30.0,
-            network_backend=backend or PublicOnlyBackend(),
+            network_backend=_TimedBackend(backend or PublicOnlyBackend()),
         )
 
     @override
@@ -372,18 +486,69 @@ class PublicOnlyTransport(httpx.BaseTransport):
             content=request.stream,
             extensions=request.extensions,
         )
-        with _as_httpx_errors(request):
+        within = request.extensions.get(WITHIN)
+        end = None if within is None else time.monotonic() + float(within)
+        with _as_httpx_errors(request), _ending_at(end):
             response = self._pool.handle_request(core)
         return httpx.Response(
             status_code=response.status,
             headers=response.headers,
-            stream=_Body(cast("Iterable[bytes]", response.stream), request),
+            stream=_Body(cast("Iterable[bytes]", response.stream), request, end),
         )
 
     @override
     def close(self) -> None:
         """Close every pooled connection."""
         self._pool.close()
+
+
+class UnknownCompressionError(ValueError):
+    """A body is compressed in a way other than gzip or deflate."""
+
+
+_GZIP_BITS = zlib.MAX_WBITS | 16
+
+
+class _Gunzip:
+    """Inflates a gzip body member after member: one file may be several joined together."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._member = zlib.decompressobj(wbits=_GZIP_BITS)
+
+    def __call__(self, data: bytes, max_length: int) -> bytes:
+        """Return at most `max_length` bytes inflated from `data` and what came before it.
+
+        A body that is not gzip, or is broken, raises zlib's own error.
+        """
+        out = b""
+        while data and len(out) < max_length:
+            if self._member.eof:
+                if not data.strip(b"\0"):
+                    break  # zeros padding the end of the file
+                self._member = zlib.decompressobj(wbits=_GZIP_BITS)
+            out += self._member.decompress(data, max_length - len(out))
+            data = self._member.unused_data if self._member.eof else b""
+        return out
+
+
+def inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
+    """Return the inflate step for a body's `Content-Encoding`, or None when it is not compressed.
+
+    The step takes compressed bytes and the most bytes it may return.
+
+    Raises:
+        UnknownCompressionError: a compression other than gzip or deflate.
+    """
+    name = encoding.strip().lower()
+    if name in {"", "identity"}:
+        return None
+    if name in {"gzip", "x-gzip"}:
+        return _Gunzip()
+    if name == "deflate":
+        return zlib.decompressobj().decompress
+    msg = f"{name!r} is not a compression that is read here"
+    raise UnknownCompressionError(msg)
 
 
 def read_capped(
@@ -394,14 +559,33 @@ def read_capped(
 ) -> bytes:
     """Return an answer's body, reading no more than `limit` decoded bytes, in `ANSWER_LIMIT_S`.
 
+    The network's bytes are inflated here, never to more than the cap allows: a small compressed
+    body can hold gigabytes.
+
     Raises:
         ValueError: the body is larger than `limit`.
         httpx.ReadTimeout: the whole body did not arrive in time.
+        httpx.DecodingError: the body is broken, or compressed in a way not read here.
     """
     deadline = clock() + ANSWER_LIMIT_S
+    try:
+        inflate = (
+            None
+            if response.is_stream_consumed
+            else inflater(response.headers.get("content-encoding", ""))
+        )
+    except UnknownCompressionError as exc:
+        raise httpx.DecodingError(str(exc)) from exc
     chunks: list[bytes] = []
     size = 0
-    for chunk in response.iter_bytes():
+    # A stream already read whole (a canned answer) is in memory, decoded; one on the wire is
+    # taken raw and inflated here.
+    for raw in response.iter_bytes() if response.is_stream_consumed else response.iter_raw():
+        try:
+            chunk = inflate(raw, limit - size + 1) if inflate else raw
+        except zlib.error as exc:
+            msg = "the answer's compressed text is broken"
+            raise httpx.DecodingError(msg) from exc
         size += len(chunk)
         if size > limit:
             msg = "the answer is too large"

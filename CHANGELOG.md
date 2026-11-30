@@ -452,6 +452,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A web page that sends its answer a byte at a time is dropped when the 15 seconds for the whole read are up,
+  headers included, instead of holding the request (and one of the eight connections) for as long as it likes.
+- A web page that names a charset that is not text (`hex`, `zlib`, `idna`) is read as UTF-8 instead of failing,
+  and an address httpx cannot request (a control character, a bad internationalised name) is refused as a page
+  that cannot be read instead of failing as an internal error. The IPv4-translated form of a private address
+  (`::ffff:0:a00:1`) is refused like its IPv4 address. A compressed answer from the weather or Reddit service is
+  cut at its 1 MB cap while it is inflated, not after.
 - The calculator reads a decimal from the digits you gave it: `123456789012345678.5 - 123456789012345678` is
   0.5 and `1.00000000000000000001 - 1` is 1e-20, not 2 and 0. `sin(pi)` and `cos(radians(90))` are 0, not
   1.2e-16; `tan` at 90 degrees is undefined instead of a huge number. `17 mod sqrt(4)` and `17 % pi` are remainders,
