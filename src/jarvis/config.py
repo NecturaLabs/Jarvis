@@ -862,6 +862,9 @@ def _check_deny(entry: str) -> str:
 DenyEntry = Annotated[SafeText, AfterValidator(_check_deny)]
 
 DEFAULT_WORKSPACE = "~/Documents/Jarvis"
+OMARCHY_SHARE = (
+    "/usr/share/omarchy"  # Omarchy's own skills and docs: read by default, never written
+)
 SYSTEM_FOLDER_NAMES = ("/proc", "/sys", "/dev", "/run")  # never read or written, nor a workspace
 
 
@@ -893,7 +896,8 @@ def workspace_refusal(workspace: str, home: Path, protected: Iterable[Path]) -> 
 class FilesConfig(_Section):
     """The folders Jarvis may read and write (`~` is the owner's home).
 
-    Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read or written,
+    Omarchy's own folder (`/usr/share/omarchy`: its skills and docs) is read by default and never
+    written. Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read or written,
     whatever the roots; `deny` adds names, paths under home or absolute paths to that list
     (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files
     and folders under home (shell history, app logins and caches live there) are not read
@@ -903,7 +907,7 @@ class FilesConfig(_Section):
     Jarvis makes without a path goes there, and it never asks before making a new file in it.
     """
 
-    read_roots: list[RootPath] = Field(default_factory=lambda: ["~"])
+    read_roots: list[RootPath] = Field(default_factory=lambda: ["~", OMARCHY_SHARE])
     write_roots: list[RootPath] = Field(default_factory=lambda: ["~/Documents"])
     deny: list[DenyEntry] = Field(default_factory=list[str])
     hidden_allow: list[SafeText] = Field(default_factory=lambda: list(DESKTOP_SETTINGS))

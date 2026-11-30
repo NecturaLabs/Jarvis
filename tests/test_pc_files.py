@@ -107,6 +107,20 @@ def test_an_absolute_path_inside_a_root_is_read(home: Path) -> None:
     assert "milk" in _read(_ops(home), str(home / "Documents" / "todo.md"))
 
 
+def test_omarchys_own_folder_is_readable_by_default_and_never_writable(home: Path) -> None:
+    boundary = Boundary.of(FilesConfig(), home)
+    skill = "/usr/share/omarchy/default/agents/skills/omarchy/SKILL.md"
+
+    assert "/usr/share/omarchy" in FilesConfig().read_roots
+    assert str(boundary.readable(skill)) == os.path.realpath(skill)
+    assert boundary.readable("/usr/share/omarchy", folder=True)
+    with pytest.raises(FileRefusalError, match="outside the folders that may be written"):
+        boundary.writable(skill)
+    with pytest.raises(FileRefusalError, match="outside the folders that may be read"):
+        boundary.readable("/usr/share/omarchy-other/file")
+    assert FilesConfig().write_roots == ["~/Documents"]
+
+
 @pytest.mark.parametrize(
     "path",
     [

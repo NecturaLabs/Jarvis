@@ -772,6 +772,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
+  `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
+  replaces the list, so add the folder back to keep it.
 - The processor's name `pc_stats` reads from the system reaches the model as outside text (`process`), as program
   names already did, so a name that holds instructions is data. A result with no name and no programs stays the
   tool's own words.

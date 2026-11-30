@@ -275,9 +275,10 @@ idle_close_s = 60.0
 # never touches a hidden file or folder. The workspace is Jarvis's own folder: always readable and
 # writable, where a file saved with a bare name goes, and where a new file needs no yes. It is
 # made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
-# Jarvis's state or config folder.
+# Jarvis's state or config folder. /usr/share/omarchy (Omarchy's own skills and docs) is read
+# by default and never written; a read_roots you set replaces the list.
 [files]
-read_roots = ["~"]
+read_roots = ["~", "/usr/share/omarchy"]
 write_roots = ["~/Documents"]
 workspace = "~/Documents/Jarvis"
 deny = []
