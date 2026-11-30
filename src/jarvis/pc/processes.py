@@ -18,6 +18,7 @@ program. Program names and window titles are other programs' words: the listing 
 """
 
 import contextlib
+import logging
 import os
 import re
 import select
@@ -28,16 +29,19 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Protocol
 
+from jarvis import wording
 from jarvis.operations import (
     REMEMBERED_LISTING,
     Operation,
     OperationError,
+    OperationRefusedError,
     Result,
     current_request,
     inert,
 )
 from jarvis.pc import hyprland
 from jarvis.pc.hyprland import HYPR_TIMEOUT_S
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns
 from jarvis.policy import OpClass, Origin
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
@@ -46,6 +50,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.operations import Request
+
+log = logging.getLogger(__name__)
 
 MAX_SHOWN = 8
 LIST_COUNT, MAX_LISTED = 12, 40  # programs a listing without a name shows: by default, at most
@@ -672,10 +678,11 @@ class ProcessOps:
         lines.extend(self._program_line(item, windows, scale) for item in shown)
         if len(programs) > len(shown):
             lines.append(f"{len(programs) - len(shown)} more are not listed.")
-        lines.append(
-            "No PID here can be stopped: to stop one, call find_processes with its name first."
+        return Result(
+            "\n".join(lines),
+            Origin.PROCESS,
+            note="No PID is listed here. To stop a program, call find_processes with its name.",
         )
-        return Result("\n".join(lines), Origin.PROCESS)
 
     def find(self, args: dict[str, Any]) -> Result:
         """List the owner's stoppable processes that match the spoken name, or every program."""
@@ -686,7 +693,10 @@ class ProcessOps:
         name = str(args["name"])
         spoken = spoken_words(name)
         if len("".join(spoken)) < 2:  # ruff: ignore[magic-value-comparison] - one letter is no name
-            return Result("Say which program: that is not a program name.", ok=False)
+            return Result(
+                wording.line(wording.FAILED, "that is not a program name", wording.ASK_WHICH),
+                ok=False,
+            )
         table = self._table()
         found, protected = self._match(spoken, table)
         shown = found[:MAX_SHOWN]
@@ -703,32 +713,37 @@ class ProcessOps:
                     _printable(title, MAX_TITLE),
                 )
         lines: list[str] = []
+        steps: list[str] = []
         if not found and protected:
-            lines.append(
-                f'Only programs that are never stopped match "{name}". Tell the owner why; do not '
-                "search again with a wider name or guess another program."
+            lines.append(f'Only programs that are never stopped match "{name}".')
+            steps.append(
+                "Tell the owner why; do not search again with a wider name or guess another one."
             )
         elif not found:
-            lines.append(
-                f'No program of the owner\'s matches "{name}". Tell the owner; do not search '
-                "again with a wider name or guess another program."
+            lines.append(f'No program of the owner\'s matches "{name}".')
+            steps.append(
+                "Tell the owner; do not search again with a wider name or guess another program."
             )
         else:
-            lines.append(f'The owner\'s programs matching "{name}" (stop_process takes one PID):')
+            lines.append(f'The owner\'s programs matching "{name}":')
             lines.extend(self._line(item) for item in shown)
             if len(found) > len(shown):
-                lines.append(
-                    f"{len(found) - len(shown)} more match but are not listed; ask the owner for "
-                    "a more exact name."
-                )
+                lines.append(f"{len(found) - len(shown)} more match but are not listed.")
+                steps.append("Ask the owner for a more exact name to see the rest.")
+            steps.append("stop_process takes one PID from this list.")
             if len(shown) > 1:
-                lines.append(
+                steps.append(
                     "More than one matches: read these to the owner and ask which one. Never guess."
                 )
         if protected:
             lines.append("Also matching, but never stopped: " + "; ".join(protected) + ".")
         rows = {item.proc.pid: inert(self._line(item)) for item in shown}
-        return Result("\n".join(lines), Origin.PROCESS, delivered=self._reached(request, rows))
+        return Result(
+            "\n".join(lines),
+            Origin.PROCESS,
+            delivered=self._reached(request, rows),
+            note=" ".join(steps),
+        )
 
     def _reached(self, request: Request | None, rows: dict[int, str]) -> Callable[[str], None]:
         """Return what keeps only the PIDs whose whole row reached the model.
@@ -751,24 +766,13 @@ class ProcessOps:
 
     @staticmethod
     def _owner_request() -> Request:
-        request = current_request()
-        if request is None:
-            msg = "a process can be stopped only while handling the owner's request"
-            raise OperationError(msg)
-        if not request.may_act_for_owner:
-            msg = (
-                "only the owner's own request can stop a process, not PC audio or Jarvis's own note"
-            )
-            raise OperationError(msg)
-        outside = request.outside - {Origin.PROCESS.value, REMEMBERED_LISTING}
-        if outside:
-            msg = (
-                "a process is stopped only on the owner's own words, and this request also holds "
-                f"outside text ({', '.join(sorted(outside))}); nothing was stopped. Ask the owner "
-                "to say which program to stop in a request of its own."
-            )
-            raise OperationError(msg)
-        return request
+        return refuse_unless_owner(
+            current_request(),
+            "stop a process",
+            allow_delegated=True,
+            allow_scheduled=True,
+            allowed_outside=frozenset({Origin.PROCESS.value, REMEMBERED_LISTING}),
+        )
 
     def _listed(self, request: Request, pid: int, verb: str = "stop") -> tuple[str, int, str]:
         """Return what `find_processes` listed for `pid` in `request`, read by the model.
@@ -784,13 +788,13 @@ class ProcessOps:
             unread = target is not None and request.message <= self._shown.message
         if target is None:
             msg = (
-                f"PID {pid} was not listed by find_processes in this request. Call find_processes "
-                f"with the name the owner said first, and {verb} only a PID it lists."
+                f"PID {pid} was not listed in this request. Call find_processes with the name "
+                f"the owner said first, and {verb} only a PID it lists."
             )
             raise OperationError(msg)
         if unread:
             msg = (
-                "The process list was not read yet: call find_processes alone, read it, then use "
+                "the process list was not read yet. Call find_processes alone, read it, then use "
                 "a PID from it."
             )
             raise OperationError(msg)
@@ -800,17 +804,18 @@ class ProcessOps:
         """Refuse unless `pid` is still the listed process and still not protected.
 
         Raises:
-            OperationError: the process ended, is another one now, or is protected.
+            OperationError: the process ended or is another one now.
+            OperationRefusedError: it is protected.
         """
         table = self._table()
         proc = table.get(pid)
         if proc is None or proc.start != start or self._program(proc) != program:
-            msg = f"PID {pid} is no longer the {program} that was listed; nothing was stopped"
-            raise OperationError(msg)
+            msg = f"PID {pid} is no longer the {program} that was listed."
+            raise OperationError(msg, origin=Origin.PROCESS, note="Nothing was stopped.")
         reason = self._protection(proc, table, self._guarded(table))
         if reason is not None:
-            msg = f"PID {pid} is never stopped: {reason}"
-            raise OperationError(msg)
+            msg = f"PID {pid} is never stopped: {reason}."
+            raise OperationRefusedError(msg)
 
     def watched(self, pid: int) -> tuple[str, int]:
         """Return the program and start time of a PID `find_processes` listed in this request.
@@ -822,25 +827,17 @@ class ProcessOps:
             OperationError: no owner's request is being handled, it holds outside text, the PID
                 was not listed in it or not read yet, or it is no longer the process listed.
         """
-        request = current_request()
-        if request is None or (request.foreign and not request.delegated) or request.scheduled:
-            msg = (
-                "a process is watched only on the owner's own request, never from PC audio or a job"
-            )
-            raise OperationError(msg)
-        outside = request.outside - {Origin.PROCESS.value, REMEMBERED_LISTING}
-        if outside:
-            msg = (
-                "a process is watched only on the owner's own words, and this request also holds "
-                f"outside text ({', '.join(sorted(outside))}); no watch was set. Ask the owner to "
-                "say which program to watch in a request of its own."
-            )
-            raise OperationError(msg)
+        request = refuse_unless_owner(
+            current_request(),
+            "watch a process",
+            allow_delegated=True,
+            allowed_outside=frozenset({Origin.PROCESS.value, REMEMBERED_LISTING}),
+        )
         program, start, _ = self._listed(request, pid, "watch")
         proc = self._read(pid)
         if proc is None or proc.start != start:
-            msg = f"PID {pid} is no longer the {program} that was listed"
-            raise OperationError(msg)
+            msg = f"PID {pid} is no longer the {program} that was listed."
+            raise OperationError(msg, origin=Origin.PROCESS)
         return program, start
 
     def state_of(self, pid: int, start: int) -> str | None:
@@ -859,7 +856,7 @@ class ProcessOps:
         """
         proc = self._read(pid) if pid > 1 else None
         if proc is None or not self._owned(proc):
-            msg = "I can't read the process for that window."
+            msg = "the process of that window cannot be read."
             raise OperationError(msg)
         return self._program(proc), proc.start
 
@@ -893,18 +890,17 @@ class ProcessOps:
         """Bind the PID to the program and start time `find_processes` listed in this request.
 
         Raises:
-            OperationError: no owner's request is being handled, or one heard in PC audio asks
-                to stop a program it did not open, `find_processes` did not list the PID in it,
-                or the process is no longer the one listed or is protected.
+            OperationRefusedError: the request is not the owner's own, or one heard in PC audio
+                asks to stop a program it did not open.
         """
         pid = int(args["pid"])
         request = self._owner_request()
         if request.foreign and not self._spawns.opened_process(pid):
             msg = (
-                "That program was not opened from PC audio, so a request heard there may not stop "
-                "it; nothing was stopped"
+                "a request heard in PC audio can stop only a program that was opened from PC "
+                "audio, and this one was not."
             )
-            raise OperationError(msg)
+            raise OperationRefusedError(msg)
         program, start, window = self._listed(request, pid)
         self._check(pid, program, start)
         return {
@@ -928,30 +924,35 @@ class ProcessOps:
         try:
             handle = self._stopper.open(pid)
         except ProcessLookupError as exc:
-            msg = f"{program} (PID {pid}) has already ended"
-            raise OperationError(msg) from exc
+            msg = f"{program} (PID {pid}) has already ended."
+            raise OperationError(msg, origin=Origin.PROCESS) from exc
         except OSError as exc:
-            msg = f"{program} (PID {pid}) could not be reached: {exc.strerror}"
-            raise OperationError(msg) from exc
+            log.warning("%s (PID %s) could not be reached: %s", program, pid, exc)
+            msg = f"{program} (PID {pid}) could not be reached."
+            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
         try:
             self._check(pid, program, start)
             signum = signal.SIGKILL if bound["force"] else signal.SIGTERM
             try:
                 self._stopper.send(handle, signum)
             except ProcessLookupError as exc:
-                msg = f"{program} (PID {pid}) has already ended"
-                raise OperationError(msg) from exc
+                msg = f"{program} (PID {pid}) has already ended."
+                raise OperationError(msg, origin=Origin.PROCESS) from exc
             ended = self._stopper.wait(handle, STOP_WAIT_S)
         finally:
             self._stopper.close(handle)
         if ended:
-            return Result(f"{program} (PID {pid}) has ended.")
+            return Result(f"{program} has ended.", Origin.PROCESS)
         return Result(
-            f"Asked {program} (PID {pid}) to stop, but it is still running after "
-            f"{STOP_WAIT_S:g} seconds; it may be asking to save. Only if the owner asks, stop it "
-            "again with force=true.",
+            wording.line(
+                wording.FAILED,
+                f"{program} was asked to stop but is still running after {STOP_WAIT_S:g} "
+                "seconds, and may be asking to save",
+            ),
+            Origin.PROCESS,
             ok=False,
             acted=True,
+            note="Only if the owner asks, stop it again with force=true.",
         )
 
     def operations(self) -> list[Operation]:
@@ -1011,9 +1012,9 @@ class ProcessOps:
 
 
 def _stop_summary(args: dict[str, Any]) -> str:
-    verb = "force-stop" if args.get("force") else "stop"
-    target = f"{verb} {args.get('program', 'a program')} (PID {args.get('pid')})"
+    verb = "force stop" if args.get("force") else "stop"
+    target = f"{verb} {args.get('program', 'a program')}"
     window = args.get("window")
     if window:
-        return f'{target}, all its windows, including the one titled "{window}"'
+        return f"{target}, with all its windows, including the one called {window}"
     return target

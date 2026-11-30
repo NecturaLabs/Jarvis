@@ -20,9 +20,17 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from jarvis import wording
 from jarvis.jsonutil import obj
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+)
 from jarvis.pc import hyprland
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns
 from jarvis.policy import OpClass, Origin
 
@@ -38,7 +46,8 @@ OPEN_WAIT_S = 15.0
 SETTLE_S = 1.0
 POLL_S = 0.25
 SURE_MATCH = 0.85  # a lone close name this alike is the one meant ("firefx" is Firefox)
-UNREADABLE = "Hyprland did not give its window list, so nothing was opened"
+UNREADABLE = f"the window list could not be read, so nothing was opened. {wording.TELL_OWNER}"
+MAX_CLASS = 40
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,16 +137,19 @@ def _spare_fullscreen(windows: list[Placed], workspace: str, outcome: str) -> No
     """Refuse to put a window on a workspace with a fullscreen one (a game there can crash).
 
     Raises:
-        OperationError: `workspace` has a fullscreen window.
+        OperationRefusedError: `workspace` has a fullscreen window.
     """
     game = next((w for w in windows if w.workspace == workspace and w.fullscreen), None)
     if game is not None:
+        klass = " ".join(game.klass.split())[:MAX_CLASS] or "program"
         msg = (
-            f"{_where(_place_named(workspace)).capitalize()} has the fullscreen {game.klass}, "
-            f"which can crash when a window opens beside it; {outcome}. Ask the owner for another "
-            "workspace"
+            f"{_where(_place_named(workspace)).capitalize()} has the fullscreen {klass}, "
+            f"which can crash when a window opens beside it, so {outcome}."
         )
-        raise OperationError(msg)
+        # The program's class is its own word: it comes as process data, the step beside it.
+        raise OperationRefusedError(
+            msg, origin=Origin.PROCESS, note="Ask the owner for another workspace."
+        )
 
 
 def _where(place: str) -> str:
@@ -181,8 +193,11 @@ class AppOps:
         pattern = re.compile(app.window, re.IGNORECASE)
         return lambda w: bool(pattern.search(w.klass))
 
-    def _resolve(self, said: str) -> tuple[str, AppConfig]:
+    def _resolve(self, said: str) -> tuple[str, AppConfig, bool]:
         """Return the program the owner named: a listed one first, else an installed one.
+
+        The last value says the name is an installed program's own word (a close match, which
+        the owner did not say), so it is outside text.
 
         Raises:
             OperationError: no listed or installed program has that name; the closest names
@@ -190,69 +205,82 @@ class AppOps:
         """
         key = " ".join(said.split()).lower()
         if key in self._apps:
-            return key, self._apps[key]
+            return key, self._apps[key], False
         if self._found is None:
             self._found = dict(self._installed()) if self._installed is not None else {}
         if key in self._found:
-            return key, self._found[key]
+            return key, self._found[key], False
         names = sorted({*self._apps, *self._found})
         close = difflib.get_close_matches(key, names, n=4, cutoff=0.6)
         if len(close) == 1 and difflib.SequenceMatcher(None, key, close[0]).ratio() >= SURE_MATCH:
             name = close[0]
-            return name, self._apps.get(name) or self._found[name]
-        hint = f" The closest are: {', '.join(close)}." if close else ""
-        msg = f"No installed program is called {said!r}, so nothing was opened.{hint}"
-        raise OperationError(msg)
+            return name, self._apps.get(name) or self._found[name], name not in self._apps
+        msg = f'no installed program is called "{key}", so nothing was opened.'
+        if not close:
+            raise OperationError(f"{msg} {wording.TELL_OWNER}")
+        # The close names are installed programs' own words: process data, the step beside it.
+        raise OperationError(
+            f"{msg} The closest are: {', '.join(close)}.",
+            origin=Origin.PROCESS,
+            note=wording.ASK_WHICH,
+        )
 
     def open_app(self, args: dict[str, Any]) -> Result:
         """Open the program on the place the owner chose, and say where it is once seen there.
 
         Raises:
-            OperationError: not the owner's own request, or Hyprland did not take the command.
+            OperationError: the program is unknown, a workspace has a fullscreen window, or the
+                desktop did not take the command.
         """
-        request = current_request()
-        if request is None or not request.may_act_for_owner:
-            msg = "a program is opened only on the owner's own request, never from PC audio"
-            raise OperationError(msg)
-        name, app = self._resolve(str(args["app"]))
+        request = refuse_unless_owner(
+            current_request(), "open a program", allow_delegated=True, allow_scheduled=True
+        )
+        name, app, outside = self._resolve(str(args["app"]))
+        origin = Origin.PROCESS if outside else Origin.TOOL_STATUS
         place = str(args["where"])
         mine = self._mine(app)
         windows = self._compositor.windows()
         already = [w for w in windows if mine(w)]
         if already:  # by class: a browser tab named after the program is not the program
-            where = _where(_place_named(already[0].workspace))
-            text = f"{name} is already open {where}; nothing was opened."
-            return Result(text, Origin.TOOL_STATUS, spoken=f"{name} is already open {where}.")
+            text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
+            return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text)
         workspace = SPECIAL if place == BACKGROUND else place
         _spare_fullscreen(windows, workspace, f"{name} was not opened")
         # A program can ignore where it was sent and open where the owner is looking.
         for shown in sorted(self._compositor.showing()):
             _spare_fullscreen(windows, shown, f"{name} was not opened, as it could open there")
-        rule = f"[workspace {workspace} silent] {shlex.join(app.command)}"
-        if not self._compositor.run(f"hl.exec_cmd({hyprland.lua_string(rule)})"):
-            msg = f"Hyprland did not take the command, so {name} was not opened"
-            raise OperationError(msg)
+        launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
+        if not self._compositor.run(f"hl.exec_cmd({launch})"):
+            msg = f"the desktop did not take the command, so {name} was not opened."
+            raise OperationError(msg, origin=origin, note=wording.TELL_OWNER)
         # None of its windows was open, so each one that shows is the new program.
         if self._wait(mine) is None:
-            text = (
-                f"Started {name}, but no window of it showed within {OPEN_WAIT_S:g} seconds; it "
-                "may still be starting."
+            text = wording.line(
+                wording.UNCERTAIN,
+                f"{name} was started, but no window of it showed within {OPEN_WAIT_S:g} seconds; "
+                "it may still be starting",
             )
-            return Result(text, Origin.TOOL_STATUS, ok=False, acted=True)
+            return Result(text, origin, ok=False, acted=True)
         self._gather(mine, workspace)
         self._sleep(SETTLE_S)
         strays = self._gather(mine, workspace)
         if strays is None:
-            text = f"Started {name}, but Hyprland did not say where its window is now."
-            return Result(text, Origin.TOOL_STATUS, ok=False, acted=True)
+            text = wording.line(
+                wording.UNCERTAIN, f"{name} was started, but where its window is now is not known"
+            )
+            return Result(text, origin, ok=False, acted=True)
         if strays:
-            seen = ", ".join(sorted({_where(_place_named(w.workspace)) for w in strays}))
-            text = f"Opened {name}, but a window of it stayed {seen}, not {_where(place)}."
-            return Result(text, Origin.TOOL_STATUS, ok=False, acted=True)
+            text = wording.line(
+                wording.FAILED,
+                f"{name} was opened, but a window of it stayed "
+                f"{', '.join(sorted({_where(_place_named(w.workspace)) for w in strays}))}, "
+                f"not {_where(place)}",
+            )
+            return Result(text, origin, ok=False, acted=True)
         if request.foreign:
             self._note_spawned(mine)
-        sentence = f"Opened {name} {_where(place)}."
-        return Result(sentence, Origin.TOOL_STATUS, spoken=sentence)
+        text = f"Opened {name} {_where(place)}."
+        return Result(text, origin, spoken=text)
 
     def _note_spawned(self, mine: Callable[[Placed], bool]) -> None:
         """Note the program's windows as opened from PC audio, which may then close them."""

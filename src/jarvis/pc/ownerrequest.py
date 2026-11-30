@@ -8,16 +8,19 @@ from jarvis import wording
 from jarvis.operations import OperationRefusedError, Request
 
 
-def not_owner_because(request: Request | None, *, outside: bool = False) -> str:
+def not_owner_because(
+    request: Request | None, *, allowed_outside: frozenset[str] | None = None
+) -> str:
     """Return what the request was instead of the owner's own (a `wording` phrase), or "".
 
-    `outside` also counts outside text that came into the request.
+    `allowed_outside` names the origins of outside text that do not count (a process listing);
+    None does not look at outside text at all.
     """
     if request is None:
         return ""
     if request.foreign:
         return wording.HEARD
-    if outside and request.outside:
+    if allowed_outside is not None and request.outside - allowed_outside:
         return wording.READ_OUTSIDE
     return wording.SCHEDULED if request.scheduled else ""
 
@@ -28,13 +31,13 @@ def refuse_unless_owner(
     *,
     allow_delegated: bool = False,
     allow_scheduled: bool = False,
-    outside: bool = False,
-) -> None:
-    """Refuse unless `request` is the owner's own: not PC audio, not scheduled, not begun by a note.
+    allowed_outside: frozenset[str] | None = None,
+) -> Request:
+    """Return `request` unless it is not the owner's own: PC audio, scheduled, begun by a note.
 
     `allow_delegated` lets PC audio under the owner's explicit grant through (`may_act_for_owner`),
-    `allow_scheduled` a request run when a job fell due; `outside` also refuses a request that
-    holds outside text.
+    `allow_scheduled` a request run when a job fell due. Outside text refuses it too, except of
+    the origins in `allowed_outside` (a process listing); None does not look at it.
 
     Raises:
         OperationRefusedError: the request is not the owner's own.
@@ -43,8 +46,8 @@ def refuse_unless_owner(
         request is not None
         and (request.may_act_for_owner if allow_delegated else request.owner_asked)
         and (allow_scheduled or not request.scheduled)
-        and not (outside and request.outside)
+        and not (allowed_outside is not None and request.outside - allowed_outside)
     ):
-        return
-    because = not_owner_because(request, outside=outside)
+        return request
+    because = not_owner_because(request, allowed_outside=allowed_outside)
     raise OperationRefusedError(wording.owner_only(action, because))

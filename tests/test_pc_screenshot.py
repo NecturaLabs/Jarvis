@@ -36,7 +36,7 @@ class Grim:
     def __call__(self, args: list[str]) -> bytes:
         self.calls.append(args)
         if self.fails:
-            msg = "grim failed: compositor doesn't support the screencopy protocol"
+            msg = "the capture failed"
             raise CaptureError(msg)
         if args[:1] == ["-T"]:
             window = next(w for w in self.desktop.open if w.stable == args[1])
@@ -91,8 +91,10 @@ def test_the_screen_is_saved_with_omarchys_name_and_copied(
     assert saved.read_bytes() == copied[0]
     assert saved.stat().st_mode & 0o777 == 0o600
     assert result.origin is Origin.TOOL_STATUS
-    assert f"to {saved} and copied it to the clipboard" in result.text
-    assert "can't see it" not in result.text  # the agent says whether the model sees it
+    assert result.text == "Took a screenshot of the screen: saved and copied to the clipboard."
+    assert str(saved) not in result.text  # a path is not for the model to repeat
+    assert result.note == f"The file is {saved}: for tools only, never read it out."
+    assert "see" not in result.text  # the agent says whether the model sees it
     assert result.look is not None
     assert result.look.name == saved.name
     assert (
@@ -187,8 +189,8 @@ def test_the_focused_window_is_taken(desktop: FakeDesktop, tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("args", "said"),
     [
-        ({"of": "workspace"}, "which workspace"),
-        ({"of": "window"}, "which window"),
+        ({"of": "workspace"}, "needs a workspace"),
+        ({"of": "window"}, "needs a window number"),
         ({"of": "workspace", "workspace": "7"}, "no window is open on workspace 7"),
     ],
 )
@@ -206,14 +208,14 @@ def test_no_focused_window_is_said(desktop: FakeDesktop, tmp_path: Path) -> None
     desktop.open = [w for w in desktop.open if not w.focused]
     shots, _, _ = _ops(desktop, tmp_path, Grim(desktop))
 
-    with request_scope(foreign=False), pytest.raises(OperationError, match="No window is focused"):
+    with request_scope(foreign=False), pytest.raises(OperationError, match="no window is focused"):
         shots.screenshot({"of": "active_window"})
 
 
 def test_a_failed_capture_saves_nothing(desktop: FakeDesktop, tmp_path: Path) -> None:
     shots, _, copied = _ops(desktop, tmp_path, Grim(desktop, fails=True))
 
-    with request_scope(foreign=False), pytest.raises(OperationError, match="screencopy"):
+    with request_scope(foreign=False), pytest.raises(OperationError, match="the capture failed"):
         shots.screenshot({"of": "screen"})
     assert not list(tmp_path.glob("*.png"))
     assert copied == []
@@ -226,7 +228,7 @@ def test_a_clipboard_that_refuses_is_said(desktop: FakeDesktop, tmp_path: Path) 
         result = shots.screenshot({"of": "screen"})
 
     assert result.ok
-    assert "the clipboard did not take it" in result.text
+    assert "saved, but not copied" in result.text
     assert result.spoken.endswith("it's in " + tmp_path.name + ".")
 
 
@@ -297,7 +299,7 @@ def test_a_request_heard_in_pc_audio_takes_no_screenshot(
     grim = Grim(desktop)
     shots, _, copied = _ops(desktop, tmp_path, grim)
 
-    with request_scope(foreign=True), pytest.raises(OperationError, match="owner's own request"):
+    with request_scope(foreign=True), pytest.raises(OperationError, match="heard in PC audio"):
         shots.screenshot({"of": "screen"})
 
     assert grim.calls == []
@@ -338,3 +340,28 @@ def test_the_owners_own_folder_is_kept_and_a_relative_one_ignored(tmp_path: Path
     assert save_folder(tmp_path, {"OMARCHY_SCREENSHOT_DIR": "shots"}) == (
         tmp_path / "Pictures" / "Screenshots"
     )
+
+
+def test_the_description_claims_nothing_about_the_model_seeing_the_picture(
+    desktop: FakeDesktop, tmp_path: Path
+) -> None:
+    shots, _, _ = _ops(desktop, tmp_path, Grim(desktop))
+    (op,) = shots.operations()
+
+    assert "see" not in op.description.lower()  # the agent says whether the model sees it
+    for name in ("of", "workspace", "window"):
+        assert op.parameters["properties"][name]["description"]
+
+
+def test_a_tool_failure_names_no_tool_and_no_error_text() -> None:
+    import subprocess  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
+    from unittest import mock  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
+
+    from jarvis.pc.screenshot import grim as run_grim  # ruff: ignore[import-outside-top-level] - the real reader
+
+    done = subprocess.CompletedProcess([], 1, b"", b"compositor doesn't support screencopy\n")
+    with mock.patch("subprocess.run", return_value=done), pytest.raises(CaptureError) as caught:
+        run_grim([])
+
+    assert str(caught.value) == "the capture failed"
+    assert "grim" not in str(caught.value)

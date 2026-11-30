@@ -16,6 +16,7 @@ where it can see pictures the agent shows it the picture in the next message, as
 
 import contextlib
 import io
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -23,8 +24,10 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image, UnidentifiedImageError
 
+from jarvis import wording
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.windows import MAX_LISTED, STABLE_ID, Monitor, Win, WindowOps, shown, where
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
@@ -33,6 +36,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from jarvis.pictures import Picture, PictureCache
+
+log = logging.getLogger(__name__)
 
 GRIM_TIMEOUT_S = 10.0
 COPY_TIMEOUT_S = 5.0
@@ -62,14 +67,15 @@ def grim(args: list[str]) -> bytes:
             check=False,
         )
     except FileNotFoundError as exc:
-        msg = "grim is not installed"
+        msg = "the screen capture tool is not installed"
         raise CaptureError(msg) from exc
     except subprocess.TimeoutExpired as exc:
-        msg = f"grim did not finish in {GRIM_TIMEOUT_S:g} seconds"
+        msg = f"the capture took longer than {GRIM_TIMEOUT_S:g} seconds"
         raise CaptureError(msg) from exc
     if done.returncode != 0 or not done.stdout:
         said = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        msg = f"grim failed: {said[-1] if said else f'exit {done.returncode}'}"
+        log.warning("grim failed: %s", said[-1] if said else f"exit {done.returncode}")
+        msg = "the capture failed"
         raise CaptureError(msg)
     if len(done.stdout) > MAX_PICTURE_BYTES:
         msg = "the picture is too large to keep"
@@ -155,7 +161,7 @@ class ScreenshotOps:
 
     def _window(self, window: Win) -> bytes:
         if not STABLE_ID.fullmatch(window.stable):
-            msg = "Hyprland gave that window no id to capture it by"
+            msg = "that window cannot be captured"
             raise CaptureError(msg)
         return self._capture(["-T", window.stable])
 
@@ -182,7 +188,7 @@ class ScreenshotOps:
             raise CaptureError(msg)
         screen = next((m for m in monitors if m.id == on[0].monitor), None)
         if screen is None:
-            msg = "Hyprland did not say which monitor that workspace is on"
+            msg = "it is not known which screen that workspace is on"
             raise CaptureError(msg)
         scale = screen.scale  # windows are captured in pixels, laid out in layout units
         canvas = Image.new(
@@ -211,20 +217,23 @@ class ScreenshotOps:
         if kind == "workspace":
             wanted = args.get("workspace")
             if wanted is None:
-                msg = "Say which workspace to take."
+                msg = "a workspace screenshot needs a workspace. Ask the owner which one."
                 raise OperationError(msg)
             workspace = SPECIAL if wanted == BACKGROUND else str(wanted)
             data = self._workspace(workspace, desktop.monitors(), desktop.windows())
             return data, f"the windows {where(workspace)}", False
         if kind == "window":
             if args.get("window") is None:
-                msg = "Say which window: a number pc_windows listed in this request."
+                msg = (
+                    "a window screenshot needs a window number from pc_windows in this request. "
+                    "Call pc_windows first."
+                )
                 raise OperationError(msg)
             window, _ = self._windows.now(self._windows.listed(int(args["window"])))
         else:
             window = next((w for w in desktop.windows() if w.focused), None)
             if window is None:
-                msg = "No window is focused now."
+                msg = "no window is focused now."
                 raise OperationError(msg)
         visible = "" if shown(window, desktop.monitors()) else f", {where(window.workspace)}"
         return self._window(window), f"the {window.app} window{visible}", True
@@ -262,7 +271,7 @@ class ScreenshotOps:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
             return path
-        msg = "too many screenshots were taken this second"
+        msg = "too many screenshots were taken this second."
         raise OperationError(msg)
 
     def screenshot(self, args: dict[str, Any]) -> Result:
@@ -271,19 +280,19 @@ class ScreenshotOps:
         Raises:
             OperationError: the picture could not be taken, read or saved.
         """
-        request = current_request()
-        if request is None or not request.may_act_for_owner:
-            msg = "a screenshot is taken only on the owner's own request, never from PC audio"
-            raise OperationError(msg)
+        refuse_unless_owner(
+            current_request(), "take a screenshot", allow_delegated=True, allow_scheduled=True
+        )
         try:
             data, what, names_program = self._take(args)
             _decoded(data)
         except CaptureError as exc:
-            raise OperationError(f"Couldn't take that screenshot: {exc}.") from exc
+            raise OperationError(f"the screenshot could not be taken: {exc}.") from exc
         try:
             path = self._save(data)
         except OSError as exc:
-            msg = f"Couldn't save the screenshot: {exc.strerror or type(exc).__name__}."
+            log.warning("the screenshot could not be saved: %s", exc)
+            msg = f"the screenshot could not be saved. {wording.TELL_OWNER}"
             raise OperationError(msg) from exc
         copied = self._copy(data)
         look: Picture | None = None
@@ -293,11 +302,11 @@ class ScreenshotOps:
         if self._shown is not None:
             with contextlib.suppress(PictureError, OSError):  # saved and copied all the same
                 picture = str(self._shown.keep(prepare(data, path.name, max_side=SHOWN_SIDE)))
-        also = " and copied it to the clipboard" if copied else " (the clipboard did not take it)"
+        also = "saved and copied to the clipboard" if copied else "saved, but not copied"
         text = (
-            f"Saved a screenshot of {what} to {path}{also}."
+            f"Took a screenshot of {what}: {also}."
             + (" It shows in the chat." if picture else "")
-            + ("" if look is not None else " You can't see it.")
+            + ("" if look is not None else " The picture could not be attached for you.")
         )
         spoken = (
             ""
@@ -312,6 +321,7 @@ class ScreenshotOps:
             picture=picture,
             caption=f"{what} · {path.name}" if picture else "",
             look=look,
+            note=f"The file is {path}: for tools only, never read it out.",
         )
 
     def operations(self) -> list[Operation]:
@@ -320,13 +330,28 @@ class ScreenshotOps:
             Operation(
                 "pc_screenshot",
                 "Take a screenshot: the screen, a workspace (even off screen), a window "
-                "pc_windows listed, or the focused one. Saved and copied; you see it next.",
+                "pc_windows listed, or the focused one. It is saved and copied to the clipboard.",
                 {
                     "type": "object",
                     "properties": {
-                        "of": {"type": "string", "enum": list(KINDS)},
-                        "workspace": {"type": "string", "enum": [*WORKSPACES, BACKGROUND]},
-                        "window": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
+                        "of": {
+                            "type": "string",
+                            "enum": list(KINDS),
+                            "description": "What to take: the whole screen, one workspace, one "
+                            "window from pc_windows, or the focused window.",
+                        },
+                        "workspace": {
+                            "type": "string",
+                            "enum": [*WORKSPACES, BACKGROUND],
+                            "description": "The workspace to take; only for of=workspace.",
+                        },
+                        "window": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": MAX_LISTED,
+                            "description": "A number pc_windows listed in this request; only "
+                            "for of=window.",
+                        },
                     },
                     "required": ["of"],
                     "additionalProperties": False,

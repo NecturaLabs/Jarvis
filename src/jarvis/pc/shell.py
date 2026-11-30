@@ -368,7 +368,7 @@ class ShellOps:
             "run a shell command",
             allow_delegated=True,
             allow_scheduled=True,
-            outside=True,
+            allowed_outside=frozenset(),
         )
         command = str(args.get("command", ""))
         if command != " ".join(command.split()):

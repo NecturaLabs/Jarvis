@@ -783,6 +783,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model to prefer one package manager.
 - A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
   armed, so the model no longer sets it a second time.
+- The window, app, screenshot, screen-watch and process tools follow the one shape too, and keep other
+  programs' words out of Jarvis's own text: a window title, a program's class or an installed program's
+  name reaches the model as process data with Jarvis's next step beside it, never inside it, and a
+  refusal after a title changed no longer repeats the title. `pc_window` describes each action and
+  gains `fullscreen_off`, so a fullscreen window can be taken out of fullscreen (before, only focus was
+  allowed and nothing could undo it). `pc_screenshot` no longer claims the model sees the picture
+  (the agent says whether it does), keeps the file path out of what the model repeats, and names no
+  tool or error text. `pc_watch` describes its condition, `say`, `every_s`, `for_min` and `repeat`.
+- A watch alert is said by program name, with times rounded (about a minute, not 64 seconds) and no
+  PID; the written form keeps both. The confirmation questions for a watch, a process stop and a
+  window close read as sentences, with no PID, brackets or cost.
 - Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
   Spotify's), and can close a window or stop a program only when one of their requests opened it
   (#81). Everything else they ask for still runs as your own request would.

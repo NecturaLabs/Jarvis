@@ -24,11 +24,12 @@ import hashlib
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
-from jarvis.agent import PICTURES_OFF
+from jarvis import wording
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.processes import ProcessOps
 from jarvis.pc.windows import MAX_LISTED, Win, WindowOps, printable, shown, where
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
@@ -64,12 +65,45 @@ FREEZE_CHECKS = 3
 FREEZE_S = 60.0
 FREEZE_CPU = 0.02  # fraction of one core
 FREEZE_LONG_S = 180.0
-NEEDS_PICTURES = f"I can't watch the screen. {PICTURES_OFF}"
-NOT_HERE = "A watch runs only in the voice service, so it can't be set from here."
-_NO_PID = "Say which process: a PID find_processes listed in this request."
-_NO_WINDOW = "Say which window: a number pc_windows listed in this request."
-_NO_WORKSPACE = "Say which workspace to watch."
-_NO_CONDITION = "Say what to look for."
+NEEDS_PICTURES = (
+    "a screen cannot be watched for a condition while the picture reader is off. "
+    f"{wording.TELL_OWNER}"
+)
+NOT_HERE = "a watch runs only in the voice service, so it cannot be set from here."
+_NO_PID = (
+    "a process watch needs a PID that find_processes listed in this request. Call find_processes "
+    "first."
+)
+_NO_WINDOW = (
+    "a window watch needs a number that pc_windows listed in this request. Call pc_windows first."
+)
+_NO_WORKSPACE = "a workspace watch needs a workspace. Ask the owner which one."
+_NO_CONDITION = "a screen watch needs something to look for. Ask the owner what to look for."
+
+
+class Line(NamedTuple):
+    """A line Jarvis says, which also knows how it reads written.
+
+    `spoken` is what is said: names by program, times rounded, no PID. `written` is the same line
+    for a screen, with the PID and the exact seconds.
+    """
+
+    spoken: str
+    written: str
+
+    @classmethod
+    def plain(cls, text: str) -> Line:
+        """Return a line that reads the same spoken and written."""
+        return cls(text, text)
+
+
+def about(seconds: float) -> str:
+    """Say a length of time roughly, as a voice would: "about 40 seconds", "about 3 minutes"."""
+    if seconds < 50:  # ruff: ignore[magic-value-comparison] - nearly a minute
+        return f"about {max(round(seconds / 10) * 10, 10)} seconds"
+    if seconds < 90:  # ruff: ignore[magic-value-comparison] - a minute and a half
+        return "about a minute"
+    return f"about {round(seconds / 60)} minutes"
 
 
 class Judge(Protocol):
@@ -171,8 +205,12 @@ class Watch:
         return "the screen"
 
     def process_name(self) -> str:
-        """Return the process's name and PID for factual announcements."""
+        """Return the process's name and PID, as it is written."""
         return f"{self.program} (PID {self.pid})"
+
+    def said_name(self) -> str:
+        """Return what a process is called aloud: its program, without the PID."""
+        return self.program
 
     def looking_for(self) -> str:
         """Return the condition, a freeze, or both."""
@@ -181,22 +219,24 @@ class Watch:
         )
 
 
-def _over(watch: Watch) -> str:
+def _over(watch: Watch) -> Line:
     """Return what Jarvis says when a watch's time is up."""
     if watch.kind == "process":
-        return f"My watch on {watch.of()} is over."
-    return f"My watch for {watch.looking_for()} is over."
+        return Line(
+            f"My watch on {watch.said_name()} is over.", f"My watch on {watch.of()} is over."
+        )
+    return Line.plain(f"My watch for {watch.looking_for()} is over.")
 
 
 def _summary(args: dict[str, Any]) -> str:
     """Return what the owner is asked to allow: what is watched and, when given, the line said."""
     if args.get("of") == "process":
-        return f"watch process {args.get('pid', '')} and say if it exits, stops or gets stuck"
+        program = printable(str(args.get("program", "")), MAX_SAY) or "a program"
+        return f"watch {program} and say if it exits, stops or gets stuck"
     condition = _condition(str(args.get("condition", "")))
     if args.get("frozen"):
-        program = args.get("program")
-        target = f"the {program} window" if program else f"window {args.get('window')}"
-        asked = f"watch {target} for a freeze"
+        program = args.get("program") or args.get("app")
+        asked = f"watch {f'the {program} window' if program else 'a window'} for a freeze"
         if condition:
             asked += f" and for {condition}"
     elif app := args.get("app"):
@@ -205,14 +245,8 @@ def _summary(args: dict[str, Any]) -> str:
         asked = f"watch for {condition or 'something'}"
     say = printable(str(args.get("say", "")), MAX_SAY).rstrip(" .!?,;:")
     if condition and say:
-        asked += f' and then say "Heads up: {say}."'
-    return f"{asked} ({_screen_cost(condition)})"
-
-
-def _screen_cost(condition: str) -> str:
-    if condition:
-        return "a model call with a picture only when the frame changes"
-    return "a capture and a hash, with no model call"
+        asked += f" and then say heads up, {say}"
+    return asked
 
 
 def _window_identity(window: Win) -> tuple[str, str, str, int]:
@@ -227,7 +261,7 @@ def _watches_freeze(args: dict[str, Any]) -> bool:
     """
     frozen = bool(args.get("frozen"))
     if frozen and args["of"] != "window":
-        msg = "A freeze watch needs a window."
+        msg = "a freeze watch needs a window."
         raise OperationError(msg)
     return frozen
 
@@ -238,15 +272,8 @@ def _heads_up(watch: Watch) -> str:
 
 
 def _owner_only() -> None:
-    """Refuse unless the owner's own request is being handled (not PC audio, not a job).
-
-    Raises:
-        OperationError: it is not.
-    """
-    request = current_request()
-    if request is None or (request.foreign and not request.delegated) or request.scheduled:
-        msg = "a watch is set only on the owner's own request, never from PC audio or a job"
-        raise OperationError(msg)
+    """Refuse unless the owner's own request is being handled (not PC audio, not a job)."""
+    refuse_unless_owner(current_request(), "set a watch", allow_delegated=True)
 
 
 def _condition(text: str) -> str:
@@ -290,6 +317,7 @@ class ScreenWatch:
         self._freeze_clock = freeze_clock
         self._audit = audit
         self._judge: Judge | None = None
+        self.written_lines: list[str] = []
         self._lock = threading.Lock()
         self._shared = _Shared()
 
@@ -348,7 +376,7 @@ class ScreenWatch:
         every_s = float(args["every_s"])
         with self._lock:
             if self._screens() >= MAX_WATCHES:
-                msg = "Two watches already run. Stop one first (pc_watches lists them)."
+                msg = "two watches already run. Stop one with pc_watch_stop first."
                 raise OperationError(msg)
             watch = Watch(
                 self._shared.free,
@@ -378,14 +406,14 @@ class ScreenWatch:
             **({"pid": watch.pid} if frozen else {}),
         )
         again = "each time it starts to show" if watch.repeat else "the first time it shows"
-        announcement = ""
-        if condition:
-            announcement = f' I\'ll say "{_heads_up(watch)}" {again}.'
+        announcement = f' It will say "{_heads_up(watch)}" {again}.' if condition else ""
         return Result(
-            f"Watching {watch.of()} for: {watch.looking_for()}. Checking every {every_s:g} s for "
-            f"{args['for_min']} min ({_screen_cost(condition)}).{announcement} "
-            f"Stop it with pc_watch_stop (watch {watch.ident}).",
+            f"Watching {watch.of()} for: {watch.looking_for()}.{announcement}",
             Origin.PROCESS if kind == "window" else Origin.TOOL_STATUS,
+            note=(
+                f"It checks every {every_s:g} seconds for {args['for_min']} minutes. To stop it, "
+                f"call pc_watch_stop with watch {watch.ident}; the owner does not know that number."
+            ),
         )
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -399,8 +427,8 @@ class ScreenWatch:
         if args["of"] == "process":
             if args.get("pid") is None:
                 raise OperationError(_NO_PID)
-            self._processes.watched(int(args["pid"]))
-            return args
+            program, _ = self._processes.watched(int(args["pid"]))
+            return {**args, "program": program}
         self._screen_condition(args, frozen=frozen)
         return self._bind_window(args, frozen=frozen) if args["of"] == "window" else args
 
@@ -446,7 +474,7 @@ class ScreenWatch:
                 if "started" not in args or self._processes.sample(window.pid, args["started"]):
                     return window
                 break
-        msg = "The window that was listed is no longer open; no watch was set."
+        msg = "the window that was listed is no longer open, so no watch was set."
         raise OperationError(msg)
 
     def _screens(self) -> int:
@@ -469,8 +497,8 @@ class ScreenWatch:
         with self._lock:
             mine = [w for w in self._shared.watches.values() if w.kind == "process"]
             if any(w.pid == pid and w.started == started for w in mine):
-                msg = f"{program} (PID {pid}) is already watched."
-                raise OperationError(msg)
+                msg = f"{program} is already being watched."
+                raise OperationError(msg, origin=Origin.PROCESS)
             if len(mine) >= MAX_PROCESS_WATCHES:
                 msg = f"{MAX_PROCESS_WATCHES} process watches already run. Stop one first."
                 raise OperationError(msg)
@@ -490,15 +518,19 @@ class ScreenWatch:
             self._shared.watches[watch.ident] = watch
         self._record("watch_started", watch, every_s=every_s, for_min=args["for_min"], pid=pid)
         return Result(
-            f"Watching {watch.of()}: I'll say if it exits, is stopped or gets stuck, checking "
-            f"every {every_s:g} s for {args['for_min']} min (watch {watch.ident}).",
+            f"Watching {watch.said_name()}: it will say if the program exits, is stopped or gets "
+            "stuck.",
             origin=Origin.PROCESS,
+            note=(
+                f"It checks every {every_s:g} seconds for {args['for_min']} minutes. To stop it, "
+                f"call pc_watch_stop with watch {watch.ident}; the owner does not know that number."
+            ),
         )
 
     @staticmethod
     def _left(watch: Watch, now: float) -> str:
         minutes = max(round((watch.ends_at - now) / 60), 1)
-        return f"{minutes} min left"
+        return f"{minutes} minutes left"
 
     def list_watches(self, _args: dict[str, Any]) -> Result:
         """List the running watches."""
@@ -508,12 +540,11 @@ class ScreenWatch:
         if not watches:
             return Result("No watches are running.")
         lines = [
-            f"{w.ident}. {w.of()} for: {w.looking_for()} "
-            f"(every {w.every_s:g} s, {self._left(w, now)}, "
+            f"{w.ident}. {w.said_name() if w.kind == 'process' else w.of()} for: {w.looking_for()} "
+            f"(every {w.every_s:g} seconds, {self._left(w, now)}, "
             + (f"{'each time' if w.repeat else 'once'}, " if w.condition else "")
-            + f"said {w.announced}x"
+            + f"announced {w.announced} times"
             + (f', saying "{_heads_up(w)}"' if w.say else "")
-            + (f", {_screen_cost(w.condition)}" if w.kind != "process" else "")
             + ")"
             for w in watches
         ]
@@ -528,9 +559,8 @@ class ScreenWatch:
             ]
             found = [w for w in found if self._end(w)]
         if not found:
-            return Result(
-                "No such watch." if wanted is not None else "No watches are running.", ok=False
-            )
+            reason = "no watch has that number" if wanted is not None else "no watches are running"
+            return Result(wording.line(wording.FAILED, reason), ok=False)
         for watch in found:
             self._record("watch_stopped", watch, reason="owner")
         names = ", ".join(str(w.ident) for w in found)
@@ -546,33 +576,77 @@ class ScreenWatch:
         return [
             Operation(
                 "pc_watch",
-                "Watch a listed window, workspace or screen for a condition (a model call with "
-                "a picture only when it changes; optional say line). Use frozen=true on a window "
-                "to report a freeze. Omit condition for a freeze watch without the model. "
-                "Use of=process with a PID find_processes listed to report exits, stops or stalls.",
+                "Watch a listed window, workspace or the screen, and say aloud when something "
+                "shows (a condition, which needs the picture reader) or when a window freezes "
+                "(frozen=true; leave the condition out for a freeze alone). Or watch a process "
+                "(of=process, with a PID find_processes listed) and say when it exits, stops or "
+                "gets stuck.",
                 {
                     "type": "object",
                     "properties": {
-                        "of": {"type": "string", "enum": list(KINDS)},
-                        "window": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
-                        "pid": {"type": "integer", "minimum": 2},
-                        "workspace": {"type": "string", "enum": [*WORKSPACES, BACKGROUND]},
-                        "condition": {"type": "string", "minLength": 1, "maxLength": MAX_CONDITION},
-                        "frozen": {"type": "boolean", "default": False},
-                        "say": {"type": "string", "minLength": 1, "maxLength": MAX_SAY},
+                        "of": {
+                            "type": "string",
+                            "enum": list(KINDS),
+                            "description": "What to watch.",
+                        },
+                        "window": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": MAX_LISTED,
+                            "description": "A number pc_windows listed in this request; for "
+                            "of=window.",
+                        },
+                        "pid": {
+                            "type": "integer",
+                            "minimum": 2,
+                            "description": "A PID find_processes listed in this request; for "
+                            "of=process.",
+                        },
+                        "workspace": {
+                            "type": "string",
+                            "enum": [*WORKSPACES, BACKGROUND],
+                            "description": "The workspace to watch; for of=workspace.",
+                        },
+                        "condition": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": MAX_CONDITION,
+                            "description": "What to look for, as a short phrase about what is "
+                            "on the screen (a finished download, an error dialog). It is judged "
+                            "from a picture, so it needs the picture reader.",
+                        },
+                        "frozen": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Also say if the window's picture stops changing.",
+                        },
+                        "say": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": MAX_SAY,
+                            "description": "A few words to say instead of the condition when it "
+                            "shows; written when the watch begins, never read off the screen.",
+                        },
                         "every_s": {
                             "type": "integer",
                             "minimum": EVERY_MIN_S,
                             "maximum": EVERY_MAX_S,
                             "default": EVERY_DEFAULT_S,
+                            "description": "Seconds between looks.",
                         },
                         "for_min": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": FOR_MAX_MIN,
                             "default": FOR_DEFAULT_MIN,
+                            "description": "Minutes until the watch ends by itself.",
                         },
-                        "repeat": {"type": "boolean", "default": True},
+                        "repeat": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Say it each time the condition starts to show; "
+                            "false says it once and ends the watch.",
+                        },
                     },
                     "required": ["of"],
                     "additionalProperties": False,
@@ -584,7 +658,7 @@ class ScreenWatch:
             ),
             Operation(
                 "pc_watches",
-                "List the running screen watches.",
+                "List the running watches.",
                 {"type": "object", "properties": {}, "additionalProperties": False},
                 self.list_watches,
                 side_effect=False,
@@ -592,7 +666,7 @@ class ScreenWatch:
             ),
             Operation(
                 "pc_watch_stop",
-                "Stop a screen watch by its number, or all of them.",
+                "Stop a watch by its number, or all of them.",
                 {
                     "type": "object",
                     "properties": {"watch": {"type": "integer", "minimum": 1}},
@@ -616,6 +690,9 @@ class ScreenWatch:
     def check_due(self, stop: Callable[[], bool] = lambda: False) -> list[str]:
         """Check every watch that is due; return the lines Jarvis is to say, in order.
 
+        The lines are as they are said; `written_lines` holds the same lines as they read written
+        (with the PID and the exact seconds), in the same order, for a screen.
+
         `stop` says the voice service is no longer idle (the wake word, speech, a request).
         It is asked before each picture and
         model call, and a check it stops is dropped, not counted as a failure; the watch is due
@@ -627,7 +704,7 @@ class ScreenWatch:
                 return []
             due = [w for w in self._shared.watches.values() if w.next_at <= now or w.ends_at <= now]
             self._shared.checking = True
-        lines: list[str] = []
+        lines: list[Line] = []
         try:
             for watch in due:
                 if stop():
@@ -636,7 +713,8 @@ class ScreenWatch:
         finally:
             with self._lock:
                 self._shared.checking = False
-        return lines
+        self.written_lines = [line.written for line in lines]
+        return [line.spoken for line in lines]
 
     def _finish(self, watch: Watch, reason: str) -> bool:
         """End `watch` and audit why; False when it had already ended (nothing is audited)."""
@@ -646,7 +724,7 @@ class ScreenWatch:
             self._record("watch_stopped", watch, reason=reason)
         return ended
 
-    def _check(self, watch: Watch, stop: Callable[[], bool]) -> list[str]:
+    def _check(self, watch: Watch, stop: Callable[[], bool]) -> list[Line]:
         """Make one check of `watch` and return the lines to say.
 
         Whatever goes wrong in it counts as a failed check, never as a crash of the voice loop.
@@ -654,7 +732,7 @@ class ScreenWatch:
         if not watch.active:  # stopped while an earlier watch was being checked
             return []
         due_at = watch.next_at
-        lines: list[str] = []
+        lines: list[Line] = []
         try:
             self._checked(watch, stop, lines)
         except _AbandonedError:
@@ -666,7 +744,7 @@ class ScreenWatch:
                 lines.append(line)
         return lines
 
-    def _checked(self, watch: Watch, stop: Callable[[], bool], lines: list[str]) -> None:
+    def _checked(self, watch: Watch, stop: Callable[[], bool], lines: list[Line]) -> None:
         now = self._clock()
         if now >= watch.ends_at:
             if self._finish(watch, "expired"):
@@ -689,14 +767,17 @@ class ScreenWatch:
         if self._gone(watch):
             if self._finish(watch, "window_gone") and not lines:
                 lines.append(
-                    f"The window I was watching for {watch.looking_for()} is gone, so I've stopped."
+                    Line.plain(
+                        f"The window I was watching for {watch.looking_for()} is gone, "
+                        "so I've stopped."
+                    )
                 )
             return
         lines.extend(self._screen_check(watch, now, ticks, stop, visual_due=not lines))
 
     def _freeze_process_check(
         self, watch: Watch, freeze: _Freeze, now: float
-    ) -> tuple[str | None, int]:
+    ) -> tuple[Line | None, int]:
         try:
             sample = self._processes.sample(watch.pid, watch.started)
         except OSError:
@@ -711,7 +792,7 @@ class ScreenWatch:
 
     def _screen_check(
         self, watch: Watch, now: float, ticks: int, stop: Callable[[], bool], *, visual_due: bool
-    ) -> list[str]:
+    ) -> list[Line]:
         """Use one capture for the checks due on this screen watch."""
         freeze, window = watch.freeze, watch.window
         if freeze is not None and (
@@ -732,7 +813,7 @@ class ScreenWatch:
         if not watch.active:
             return []
         watch.failures = 0
-        lines: list[str] = []
+        lines: list[Line] = []
         if freeze is not None and (
             state := freeze.observe(frame, awake_at, ticks, self._processes.ticks_per_s)
         ):
@@ -743,7 +824,7 @@ class ScreenWatch:
                 lines.append(line)
         return lines
 
-    def _condition_line(self, watch: Watch, now: float, *, verdict: bool) -> str | None:
+    def _condition_line(self, watch: Watch, now: float, *, verdict: bool) -> Line | None:
         was, watch.showing = watch.showing, verdict
         watch.condition_pending = verdict and (not was or watch.condition_pending)
         if not watch.condition_pending or now < watch.quiet_until:
@@ -754,25 +835,30 @@ class ScreenWatch:
         self._record("watch_announced", watch, count=watch.announced)
         if not watch.repeat:
             self._finish(watch, "done")
-        return _heads_up(watch)
+        return Line.plain(_heads_up(watch))
 
-    def _freeze_line(self, watch: Watch, freeze: _Freeze, state: str) -> str:
+    def _freeze_line(self, watch: Watch, freeze: _Freeze, state: str) -> Line:
         watch.announced += 1
         self._record("watch_announced", watch, count=watch.announced, state=state)
         if state == "moving":
-            return f"{watch.program} is moving again."
-        return (
-            f"Heads up: {watch.program} seems frozen: its picture has not changed "
-            f"for {freeze.elapsed:.0f} seconds."
+            return Line.plain(f"{watch.program} is moving again.")
+        return Line(
+            f"Heads up: {watch.program} seems frozen. Its picture has not changed for "
+            f"{about(freeze.elapsed)}.",
+            f"Heads up: {watch.program} seems frozen: its picture has not changed for "
+            f"{freeze.elapsed:.0f} seconds.",
         )
 
-    def _process_check(self, watch: Watch, now: float, state: str | None) -> str | None:
+    def _process_check(self, watch: Watch, now: float, state: str | None) -> Line | None:
         """Say once when the sampled process exits, stops, gets stuck or runs again."""
         if not watch.active:
             return None
-        name = watch.process_name()
+        name, said = watch.process_name(), watch.said_name()
         if state is None or state in _ENDED:
-            line = f"Heads up: {name} has exited: it closed, crashed or was killed."
+            line = Line(
+                f"Heads up: {said} has exited. It closed, crashed or was killed.",
+                f"Heads up: {name} has exited: it closed, crashed or was killed.",
+            )
             return line if self._finish(watch, "process_ended") else None
         trouble = ""
         if state == "D":
@@ -790,13 +876,19 @@ class ScreenWatch:
         watch.announced += 1
         self._record("watch_announced", watch, count=watch.announced, state=trouble or "running")
         if trouble == "stopped":
-            return f"Heads up: {name} is stopped, frozen until something resumes it."
-        if trouble == "stuck":
-            return (
-                f"Heads up: {name} has been stuck for {now - watch.waiting_since:.0f} seconds, "
-                "waiting on a disk or a device at every check."
+            return Line(
+                f"Heads up: {said} is stopped, frozen until something resumes it.",
+                f"Heads up: {name} is stopped, frozen until something resumes it.",
             )
-        return f"{name} is running again."
+        if trouble == "stuck":
+            waited = now - watch.waiting_since
+            return Line(
+                f"Heads up: {said} has been stuck for {about(waited)}, waiting on a disk or a "
+                "device.",
+                f"Heads up: {name} has been stuck for {waited:.0f} seconds, waiting on a disk or "
+                "a device at every check.",
+            )
+        return Line(f"{said} is running again.", f"{name} is running again.")
 
     def _gone(self, watch: Watch) -> bool:
         """Whether the watched window is closed (or now another program's): its watch ends.
@@ -840,7 +932,7 @@ class ScreenWatch:
             raise _AbandonedError  # a request began meanwhile: this answer is not worth saying
         return frame, verdict
 
-    def _failed(self, watch: Watch, why: str) -> str | None:
+    def _failed(self, watch: Watch, why: str) -> Line | None:
         """Count a check that did not finish; three in a row end the watch, said once."""
         if not watch.active:
             return None
@@ -850,4 +942,6 @@ class ScreenWatch:
             return None
         if not self._finish(watch, "failed"):
             return None
-        return f"I can't check the screen for {watch.looking_for()} any more, so I've stopped."
+        return Line.plain(
+            f"I can't check the screen for {watch.looking_for()} any more, so I've stopped."
+        )

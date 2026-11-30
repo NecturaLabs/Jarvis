@@ -93,7 +93,8 @@ def test_a_listed_process_is_watched_without_pictures_or_the_model(tmp_path: Pat
 
     result = rig.listed_start()
 
-    assert "somegame (PID 4242)" in result.text
+    assert "Watching somegame" in result.text
+    assert "PID" not in result.text
     assert rig.tick() == []
     assert rig.judge.shown == []
 
@@ -114,7 +115,11 @@ def test_an_exit_is_said_once_and_ends_the_watch(rig: Rig) -> None:
 
     (line,) = rig.tick()
 
-    assert line == "Heads up: somegame (PID 4242) has exited: it closed, crashed or was killed."
+    assert line == "Heads up: somegame has exited. It closed, crashed or was killed."
+    assert (
+        rig.watch.written_lines[0]
+        == "Heads up: somegame (PID 4242) has exited: it closed, crashed or was killed."
+    )
     assert rig.tick() == []
     assert rig.watch.ready() is False
 
@@ -137,12 +142,10 @@ def test_stopped_and_running_again_are_each_said_once(rig: Rig) -> None:
     rig.listed_start()
     rig.set_state("T")
 
-    assert rig.tick() == [
-        "Heads up: somegame (PID 4242) is stopped, frozen until something resumes it."
-    ]
+    assert rig.tick() == ["Heads up: somegame is stopped, frozen until something resumes it."]
     assert rig.tick() == []
     rig.set_state("S")
-    assert rig.tick() == ["somegame (PID 4242) is running again."]
+    assert rig.tick() == ["somegame is running again."]
     assert rig.tick() == []
 
 
@@ -152,9 +155,10 @@ def test_waiting_on_a_disk_counts_as_stuck_only_after_a_while(rig: Rig) -> None:
 
     assert rig.tick(10) == []
     assert rig.tick(STUCK_S - 10) == []
-    assert "stuck for 30 seconds" in rig.tick(10)[0]
+    rig.tick(10)
+    assert "stuck for 30 seconds" in rig.watch.written_lines[0]
     rig.set_state("R")
-    assert rig.tick(10) == ["somegame (PID 4242) is running again."]
+    assert rig.tick(10) == ["somegame is running again."]
 
 
 def test_a_short_wait_on_a_disk_says_nothing(rig: Rig) -> None:
@@ -169,7 +173,7 @@ def test_a_short_wait_on_a_disk_says_nothing(rig: Rig) -> None:
 
 def test_the_same_process_is_not_watched_twice(rig: Rig) -> None:
     rig.listed_start()
-    with pytest.raises(OperationError, match="already watched"):
+    with pytest.raises(OperationError, match="already being watched"):
         rig.listed_start()
 
 
@@ -188,7 +192,7 @@ def test_process_watches_have_their_own_cap(rig: Rig) -> None:
 def test_it_ends_after_for_min(rig: Rig) -> None:
     rig.listed_start(for_min=1)
 
-    assert rig.tick(61) == ["My watch on somegame (PID 4242) is over."]
+    assert rig.tick(61) == ["My watch on somegame is over."]
 
 
 def test_a_pid_written_beside_its_listing_is_refused(rig: Rig) -> None:
@@ -199,7 +203,10 @@ def test_a_pid_written_beside_its_listing_is_refused(rig: Rig) -> None:
 
 
 def test_a_scheduled_job_sets_no_process_watch(rig: Rig) -> None:
-    with request_scope(foreign=False, scheduled=True), pytest.raises(OperationError, match="job"):
+    with (
+        request_scope(foreign=False, scheduled=True),
+        pytest.raises(OperationError, match="scheduled earlier"),
+    ):
         rig.start(pid=GAME)
 
 
@@ -250,10 +257,11 @@ def test_a_stop_breaks_the_wait_on_a_disk(rig: Rig) -> None:
     rig.set_state("T")
     assert "is stopped" in rig.tick(10)[0]
     rig.set_state("D")
-    assert rig.tick(10) == ["somegame (PID 4242) is running again."]  # resumed, if waiting
+    assert rig.tick(10) == ["somegame is running again."]  # resumed, if waiting
     assert rig.tick(10) == []  # the wait began again at the last check, not the first
     assert rig.tick(10) == []
-    assert "stuck for 30 seconds" in rig.tick(10)[0]
+    rig.tick(10)
+    assert "stuck for 30 seconds" in rig.watch.written_lines[0]
 
 
 def test_stuck_needs_three_checks_in_a_row_whatever_the_pace(rig: Rig) -> None:
@@ -261,7 +269,8 @@ def test_stuck_needs_three_checks_in_a_row_whatever_the_pace(rig: Rig) -> None:
     rig.set_state("D")
     assert rig.tick(300) == []
     assert rig.tick(300) == []  # two looks 300 s apart prove no wait of 300 s
-    assert "stuck for 600 seconds" in rig.tick(300)[0]
+    rig.tick(300)
+    assert "stuck for 600 seconds" in rig.watch.written_lines[0]
 
 
 def test_a_main_thread_that_ended_while_others_run_is_not_an_exit(rig: Rig) -> None:
