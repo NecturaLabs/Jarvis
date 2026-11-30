@@ -797,7 +797,10 @@ a request came from. Pausing or suspending clears the queue.
 PC-audio requests are separate from the conversation that your microphone and chat share.
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool is `safe`. `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
+tool is `strong` for a grant (it waits for the confirm key, even with `bypass_consent` on, because a
+caller's voice played through the speakers can reach the microphone and say a yes) and runs without a
+question for a revoke. Where there is no confirm key (the chat window, `jarvis ask`), a grant is refused.
+`jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
 The explicit grant stays on until you revoke it, including across service restarts.
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
@@ -1121,7 +1124,7 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority always waits for the key. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 

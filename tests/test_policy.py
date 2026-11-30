@@ -76,6 +76,28 @@ def test_an_override_never_takes_an_operation_below_its_lowest_class(
     assert decide(op, "stop", {"stop": override}, untrusted_in_context=False).verdict is expected
 
 
+def test_an_unasked_strong_call_runs_and_one_without_the_reason_waits_for_the_key() -> None:
+    op = _Op("authority", OpClass.STRONG)
+    lowered = decide(op, "authority", {}, untrusted_in_context=False, unasked="it only removes")
+    assert lowered.verdict is Verdict.RUN
+    assert lowered.unasked == "it only removes"
+    assert decide(op, "authority", {}, untrusted_in_context=False).verdict is Verdict.STRONG
+
+
+def test_an_unasked_strong_call_is_not_lowered_where_the_owner_set_the_class() -> None:
+    op = _Op("authority", OpClass.STRONG)
+    verdict = decide(
+        op, "authority", {"authority": "strong"}, untrusted_in_context=False, unasked="why"
+    ).verdict
+    assert verdict is Verdict.STRONG
+
+
+def test_an_unasked_strong_call_is_raised_to_confirm_by_outside_text() -> None:
+    op = _Op("authority", OpClass.STRONG)
+    decision = decide(op, "authority", {}, untrusted_in_context=True, unasked="why")
+    assert decision.verdict is Verdict.CONFIRM
+
+
 def test_invalid_override_falls_back_to_default() -> None:
     op = _Op("x", OpClass.CONFIRM)
     assert decide(op, "x", {"x": "whatever"}, untrusted_in_context=False).verdict is Verdict.CONFIRM
