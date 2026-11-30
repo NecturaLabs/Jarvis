@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Text on a web page or in a file can no longer make Jarvis forget your conversation without asking:
+  forgetting now counts as an action, so with consent asked it waits for your yes.
 - The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
   screenshot: under the owner's grant it can, as the docs for that grant already said.
 - Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player

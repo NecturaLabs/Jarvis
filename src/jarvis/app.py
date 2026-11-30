@@ -250,7 +250,8 @@ class Forgetter:
             {"type": "object", "properties": {}, "additionalProperties": False},
             self._run,
             default_class=OpClass.SAFE,
-            side_effect=False,
+            # It cannot be undone, so outside text (a page saying "forget") makes it ask first.
+            side_effect=True,
             spoken_summary=lambda _args: "forget our conversation",
         )
 
