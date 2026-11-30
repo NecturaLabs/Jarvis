@@ -820,11 +820,11 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"jarvis: setup value refused: {exc}", file=sys.stderr)
         return 2
     if updated.strata.mode != "local":
-        return _setup_split(args, updated)
-    return _setup_local(args, updated)
+        return _setup_split(args, updated, current)
+    return _setup_local(args, updated, current)
 
 
-def _setup_local(args: argparse.Namespace, updated: config.Config) -> int:
+def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
     if args.coding_run_config is not None and updated.strata.run_config != Path():
         coding = modes.effective(updated, "coding")
         try:  # a coding run config that cannot be served is refused before anything is saved
@@ -833,7 +833,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config) -> int:
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
-    config.save(updated)
+    config.save(updated, base=current)
     ensure_api_key(strata_key_file())
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
@@ -997,11 +997,11 @@ def _client_command(cfg: config.Config, target: str | None) -> str:
     )
 
 
-def _setup_split(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     try:
         if cfg.strata.mode == "backend":
-            return _setup_backend(args, cfg)
-        return _setup_remote(args, cfg)
+            return _setup_backend(args, cfg, current)
+        return _setup_remote(args, cfg, current)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
@@ -1012,7 +1012,7 @@ def _setup_split(args: argparse.Namespace, cfg: config.Config) -> int:
         return 2
 
 
-def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     if cfg.strata.tls_ca != Path():
         tls_context(cfg.strata.tls_ca)
     if not config.private_endpoint(cfg.strata.host()):
@@ -1027,7 +1027,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
         unit = services.write_voice_unit()
         if args.remote is not None:
             services.write_remote_key(cfg, key)
-        config.save(cfg)
+        config.save(cfg, base=current)
     _setup_workspace(cfg)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
     active = args.enable and _unit_state(JARVIS_UNIT) == "active"
@@ -1038,7 +1038,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
     return code
 
 
-def _setup_backend(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     command = _client_command(cfg, args.ssh_target)
     key_file = services.key_file(cfg)
     with modes.locked():
@@ -1050,7 +1050,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config) -> int:
         ensure_api_key(key_file)
         profile = services.write_strata_profile(cfg)
         unit = services.write_strata_unit(cfg, key_file)
-        config.save(cfg)
+        config.save(cfg, base=current)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
         print(_PLAIN_BACKEND)
@@ -1423,7 +1423,7 @@ def _set_shared(key: str, value: object) -> None:
         valid = config.Config.model_validate(changed.model_dump())
     except ValidationError as exc:
         raise config.ConfigError(_plain_refusal(exc)) from exc
-    config.save(valid)
+    config.save(valid, base=cfg)
     value = _text_of(value)
     audit = AuditLog(paths.audit_file())
     if key == "boundaries.bypass_consent":  # recorded as `jarvis consent` records it
@@ -1524,21 +1524,48 @@ def _chat_archive(keep: int) -> ChatArchive | None:
     return None
 
 
-def _save_chat_settings(chat: config.ChatConfig, followed: AgentModes | None = None) -> None:
-    """Write the chat's settings into the config file as it is now on disk, and audit them.
+def _save_chat_settings(
+    chat: config.ChatConfig,
+    followed: AgentModes | None = None,
+    known: config.ChatConfig | None = None,
+) -> None:
+    """Write what the owner changed in the chat's settings into the config file, and audit it.
 
-    `followed`, the running chat's modes, takes them too, so a change of mode keeps them.
+    `known` is the settings the window held before this change; only what `chat` changes from it
+    is written, on top of the file as it is now, so another command's change to another setting
+    stays. Without it, every setting that differs from the file is written.
+    `followed`, the running chat's modes, takes the settings too, so a change of mode keeps them.
     """
     if followed is not None:
         followed.restyle(chat)
     current = config.load()
-    config.save(current.model_copy(update={"chat": chat}))
-    was, now = current.chat.model_dump(), chat.model_dump()
+    held = current.chat if known is None else known
+    changes = {
+        key: getattr(chat, key)
+        for key in config.ChatConfig.model_fields
+        if getattr(chat, key) != getattr(held, key)
+    }
+    saved = current.chat.model_copy(update=changes)
+    config.save(current.model_copy(update={"chat": saved}), base=current)
+    was, now = current.chat.model_dump(), saved.model_dump()
     audit = AuditLog(paths.audit_file())
     for key in sorted(k for k in now if now[k] != was.get(k)):
         audit.record(
             "setting_changed", setting=f"chat.{key}", was=was.get(key), to=now[key], source="chat"
         )
+
+
+def _chat_settings_saver(
+    opened: config.ChatConfig, followed: AgentModes | None
+) -> Callable[[config.ChatConfig], None]:
+    """Return the chat window's save hook: each save writes what changed since the one before."""
+    known = [opened]
+
+    def save(chat: config.ChatConfig) -> None:
+        _save_chat_settings(chat, followed, known[0])
+        known[0] = chat  # only once it is saved, so a failed save is tried again with the next
+
+    return save
 
 
 def _screenshot_folders(home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
@@ -1895,7 +1922,7 @@ def _run_chat_window() -> int:
         status=lambda: _chat_status(cfg),
         details=lambda: _chat_details(cfg),
         stats=Sampler().sample,
-        save_settings=lambda chat: _save_chat_settings(chat, followed),
+        save_settings=_chat_settings_saver(cfg.chat, followed),
         system_prompt=_chat_prompt,
         tools=lambda: _tool_settings(config.load()),
         next_tool_setting=_next_tool_setting,
@@ -2085,7 +2112,8 @@ def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice
     failure: Exception | None = None
     if not cancelled():
         try:
-            config.save(voices.with_voice(config.load(), chosen.setting))
+            current = config.load()
+            config.save(voices.with_voice(current, chosen.setting), base=current)
         except (OSError, ValueError, config.ConfigError) as exc:
             log.warning("could not save voice %s: %s", chosen.choice, exc)
             failure = exc
@@ -4039,10 +4067,11 @@ def cmd_consent(args: argparse.Namespace) -> int:
     cfg = _load()
     if args.mode is not None:
         bypass = args.mode == "bypass"
+        before = cfg
         cfg = cfg.model_copy(
             update={"boundaries": cfg.boundaries.model_copy(update={"bypass_consent": bypass})}
         )
-        config.save(cfg)
+        config.save(cfg, base=before)
         AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
         _restart_if_running()
     print(CONSENT_SAID[cfg.boundaries.bypass_consent])
@@ -4075,8 +4104,8 @@ def cmd_speed(args: argparse.Namespace) -> int:
     cfg = _load()
     if args.value is not None:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
-        cfg = cfg.model_copy(update={"audio": audio})
-        config.save(cfg)
+        before, cfg = cfg, cfg.model_copy(update={"audio": audio})
+        config.save(cfg, base=before)
         _restart_if_running()
     print(f"speech speed: {cfg.audio.speech_speed:g}")
     return 0
@@ -4093,7 +4122,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        config.save(voices.with_voice(cfg, chosen.setting))
+        config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
         _restart_if_running()
         print(f"voice: {chosen.choice} ({chosen.summary})")
         return 0
@@ -4137,7 +4166,7 @@ def set_tool(
         raise config.ConfigError(msg)
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
     now = next(s for s in _tool_settings(changed) if s.name == name)
-    config.save(changed)
+    config.save(changed, base=cfg)
     AuditLog(paths.audit_file()).record(
         "tool_class_changed", op=name, was=found.state.value, to=now.state.value, source=source
     )
@@ -4203,7 +4232,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
         update["pc_audio_apps"] = []
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
     if update:
-        config.save(config.Config.model_validate(new.model_dump()))
+        config.save(config.Config.model_validate(new.model_dump()), base=cfg)
     if args.authority is not None:
         granted = args.authority == "on"
         try:
@@ -4239,7 +4268,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"jarvis: wake value refused: {exc}", file=sys.stderr)
         return 2
-    config.save(new)
+    config.save(new, base=cfg)
     print(f"wake word: {_wake_summary(new.audio)}")
     _print_wake_models(new)
     if new.audio.wake_engine == "azure" and not Path(new.audio.azure_keyword_model).is_file():

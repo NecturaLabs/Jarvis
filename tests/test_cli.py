@@ -4135,7 +4135,7 @@ def test_a_restart_that_fails_says_the_old_settings_still_hold(
 def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
 
-    def broken(_cfg: config.Config) -> None:
+    def broken(_cfg: config.Config, **_kwargs: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(config, "save", broken)
@@ -4173,6 +4173,23 @@ def test_the_chats_own_settings_are_audited_once_saved() -> None:
         ("chat.thinking", "none", "high", "chat"),
         ("chat.toolbar", True, False, "chat"),
     ]
+
+
+def test_the_chat_saves_only_the_settings_the_owner_changed() -> None:
+    config.save(config.Config())
+    opened = config.load().chat
+    config.save(
+        config.load().model_copy(update={"chat": opened.model_copy(update={"toolbar": False})})
+    )  # another command changed one while the window was open
+
+    chat = opened.model_copy(update={"thinking": "high"})
+    cli._save_chat_settings(chat, None, opened)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+
+    saved = config.load().chat
+    assert saved.thinking == "high"
+    assert saved.toolbar is False
+    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
+    assert [e["setting"] for e in events] == ["chat.thinking"]
 
 
 def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(

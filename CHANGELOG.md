@@ -455,6 +455,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis
+  voice` that ran while `jarvis consent ask` was saving could put consent back to bypassed. A save now writes
+  only what that command changed, and the chat's settings screen does the same. The same save is also
+  one at a time.
 - A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
   `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
   is still in coding mode and switches it back, or answers with why it cannot.
