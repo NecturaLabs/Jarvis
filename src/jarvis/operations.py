@@ -367,8 +367,9 @@ class Operation:
     is always asked about, even while the owner has consent bypassed
     (`boundaries.bypass_consent`), is refused for a request heard in PC audio, and is never lowered
     by `unasked` (ADR 0033).
-    `offered` says whether the model is offered the operation now (`chat_hand_off`, only while a
-    chat window is open); without it the operation is always offered.
+    `offered` says whether the model is offered the operation now; without it the operation is
+    always offered. A tool list that changes between requests makes the server read the whole
+    prompt again, so use it only for what changes rarely.
     `unasked` says, for one call's validated arguments, why that call needs no question although
     the operation is `confirm` ("a new file in the workspace"), or "" to ask as usual. The owner's
     own class for the operation, and outside text in the conversation, still win over it.

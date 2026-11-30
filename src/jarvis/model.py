@@ -395,7 +395,7 @@ class _Probes:
             self._status, self._at = status, now
 
 
-TODAY = "\nToday is "  # how the system prompt's last line begins (`date_line`)
+TODAY = "\nToday is "  # how the date line after the fixed prompt begins (`date_line`)
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MONTHS = (
     "January", "February", "March", "April", "May", "June",
@@ -409,7 +409,7 @@ def date_line(day: date) -> str:
 
 
 def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
-    """Return the `strata_prefix` mark: the system prompt and tools, up to its date line.
+    """Return the `strata_prefix` mark: the tools and the fixed system prompt, up to its date line.
 
     The date changes daily, so the pin ends just before it, and a new day reads only that line
     again rather than the whole prompt and every tool schema (Strata 0.1.70: a mark it cannot

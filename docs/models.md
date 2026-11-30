@@ -370,8 +370,12 @@ arguments, and the model still wrote an album title that starts with one of the 
 (`play_title_opener`): it spells such a word with other tokens when it must.
 
 Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`) on every request that
-sends tools. The prompt's last line is today's date, so the mark ends just before it (`{"message": 0, "chars": N}`,
-which Strata 0.1.70 takes): a new day reads only that line again, not the whole prompt and every tool schema. Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
+sends tools. Today's date follows the fixed prompt, and the project folder's and style's notes follow the date,
+so the mark ends just before the date (`{"message": 0, "chars": N}`, which Strata 0.1.70 takes): a new day, or a
+new style, reads only those lines again, not the whole prompt and every tool schema. Measured on 2026-12-01 with
+fresh agents on one server: the first request after the date changed reused 4,918 of its 4,953 prompt tokens
+(0.73 s, against 0.54 s warm). Before the notes moved after the date, the first request after a style change, and
+after a start (the read-ahead had no style note), reused nothing (5 to 8 s). Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
 Qwen3.6 engine in Strata 0.1.62 does not use that mark, so every request still reads the whole prompt. An engine that ignores the mark is harmless; the 4.5 s above is that cost.
 Strata's own tracker has it as [issue #5145](https://github.com/Niko1221/Strata/issues/5145): the Qwen3.6
 engine drops the mark and keeps no checkpoints between requests, which its author calls a new feature, not

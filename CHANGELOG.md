@@ -460,12 +460,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   failed, and if the model says it again you hear "Not all of that was done." after it. A reply that
   claims more deeds than the actions that succeeded is checked once the same way. More ways of saying
   something was done count as a claim ("Reminder set for five.", "Screenshot taken.", "The file has been
-  written."), and a short factual answer no longer does ("Created by Valve.", "Opened in 2015.").
+  written."), and a short factual answer no longer does ("Created by Valve.", "Opened in 2015."). A reply of
+  several lines, such as instructions you asked to hear, counts only by its first and last lines.
 - Asking to change the assistant's style no longer lets the model say the voice changed too: the style
   result says it does not change the voice. After a style or language change, callers heard in PC audio
   no longer get replies in the old style copied from what their call remembered.
 - A closing "If you meant something else, tell me and I'll look again." is dropped like other closing
   offers.
+- The first request after a style change, after Jarvis starts, or after a chat window opens or closes no longer
+  reads the whole prompt again (5 to 8 s on this PC): the style and project notes now follow the date line, after
+  what the model server keeps, the prompt read ahead at start holds the style note, and the hand-off to the chat
+  is always offered, saying when no chat window is open.
 - A question about a picture, sent with the request or from a screenshot Jarvis takes, is read at the
   highest thinking effort `thinking_max` allows, and the model is told that small text is easy to misread
   and to say when it is unsure. Screenshot reads of small game text were wrong with confidence until the

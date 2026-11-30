@@ -168,6 +168,7 @@ LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of 
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
 UNDONE = "That was not done."
 NOT_ALL = "Not all of that was done."
+MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
 NO_ANSWER = "I couldn't find an answer to that."
 # What a request stopped before its answer leaves in the conversation, after what it did.
 STOPPED = "(The owner stopped the request here.)"
@@ -435,6 +436,17 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
                 claim = False  # "Created by Valve.", "Opened in 2015.": a fact, not a report
             out.append((words, claim))
     return out or [(text, False)]
+
+
+def _report_of(reply: str) -> str:
+    """Return the part of a reply that could report a deed: all of it, or a document's ends.
+
+    A reply of more than `MAX_REPORT_LINES` lines is a document read out (the instructions
+    echoed, a list, a file): a line inside it that opens with a deed word ("Played songs go to
+    the queue") reports nothing, so only its first and last lines count.
+    """
+    lines = [line for line in reply.splitlines() if line.strip()]
+    return reply if len(lines) <= MAX_REPORT_LINES else f"{lines[0]}\n{lines[-1]}"
 
 
 def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
@@ -1608,7 +1620,7 @@ class Agent:
         minutes. With `modes`, the agent follows the mode Jarvis is in (the prompt, operations
         and limits given here are the normal mode's), and the model may ask to switch it. With
         `shared` (`[channels] shared`), the other channel's turns join this conversation before
-        each request, and this one's go to it. `today` gives the date the prompt's last line says.
+        each request, and this one's go to it. `today` gives the date the prompt's date line says.
         """
         super().__init__()
         self._model = model
@@ -1717,11 +1729,13 @@ class Agent:
         self._memory.budget = self._call.budget = self._memory_budget()
 
     def _instructions(self) -> str:
-        """Return the system prompt with the project folder's and the style's notes, if any.
+        """Return the system prompt, today's date, then the project folder's and style's notes.
 
-        Today's date is its last line, after everything the server keeps pinned (`date_line`).
+        The server keeps pinned everything before the date line (`date_line`): what changes, the
+        date each day and the notes whenever the owner changes them, comes after it, so a change
+        reads only those lines again, never the prompt and the tools.
         """
-        return self._system + self._folder + self._styled + date_line(self._today())
+        return self._system + date_line(self._today()) + self._folder + self._styled
 
     def _follow_style(self) -> None:
         """Take up the style the owner set since the last request (`jarvis.persona`).
@@ -1872,6 +1886,7 @@ class Agent:
         and dropped; no tool runs and nothing is remembered. Return whether the model answered.
         """
         thinking = self._limits.thinking
+        self._follow_style()  # the prompt the first request sends, style note and all
         began = self._clock()
         try:
             with self._modes.answering():  # no mode switch restarts the model under this call
@@ -2982,7 +2997,7 @@ class Agent:
             reply = f"{reply[:at].rstrip()} {LOOPED}"
         if turn.succeeded:
             return self._partial(turn, reply)
-        if not claims_action(reply):
+        if not claims_action(_report_of(reply)):
             return reply
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])

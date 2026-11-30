@@ -32,7 +32,7 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   names in one place and a test fails for an operation no group names, so a new tool cannot be left out.
   Nothing matches the owner's words against a group: the model reads the summaries and decides.
 - **Core** is what every request may need: `no_action`, `stay_quiet` and `chat_hand_off` (how Jarvis
-  answers; the hand-off only while a chat window is open, [ADR 0028](0028-voice-and-chat-as-two-channels.md)),
+  answers; the hand-off is refused while no chat window is open, [ADR 0028](0028-voice-and-chat-as-two-channels.md)),
   `think_harder` and `switch_model` (ways to go on; `switch_model` must be the first and only call of its reply, so a
   detour through `use_tools` would only cost a call), `read_skill` (since 2026-11-28, below) and `use_tools`.
   Everything else is a group.

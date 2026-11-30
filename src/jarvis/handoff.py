@@ -355,7 +355,8 @@ ABOUT = (
     "something for you to do, do that yourself and say the chat part is for a request of its "
     "own. Never for something to do yourself right now, however it is put: playing music, the "
     "volume, the time, a question or a task of the PC are yours to do, and they do not show in "
-    "the chat."
+    "the chat. It works only while a chat window is open; with none, it says so, and the request "
+    "is yours to do."
 )
 
 
@@ -411,5 +412,6 @@ def operation(deliver: Callable[[str], Sent] = send) -> Operation:
         {"type": "object", "properties": {}, "additionalProperties": False},
         run,
         spoken_summary=lambda _args: "send that to the chat",
-        offered=chat_open,
+        # Offered whether or not a window is open: a tool list that changed with the window made
+        # the next request read the whole prompt again (`send` refuses when none is open).
     )

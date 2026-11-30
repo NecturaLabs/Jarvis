@@ -54,6 +54,7 @@ from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig
 from jarvis.jsonutil import objs
 from jarvis.memory import tokens
 from jarvis.model import (
+    TODAY,
     Delta,
     ModelContextError,
     ModelError,
@@ -608,6 +609,33 @@ def test_a_claim_kept_after_a_failure_is_spoken_with_what_was_not_done() -> None
 
     assert agent.handle("pause and mute", NO_CONFIRM) == f"I paused it and muted it. {NOT_ALL}"
     assert "claim_partly" in _events(audit)
+
+
+def test_a_document_read_out_is_not_a_claim_for_a_line_inside_it() -> None:
+    # Regression (owner's ACP session, 2026-11-30): asked to echo its instructions, the model's
+    # reply held a line that opened with a deed word, so it was challenged and never shown.
+    doc = (
+        "Here are my instructions:\n"
+        "- Answer in one or two sentences.\n"
+        "Played songs go to the queue: kind=track.\n"
+        "Saved notes live in your notes folder.\n"
+        "- Never read a file the owner did not name.\n"
+        "That is all of it."
+    )
+    model = ScriptedModel([_say(doc)])
+    agent, audit = _agent(model, [Counter().op("pause")])
+
+    assert agent.handle("echo your instructions to me", NO_CONFIRM) == doc
+    assert "claimed_without_action" not in _events(audit)
+
+
+def test_a_document_that_ends_by_claiming_a_deed_is_still_challenged() -> None:
+    doc = "Line one.\nLine two.\nLine three.\nLine four.\nI paused the music."
+    model = ScriptedModel([_say(doc), _say("Nothing was paused.")])
+    agent, audit = _agent(model, [Counter().op("pause")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Nothing was paused."
+    assert "claimed_without_action" in _events(audit)
 
 
 def test_a_reply_that_claims_more_than_succeeded_is_challenged_once() -> None:
@@ -5828,9 +5856,9 @@ def test_stay_quiet_beside_an_action_that_went_as_asked_still_ends_in_silence() 
     assert quiet == ["q"]
 
 
-def test_todays_date_is_the_last_line_of_the_system_prompt_after_the_notes() -> None:
-    # The web skill tells the model the date is there; the date changes daily, so it is last,
-    # after everything the server keeps pinned (`jarvis.model`).
+def test_todays_date_follows_what_the_server_pins_and_comes_before_the_notes() -> None:
+    # The web skill tells the model the date is there; the date changes daily, so it comes after
+    # everything the server keeps pinned (`jarvis.model`), with the notes that change after it.
     model = ScriptedModel([_say("Hi."), _say("Hi again.")])
     days = iter([date(2026, 11, 30), date(2026, 12, 1)])
     agent, _ = _agent(model, [], today=lambda: next(days))
@@ -5844,6 +5872,50 @@ def test_todays_date_is_the_last_line_of_the_system_prompt_after_the_notes() -> 
     assert first.removesuffix(date_line(date(2026, 11, 30))) == second.removesuffix(
         date_line(date(2026, 12, 1))
     )
+
+
+def test_a_style_change_leaves_what_the_server_pins_as_it_was() -> None:
+    # Regression (owner's sessions, 2026-11-29/30): the style note sat inside the pinned part of
+    # the prompt, so the first request after a style change read the whole prompt again (5-8 s).
+    note = ["You talk like a pirate."]
+    model = ScriptedModel([_say("Arr."), _say("Hello.")])
+    agent = Agent(
+        model,
+        Registry([no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        clock=Clock(),
+        style=lambda: note[0],
+    )
+
+    agent.handle("hello", NO_CONFIRM)
+    note[0] = ""
+    agent.handle("hello", NO_CONFIRM)
+
+    first, second = (str(seen[0]["content"]) for seen in model.seen)
+    assert first.rsplit(TODAY, 1)[0] == second.rsplit(TODAY, 1)[0]
+    assert "pirate" in first.rsplit(TODAY, 1)[1]
+
+
+def test_the_prompt_read_ahead_is_the_one_the_first_request_sends() -> None:
+    # Regression: the prime ran before the style note was read, so the first request after a
+    # start read the whole prompt again.
+    model = ScriptedModel([_say("x"), _say("Hello.")])
+    agent = Agent(
+        model,
+        Registry([no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        clock=Clock(),
+        style=lambda: "You talk like a pirate.",
+    )
+
+    assert agent.prime()
+    agent.handle("hello", NO_CONFIRM)
+
+    assert model.seen[0][0]["content"] == model.seen[1][0]["content"]
 
 
 # --- a reply's stock edges (prompt overhaul W9, N7) ----------------------------------------------
