@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent import Limits
-    from jarvis.config import Config
+    from jarvis.config import Config, PersonaConfig
 
 MAX_FILE_BYTES = 256 * 1024
 HIDDEN = "(hidden)"
@@ -41,6 +41,17 @@ _DETAIL = {
     "condensed": "condensed (each request, its reply, actions and look-ups)",
     "full": "in full (with its tool calls and their results)",
 }
+
+
+def persona_line(persona: PersonaConfig) -> str:
+    """Return who Jarvis is set to be: its personality, traits and form of address."""
+    line = f"Personality: {persona.personality or 'none set'}."
+    traits = persona.all_traits()
+    if traits:
+        line += f" Traits: {'; '.join(traits)}."
+    if persona.address:
+        line += f' Addresses the owner as "{persona.address}" now and then.'
+    return line
 
 
 def jarvis_files(config: Config) -> dict[str, Path]:
@@ -205,6 +216,7 @@ def facts(config: Config, channel: str, limits: Limits) -> str:
             f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software under"
             f" GPL-3.0-or-later, {where}."
         ),
+        persona_line(config.persona),
         f"This conversation: the {channel}; replies are {replies}.",
         *_model_lines(config),
         f"Speech to text: Voxtype, model {audio.transcribe_model}{engine}.",

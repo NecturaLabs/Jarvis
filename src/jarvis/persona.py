@@ -14,9 +14,16 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+)
 from jarvis.policy import OpClass
 from jarvis.speechlang import LANGUAGES, language_name
+from jarvis.wording import owner_only
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,25 +33,27 @@ MAX_STYLE = 300
 log = logging.getLogger(__name__)
 
 
-def style_note(style: str) -> str:
-    """Return the system prompt's note for `style`, or "" for none."""
-    if not style:
-        return ""
-    return (
-        "\n\nFor now the owner asked you to talk in this style: "
-        f"{style}\nKeep to it in every reply until they ask you to stop, and do not announce it. "
-        "It changes only how you word things, never what you do: the same tools, rules and "
-        "confirmations apply, you never claim to be a real person, and you still keep replies "
-        "short."
-    )
+def style_note(style: str, language: str = "") -> str:
+    """Return the system prompt's note for a passing `style` and reply `language`, "" for none.
 
-
-def described(style: str, language: str) -> str:
-    """Return `style` with the language the owner chose to be answered in, for `style_note`."""
-    if language not in LANGUAGES:
-        return style
-    written = f"Write every reply in {language_name(language)}."
-    return f"{style} {written}" if style else written
+    The language has a line of its own, so it reads as the language to answer in rather than as
+    part of a style, and says the prompt's English examples show only the register.
+    """
+    note = ""
+    if style:
+        note += (
+            "\n\nFor now the owner asked you to talk in this style: "
+            f"{style}\nKeep to it in every reply until they ask you to stop, and do not announce "
+            "it. It changes only how you word things, never what you do: the same tools, rules "
+            "and confirmations apply, you never claim to be a real person, and you keep to the "
+            "reply length asked for above."
+        )
+    if language in LANGUAGES:
+        note += (
+            f"\n\nReply in {language_name(language)}, spoken and written, until the owner asks "
+            "for English again. The examples above are in English only to show the register."
+        )
+    return note
 
 
 class PersonaStore:
@@ -72,13 +81,9 @@ class PersonaStore:
         language = self._kept().get("language")
         return language if isinstance(language, str) and language in LANGUAGES else ""
 
-    def described(self) -> str:
-        """Return the style with the chosen language, as the system prompt's note holds it."""
-        kept = self._kept()
-        style = kept.get("style")
-        return described(
-            style.strip()[:MAX_STYLE] if isinstance(style, str) else "", self.language()
-        )
+    def note(self) -> str:
+        """Return the system prompt's note for the style and language kept now (`style_note`)."""
+        return style_note(self.style(), self.language())
 
     def save(self, style: str, language: str = "") -> None:
         """Keep `style` and `language` (both empty removes them)."""
@@ -95,26 +100,25 @@ class PersonaStore:
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()
         if request is None or not request.may_act_for_owner or request.scheduled:
-            msg = "Only the owner's own request can change how Jarvis talks."
-            raise OperationError(msg)
-        style = str(args["style"]).strip()
-        # Left out, the language stays as it is; "" is English again.
+            raise OperationRefusedError(owner_only("change how you talk"))
+        # Left out, the style and the language each stay as they are; "" ends them.
+        style = str(args["style"]).strip() if "style" in args else self.style()
         language = str(args["language"]) if "language" in args else self.language()
         try:
             self.save(style, language)
         except OSError as exc:
-            msg = "Could not keep the style."
+            msg = "the style could not be saved. Tell the owner in a few words."
             raise OperationError(msg) from exc
-        if language:
+        if language and "language" in args:
             return Result(
-                f"From your next reply on you write and speak {language_name(language)}. Answer "
-                "the request in it now, without saying that you switched."
+                f"From now on you write and speak {language_name(language)}. Answer this "
+                "request in it, without saying that you switched."
             )
-        if not style:
+        if not style and not language:
             return Result("Back to your own way of talking. Say so in a few words or not at all.")
         return Result(
-            "The style holds from your next reply on. Answer the request in it now, without "
-            "saying that you switched."
+            "From now on you talk in that style. Answer this request in it, without saying that "
+            "you switched."
         )
 
     def operation(self) -> Operation:
@@ -123,7 +127,8 @@ class PersonaStore:
             "set_persona",  # NAME, written out for the product-rule scan
             "Change how you talk when the owner asks you to act, talk or sound like someone or "
             "some way, or to speak another language, for now; it holds until they ask you to "
-            "stop. Pass an empty style and an empty language to go back to your own.",
+            "stop. Pass only what changes; an empty style and an empty language go back to "
+            "your own.",
             {
                 "type": "object",
                 "properties": {
@@ -132,7 +137,8 @@ class PersonaStore:
                         "maxLength": MAX_STYLE,
                         "description": (
                             "The style in a few words: who or what to sound like and how (their "
-                            "energy, slang, catchphrases), or empty to stop."
+                            "energy, slang, catchphrases), or empty to stop. Leave it out to keep "
+                            "the current one."
                         ),
                     },
                     "language": {
@@ -146,7 +152,6 @@ class PersonaStore:
                         ),
                     },
                 },
-                "required": ["style"],
                 "additionalProperties": False,
             },
             self._run,
