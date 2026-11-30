@@ -270,6 +270,33 @@ def test_a_place_is_taken_at_the_time_the_lock_is_won_not_when_the_wait_began(
     assert json.loads(path.read_text(encoding="ascii")) == {"taken": [started + 100]}
 
 
+def test_a_place_counted_only_by_the_process_is_dated_after_the_wait_too(tmp_path: Path) -> None:
+    # The shared file stays locked, so only the process's own count takes the place: it is dated
+    # when the wait for the file ended, not when it began.
+    clock = Clock()
+    path = tmp_path / "actions.json"
+    path.write_text(json.dumps({"taken": []}), encoding="ascii")
+    rate = ActionRate(path, limit=1, window_s=600.0, clock=clock, lock_wait_s=0.3)
+    started = clock.now
+    holder = os.open(path, os.O_RDWR)
+    fcntl.flock(holder, fcntl.LOCK_EX)
+
+    def wait_passes() -> None:
+        time.sleep(0.05)
+        clock.now += 100  # the wait took 100 s of wall-clock time
+
+    thread = threading.Thread(target=wait_passes)
+    thread.start()
+    try:
+        assert rate.take()
+        thread.join()
+        clock.now = started + 650  # 550 s after the place was taken: still in the window
+        assert rate.full()
+    finally:
+        thread.join()
+        os.close(holder)
+
+
 def test_processes_taking_places_at_once_never_take_more_than_the_limit(tmp_path: Path) -> None:
     path = tmp_path / "actions.json"
     limit, workers, tries = 25, 8, 10

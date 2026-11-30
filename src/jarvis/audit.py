@@ -7,8 +7,8 @@ again. What a write puts in a file is not in it: the agent records such argument
 a length (`Operation.hashed`). Token-shaped secrets in any field (a key in a file Jarvis read) are
 masked before the event is written or handed to a watcher (`jarvis.redact`). Recording never fails
 the caller: an event that cannot be written goes to the service log instead, and so does one that
-waits more than `lock_wait_s` for the log's lock (another process holding it), so a stuck writer
-never stalls a request.
+waits more than `lock_wait_s` for the log's lock (another process holding it). A stuck writer so
+costs each event that wait once, never an endless one.
 """
 
 import contextlib

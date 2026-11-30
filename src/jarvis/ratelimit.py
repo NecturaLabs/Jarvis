@@ -81,6 +81,7 @@ class ActionRate:
                     allowed = shared and own
                 except OSError as exc:
                     log.warning("the action count in %s could not be used: %s", self._path, exc)
+                    now = self._clock()  # after the wait, which may have run its whole length
             if allowed and take:
                 self._own.append(now)
             return allowed
