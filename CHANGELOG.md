@@ -452,6 +452,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Commands from `run_command` and `pc_shell` are now read the way bash reads them, so Jarvis asks
+  first even with consent bypassed. Before, a `#` inside a word hid the rest of the command, as did
+  a second `find -exec`, a command name held in a variable, a command passed to a wrapper as one
+  string (`watch 'sudo reboot'`), a shell reading from a pipe, and `python -c`. Any command Jarvis
+  cannot read for certain now needs your yes. Missing system, git and publishing commands were
+  added. In coding mode, a command asked for after Jarvis read a page, file or issue is asked
+  about, not run. Inside the sandbox, git's settings and hooks are read-only, so a command cannot
+  plant something that runs at your next `git status`. A scheduled job can no longer run a
+  `pc_shell` command.
 - Screen watches (`pc_watch`, `pc_watches`, `pc_watch_stop`) are offered by the running voice service. They
   were built only for an untagged agent, so `jarvis run` never offered them. While a watch waits at the lock
   screen, Jarvis asks whether the screen is locked less often the longer it stays locked, up to once a
