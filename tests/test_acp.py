@@ -767,9 +767,25 @@ def test_an_announcement_between_prompts_waits_and_leads_the_next_reply() -> Non
 
         client.response(client.prompt(session, text("hello")))
 
-        assert client.said() == "Jarvis: Reminder: take the bread out\n\nHere you go."
+        assert client.said() == "Jarvis: take the bread out\n\nHere you go."
         assert pending(client, session) == []
         assert client.agent.calls == [("hello", [])]  # the announcement is not part of the request
+
+
+def test_a_reminder_line_has_the_label_jarvis_only_once() -> None:
+    feed = FakeFeed()
+    with Client(FakeAgent(lambda _t, _h, _p: "Here you go."), follow=lambda: feed) as client:
+        session = client.start()
+        feed.push("Reminder: take the bread out")
+        feed.push("Reminder: check the build", "watch")
+        until(lambda: len(pending(client, session)) == 2, "both announcements arrived")
+
+        client.response(client.prompt(session, text("hello")))
+
+        said = client.said()
+        assert "Jarvis: take the bread out" in said
+        assert "Jarvis: Reminder: check the build" in said  # only a reminder loses its label
+        assert "Jarvis: Reminder: take the bread out" not in said
 
 
 def test_an_announcement_during_a_request_is_written_after_its_reply_not_inside_it() -> None:
@@ -807,7 +823,7 @@ def test_every_open_session_gets_an_announcement() -> None:
         client.response(client.prompt(first, text("hi")))
         client.response(client.prompt(second, text("hi")))
 
-        assert client.said().count("Jarvis: Reminder: stretch") == 2
+        assert client.said().count("Jarvis: stretch") == 2
 
 
 def test_an_announcement_that_came_during_a_question_is_written_before_the_answer_runs() -> None:
@@ -821,7 +837,7 @@ def test_an_announcement_that_came_during_a_question_is_written_before_the_answe
         client.response(client.prompt(session, text("yes")))
 
         said = client.said()
-        assert said.index("Jarvis: Reminder: stretch") < said.index("Closed it.")
+        assert said.index("Jarvis: stretch") < said.index("Closed it.")
         assert ran == ["closed"]
 
 
@@ -1279,12 +1295,12 @@ def test_a_pushed_line_answered_busy_goes_back_to_wait_for_the_next_reply() -> N
         running = client.prompt(session, text("go"))
         until(lambda: bool(client.agent.calls), "the request began")
 
-        busy = client.response(client.prompt(session, text("PUSHED:ok:Reminder: tea")))
+        busy = client.response(client.prompt(session, text("PUSHED:ok:tea")))
         release.set()
         client.response(running)
 
         assert busy["error"]["code"] == acp.BUSY
-        assert "Jarvis: Reminder: tea" in client.said()  # not lost: it follows the reply
+        assert "Jarvis: tea" in client.said()  # not lost: it follows the reply
 
 
 def test_busy_delivery_before_push_returns_preserves_its_pending_copy(
@@ -1332,7 +1348,7 @@ def test_busy_delivery_before_push_returns_preserves_its_pending_copy(
             allow_reply.set()
         client.response(running)
 
-    assert client.said() == f"Done.{acp.SEPARATOR}Jarvis: Reminder: tea"
+    assert client.said() == f"Done.{acp.SEPARATOR}Jarvis: tea"
 
 
 def test_a_forged_prompt_answered_busy_is_audited_all_the_same() -> None:

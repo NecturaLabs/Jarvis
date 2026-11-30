@@ -1361,8 +1361,9 @@ is said after.
 `jarvis acp` can show an announcement (a reminder) as soon as it is
 made, once you turn `push_to_t3` on, by sending it into the newest open T3 Code thread of the project a session was opened in whose
 provider runs `jarvis acp` or `jarvis acp --coding`, with T3 Code's own `t3 thread send`. The thread's turn comes back to `jarvis acp`
-carrying a tag only Jarvis can make, and Jarvis answers it with the line itself: no model, no tool. A reminder on time arrives
-without its "Reminder: " label, as "Jarvis: <what you asked to be reminded of>".
+carrying a tag only Jarvis can make, and Jarvis answers it with the line itself: no model, no tool. A reminder on time is shown
+without its "Reminder: " label, as "Jarvis: <what you asked to be reminded of>", in the pushed message, in
+`jarvis acp`'s own line and in the chat window.
 
 ```toml
 [acp]

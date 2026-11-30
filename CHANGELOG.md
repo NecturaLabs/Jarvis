@@ -455,9 +455,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- A reminder that Jarvis pushes into a T3 Code thread (`[acp] push_to_t3`) no longer reads "Jarvis: Reminder:
-  ..." with the label twice: the thread gets "Jarvis: ..." and the words of the reminder. A reminder that is
-  late still says how late. The tag and the message format are unchanged.
+- A reminder shown in a text front end no longer reads "Jarvis: Reminder: ..." with the label twice: the chat
+  window, the line `jarvis acp` writes into a T3 Code reply, and the message pushed into a T3 Code thread
+  (`[acp] push_to_t3`) all show "Jarvis: ..." and the words of the reminder. A reminder that is late still says
+  how late. The pushed message's tag and format are unchanged.
 - A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
   program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
   identity instead of by address or PID, both of which get reused, so a call can no longer close or stop

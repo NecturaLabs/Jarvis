@@ -39,6 +39,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList, Static
 
+from jarvis import announce
 from jarvis.acpstore import ForgetError, forget_kept
 from jarvis.activity import (
     VOICE_VIA,
@@ -744,7 +745,7 @@ class ChatApp(App[None]):
                     self._announce_feed = feed
                     try:
                         for item in feed:
-                            self._from_worker(self._note, f"Jarvis: {item.text}")
+                            self._from_worker(self._note, f"Jarvis: {announce.written(item)}")
                     except OSError, ValueError:
                         log.info("the announcements stopped", exc_info=True)
                     finally:

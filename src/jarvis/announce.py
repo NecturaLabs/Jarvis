@@ -73,6 +73,17 @@ class Announcement:
         return cls(number, float(at), kind, text)
 
 
+def written(item: Announcement) -> str:
+    """Return the words a text front end shows after its own "Jarvis:" label.
+
+    A reminder on time drops its "Reminder: " label, since "Jarvis: Reminder: ..." reads as the
+    label twice; a late reminder and every other kind keep their words.
+    """
+    if item.kind == REMINDER and item.text.startswith(REMINDER_LABEL):
+        return item.text.removeprefix(REMINDER_LABEL).strip() or item.text
+    return item.text
+
+
 class Subscription:
     """What one subscriber has been sent and not yet taken: a bounded queue of announcements."""
 

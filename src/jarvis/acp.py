@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis.activity import call_target, describe, progress_label
 from jarvis.agent import Declined, Hooks, NoReason, Progress
-from jarvis.announce import Announcement
+from jarvis.announce import Announcement, written
 from jarvis.config import EFFORTS
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
@@ -483,7 +483,7 @@ class AcpServer:
             if note is None:
                 continue  # a push took care of this one
             if not self._write(
-                session, run, f"{SEPARATOR if run.total else ''}Jarvis: {note.text}"
+                session, run, f"{SEPARATOR if run.total else ''}Jarvis: {_shown(note)}"
             ):
                 return
             with session.lock:
@@ -1166,7 +1166,9 @@ class AcpServer:
                     waiting = session.pending.get((note.id, note.at))
                     # Keep the full words, but replace the copy the push worker may remove.
                     session.keep(
-                        Delivery(note.id, note.at, note.text if waiting is None else waiting.text)
+                        Delivery(
+                            note.id, note.at, note.text if waiting is None else _shown(waiting)
+                        )
                     )
                 self._error(request_id, BUSY, "a request is still being answered")
                 return
@@ -1366,6 +1368,11 @@ def _is_clear(blocks: list[dict[str, Any]]) -> bool:
         and blocks[0].get("type") == "text"
         and str(blocks[0].get("text", "")).strip().casefold() == CLEAR
     )
+
+
+def _shown(note: Announcement | Delivery) -> str:
+    """Return the words a session writes after its "Jarvis:" label for a kept announcement."""
+    return written(note) if isinstance(note, Announcement) else note.text
 
 
 def _words(blocks: list[dict[str, Any]]) -> str:
