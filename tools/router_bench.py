@@ -644,6 +644,10 @@ STUBS: dict[str, Stub] = {
     ),
     "spotify_like": _say("Liked."),
     "spotify_library": _say("Library changed."),
+    "spotify_playlists": _say(
+        "Your playlists (3): Rock Classics (120 songs); Chill (40 songs); Gym (25 songs).",
+        Origin.SPOTIFY,
+    ),
     "spotify_now_playing": _say(
         "Now playing: One More Time by Daft Punk (Discovery), 1:12 of 5:20, volume 60%.",
         Origin.SPOTIFY,
