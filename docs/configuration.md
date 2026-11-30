@@ -803,8 +803,8 @@ It applies only to the source configuration you granted. Any caller or recording
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
 and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
-grant, callers may never change the volume, and may close a window or stop a program only when a
-request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
+grant, callers may never change the volume, and may move, close or otherwise change a window, or
+stop a program, only when a request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.

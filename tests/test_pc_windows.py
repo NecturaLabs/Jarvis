@@ -10,9 +10,16 @@ import pytest
 from jarvis.agent import Agent, Hooks
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
-from jarvis.operations import OperationError, Registry, Result, current_request, request_scope
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    Registry,
+    Result,
+    current_request,
+    request_scope,
+)
 from jarvis.pc import windows as windows_module
-from jarvis.pc.spawned import CallerSpawns
+from jarvis.pc.spawned import CallerSpawns, WindowId
 from jarvis.pc.windows import Monitor, Win, WindowOps
 from jarvis.policy import OpClass, Origin
 
@@ -281,7 +288,7 @@ def test_a_call_may_close_only_a_window_it_opened(desktop: FakeDesktop) -> None:
             OperationError, match="can close only a window that was opened from PC audio"
         ):
             ops.bind_close({"window": 2})
-        spawns.add("0xa2", 0)
+        spawns.add(desktop.open[1].identity, since=0)
         result = ops.close(ops.bind_close({"window": 2}))
 
     assert result.ok
@@ -420,9 +427,11 @@ def test_a_fullscreen_window_is_never_closed(desktop: FakeDesktop) -> None:
     assert desktop.ran == []
 
 
-def test_close_refuses_a_window_whose_title_changed_since_the_question(
+def test_close_refuses_a_window_whose_title_changed_since_the_question_without_a_stable_id(
     desktop: FakeDesktop,
 ) -> None:
+    # Without Hyprland's stable id the title is the only sign another window took the address.
+    desktop.open = [replace(w, stable="") for w in desktop.open]
     ops = _ops(desktop)
     with request_scope(foreign=False):
         seen(ops)
@@ -640,6 +649,7 @@ def test_a_window_that_is_gone_names_it_as_process_text_with_the_step_beside_it(
 
 
 def test_a_changed_title_is_never_repeated_back_to_the_model(desktop: FakeDesktop) -> None:
+    desktop.open = [replace(w, stable="") for w in desktop.open]
     ops = _ops(desktop)
     with request_scope(foreign=False):
         seen(ops)
@@ -682,3 +692,98 @@ def test_a_refusal_for_a_request_heard_in_pc_audio_says_so_and_who_can_ask(
         "only the owner's own request can change a window, and this request was heard in PC "
         "audio. Say that only the owner can ask for this."
     )
+
+
+# --- what a request heard in PC audio may do (PCD-1, PCD-2, PCD-8) ---------------------------
+
+
+def _caller_ops(desktop: FakeDesktop, spawns: CallerSpawns) -> WindowOps:
+    clock = iter(range(1000))
+    return WindowOps(
+        desktop, clock=lambda: float(next(clock)), sleep=lambda _s: None, spawns=spawns
+    )
+
+
+def _no_process_clock() -> CallerSpawns:
+    return CallerSpawns(started=lambda _pid: None, now=lambda: 0)
+
+
+def test_a_call_may_not_close_the_owners_window_at_an_address_its_own_window_had() -> None:
+    # The call opened a firefox at 0xa2 and it closed; Hyprland gave the address to the owner's.
+    spawns = _no_process_clock()
+    spawns.add(WindowId("0xa2", "1f", "firefox", 4321), since=0)
+    owners = replace(make_window("0xa2", "firefox", "2", pid=5555), title="an unsaved form")
+    desktop = FakeDesktop(open=[owners])
+    ops = _caller_ops(desktop, spawns)
+
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        with pytest.raises(OperationRefusedError, match="can close only a window that was opened"):
+            ops.bind_close({"window": 1})
+
+    assert desktop.open == [owners]
+
+
+@pytest.mark.parametrize(
+    ("action", "workspace"),
+    [("move", "9"), ("fullscreen_on", None), ("focus", None), ("float_on", None)],
+)
+def test_a_call_may_change_only_a_window_it_opened(action: str, workspace: str | None) -> None:
+    spawns = _no_process_clock()
+    mine = make_window("0xa1", "kitty", "2")
+    owners = make_window("0xa2", "firefox", "3")
+    desktop = FakeDesktop(open=[mine, owners])
+    spawns.add(mine.identity, since=0)
+    ops = _caller_ops(desktop, spawns)
+    args: dict[str, object] = {"action": action}
+    if workspace is not None:
+        args["workspace"] = workspace
+
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        with pytest.raises(OperationRefusedError, match="can change only a window that was opened"):
+            ops.bind({"window": 2, **args})
+        result = ops.act(ops.bind({"window": 1, **args}))
+
+    assert result.ok
+    assert next(w for w in desktop.open if w.address == "0xa2") == owners
+
+
+def test_a_window_at_the_listed_address_with_another_stable_id_is_not_the_listed_one() -> None:
+    desktop = FakeDesktop(open=[make_window("0xa1", "kitty", "2")])
+    ops = _ops(desktop)
+
+    with request_scope(foreign=False):
+        seen(ops)
+        # It closed, and another kitty window got the same address before the call ran.
+        desktop.open = [replace(make_window("0xa1", "kitty", "2"), stable="99")]
+        with pytest.raises(OperationError, match="no longer open"):
+            _act(ops, window=1, action="move", workspace="5")
+
+    assert desktop.open[0].workspace == "2"
+
+
+def test_a_window_whose_title_changed_while_the_owner_was_asked_is_still_closed() -> None:
+    desktop = FakeDesktop(open=[make_window("0xa1", "firefox", "2")])
+    ops = _ops(desktop)
+
+    with request_scope(foreign=False):
+        seen(ops)
+        bound = ops.bind_close({"window": 1})
+        desktop.open = [replace(desktop.open[0], title="another tab")]  # same window, same id
+        result = ops.close(bound)
+
+    assert result.ok
+    assert desktop.open == []
+
+
+def test_a_listing_forgets_the_windows_a_call_opened_that_are_gone() -> None:
+    spawns = _no_process_clock()
+    gone = WindowId("0xa9", "a9", "kitty", 0)
+    spawns.add(gone, since=0)
+    ops = _caller_ops(FakeDesktop(open=[make_window("0xa1", "kitty", "2")]), spawns)
+
+    with request_scope(foreign=False):
+        seen(ops)
+
+    assert not spawns.opened_window(gone)

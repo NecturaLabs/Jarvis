@@ -457,6 +457,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
+  program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
+  identity instead of by address or PID, both of which get reused, so a call can no longer close or stop
+  something of yours that took over an old address or PID, or a program that was already running.
+- Stopping a program is refused when one of its windows shares a workspace with another program's
+  fullscreen window, as closing that window already was (a game there can crash). The fullscreen
+  program itself can still be stopped.
+- Closing a window no longer fails just because its title changed while you were asked (a browser tab,
+  say), when Hyprland gives the window a stable id that proves it is the same window.
+- A process watch no longer says a program exited when its process entry merely could not be read; that
+  counts as a failed check. A program that exits in the middle of a check is reported as exited.
+- Opening a program stops waiting for its window as soon as you talk over Jarvis or hush it, and asking
+  to open a program that is already open on another workspace now offers to move that window.
+
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
   ("Perfect." three times), instead of being cut short as if the model were repeating itself.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,

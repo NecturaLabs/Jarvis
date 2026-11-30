@@ -17,7 +17,7 @@ from jarvis.operations import (
 from jarvis.pc import hyprland
 from jarvis.pc.apps import OPEN_WAIT_S, SPECIAL, AppOps, HyprlandCompositor, Placed
 from jarvis.pc.desktopapps import installed_apps
-from jarvis.pc.spawned import CallerSpawns
+from jarvis.pc.spawned import CallerSpawns, WindowId
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -503,7 +503,7 @@ def test_a_program_a_call_opens_is_one_the_call_may_close(tmp_path: Path) -> Non
     with request_scope(foreign=True, delegated=True):
         op.run(validate_args(op, {"app": "discord", "where": "3"}))
 
-    assert any(spawns.opened_window(w.address) for w in fake.open)
+    assert any(spawns.opened_window(w.identity) for w in fake.open)
 
 
 def test_a_fullscreen_programs_class_reaches_the_model_as_process_data() -> None:
@@ -560,3 +560,67 @@ def test_a_close_match_of_an_installed_program_is_outside_text(tmp_path: Path) -
         result = op.run(validate_args(op, {"app": "discordd", "where": "3"}))
 
     assert result.origin is Origin.PROCESS  # the name came from a desktop entry, not the owner
+
+
+def test_a_hush_ends_the_wait_for_a_window() -> None:
+    clock = Clock()
+    fake = FakeHyprland(opens_on=None)
+    (op,) = _ops(fake, clock).operations()
+
+    with request_scope(foreign=False, cancelled=lambda: True):
+        result = op.run(validate_args(op, {"app": "spotify", "where": "2"}))
+
+    assert result.text.startswith("Uncertain: spotify was started, but the wait for its window")
+    assert result.acted
+    assert clock.now < 1000.0 + OPEN_WAIT_S  # it did not wait the whole time
+
+
+def test_an_open_program_elsewhere_is_offered_to_be_moved() -> None:
+    fake = FakeHyprland(open=[Placed("0x1", "5", "Spotify", "Spotify")])
+    (op,) = _ops(fake).operations()
+
+    with request_scope(foreign=False):
+        result = op.run(validate_args(op, {"app": "spotify", "where": "3"}))
+
+    assert result.text == "spotify is already open on workspace 5; nothing was opened."
+    assert "pc_window" in result.note
+
+
+def test_an_open_program_where_the_owner_asked_is_not_offered_a_move() -> None:
+    fake = FakeHyprland(open=[Placed("0x1", "3", "Spotify", "Spotify")])
+    (op,) = _ops(fake).operations()
+
+    with request_scope(foreign=False):
+        result = op.run(validate_args(op, {"app": "spotify", "where": "3"}))
+
+    assert not result.note
+
+
+def test_hyprland_gives_each_window_its_stable_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    clients: list[dict[str, object]] = [
+        {
+            "address": "0x1",
+            "class": "kitty",
+            "title": "t",
+            "workspace": {"name": "2"},
+            "stableId": "1f",
+            "pid": 7,
+        },
+        {
+            "address": "0x2",
+            "class": "kitty",
+            "title": "t",
+            "workspace": {"name": "2"},
+            "stableId": "not hex!",
+        },
+    ]
+
+    def listing(_what: bytes, _timeout: float = 0.0) -> list[dict[str, object]]:
+        return clients
+
+    monkeypatch.setattr(hyprland, "listing", listing)
+
+    first, second = HyprlandCompositor.windows()
+
+    assert first.identity == WindowId("0x1", "1f", "kitty", 7)
+    assert not second.stable

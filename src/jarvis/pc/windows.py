@@ -38,7 +38,7 @@ from jarvis.operations import (
 from jarvis.pc import hyprland
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis.pc.ownerrequest import not_owner_because
-from jarvis.pc.spawned import SPAWNS, CallerSpawns
+from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ VERIFY_S = 1.5  # how long an action is read back before it is said not to have 
 CLOSE_WAIT_S = 3.0
 POLL_S = 0.1
 _ADDRESS = re.compile(r"0x[0-9a-f]{1,16}")
-STABLE_ID = re.compile(r"[0-9a-f]{1,16}")
+STABLE_ID = hyprland.STABLE_ID
 ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off")
 UNREADABLE = f"the window list could not be read. {wording.TELL_OWNER}"
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
@@ -80,6 +80,11 @@ class Win:
     def app(self) -> str:
         """The program's class as it may be said or shown: printable and bounded."""
         return printable(self.klass, MAX_APP) or "unnamed"
+
+    @property
+    def identity(self) -> WindowId:
+        """What tells this window apart from a later one at the same address."""
+        return WindowId(self.address, self.stable, self.klass, self.pid)
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +327,7 @@ class WindowOps:
         """
         wanted = args.get("workspace")
         windows = sorted(self.desktop.windows(), key=_order)
+        self._spawns.keep_only(w.identity for w in windows)
         if wanted is not None:
             target = SPECIAL if wanted == BACKGROUND else str(wanted)
             windows = [w for w in windows if w.workspace == target]
@@ -398,13 +404,14 @@ class WindowOps:
     def now(self, window: Win) -> tuple[Win, list[Win]]:
         """Return `window` as it is now, with every window.
 
-        A window that is closed, or whose address now holds another program's window, ends in a
-        plain `OperationError` (`_deny`), not a refusal; the desktop's own error passes through
-        when it cannot list its windows.
+        A window that is closed, or whose address now holds another window (another class,
+        stable id or PID: Hyprland reuses addresses), ends in a plain `OperationError` (`_deny`),
+        not a refusal; the desktop's own error passes through when it cannot list its windows.
         """
         windows = self.desktop.windows()
+        self._spawns.keep_only(w.identity for w in windows)
         current = next((w for w in windows if w.address == window.address), None)
-        if current is None or current.klass != window.klass:
+        if current is None or current.identity != window.identity:
             _deny(
                 f"The {window.app} window that was listed is no longer open.",
                 "List the windows again to see what is open now.",
@@ -419,6 +426,19 @@ class WindowOps:
         if request is None or not request.may_act_for_owner:
             raise OperationRefusedError(wording.owner_only(action, not_owner_because(request)))
         return request
+
+    def _callers_own(self, request: Request, window: Win, verb: str) -> None:
+        """Refuse a request heard in PC audio a window that none of its requests opened.
+
+        Raises:
+            OperationRefusedError: the request is from PC audio and did not open `window`.
+        """
+        if request.foreign and not self._spawns.opened_window(window.identity):
+            msg = (
+                f"a request heard in PC audio can {verb} only a window that was opened from PC "
+                "audio, and this one was not."
+            )
+            raise OperationRefusedError(msg)
 
     def _spared(self, window: Win, windows: list[Win], action: str, target: str) -> None:
         """Refuse what could disturb a fullscreen window: see the module's docstring."""
@@ -471,7 +491,7 @@ class WindowOps:
                 in it, a window closed since, a move without a workspace, or one a fullscreen
                 window forbids.
         """
-        self._owner_request()
+        request = self._owner_request()
         action = str(args["action"])
         workspace = args.get("workspace")
         if action == "move" and workspace is None:
@@ -479,6 +499,7 @@ class WindowOps:
             raise OperationError(msg)
         target = self._target(action, workspace)
         window, windows = self.now(self.listed(int(args["window"])))
+        self._callers_own(request, window, "change")
         self._spared(window, windows, action, target)
         return {
             "window": int(args["window"]),
@@ -549,6 +570,7 @@ class WindowOps:
         if window.address != bound["address"]:
             msg = "that window number now names another window. List the windows again."
             raise OperationError(msg)
+        self._callers_own(self._owner_request(), window, "change")
         self._spared(window, windows, action, target)
         said = _said(action, window.app, target)
         if self._done(window, action, target):
@@ -586,12 +608,7 @@ class WindowOps:
         if outside:
             raise OperationRefusedError(wording.owner_only("close a window", wording.READ_OUTSIDE))
         window, windows = self.now(self.listed(int(args["window"])))
-        if request.foreign and not self._spawns.opened_window(window.address):
-            msg = (
-                "a request heard in PC audio can close only a window that was opened from PC "
-                "audio, and this one was not."
-            )
-            raise OperationRefusedError(msg)
+        self._callers_own(request, window, "close")
         if window.fullscreen:
             _deny(
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "
@@ -610,6 +627,7 @@ class WindowOps:
         return {
             "window": int(args["window"]),
             "address": window.address,
+            "stable": window.stable,
             "app": window.app,
             "title": printable(window.title, MAX_TITLE),
         }
@@ -623,10 +641,12 @@ class WindowOps:
         """
         bound = args if "address" in args else self.bind_close(args)
         fresh = self.bind_close({"window": bound["window"]})
-        if fresh["address"] != bound["address"]:
+        if fresh["address"] != bound["address"] or fresh["stable"] != bound.get("stable", ""):
             msg = "that window number now names another window. Nothing was closed."
             raise OperationError(msg)
-        if fresh["title"] != bound["title"]:
+        # The stable id proves it is the same window, whose title may change (a browser tab);
+        # without one, a changed title is the only sign that another window took the address.
+        if not fresh["stable"] and fresh["title"] != bound["title"]:
             msg = (
                 "that window's title changed since the owner was asked, so nothing was closed. "
                 "Ask the owner again."

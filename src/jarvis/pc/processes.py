@@ -30,6 +30,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import wording
+from jarvis.jsonutil import obj
 from jarvis.operations import (
     REMEMBERED_LISTING,
     Operation,
@@ -145,11 +146,13 @@ _FILLER = frozenset({"the", "process", "processes", "app", "application", "progr
 
 @dataclass(frozen=True, slots=True)
 class Window:
-    """One Hyprland window: the PID that owns it, its title and its class."""
+    """One Hyprland window: the PID that owns it, its title and class, and where it is."""
 
     pid: int
     title: str
     klass: str
+    workspace: str = ""
+    fullscreen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,8 +268,18 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
     windows: list[Window] = []
     for client in hyprland.clients(timeout_s):
         pid, title, klass = client.get("pid"), client.get("title"), client.get("class", "")
+        name = obj(client.get("workspace")).get("name")
+        full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
         if isinstance(pid, int) and isinstance(title, str) and isinstance(klass, str):
-            windows.append(Window(pid, title, klass))
+            windows.append(
+                Window(
+                    pid,
+                    title,
+                    klass,
+                    name if isinstance(name, str) else "",
+                    any(isinstance(f, int) and f > 0 for f in full),
+                )
+            )
     return windows
 
 
@@ -346,10 +359,20 @@ class ProcessOps:
     # --- reading /proc --------------------------------------------------------------------
 
     def _text(self, pid: int, name: str, *, strict: bool = False) -> str:
+        """Return a /proc file of `pid`; "" once the process is gone.
+
+        A process that exits while it is read gives "not found" or "no such process"; any
+        other error says nothing about whether it runs, so in strict mode it is raised.
+
+        Raises:
+            OSError: in strict mode, a read that failed for another reason.
+        """
         try:
             return (self._proc / str(pid) / name).read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            if strict and not isinstance(exc, FileNotFoundError):
+        except FileNotFoundError, ProcessLookupError:
+            return ""
+        except OSError:
+            if strict:
                 raise
             return ""
 
@@ -816,6 +839,36 @@ class ProcessOps:
         if reason is not None:
             msg = f"PID {pid} is never stopped: {reason}."
             raise OperationRefusedError(msg)
+        self._spare_fullscreen(pid, program, table)
+
+    def _spare_fullscreen(self, pid: int, program: str, table: dict[int, _Proc]) -> None:
+        """Refuse to stop a program with a window beside another program's fullscreen window.
+
+        Its windows closing would change the windows around a fullscreen game, which can crash
+        it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
+        what was asked, with the strong question.
+
+        Raises:
+            OperationRefusedError: a window of the process or its children shares a workspace
+                with a fullscreen window that is not theirs.
+        """
+        try:
+            windows = self._windows()
+        except Exception:  # ruff: ignore[blind-except] - no window list: no window to spare
+            return
+        tree = {pid}
+        for child in sorted(table):
+            if pid in self._chain(child, table):
+                tree.add(child)
+        full = {w.workspace: w for w in windows if w.fullscreen and w.workspace}
+        for window in windows:
+            game = full.get(window.workspace) if window.pid in tree else None
+            if game is not None and game.pid not in tree:
+                msg = (
+                    f"{program} has a window beside the fullscreen {_printable(game.klass, 40)}, "
+                    "which can crash when the windows around it change."
+                )
+                raise OperationRefusedError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER)
 
     def watched(self, pid: int) -> tuple[str, int]:
         """Return the program and start time of a PID `find_processes` listed in this request.
@@ -843,9 +896,10 @@ class ProcessOps:
     def state_of(self, pid: int, start: int) -> str | None:
         """Return the state letter (`R`, `S`, `D`, `T`, `Z`...) of the process started at `start`.
 
-        None once it is gone: another process may have its PID by then.
+        None once it is gone: another process may have its PID by then. A read that fails for
+        another reason raises, a failed check rather than an exit.
         """
-        sample = self.sample(pid, start, strict=False)
+        sample = self.sample(pid, start)
         return sample[0] if sample is not None else None
 
     def window_target(self, pid: int) -> tuple[str, int]:
@@ -895,13 +949,14 @@ class ProcessOps:
         """
         pid = int(args["pid"])
         request = self._owner_request()
-        if request.foreign and not self._spawns.opened_process(pid):
+        program, start, window = self._listed(request, pid)
+        # By PID and start time: a PID the call's program had may be the owner's program now.
+        if request.foreign and not self._spawns.opened_process(pid, start):
             msg = (
                 "a request heard in PC audio can stop only a program that was opened from PC "
                 "audio, and this one was not."
             )
             raise OperationRefusedError(msg)
-        program, start, window = self._listed(request, pid)
         self._check(pid, program, start)
         return {
             "pid": pid,
