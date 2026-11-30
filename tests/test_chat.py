@@ -552,13 +552,27 @@ class FakeAnnouncements:
         self.items.put(None)
 
 
+def test_a_reminder_line_in_the_window_has_the_label_jarvis_only_once() -> None:
+    feed = FakeAnnouncements()
+    app = _app(services=Services(announcements=feed.open))
+
+    async def test(pilot: Pilot[None]) -> None:
+        feed.items.put(Announcement(1, 1.0, "reminder", "Reminder: take the bread out"))
+        feed.items.put(Announcement(2, 2.0, "watch", "Reminder: check the build"))
+        await _until(pilot, lambda: _has(app, "Jarvis: Reminder: check the build"))
+        assert _has(app, "Jarvis: take the bread out")
+        assert not _has(app, "Jarvis: Reminder: take the bread out")
+
+    _run(test, app)
+
+
 def test_an_announcement_of_the_voice_service_is_shown_as_a_line_while_the_window_is_open() -> None:
     feed = FakeAnnouncements()
     app = _app(services=Services(announcements=feed.open))
 
     async def test(pilot: Pilot[None]) -> None:
         feed.items.put(Announcement(1, 1.0, "reminder", "Reminder: take the bread out"))
-        await _until(pilot, lambda: _has(app, "Jarvis: Reminder: take the bread out"))
+        await _until(pilot, lambda: _has(app, "Jarvis: take the bread out"))
 
     _run(test, app)
     assert feed.closed.is_set()  # the window let go of the feed as it closed

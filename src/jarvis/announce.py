@@ -35,6 +35,7 @@ SERVICE = "service"  # the voice service's own notice, such as a model server it
 KINDS = frozenset({REMINDER, SCHEDULE, WATCH, PROCESS, SERVICE})
 KEEP = 50  # announcements the ring remembers
 QUEUE = 100  # lines one subscriber may have waiting before its oldest is dropped
+REMINDER_LABEL = "Reminder: "  # how the words of a reminder that is on time start (`schedule`)
 MAX_TEXT = 2000  # characters of one announcement
 
 
@@ -70,6 +71,17 @@ class Announcement:
         ):
             return None
         return cls(number, float(at), kind, text)
+
+
+def written(item: Announcement) -> str:
+    """Return the words a text front end shows after its own "Jarvis:" label.
+
+    A reminder on time drops its "Reminder: " label, since "Jarvis: Reminder: ..." reads as the
+    label twice; a late reminder and every other kind keep their words.
+    """
+    if item.kind == REMINDER and item.text.startswith(REMINDER_LABEL):
+        return item.text.removeprefix(REMINDER_LABEL).strip() or item.text
+    return item.text
 
 
 class Subscription:

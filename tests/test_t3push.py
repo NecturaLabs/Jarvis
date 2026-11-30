@@ -19,8 +19,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-def item(words: str = "Reminder: tea", number: int = 1, at: float = 1000.4) -> Announcement:
-    return Announcement(number, at, "reminder", words)
+def item(
+    words: str = "Reminder: tea", number: int = 1, at: float = 1000.4, kind: str = announce.WATCH
+) -> Announcement:
+    return Announcement(number, at, kind, words)
 
 
 class Runner:
@@ -67,10 +69,39 @@ def pusher(runner: Runner, provider: str = "jarvis") -> T3Push:
 
 
 def test_a_pushed_message_comes_back_verified_with_its_words() -> None:
-    sent = t3push.message(item("Reminder: take the bread out"))
+    sent = t3push.message(item("Your tea is ready"))
 
-    assert sent.startswith("⟲ Jarvis: Reminder: take the bread out\n[announcement 1-1000-")
-    assert t3push.verified(sent) == "Reminder: take the bread out"
+    assert sent.startswith("⟲ Jarvis: Your tea is ready\n[announcement 1-1000-")
+    assert t3push.verified(sent) == "Your tea is ready"
+
+
+def test_a_pushed_reminder_does_not_say_reminder_after_the_mark() -> None:
+    sent = t3push.message(item("Reminder: take the bread out", kind=announce.REMINDER))
+
+    assert sent.startswith("⟲ Jarvis: take the bread out\n[announcement 1-1000-")
+    assert t3push.verified(sent) == "take the bread out"
+    delivery = t3push.verified_delivery(sent)
+    assert delivery is not None
+    assert (delivery.id, delivery.at) == (1, 1000)
+
+
+def test_a_late_reminder_keeps_its_own_words_after_the_mark() -> None:
+    words = "This reminder was due 5 minutes ago: tea"
+
+    assert t3push.message(item(words, kind=announce.REMINDER)).startswith(f"⟲ Jarvis: {words}\n")
+
+
+def test_only_a_reminder_loses_the_word_reminder() -> None:
+    sent = t3push.message(item("Reminder: the build is red"))
+
+    assert sent.startswith("⟲ Jarvis: Reminder: the build is red\n")
+
+
+def test_a_reminder_with_nothing_after_its_label_is_pushed_whole() -> None:
+    sent = t3push.message(item("Reminder:", kind=announce.REMINDER))
+
+    assert sent.startswith("⟲ Jarvis: Reminder:\n")
+    assert t3push.verified(sent) == "Reminder:"
 
 
 def test_the_key_is_made_once_and_kept_private() -> None:
