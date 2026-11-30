@@ -722,13 +722,7 @@ class StrataModel:
         body = cast("dict[str, Any]", unbroken_json(body))  # httpx sends UTF-8: no lone surrogate
         for attempt in (1, 2):
             try:
-                with self._client(max(1.0, deadline - self.clock())) as client:
-                    if on_delta is None:
-                        return self._answer(client.post("/chat/completions", json=body))
-                    body["stream"] = True
-                    body["stream_options"] = {"include_usage": True}
-                    with client.stream("POST", "/chat/completions", json=body) as response:
-                        return self._streamed(response, deadline, on_delta, passed_on)
+                return self._exchange(body, deadline, on_delta, passed_on)
             except httpx.TransportError as exc:
                 retry = attempt == 1 and not passed_on and not isinstance(exc, httpx.ReadTimeout)
                 self._recover_connection(exc, deadline, retry=retry)
@@ -739,6 +733,86 @@ class StrataModel:
                 raise RemoteModelError(msg) from exc
         msg = "unreachable"
         raise ModelError(msg)
+
+    def _exchange(
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+        passed_on: list[Delta],
+    ) -> dict[str, Any]:
+        """Make one request on a thread of its own and wait for its answer until `deadline`.
+
+        httpx's timeouts restart with every byte, so a server that is slow to connect, or sends
+        its headers or a whole answer a byte at a time, would otherwise hold the call past its
+        time; the streamed lines have their own check besides (`_lines_until`). The pieces of a
+        streamed answer are passed on here, on the caller's thread. A call given up on leaves its
+        thread to end with its connection; an error the listener raises ends the stream there.
+        """
+        out: queue.Queue[tuple[str, Any]] = queue.Queue()
+        stop = threading.Event()
+
+        def piece(delta: Delta) -> None:
+            if stop.is_set():
+                msg = "the call was given up"
+                raise ModelError(msg)
+            out.put(("piece", delta))
+
+        def run() -> None:
+            try:
+                answer = self._request(body, deadline, piece if on_delta else None, passed_on)
+            except BaseException as exc:  # ruff: ignore[blind-except] - raised on the caller's thread
+                out.put(("error", exc))
+            else:
+                out.put(("done", answer))
+
+        threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
+        try:
+            return self._awaited(out, deadline, on_delta)
+        finally:
+            stop.set()
+
+    def _request(
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        piece: Callable[[Delta], None] | None,
+        passed_on: list[Delta],
+    ) -> dict[str, Any]:
+        """Send one request and read its answer, streamed to `piece` when given."""
+        with self._client(max(1.0, deadline - self.clock())) as client:
+            if piece is None:
+                return self._answer(client.post("/chat/completions", json=body))
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
+            with client.stream("POST", "/chat/completions", json=body) as response:
+                return self._streamed(response, deadline, piece, passed_on)
+
+    def _awaited(
+        self,
+        out: queue.Queue[tuple[str, Any]],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+    ) -> dict[str, Any]:
+        """Pass on each piece `out` brings and return the answer, or raise, by `deadline`.
+
+        Raises:
+            ModelError: the time ran out.
+        """
+        late = "model server took too long to answer"
+        while True:
+            try:
+                kind, value = out.get(timeout=max(0.0, deadline - self.clock()))
+            except queue.Empty:
+                raise ModelError(late) from None
+            if kind == "error":
+                raise value
+            if self.clock() > deadline:
+                raise ModelError(late)
+            if kind == "done":
+                return value
+            if on_delta is not None:
+                on_delta(value)
 
     def _recover_connection(
         self, error: httpx.TransportError, deadline: float, *, retry: bool

@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A model server that is slow to send the start of its answer, or sends a whole answer a byte at a
+  time, no longer holds a request past `model.request_timeout_s`: the time limit now covers the whole
+  call, not only the streamed words.
 - A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
   `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
   is still in coding mode and switches it back, or answers with why it cannot.
