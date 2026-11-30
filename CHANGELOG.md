@@ -455,6 +455,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A tool call whose text holds a broken character (half of an escaped emoji) is now refused with a
+  reason the model can fix, instead of failing later as an internal error when it is written or sent.
 - A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
 - A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
   be run by naming it; the model is told there is no such tool.
