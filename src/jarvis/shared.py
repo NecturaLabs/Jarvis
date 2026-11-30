@@ -227,6 +227,10 @@ class SharedTurns:
         self._own_before = 0
         return new
 
+    def age(self, turn: SharedTurn) -> float:
+        """Return how many seconds ago `turn` ended, by this file's clock."""
+        return max(0.0, self._clock() - turn.at)
+
     def clear(self) -> None:
         """Forget every shared turn: the owner asked to start a new conversation."""
         with self._locked(), contextlib.suppress(FileNotFoundError):

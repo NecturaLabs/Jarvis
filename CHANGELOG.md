@@ -446,6 +446,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A turn the other channel finished while a request here was running is remembered before that
+  request's turn, in the order the two happened, instead of after it.
 - A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,
   installed) when no tool did is challenged like other false claims, also when the claim follows
   "and", "so" or "then" ("I found the bug, so I patched it").
