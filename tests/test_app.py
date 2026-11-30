@@ -35,6 +35,7 @@ from jarvis.app import (
     system_prompt,
     unknown_overrides,
     voice_service_running,
+    write_part_chars,
 )
 from jarvis.audit import AuditLog
 from jarvis.config import (
@@ -622,7 +623,103 @@ def test_both_channels_offer_omarchy_skills_when_they_are_installed(
         result = op.run({"file": "omarchy/SKILL.md", "part": 1})
         assert "# Omarchy" in result.text
         assert len(result.text) <= limits.tool_text_chars
-        assert "  - omarchy: Change the desktop.\n" in system_prompt(config, channel)
+        assert f"  - omarchy: {osskills.SUMMARIES['omarchy']}\n" in system_prompt(config, channel)
+
+
+def _guides(root: Path) -> None:
+    for name in ("omarchy", "diagnose-crash", "omarchy-app"):
+        (root / name).mkdir(parents=True)
+        (root / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Guide to {name}.\n---\n# {name}\n",
+            encoding="utf-8",
+        )
+
+
+@pytest.mark.parametrize(
+    ("channel", "coding", "offered"),
+    [
+        ("voice", False, {"omarchy"}),
+        ("voice", True, {"omarchy", "omarchy-app"}),
+        ("chat", False, {"omarchy", "diagnose-crash"}),
+        ("chat", True, {"omarchy", "diagnose-crash", "omarchy-app"}),
+    ],
+)
+def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    channel: Channel,
+    coding: bool,
+    offered: set[str],
+) -> None:
+    root = tmp_path / "skills"
+    _guides(root)
+    monkeypatch.setattr("jarvis.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    config = Config()
+
+    registry = channel_registry(config, [], channel_limits(config, channel), channel, coding=coding)
+    op = registry.get("os_skill")
+    prompt = system_prompt(config, channel, coding=coding)
+
+    assert op is not None
+    assert {f.partition("/")[0] for f in op.parameters["properties"]["file"]["enum"]} == offered
+    for name in ("omarchy", "diagnose-crash", "omarchy-app"):
+        assert (f"  - {name}: " in prompt) is (name in offered)
+
+
+def test_a_skill_that_needs_a_tool_the_channel_lacks_is_not_listed_nor_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    folder = config_home / "jarvis" / "skills"
+    folder.mkdir(parents=True, mode=0o700)
+    for name, tool in (
+        ("needs-todos", "todo_write"),
+        ("needs-nothing", ""),
+        ("needs-clock", "time_now"),
+    ):
+        needs = f"requires: {tool}\n" if tool else ""
+        (folder / f"{name}.md").write_text(
+            f"---\ndescription: Does {name}.\n{needs}---\n# {name}\n", encoding="utf-8"
+        )
+        (folder / f"{name}.md").chmod(0o600)
+    folder.chmod(0o700)
+    config_home.chmod(0o700)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config = Config()
+
+    channels: tuple[tuple[Channel, set[str]], ...] = (
+        ("chat", {"needs-todos", "needs-nothing", "needs-clock"}),
+        ("voice", {"needs-nothing", "needs-clock"}),
+    )
+    for channel, lists in channels:
+        registry = channel_registry(config, [], channel_limits(config, channel), channel)
+        prompt = system_prompt(config, channel, registry=registry)
+        read = registry.get("read_skill")
+        assert read is not None
+        enum = set(read.parameters["properties"]["name"]["enum"])
+        for name in ("needs-todos", "needs-nothing", "needs-clock"):
+            assert (f"  - {name} (yours): " in prompt) is (name in lists), (channel, name)
+            assert (name in enum) is (name in lists), (channel, name)
+
+
+def test_read_skill_gives_the_files_skill_with_the_owners_folders_and_the_channels_part_size() -> (
+    None
+):
+    config = Config()
+    seen: dict[str, str] = {}
+
+    for channel in ("voice", "chat"):
+        limits = channel_limits(config, channel)
+        op = channel_registry(config, [], limits, channel).get("read_skill")
+        assert op is not None
+        text = op.run({"name": "files"}).text
+        seen[channel] = text
+        assert f"at most {write_part_chars(limits)} characters" in text
+        assert "{" not in text
+        assert len(text) <= limits.tool_text_chars
+
+    assert seen["voice"] != seen["chat"]
 
 
 def test_no_omarchy_skill_operation_without_the_folder(

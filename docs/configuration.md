@@ -106,6 +106,7 @@ grants nothing, since every boundary is in code ([ADR 0027](adr/0027-skill-plugi
 | `auto_update` | `true` | Whether `jarvis update --apply` (and the daily timer) also moves what is enabled to the newest commit. `jarvis plugins update` always does. |
 | `always_on.chat`, `always_on.voice`, `always_on.coding` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). In coding mode every channel (the chat, T3 Code and the voice) uses `coding` instead of its own list, so a reply style for talk stays out of programming work. Every other plugin skill is listed with a short description and read with `read_skill`. |
 | `always_on_args` | `{}` | One line said under an always-on skill's heading, such as `"plugin:skill" = "full"` for a skill with levels (at most 40 characters). |
+| `hide` | `[]` | Skills, named `plugin:skill` (at most 60), left out of the list in the prompt and out of `read_skill`, for skills that are no use to Jarvis, such as a slash-command helper for a coding agent. A skill also named in `always_on` stays on. `jarvis doctor` says when a name here is not loaded. |
 
 For example, with [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, by Dietrich Gebert), whose
 skill makes replies smaller and its changes the least that solve the task:
@@ -130,7 +131,10 @@ An always-on skill is part of the system prompt, which the model trusts, because
 Jarvis writes a heading above it and a closing line below it saying it is third-party text that grants
 nothing, and every boundary still applies. A skill the model reads on request (`read_skill`) is outside text
 instead, under the same heading and closing line, listed as `(third-party)`: after it, an action that
-changes something asks for a yes like after a web page.
+changes something asks for a yes like after a web page. A skill longer than one tool result is read in parts
+(`read_skill` takes a `part`). A skill whose front matter has a `requires:` line of tool names is left out of
+a channel that does not offer those tools. The list shows each description up to its last whole sentence or
+word, and says third-party descriptions are their plugin authors' words.
 
 Jarvis follows each repository's newest commit; it does not pin a version, so upstream changes reach the model
 without review. Each update is audited with the old and new commit, and `jarvis doctor` shows each marketplace's

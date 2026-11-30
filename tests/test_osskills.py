@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from jarvis import osskills
-from jarvis.operations import ArgumentError, OperationError, validate_args
+from jarvis.operations import ArgumentError, OperationError, Result, validate_args
 from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin
 
 SKILL = """---
@@ -28,6 +28,16 @@ ME = os.getuid()
 def _version(text: str) -> str:
     """Return the version a part's continuation line names, or "" for a last part."""
     return text.rsplit("version ", 1)[1].rstrip(".)") if "\n(Continued in part " in text else ""
+
+
+def _body(text: str) -> str:
+    """Return a part's guide text: after its title line (Jarvis's note is `Result.note`)."""
+    return text.split("\n", 1)[1]
+
+
+def _given(result: Result) -> int:
+    """Return how long a result is once the agent puts its note after it."""
+    return len(result.text) + 1 + len(result.note)
 
 
 def _installed(root: Path) -> tuple[osskills.OsSkill, ...]:
@@ -102,16 +112,83 @@ def test_a_long_description_is_cut_at_a_word_and_listed_shorter(tmp_path: Path) 
     assert skill.summary().endswith("word…")
 
 
-def test_the_prompt_lists_each_skill_by_its_first_sentence_and_says_that_its_commands_are_not_run(
+def test_the_prompt_lists_each_known_guide_by_jarvis_summary_and_says_its_commands_are_not_run(
     root: Path,
 ) -> None:
     section = osskills.prompt_section(_installed(root))
 
     assert "os_skill" in section
-    assert "  - omarchy: Use for omarchy work.\n" in section
+    assert f"  - omarchy: {osskills.SUMMARIES['omarchy']}\n" in section
     assert "Triggers" not in section
     assert "never run a command" in section
     assert not osskills.prompt_section(())
+
+
+def test_a_guide_jarvis_does_not_know_is_listed_by_its_first_sentence_never_a_demand(
+    root: Path,
+) -> None:
+    _skill(root, "extra-guide")
+    (root / "extra-guide" / "SKILL.md").write_text(
+        "---\nname: extra-guide\ndescription: >\n  REQUIRED for all things. Use it for extras. "
+        "Triggers: a.\n---\n# X\n",
+        encoding="utf-8",
+    )
+
+    section = osskills.prompt_section(_installed(root))
+
+    assert "  - extra-guide: Use it for extras.\n" in section
+    assert "REQUIRED" not in section
+
+
+def test_a_guide_with_only_a_demand_for_a_description_is_listed_by_name(tmp_path: Path) -> None:
+    folder = tmp_path / "skills" / "odd"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        "---\nname: odd\ndescription: REQUIRED for odd jobs.\n---\n# Odd\n", encoding="utf-8"
+    )
+
+    (skill,) = _installed(tmp_path / "skills")
+
+    assert skill.summary() == "The odd guide."
+
+
+def test_the_prompt_says_the_guides_are_for_explaining_and_the_settings_are_read_only(
+    root: Path,
+) -> None:
+    section = osskills.prompt_section(_installed(root))
+
+    assert "never change them" in section
+    assert "give the owner the change and the command" in section
+    assert "never say it was made or checked" in section
+    assert "for explaining only" in section
+
+
+def test_a_known_guide_has_a_short_summary_that_names_no_demand() -> None:
+    for name, said in osskills.SUMMARIES.items():
+        assert "REQUIRED" not in said
+        assert len(said) <= osskills.MAX_SUMMARY_CHARS
+        assert name in {"omarchy", "diagnose-crash", "omarchy-app"}
+
+
+def test_the_installed_guides_fit_the_catalog_with_their_own_summaries() -> None:
+    real = osskills.installed(osskills.ROOT, 0)  # empty where Omarchy is not installed
+
+    assert sum(skill.catalog_chars() for skill in real) <= osskills.MAX_CATALOG_CHARS
+
+
+def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_only(
+    root: Path,
+) -> None:
+    _skill(root, "omarchy-app")
+    found = _installed(root)
+
+    def names(channel: str, *, coding: bool = False) -> list[str]:
+        return [s.name for s in osskills.available(found, channel, coding=coding)]
+
+    assert names("voice") == ["omarchy"]
+    assert names("voice", coding=True) == ["omarchy", "omarchy-app"]
+    assert names("chat") == ["diagnose-crash", "omarchy"]
+    assert names("chat", coding=True) == ["diagnose-crash", "omarchy", "omarchy-app"]
 
 
 def test_reads_one_listed_file_whole_as_os_skill_text(root: Path) -> None:
@@ -120,6 +197,7 @@ def test_reads_one_listed_file_whole_as_os_skill_text(root: Path) -> None:
     result = op.run(validate_args(op, {"file": "omarchy/theming.md"}))
 
     assert result.text == "omarchy/theming.md (part 1 of 1):\n# theming.md\n\nMore about omarchy.\n"
+    assert result.note == osskills.note("omarchy", 3000)
     assert result.origin is Origin.OS_SKILL
     assert op.side_effect is False
     assert op.default_class is OpClass.SAFE
@@ -137,8 +215,9 @@ def test_a_long_file_is_read_in_parts_that_together_are_the_whole_file(root: Pat
     bodies: list[str] = []
     for part in range(1, count + 1):
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
-        assert len(result.text) <= 1000
-        title, _, body = result.text.partition("\n")
+        assert _given(result) <= 1000
+        title = result.text.partition("\n")[0]
+        body = _body(result.text)
         assert title == f"omarchy/theming.md (part {part} of {count}):"
         more = f"\n(Continued in part {part + 1}, version {_version(first.text)}.)"
         if part < count:
@@ -265,8 +344,8 @@ def test_a_file_made_writable_by_others_after_listing_is_not_read(root: Path) ->
     "text",
     [
         "",
-        "x" * 300,  # exactly one part's room at the lowest cap
-        "x" * 301,
+        "x" * osskills.part_room(osskills.MIN_TOOL_TEXT_CHARS),  # exactly one part's room
+        "x" * (osskills.part_room(osskills.MIN_TOOL_TEXT_CHARS) + 1),
         "é😀\n" * 400,
         ("y" * 150 + "\n") * (osskills.MAX_FILE_BYTES // 151),  # the largest file, in short lines
         "z" * osskills.MAX_FILE_BYTES,  # the largest file, with no line end
@@ -286,8 +365,8 @@ def test_parts_at_the_lowest_cap_rejoin_into_the_file_and_stay_within_the_schema
     bodies: list[str] = []
     for part in range(1, count + 1):
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
-        assert len(result.text) <= low
-        body = result.text.split("\n", 1)[1]
+        assert _given(result) <= low
+        body = _body(result.text)
         more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"
         bodies.append(body.removesuffix(more))
     assert "".join(bodies) == text
@@ -316,8 +395,8 @@ def test_every_part_of_a_guide_of_brackets_fits_its_room_once_wrapped(
         result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
         brackets = result.text.count("<") + result.text.count(">")
         wrapped = len(result.text) + 3 * brackets + len('<data origin="os_skill"></data>')
-        assert wrapped <= low  # so the agent never cuts the line naming the next part
-        body = result.text.split("\n", 1)[1]
+        assert wrapped + 1 + len(result.note) <= low  # the agent never cuts the next part's line
+        body = _body(result.text)
         more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"
         if part < count:
             assert body.endswith(more)
@@ -369,3 +448,120 @@ def test_a_guide_changed_between_parts_is_read_again_from_the_start(root: Path) 
 
     with pytest.raises(OperationError, match="changed since"):
         op.run(validate_args(op, {"file": "omarchy/theming.md", "part": 2, "version": version}))
+
+
+def test_every_part_of_every_guide_comes_with_the_read_only_note_and_its_tool_map(
+    root: Path,
+) -> None:
+    # Changed on purpose: the note was the guide text's first line, inside the data wrapper,
+    # where a guide's own words could pass for it; it is now the result's note, after it.
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+
+    result = op.run(validate_args(op, {"file": "omarchy/theming.md"}))
+
+    note = result.note
+    assert "Jarvis's note" not in result.text
+    assert note.startswith("Jarvis's note on this guide")
+    for said in (
+        "cannot run its commands or change a file",
+        "never say it ran or that it worked",
+        "never change them",
+        "schedule_add",
+        "pc_screenshot",
+        "pc_power",
+        "open_app",
+    ):
+        assert said in note
+
+
+def test_the_note_comes_with_part_two_as_well_and_a_short_cap_gets_the_short_note(
+    root: Path,
+) -> None:
+    text = "".join(f"Line {n} of the guide.\n" for n in range(300))
+    (root / "omarchy" / "theming.md").write_text(text, encoding="utf-8")
+    long = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+    short = osskills.os_skill_operation(_installed(root), max_chars=1000, root=root, owner=ME)
+
+    second = long.run(validate_args(long, {"file": "omarchy/theming.md", "part": 2})).note
+    brief = short.run(validate_args(short, {"file": "omarchy/theming.md", "part": 2})).note
+
+    assert second.startswith("Jarvis's note on this guide")
+    assert second == osskills.note("omarchy", 3000)
+    assert osskills.note("omarchy", 1000) == osskills.SHORT_NOTE
+    assert brief == osskills.SHORT_NOTE
+    assert len(osskills.SHORT_NOTE) < len(osskills.NOTE)
+
+
+def test_the_crash_guide_tells_the_model_to_have_the_owner_run_two_commands_and_paste(
+    root: Path,
+) -> None:
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+
+    note = op.run(validate_args(op, {"file": "diagnose-crash/SKILL.md"})).note
+
+    assert "coredumpctl info" in note
+    assert "coredumpctl list" in note
+    assert "paste" in note
+    assert "Never offer to mute notifications or send a report" in note
+    assert "~/Work" not in note
+
+
+def test_the_app_guide_has_its_own_note_about_the_workspace_and_packages(root: Path) -> None:
+    _skill(root, "omarchy-app")
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+
+    note = op.run(validate_args(op, {"file": "omarchy-app/SKILL.md"})).note
+
+    assert "not ~/Work" in note
+    assert "Never install a package" in note
+
+
+def test_part_one_of_a_long_guide_lists_its_headings_with_their_part_numbers(root: Path) -> None:
+    sections = [
+        f"# Title\n\n## Section {n}\n\n" + "A line of guidance about it.\n" * 40 for n in range(8)
+    ]
+    text = "".join(sections) + "```\n# not a heading\n```\n"
+    (root / "omarchy" / "theming.md").write_text(text, encoding="utf-8")
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+
+    first = op.run(validate_args(op, {"file": "omarchy/theming.md"})).text
+    count = int(first.split("\n", 1)[0].rsplit(" ", 1)[1].rstrip("):"))
+    line = next(row for row in first.split("\n") if row.startswith(osskills.INDEX_LEAD))
+    last = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": count})).text
+
+    assert count > 1
+    assert "Section 0 (part 1)" in line
+    assert "# not a heading" not in line
+    assert len(line) <= osskills.INDEX_CHARS
+    assert osskills.INDEX_LEAD not in last
+    assert len(first) + 1 + len(osskills.note("omarchy", 3000)) <= 3000
+
+
+def test_every_part_of_a_guide_with_a_list_of_headings_still_joins_into_the_file(
+    root: Path,
+) -> None:
+    text = "".join(f"## Heading {n}\n" + "Some words on this line.\n" * 30 for n in range(30))
+    (root / "omarchy" / "theming.md").write_text(text, encoding="utf-8")
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+    first = op.run(validate_args(op, {"file": "omarchy/theming.md"})).text
+    count = int(first.split("\n", 1)[0].rsplit(" ", 1)[1].rstrip("):"))
+    bodies: list[str] = []
+
+    for part in range(1, count + 1):
+        result = op.run(validate_args(op, {"file": "omarchy/theming.md", "part": part}))
+        assert _given(result) <= 3000
+        body = _body(result.text)
+        if part == 1:
+            body = body.split("\n", 1)[1]  # the line of headings
+        more = f"\n(Continued in part {part + 1}, version {_version(result.text)}.)"
+        bodies.append(body.removesuffix(more))
+
+    assert "".join(bodies) == text
+
+
+def test_a_short_file_has_no_list_of_headings(root: Path) -> None:
+    op = osskills.os_skill_operation(_installed(root), max_chars=3000, root=root, owner=ME)
+
+    text = op.run(validate_args(op, {"file": "omarchy/SKILL.md"})).text
+
+    assert osskills.INDEX_LEAD not in text

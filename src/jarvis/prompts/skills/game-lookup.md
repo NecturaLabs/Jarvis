@@ -12,5 +12,6 @@ description: How to look up a game's items, quests, builds, bosses or patch deta
 3. web_read the item's or quest's own page, not a list or a forum thread, when the snippet doesn't
    give the details asked for.
 4. Answer with what the owner asked for: where to get it, its stats, requirements, the steps of a
-   quest. Use a short list or a table for stats. Name the source and the patch the page is for.
+   quest. In the chat, a short list or table; spoken, the two or three numbers asked for. Name
+   the source and the patch the page is for.
 5. When pages disagree, trust the most recent page for the current version and say they differ.

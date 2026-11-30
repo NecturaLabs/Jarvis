@@ -17,6 +17,7 @@ clashes with the two kinds above.
 """
 
 import errno
+import math
 import os
 import re
 import stat
@@ -24,13 +25,26 @@ from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from jarvis import paths
-from jarvis.operations import Operation, OperationError, Result, cut_inert, inert_chars
+from jarvis.operations import Operation, OperationError, Result, inert_chars
+from jarvis.osskills import bounds
+from jarvis.pc import stats
+from jarvis.pc.workspace import workspace_in_use
 from jarvis.policy import Origin
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from jarvis.config import Config
 
 _FRONT = re.compile(r"\A---\n(?P<head>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
 _DESCRIPTION = re.compile(r"^description:\s*(?P<text>.+)$", re.MULTILINE)
+_REQUIRES = re.compile(r"^requires:[ \t]*(?P<text>.*)$", re.MULTILINE)
+_TOOL = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_SENTENCE = re.compile(r"[.!?](?=\s)")
+_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 MAX_OWNER_SKILLS = 20
 MAX_DESCRIPTION_CHARS = 200  # one owner skill's line in the prompt
@@ -45,35 +59,89 @@ GUIDANCE = (
 )
 CLOSING = "End of third-party text from {plugin}."
 WRAPPER_CHARS = 60  # the `<data origin="...">` lines the agent puts round a result
+PART_NOTE_CHARS = 90  # the line that says which part this is and how to read on
+MIN_PART_ROOM = 40  # the least a part may hold, so a tiny cap never loops
+# Jarvis's own words about a plugin skill that is not meant for it as written, by the skill's
+# name: after the guidance line of an always-on skill, and after the wrapper of one read with
+# `read_skill`, where text inside it could pass for Jarvis's (ADR 0027).
+REPORT_CAVEAT = (
+    "Jarvis's note on this report: give the top five findings first, then offer the rest. "
+    "Report only what you read in this request, never what you assume. Never quote a key, "
+    "token or password you came across: say where it is. Ask which folder when the owner did "
+    "not name one."
+)
+DEBT_CAVEAT = (
+    "Jarvis's note on this report: use search_files for the scan, not a command. Spoken, give "
+    "the counts first, then the few worst, and offer the rest. Report only what you read in "
+    "this request. Ask which folder when the owner did not name one."
+)
+CAVEATS = {
+    "ponytail:ponytail-audit": REPORT_CAVEAT,
+    "ponytail:ponytail-review": REPORT_CAVEAT,
+    "ponytail:ponytail-debt": DEBT_CAVEAT,
+}
 
 
 @dataclass(frozen=True, slots=True)
 class Skill:
-    """One skill: shipped with Jarvis, the owner's (`owner`) or a plugin's (`plugin`)."""
+    """One skill: shipped with Jarvis, the owner's (`owner`) or a plugin's (`plugin`).
+
+    `requires` names the tools the skill needs; a channel that lacks one does not list it.
+    """
 
     name: str
     description: str
     body: str
     owner: bool = False
     plugin: bool = False
+    requires: tuple[str, ...] = ()
 
 
-def third_party(skill: Skill, argument: str = "", room: int | None = None) -> str:
+def tool_names(text: str) -> tuple[str, ...]:
+    """Return the tool names a `requires:` value lists, separated by commas or spaces."""
+    return tuple(name for name in re.split(r"[\s,]+", text.strip()) if _TOOL.fullmatch(name))
+
+
+def usable(found: tuple[Skill, ...], has: Callable[[str], bool] | None) -> tuple[Skill, ...]:
+    """Return the skills whose `requires` tools `has` all says are offered (all when None)."""
+    if has is None:
+        return found
+    return tuple(skill for skill in found if all(has(name) for name in skill.requires))
+
+
+def cut_at_word(text: str, limit: int) -> str:
+    """Return `text` cut to `limit` characters at a sentence end, else at a word end.
+
+    Never in the middle of a word unless one word is longer than the limit; "…" ends a cut that
+    leaves a sentence unfinished.
+    """
+    if len(text) <= limit:
+        return text
+    ends = [found.end() for found in _SENTENCE.finditer(text[: limit + 1]) if found.end() <= limit]
+    if ends and ends[-1] >= limit // 2:
+        return text[: ends[-1]]
+    room = limit - 1  # the "…"
+    head = text[:room]
+    if text[room] != " " and " " in head:  # inside a word: back up to the word before it
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:-") + "…"
+
+
+def third_party(
+    skill: Skill, argument: str = "", *, body: str | None = None, caveat: bool = True
+) -> str:
     """Return a plugin skill's text between the lines Jarvis writes (`GUIDANCE`, `CLOSING`).
 
-    `argument` is the owner's one line for the skill, said under the heading. With `room`, the
-    body is cut so that the whole, once its angle brackets are spelled out, fits that many
-    characters and the closing line is always kept.
+    `argument` is the owner's one line for the skill, said under the heading. `body` is the part
+    of the text to give (all of it by default). Without `caveat`, Jarvis's note on the skill
+    (`CAVEATS`) is left for the caller to give outside the text.
     """
     plugin = skill.name.partition(":")[0]
     said = f"\n{skill.name} active: {argument}" if argument else ""
-    head = f"{GUIDANCE.format(plugin=plugin)}{said}\n\n"
+    words = f"\n{CAVEATS[skill.name]}" if caveat and skill.name in CAVEATS else ""
+    head = f"{GUIDANCE.format(plugin=plugin)}{words}{said}\n\n"
     tail = f"\n{CLOSING.format(plugin=plugin)}\n"
-    body = skill.body
-    if room is not None and inert_chars(head + body + tail) > room:
-        cut = "\n[cut: the rest does not fit one answer]"
-        body = cut_inert(body, room - inert_chars(head + tail + cut)).rstrip() + cut
-    return f"{head}{body}{tail}"
+    return f"{head}{skill.body if body is None else body}{tail}"
 
 
 def _parsed(name: str, text: str, *, owner: bool = False) -> Skill | None:
@@ -81,7 +149,14 @@ def _parsed(name: str, text: str, *, owner: bool = False) -> Skill | None:
     described = _DESCRIPTION.search(parts["head"]) if parts else None
     if parts is None or described is None:
         return None
-    return Skill(name, described["text"].strip(), parts["body"], owner)
+    needs = _REQUIRES.search(parts["head"])
+    return Skill(
+        name,
+        described["text"].strip(),
+        parts["body"],
+        owner,
+        requires=tool_names(needs["text"]) if needs else (),
+    )
 
 
 @cache
@@ -251,42 +326,171 @@ def prompt_section(skills: tuple[Skill, ...]) -> str:
     if not skills:
         return ""
     lines = "\n".join(
-        f"- {skill.name}{' (yours)' if skill.owner else ' (third-party)' if skill.plugin else ''}: "
-        f"{skill.description}"
+        f"  - {skill.name}{' (yours)' if skill.owner else ' (third-party)' if skill.plugin else ''}"
+        f": {skill.description}"
         for skill in skills
     )
+    third = (
+        " The third-party descriptions are each plugin author's words."
+        if any(skill.plugin for skill in skills)
+        else ""
+    )
     return (
-        "- Skills: before a task one of these covers, call read_skill with its name and follow "
-        f"it (once per conversation is enough):\n{lines}\n"
+        "- Skills: when a task one of these covers needs its detail, call read_skill with its "
+        "name and follow it. Read it once per request: what you read is not kept for the next "
+        f"one.{third}\n{lines}\n"
     )
 
 
-def skill_operation(skills: tuple[Skill, ...], max_chars: int | None = None) -> Operation:
+def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> dict[str, str]:
+    """Return what the shipped skills fill in from the owner's settings: folders, limits, model.
+
+    Every `{name}` in a shipped skill is a key here (a test keeps them so).
+    """
+    base = home or Path.home()
+    files_ = config.files
+    shut = (paths.state_dir(), paths.config_dir())
+
+    def shown(roots: list[str]) -> str:
+        outer = [  # a folder inside another one listed adds nothing
+            root
+            for root in dict.fromkeys(roots)
+            if not any(
+                other != root and (root + "/").startswith(other.rstrip("/") + "/")
+                for other in roots
+            )
+        ]
+        names = [f"`{'~/' if root == '~' else root}`" for root in outer]
+        if not names:
+            return "nowhere"
+        return ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1]
+
+    in_use = workspace_in_use(files_, base)
+    read = [*files_.read_roots, *([files_.workspace] if in_use else [])]
+    write = [*files_.write_roots, *([files_.workspace] if in_use else [])]
+    opened = [
+        f"`~/{entry}`"
+        for entry in files_.hidden_allow
+        if not any((base / entry).is_relative_to(folder) for folder in shut)
+    ]
+    return {
+        "read_folders": shown(read),
+        "write_folders": shown(write),
+        "workspace_rule": (
+            f"A bare name (no `~/`) is in your workspace, `{files_.workspace}`, which you can "
+            "always write: a write to `Documents/notes.md` lands there, not in `~/Documents`."
+            if in_use
+            else "Never write a bare name: it has no place to go."
+        ),
+        "settings_rule": (
+            "Hidden folders are shut except the desktop settings you may read, never write: "
+            + ", ".join(opened)
+            + "."
+            if opened
+            else "Hidden files and folders are shut."
+        ),
+        "part_chars": str(part_chars),
+        "hot_c": str(stats.HOT_C),
+        "full_percent": str(round(stats.NEARLY_FULL * 100)),
+        "model_vram": (
+            "4. The local model that runs you lives in the graphics card's memory, so VRAM is "
+            "never near empty; say so when the owner asks why it is high."
+            if config.strata.mode == "local"
+            else ""
+        ),
+    }
+
+
+def rendered(skill: Skill, values: Mapping[str, str] | None) -> str:
+    """Return a shipped skill's text with its `{name}` places filled from `values`."""
+    if values is None or skill.owner or skill.plugin:
+        return skill.body
+    text = _PLACEHOLDER.sub(lambda found: values.get(found[1], found[0]), skill.body)
+    return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n"
+
+
+def skill_operation(
+    skills: tuple[Skill, ...],
+    max_chars: int | None = None,
+    *,
+    values: Mapping[str, str] | None = None,
+) -> Operation:
     """Return `read_skill`, which gives the model one listed skill's instructions.
 
-    With `max_chars` (the channel's tool text cap), a plugin skill is cut to fit it, closing line
-    kept.
+    With `max_chars` (the channel's tool text cap), a skill that does not fit is read in parts,
+    each ending at a line end, and a plugin skill's closing line is kept in every part.
+    `values` fills the shipped skills' `{name}` places (`values_for`).
     """
     by_name = {skill.name: skill for skill in skills}
+    frame = max(
+        (
+            inert_chars(third_party(s, body="", caveat=False)) + len(CAVEATS.get(s.name, "")) + 1
+            for s in skills
+            if s.plugin
+        ),
+        default=0,
+    )
+    room = (
+        None
+        if max_chars is None
+        else max(MIN_PART_ROOM, max_chars - PART_NOTE_CHARS - WRAPPER_CHARS - frame)
+    )
+    # The most parts a skill can take: one of nothing but angle brackets, four characters each,
+    # each part ending at a line end in its second half.
+    most = 1 if room is None else math.ceil(MAX_BODY_BYTES / max(1, room // 8))
 
     def run(args: dict[str, object]) -> Result:
         skill = by_name.get(str(args["name"]))
         if skill is None:
             msg = "There is no skill with that name."
             raise OperationError(msg)
+        text = rendered(skill, values)
+        part = int(str(args.get("part", 1)))
+        if max_chars is None:
+            spans = [(0, len(text))]
+        elif skill.plugin:
+            own = (
+                max_chars
+                - PART_NOTE_CHARS
+                - WRAPPER_CHARS
+                - inert_chars(third_party(skill, body="", caveat=False))
+                - len(CAVEATS.get(skill.name, ""))
+                - 1
+            )
+            spans = bounds(text, max(MIN_PART_ROOM, own))
+        else:
+            spans = bounds(text, max(MIN_PART_ROOM, max_chars - PART_NOTE_CHARS))
+        if part > len(spans):
+            msg = f"{skill.name} has only {len(spans)} parts."
+            raise OperationError(msg)
+        start, end = spans[part - 1]
+        note = ""
+        if len(spans) > 1:
+            more = f"; read on with part {part + 1}" if part < len(spans) else ""
+            note = f"(Part {part} of {len(spans)}{more}.)"
         if skill.plugin:  # outside text: what it says never counts as the owner's word
-            room = None if max_chars is None else max_chars - WRAPPER_CHARS
-            return Result(third_party(skill, room=room), Origin.PLUGIN_SKILL)
-        return Result(skill.body)
+            words = "\n".join(n for n in (CAVEATS.get(skill.name, ""), note) if n)
+            return Result(
+                third_party(skill, body=text[start:end], caveat=False),
+                Origin.PLUGIN_SKILL,
+                note=words,
+            )
+        return Result(text[start:end], note=note)
 
     return Operation(
         "read_skill",
         "Read the instructions for a kind of task (see Skills in your instructions) before "
-        "doing it.",
+        "doing it, once per request. A long one is read in parts.",
         {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "enum": sorted(by_name), "description": "The skill"}
+                "name": {"type": "string", "enum": sorted(by_name), "description": "The skill"},
+                "part": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": most,
+                    "description": "From 1; the next part when the skill says there is more",
+                },
             },
             "required": ["name"],
             "additionalProperties": False,

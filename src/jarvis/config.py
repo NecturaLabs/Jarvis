@@ -1245,6 +1245,9 @@ class PluginsConfig(_Section):
     always_on: PluginsAlwaysOn = Field(default_factory=PluginsAlwaysOn)
     # A skill's own setting, said under its heading: "ponytail:ponytail active: full".
     always_on_args: dict[SkillRef, SkillArgument] = Field(default_factory=dict[str, str])
+    # Plugin skills left out of the catalog and of `read_skill` (an `always_on` one stays on):
+    # the owner's own list, for skills that are no use to Jarvis, as `plugin:skill`.
+    hide: Annotated[list[SkillRef], Field(max_length=60)] = Field(default_factory=list[str])
     auto_update: bool = True
 
 
