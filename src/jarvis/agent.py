@@ -166,6 +166,10 @@ WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."
 )
+CALL_AS_TEXT = (
+    "System check: your last answer wrote a tool call as text, so it did not run and the owner "
+    "heard none of it. Make the call as a tool call, or answer the owner in words."
+)
 NO_ACTION_REMINDER = (
     "System check: you called no tool in this request, so nothing has changed. If I asked for an "
     "action, call the right tool now. Otherwise answer without saying that anything was done."
@@ -271,6 +275,9 @@ _WRAPPER_START = re.compile(r"<(?:d(?:a(?:t(?:a)?)?)?)?$|<data\s[^>]*$", re.IGNO
 _DATA_TAG = re.compile(
     r"(?P<space>\s*)(?:(?P<open><data(?:\s[^>]*)?>)|</data>)(?P<after>\s*)", re.IGNORECASE
 )
+# A tool call the model wrote into its text, which the server did not take as a call (Qwen's
+# XML form, or the tags round a JSON call): it never ran, so none of it is the reply.
+_CALL_MARKUP = re.compile(r"</?tool_call>|<function=[^>\s]*>", re.IGNORECASE)
 _REPLY_KEY = '{"reply":"'
 _REPLY_START = re.compile(r'\s*\{\s*"reply"\s*:\s*"')
 _WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
@@ -697,6 +704,8 @@ class _ReplyStream:
         It does past the stream's cap, when it claims an action that may not have been done, and
         when it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too).
         """
+        if _CALL_MARKUP.search(said):
+            return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or (not self._may_claim and claims_action(piece)):
             return True
         return looped_at(said) is not None
@@ -1298,6 +1307,7 @@ class _Turn:
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
+    unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     # The calls made in the mode the request was switched out of, remembered with its own.
@@ -2360,11 +2370,25 @@ class Agent:
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
         if not calls:
-            text = own_words(_text(message).strip()).strip()
-            if cut and text:
-                text = f"{text} {CUT_SHORT}"
-            return self._final(turn, text) if text else self._wordless(turn)
+            return self._worded(turn, own_words(_text(message).strip()).strip(), cut=cut)
         return self._act(turn, hooks, message, calls, cut=cut)
+
+    def _worded(self, turn: _Turn, text: str, *, cut: bool) -> str | None:
+        """Return the reply a message of words gives, or None after asking the model again.
+
+        A tool call written into the text never ran: the words before it are the reply, and with
+        none the model is asked once to make the call or answer.
+        """
+        if markup := _CALL_MARKUP.search(text):
+            self._audit.record("call_in_text", text=text[markup.start() :][:MAX_AUDIT_TEXT])
+            text = text[: markup.start()].strip()
+            if not text:
+                self._cut(turn.stream)
+                turn.messages.append({"role": "assistant", "content": ""})
+                return self._unworded(turn, CALL_AS_TEXT)
+        if cut and text:
+            text = f"{text} {CUT_SHORT}"
+        return self._final(turn, text) if text else self._wordless(turn)
 
     def _act(
         self,
@@ -2403,22 +2427,23 @@ class Agent:
             self._cut(stream)  # the model answers again; what it said here was not its reply
             self._show_looks(turn)
             if lone_reply and results[0].ok:
-                return self._unworded(turn)
+                return self._unworded(turn, WORDS_REMINDER)
             return None
         return self._final(turn, answer)
 
     @staticmethod
-    def _unworded(turn: _Turn) -> str | None:
-        """Return what to say for a reply call without words, or None after asking for words once.
+    def _unworded(turn: _Turn, reminder: str) -> str | None:
+        """Return what to say for an answer with no words to speak, or None after asking once.
 
-        Left alone, the forced reply after a repeat could come back empty until the step cap. The
-        model is asked once, even after an action that succeeded (a screenshot it was to
+        That is a reply call without words (left alone, the forced reply after a repeat could
+        come back empty until the step cap) or a tool call written as text. The model is asked
+        once with `reminder`, even after an action that succeeded (a screenshot it was to
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
             return TOO_MANY_STEPS if turn.last else "Done." if turn.succeeded else NO_ANSWER
         turn.wordless = True
-        turn.messages.append({"role": "user", "content": WORDS_REMINDER})
+        turn.messages.append({"role": "user", "content": reminder})
         return None
 
     def _show_looks(self, turn: _Turn) -> None:
@@ -3198,8 +3223,10 @@ class Agent:
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say); the step and call caps still bound the retries.
-                turn.seen.discard(asked_for)
+                # (a listing read, say), but only once; refused again, it is a repeat after.
+                if asked_for not in turn.unbound:
+                    turn.unbound.add(asked_for)
+                    turn.seen.discard(asked_for)
             else:
                 args = bound
         digest = action_hash(op.name, args)

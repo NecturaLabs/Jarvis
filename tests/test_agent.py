@@ -2416,6 +2416,25 @@ def test_a_call_refused_before_it_could_run_may_be_made_again_in_a_later_message
     assert counter.runs == [{"op": "like", "q": "x"}]
 
 
+def test_a_call_refused_the_same_way_twice_is_a_repeat_after() -> None:
+    # Regression: a window close refused for PC audio was made four times over, until the cap.
+    tries: list[int] = []
+
+    def never(_args: dict[str, Any]) -> dict[str, Any]:
+        tries.append(1)
+        raise OperationError("A window is closed only on the owner's own words.")
+
+    closes = [_call("close", {"q": "x"}, f"c{n}") for n in range(3)]
+    model = ScriptedModel([*closes, _say("I can't close that from what Discord heard.")])
+    agent, audit = _agent(model, [Counter().op("close", prepare=never)])
+
+    reply = agent.handle("close it", NO_CONFIRM)
+
+    assert len(tries) == 2
+    assert "tool_repeated" in _events(audit)
+    assert reply == "I can't close that from what Discord heard."
+
+
 def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
     counter = Counter()
     model = ScriptedModel(
