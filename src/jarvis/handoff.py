@@ -25,17 +25,19 @@ import unicodedata
 from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple
 
-from jarvis import paths
+from jarvis import paths, wording
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
     Operation,
     OperationError,
+    OperationRefusedError,
     Result,
     UncertainOutcomeError,
 )
 from jarvis.operations import current_request as request_now
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -370,23 +372,30 @@ def operation(deliver: Callable[[str], Sent] = send) -> Operation:
     def run(_args: dict[str, object]) -> Result:
         request = request_now()
         if request is None or request.foreign or request.scheduled:
-            msg = "Only a request the owner speaks just now goes to the chat."
-            raise OperationError(msg)
+            because = ""
+            if request is not None:
+                because = wording.HEARD if request.foreign else wording.SCHEDULED
+            msg = wording.owner_only("hand a request to the chat", because)
+            raise OperationRefusedError(msg)
         if request.outside - {REMEMBERED, REMEMBERED_LISTING}:
-            msg = "This request read outside text: answer it yourself instead."
-            raise OperationError(msg)
+            msg = (
+                f"{wording.READ_OUTSIDE}, so it can't be handed to the chat. Answer it yourself "
+                "instead."
+            )
+            raise OperationRefusedError(msg)
         if request.beside > 1 or request.acted:
-            msg = "The request holds other work, so it cannot go to the chat whole: do it yourself."
-            raise OperationError(msg)
+            msg = "the request holds other work, so it can't go to the chat whole. Do it yourself."
+            raise OperationRefusedError(msg)
         words = request.words
         if not words:
-            msg = "There are no spoken words to hand over."
+            msg = "there are no spoken words to hand over"
             raise OperationError(msg)
         try:
             sent = deliver(words)
         except HandoffError as exc:
-            msg = f"It did not go to the chat: {exc}."
-            raise OperationError(msg) from exc
+            # What the chat window answered is another process's text, not Jarvis's own.
+            msg = f"it did not go to the chat: {exc}"
+            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
         line = {
             State.STEERED: "Added to what the chat is working on.",
             State.QUEUED: "Queued in the chat.",

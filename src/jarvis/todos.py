@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from jarvis.jsonutil import objs
-from jarvis.operations import Operation, OperationError, Result, inert, one_line
+from jarvis.operations import Operation, OperationError, Result, one_line
 from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
@@ -36,9 +36,6 @@ class Todo:
 
     content: str
     status: Status
-
-
-MARKS = {Status.PENDING: "[ ]", Status.IN_PROGRESS: "[>]", Status.COMPLETED: "[x]"}
 
 
 class TodoList:
@@ -76,23 +73,37 @@ class TodoList:
             self.replace(())
 
 
-def short_form(items: tuple[Todo, ...]) -> str:
-    """Return the list as one line the model reads back: "2 of 4 done: [x] a; [>] b; [ ] c"."""
+def progress(items: tuple[Todo, ...]) -> str:
+    """Return where the list stands in words: "4 tasks: 2 done, 1 in progress and 1 still to do"."""
     if not items:
-        return "The todo list is empty."
-    done = sum(1 for item in items if item.status is Status.COMPLETED)
-    body = "; ".join(f"{MARKS[item.status]} {inert(item.content)}" for item in items)
-    return f"{done} of {len(items)} done: {body}"
+        return "The todo list is cleared."
+    counts = {status: sum(1 for item in items if item.status is status) for status in Status}
+    parts = [
+        f"{counts[Status.COMPLETED]} done",
+        f"{counts[Status.IN_PROGRESS]} in progress",
+        f"{counts[Status.PENDING]} still to do",
+    ]
+    standing = f"{', '.join(parts[:-1])} and {parts[-1]}"
+    return (
+        f"The todo list is updated: {len(items)} task{'' if len(items) == 1 else 's'}, "
+        f"{standing}. The owner already sees the list in the chat, so don't read it out."
+    )
 
 
-ABOUT = "Chat todo list for multi-step work: send the whole list each call; empty clears it."
+ABOUT = (
+    "Keep a todo list for multi-step work, shown to the owner in the chat. Send the whole list "
+    "each call; an empty list clears it."
+)
 
 
 def _status(value: object) -> Status:
     try:
         return Status(str(value))
     except ValueError:
-        msg = "every task needs a status: pending, in_progress or completed"
+        msg = (
+            "every task needs a status: pending, in_progress or completed. Call it again with "
+            "one on each."
+        )
         raise OperationError(msg) from None
 
 
@@ -109,13 +120,16 @@ def operation(todos: TodoList) -> Operation:
             for row in objs(args["todos"])
         )
         if any(not item.content for item in items):
-            msg = "every task needs words of its own"
+            msg = "every task needs words of its own. Call it again with words on each."
             raise OperationError(msg)
         if sum(1 for item in items if item.status is Status.IN_PROGRESS) > 1:
-            msg = "only one task can be in_progress at a time; the list was not changed"
+            msg = (
+                "only one task can be in_progress at a time, so the list was not changed. Call "
+                "it again with one."
+            )
             raise OperationError(msg)
         todos.replace(items)
-        return Result(f"Todo list updated. {short_form(items)}")
+        return Result(progress(items))
 
     return Operation(
         "todo_write",

@@ -85,7 +85,7 @@ def test_a_song_is_rendered_and_handed_back_as_sound_with_its_words() -> None:
     beat = 60 / 90
     assert result.sound.lyrics == ((0.0, 2 * beat, "Morning"), (2 * beat, 4 * beat, "light"))
     assert singer.scores[0].tempo == 90
-    assert "Do not repeat the lyrics" in result.text
+    assert "don't repeat the lyrics" in result.text
 
 
 @pytest.mark.parametrize("signal", ["cancelled", "hushed"])
@@ -235,7 +235,7 @@ def test_a_score_that_cannot_be_sung_is_an_error_the_model_can_fix() -> None:
     singer = Singer()
     op = _op(singer)
 
-    with pytest.raises(OperationError, match=r"Nothing was sung: .*out of range"):
+    with pytest.raises(OperationError, match=r"nothing was sung: .*out of range"):
         op.run(validate_args(op, {"notes": "la C9 1"}))
     assert not singer.scores
 
@@ -270,7 +270,7 @@ def test_a_score_that_cannot_be_sung_is_refused_before_anyone_is_asked() -> None
     op = _op(Singer())
     assert op.prepare is not None
 
-    with pytest.raises(OperationError, match=r"Nothing was sung: .*out of range"):
+    with pytest.raises(OperationError, match=r"nothing was sung: .*out of range"):
         op.prepare(validate_args(op, {"notes": "la C4 " + "9" * 400 + "/1"}))
     args = validate_args(op, {"notes": LINE})
     assert op.prepare(args) == args
@@ -312,7 +312,7 @@ def test_a_loop_longer_than_the_limit_is_refused_before_anyone_is_asked() -> Non
     assert op.prepare is not None
     long_line = ", ".join(["la C4 8"] * 3)  # 12 seconds at the default tempo of 120
 
-    with pytest.raises(OperationError, match=r"Nothing was sung: .*at most 300 seconds"):
+    with pytest.raises(OperationError, match=r"nothing was sung: .*at most 300 seconds"):
         op.prepare(validate_args(op, {"notes": long_line, "tempo_bpm": 120, "times": 26}))
     assert op.prepare(validate_args(op, {"notes": long_line, "tempo_bpm": 120, "times": 25}))
     assert not singer.scores
@@ -458,3 +458,35 @@ def test_the_doctor_leaves_the_runner_alone_when_soulx_is_not_used(
 
 def test_the_phoneme_cache_is_bounded() -> None:
     assert soulx._phones.cache_info().maxsize is not None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_numbers_in_the_lyrics_belong_to_the_text_not_to_the_beats() -> None:
+    notes = _op(Singer()).parameters["properties"]["notes"]["description"]
+
+    text, beats = notes.split("BEATS is")
+    assert "numbers in the lyrics written in words" in text
+    assert "words" not in beats.split("(0.5")[-1]
+
+
+@pytest.mark.parametrize("failure", [OutOfTimeError(), RuntimeError("boom")])
+def test_a_song_that_could_not_be_made_says_why_in_the_models_words(failure: Exception) -> None:
+    op = _op(Singer(raises=failure))
+
+    with pytest.raises(OperationError) as caught:
+        op.run(validate_args(op, {"notes": LINE}))
+
+    assert not any(word in str(caught.value) for word in ("I ", "Jarvis"))
+    assert str(caught.value) in {
+        "the request ran out of time while the song was made",
+        "the singing voice failed",
+    }
+
+
+def test_a_stopped_song_does_not_name_jarvis() -> None:
+    singer = Singer(raises=SongStoppedError())
+    op = _op(singer)
+
+    with pytest.raises(OperationStoppedError) as caught:
+        op.run(validate_args(op, {"notes": LINE}))
+
+    assert "Jarvis" not in str(caught.value)

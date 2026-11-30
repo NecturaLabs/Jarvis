@@ -6,8 +6,9 @@ The catalogue is the Kokoro voices below plus the owner's RVC voices (`[audio.rv
 Jarvis reads text with American English sounds for an `a*` voice and British (RP) for a `b*`
 one (`kokoro.py`), so only those 28 voices of Kokoro's voice file are listed; the others are
 voices for other languages and sound wrong with English sounds. The grade is the voice's overall
-grade in Kokoro's own VOICES.md (how much and how good its training audio was); the description
-says what it sounds like, from listeners' write-ups.
+grade in Kokoro's own VOICES.md (how much and how good its training audio was), shown only in
+`jarvis voice`; the description says what it sounds like, from listeners' write-ups, and says
+nothing about grades. The model and the owner know a voice by its plain name ("Heart").
 
 The voices speak at levels up to 8 dB apart, so each has a gain that brings its speech to the
 median of all 28 (`tools/voice_loudness.py` measures them: the RMS of the 20 ms frames within
@@ -17,7 +18,14 @@ median of all 28 (`tools/voice_loudness.py` measures them: the RMS of the 20 ms 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis import wording
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,6 +65,13 @@ class Voice:
         return self.id if self.prefix == KOKORO else self.setting
 
     @property
+    def name(self) -> str:
+        """The plain name the owner hears ("Heart" for `af_heart`); an RVC voice is its own."""
+        if self.prefix == RVC:
+            return self.id
+        return self.id.split("_", 1)[-1].capitalize()
+
+    @property
     def summary(self) -> str:
         """What the voice is, in a few words."""
         if self.prefix == RVC:
@@ -71,7 +86,7 @@ def _v(voice_id: str, grade: str, gain_db: float, about: str) -> Voice:
 
 
 VOICES: tuple[Voice, ...] = (
-    _v("af_heart", "A", +1.6, "warm and expressive, steady pace; the best-graded voice"),
+    _v("af_heart", "A", +1.6, "warm and expressive, steady pace"),
     _v("af_bella", "A-", +0.4, "warm and inviting, lively"),
     _v("af_nicole", "B-", +0.1, "calm and close, slow with long pauses"),
     _v("af_aoede", "C+", -3.4, "soft and melodic"),
@@ -79,23 +94,23 @@ VOICES: tuple[Voice, ...] = (
     _v("af_sarah", "C+", -0.4, "friendly and easygoing"),
     _v("af_alloy", "C", -0.1, "even and neutral"),
     _v("af_nova", "C", +4.9, "high-energy, like a broadcaster"),
-    _v("af_sky", "C-", +1.8, "airy, lower than the other women"),
+    _v("af_sky", "C-", +1.8, "airy, lower than the other female voices"),
     _v("af_jessica", "D", +1.0, "crisp and professional, reads fast"),
     _v("af_river", "D", +0.4, "calm and measured, reads fast"),
-    _v("am_michael", "C+", +2.5, "polished and professional; the best-graded American man"),
+    _v("am_michael", "C+", +2.5, "polished and professional"),
     _v("am_fenrir", "C+", -1.6, "forceful and firm"),
     _v("am_puck", "C+", -2.6, "playful and light"),
     _v("am_echo", "D", +0.2, "even and plain, darker"),
-    _v("am_eric", "D", -0.3, "warm storyteller, the highest man's voice"),
+    _v("am_eric", "D", -0.3, "warm storyteller, the highest of the male voices"),
     _v("am_liam", "D", +0.4, "young and laid-back"),
     _v("am_onyx", "D", +0.6, "very deep and theatrical"),
-    _v("am_adam", "F+", -2.8, "deep and commanding; the lowest-graded voice"),
-    _v("am_santa", "D-", +1.5, "deep and jolly, a novelty"),
-    _v("bf_emma", "B-", -0.4, "warm narrator, bright; the best British voice"),
+    _v("am_adam", "F+", -2.8, "deep and commanding"),
+    _v("am_santa", "D-", +1.5, "deep and jolly"),
+    _v("bf_emma", "B-", -0.4, "warm narrator, bright"),
     _v("bf_isabella", "C", -3.0, "youthful and animated"),
     _v("bf_alice", "D", -0.6, "refined classic British, much pitch movement"),
     _v("bf_lily", "D", -0.1, "gentle and airy"),
-    _v("bm_george", "C", -0.3, "mature and authoritative; Jarvis's default"),
+    _v("bm_george", "C", -0.3, "mature and authoritative; the default"),
     _v("bm_fable", "C", +2.5, "storyteller"),
     _v("bm_lewis", "D+", +2.2, "natural and conversational"),
     _v("bm_daniel", "D", -0.1, "businesslike and clear, flat pitch"),
@@ -118,9 +133,9 @@ def catalogue(rvc: RvcConfig | None = None) -> tuple[Voice, ...]:
 def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     """Return the catalogue voice called `name`, else None.
 
-    A Kokoro voice is named with or without `kokoro:`, an RVC voice with or without `rvc:`
-    (a Kokoro voice of the same name wins without it). "female" and "male" are the default
-    voice of each.
+    A Kokoro voice is named by its id or its plain name ("heart"), with or without `kokoro:`;
+    an RVC voice with or without `rvc:` (a Kokoro voice of the same name wins without it).
+    "female" and "male" are the default voice of each.
     """
     wanted = name.strip().lower()
     if wanted.startswith(RVC):
@@ -128,7 +143,8 @@ def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
     listed = VOICES if wanted.startswith(KOKORO) else catalogue(rvc)
     wanted = wanted.removeprefix(KOKORO)
     wanted = {"female": DEFAULT_FEMALE, "male": DEFAULT_MALE}.get(wanted, wanted)
-    return next((v for v in listed if v.id == wanted), None)
+    by_id = next((v for v in listed if v.id == wanted), None)
+    return by_id or next((v for v in listed if v.name.casefold() == wanted), None)
 
 
 def with_voice(config: Config, setting: str) -> Config:
@@ -145,8 +161,12 @@ def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
         or not (request.delegated or request.words.strip())
         or request.scheduled
     ):
-        msg = "Only the owner's own request can change the speaking voice."
-        raise OperationError(msg)
+        because = ""
+        if request is not None and request.foreign:
+            because = wording.HEARD
+        elif request is not None and request.scheduled:
+            because = wording.SCHEDULED
+        raise OperationRefusedError(wording.owner_only("change the speaking voice", because))
     return args
 
 
@@ -173,23 +193,28 @@ class VoiceControl:
     def _run(self, args: dict[str, Any]) -> Result:
         _owner_only(args)
         if self._switch is None:
-            msg = "The voice service is not available to switch voices."
+            msg = "the voice can only be switched while the voice service runs"
             raise OperationError(msg)
         chosen = find(str(args["voice"]), self._rvc)
         if chosen is None:
-            msg = "That voice is not in the speaking voice catalogue."
+            msg = "that voice is not in the catalogue. Choose one of the listed voices."
             raise OperationError(msg)
         self._switch(chosen)
         self._setting = chosen.setting
-        return Result(f"Speaking voice switched to {chosen.choice}.", acted=True)
+        return Result(f"The speaking voice is now {chosen.name}.", acted=True)
+
+    def _summary(self, args: dict[str, Any]) -> str:
+        """The words of a question about a voice: its plain name, never its ID."""
+        chosen = find(str(args["voice"]), self._rvc)
+        return f"switch my speaking voice to {chosen.name if chosen else args['voice']}"
 
     def operation(self) -> Operation:
         """Let Jarvis select a fixed catalogue voice for a spoken request."""
-        listed = "\n".join(f"{v.choice}: {v.summary}" for v in self._voices)
+        listed = "\n".join(f"{v.choice} ({v.name}): {v.summary}" for v in self._voices)
         return Operation(
             "set_voice",
-            "Change the speaking voice when the owner asks. Choose an ID below that fits "
-            "the owner's description:\n" + listed,
+            "Change the speaking voice when the owner asks. Choose the ID below that fits "
+            "the owner's description, and talk about a voice by its name, never its ID:\n" + listed,
             {
                 "type": "object",
                 "properties": {
@@ -203,7 +228,7 @@ class VoiceControl:
             # The voice is saved in the config, so outside text in the conversation (a page read
             # just now or remembered) asks for the owner's yes first, like any action.
             side_effect=True,
-            spoken_summary=lambda args: f"switch my speaking voice to {args['voice']}",
+            spoken_summary=self._summary,
         )
 
 

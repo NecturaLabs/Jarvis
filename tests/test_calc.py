@@ -304,3 +304,31 @@ def test_a_double_factorial_is_refused_rather_than_guessed() -> None:
 def test_a_logarithm_to_a_base_too_close_to_one_says_so() -> None:
     with pytest.raises(CalcError, match="too close to 1"):
         evaluate("log(5, 1 + 1/10**400)")
+
+
+def test_the_description_says_what_percent_and_remainder_are() -> None:
+    (op,) = operations()
+
+    assert "n% is a percentage; use mod for the remainder" in op.description
+    assert evaluate("15% * 80") == "12"
+    assert evaluate("7 mod 3") == evaluate("7 % 3") == "1"
+
+
+@pytest.mark.parametrize(
+    ("expression", "ends"),
+    [
+        ("1,000 + 5", "Write it again correctly and call it again."),
+        ("2 +", "Write it again correctly and call it again."),
+        ("1 / 0", "Tell the owner in a few words."),
+    ],
+)
+def test_a_sum_that_fails_has_the_one_shape_and_one_next_step(expression: str, ends: str) -> None:
+    (op,) = operations()
+
+    result = op.run({"expression": expression})
+
+    assert not result.ok
+    assert result.text.startswith("Failed: ")
+    assert result.text.endswith(ends)
+    assert " I " not in result.text
+    assert "'" not in result.text.replace("can't", "")

@@ -791,6 +791,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
   Jarvis no longer promises to check with you before a scheduled request acts when questions are off
   (`bypass_consent`), as it does not then.
+- Smaller tools read as plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
+  answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
+  talks about you in the third person. `todo_write` tells the model where the list stands and that you already
+  see it, instead of echoing `[x]` and `[>]` marks. Every voice has a plain name ("Heart", "Emma") used in the
+  list, the question and the result, and the descriptions no longer grade voices. `calculate` says that `n%` is a
+  percentage and `mod` the remainder, and its failures say what to do next. `sing`, handing a request to the
+  chat and changing the voice use the shared wording for "only your own request", and `sing` puts "numbers in
+  words" with the lyrics instead of after the beats.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to

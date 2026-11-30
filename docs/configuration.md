@@ -250,8 +250,8 @@ and can be switched off with `todo_write = "deny"` or `ask_owner = "deny"` under
   folds an open list or opens a folded one, and the choice holds until `/clear`. The list goes with the
   conversation: `/compact` leaves it, `/clear` and `/resume` empty it.
 - **`ask_owner`** puts a question with 2 to 4 options to you as a picker above the input, titled with a header of at
-  most 12 characters. The option Jarvis would pick comes first, marked `(Recommended)`; the model must always say
-  which. The chat adds `Other (type an answer)`. Keys: ↑ ↓ and Enter, a number picks that row, Esc closes the
+  most 12 characters. The option Jarvis would pick comes first, marked `(Recommended)`; the model says which
+  when it has a pick, and leaves it out when it has none. The chat adds `Other (type an answer)`. Keys: ↑ ↓ and Enter, a number picks that row, Esc closes the
   question (Jarvis then goes on with its own pick; Esc again stops the request, and Ctrl+C stops a request
   that waits on a question at once). In a multiple-choice question,
   a number, Enter or space marks an option and Enter on `Done` sends. Under `Other`, type your answer and press

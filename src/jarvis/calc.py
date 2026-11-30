@@ -16,6 +16,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.config import FormatConfig
 from jarvis.operations import Operation, Result
 
@@ -37,6 +38,10 @@ type Number = Fraction | float
 
 class CalcError(ValueError):
     """The expression is not arithmetic, or cannot be worked out; the message says why."""
+
+
+class UnreadableError(CalcError):
+    """The expression is written in a way that cannot be read; writing it again can fix that."""
 
 
 def _real(value: float) -> float:
@@ -366,27 +371,25 @@ def _nesting(text: str) -> int:
 def _parse(expression: str) -> ast.expr:
     if len(expression) > MAX_CHARS:
         msg = f"the expression is too long (more than {MAX_CHARS} characters)"
-        raise CalcError(msg)
+        raise UnreadableError(msg)
     text = _normalised(expression)
     if not text:
         msg = "there is nothing to work out"
-        raise CalcError(msg)
+        raise UnreadableError(msg)
     if _LEADING_ZERO.search(text):
-        msg = (
-            "a number can't start with a zero (write 1000, not 1,000: a comma separates arguments)"
-        )
-        raise CalcError(msg)
+        msg = "a number can't start with a zero or hold a comma, so write 1000 and not 1,000"
+        raise UnreadableError(msg)
     if _nesting(text) > MAX_DEPTH:
         msg = "the expression has too many brackets inside brackets"
-        raise CalcError(msg)
+        raise UnreadableError(msg)
     try:
         tree = ast.parse(text, mode="eval")
     except SyntaxError as exc:
-        msg = f"{expression!r} is not an expression I can read"
-        raise CalcError(msg) from exc
+        msg = f'"{expression}" is not an expression that can be read'
+        raise UnreadableError(msg) from exc
     if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
         msg = "the expression is too long"
-        raise CalcError(msg)
+        raise UnreadableError(msg)
     return tree.body
 
 
@@ -447,7 +450,13 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
         try:
             value = evaluate(expression)
         except CalcError as exc:
-            return Result(f"cannot work out {expression!r}: {exc}", ok=False)
+            step = (
+                "Write it again correctly and call it again."
+                if isinstance(exc, UnreadableError)
+                else wording.TELL_OWNER
+            )
+            reason = f'"{expression}" could not be worked out: {exc}'
+            return Result(wording.line(wording.FAILED, reason, step), ok=False)
         return Result(f"{expression} = {_grouped(value, separator)}")
 
     return [
@@ -455,7 +464,8 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             "calculate",
             "Work out arithmetic exactly, instead of your own sums. Write the owner's words as an"
             " expression, numbers without commas: 48 * 31; 30 / 120 * 100 for a percentage;"
-            " 15% * 80; 100 * (1 - 20%) for 20 percent off. Has // % ** ! sqrt"
+            " 15% * 80; 100 * (1 - 20%) for 20 percent off. n% is a percentage; use mod for the"
+            " remainder (7 mod 3). Has // ** ! mod sqrt"
             " round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",
             {
                 "type": "object",
