@@ -5617,6 +5617,18 @@ def test_a_page_cannot_make_jarvis_forget_the_conversation_unasked() -> None:
     assert len(agent.memory.turns) == 2  # the earlier turn stays, and this one is added
 
 
+def test_the_owners_own_request_to_forget_is_not_asked_about() -> None:
+    forgetter = Forgetter()
+    model = ScriptedModel([_call("forget_conversation"), _say("Forgotten.")])
+    agent, _ = _agent(model, [forgetter.operation()])
+    forgetter.attach(agent)
+    agent.memory.add(Turn("earlier", "earlier reply"))
+
+    agent.handle("forget our chat", Hooks(confirm=lambda q: pytest.fail(f"asked: {q}")))
+
+    assert agent.memory.turns == []
+
+
 def test_stay_quiet_beside_a_failed_action_is_not_run_and_the_failure_is_answered() -> None:
     counter = Counter()
     both = _call("next")
