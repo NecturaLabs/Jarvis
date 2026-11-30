@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import pytest
 
-from jarvis import espeak
+from jarvis import espeak, wording
 from jarvis.config import SpotifyConfig
 from jarvis.operations import (
     ArgumentError,
@@ -557,7 +557,7 @@ def test_my_playlist_never_falls_back_to_a_public_one(tmp_path: Path) -> None:
     )
 
     assert not result.ok
-    assert result.text == "You don't have a playlist called 'rainy day jazz'."
+    assert result.text == 'Failed: the owner has no playlist called "rainy day jazz".'
     assert result.origin is Origin.TOOL_STATUS
     assert fake.played == []
     assert not fake.calls("GET", "/search")
@@ -585,7 +585,7 @@ def test_the_owners_playlists_are_listed_so_a_loose_name_can_reach_one(tmp_path:
 
     assert listed.ok
     assert listed.origin is Origin.SPOTIFY
-    assert listed.text == "Your playlists (2): Rock Classics (120 songs); Chill (1 song)."
+    assert listed.text == "The owner has 2 playlists: Rock Classics (120 songs); Chill (1 song)."
     ops.play({"query": "Rock Classics", "kind": "playlist", "mine": True})
     assert fake.played == [{"context_uri": "spotify:playlist:rock"}]
 
@@ -595,7 +595,7 @@ def test_listing_playlists_changes_nothing_and_says_when_there_are_none(tmp_path
     (operation,) = [op for op in ops.operations() if op.name == "spotify_playlists"]
 
     assert not operation.side_effect
-    assert ops.playlists({}).text == "You have no playlists."
+    assert ops.playlists({}).text == "The owner has no playlists."
 
 
 def test_liked_songs_play_the_owners_saved_tracks_shuffled(tmp_path: Path) -> None:
@@ -624,7 +624,7 @@ def test_a_big_library_of_liked_songs_plays_songs_from_all_of_it(tmp_path: Path)
     assert len(played) == len(set(played)) == 50
     assert max(played) >= 50  # not only the newest page
     assert len(fake.calls("GET", "/me/tracks")) <= 4
-    assert "50 of your liked songs" in result.text
+    assert "50 of the owner's liked songs" in result.text
 
 
 def test_liked_songs_need_no_query(tmp_path: Path) -> None:
@@ -646,9 +646,9 @@ def test_every_other_kind_says_to_name_what_to_play(tmp_path: Path, kind: str) -
     args = validate_args(play, {"kind": kind})
 
     assert play.prepare is not None
-    with pytest.raises(OperationError, match="say what to play"):
+    with pytest.raises(OperationError, match="Ask the owner what to play"):
         play.prepare(args)
-    with pytest.raises(OperationError, match="say what to play"):
+    with pytest.raises(OperationError, match="Ask the owner what to play"):
         play.run(args)
     assert fake.requests == []
 
@@ -883,7 +883,7 @@ def test_play_with_no_player_asks_the_owner_instead_of_opening_spotify(tmp_path:
     ) as caught:
         build_ops(fake, tmp_path, SpotifyConfig()).play({"query": "low tide", "kind": "track"})
 
-    assert "open_app" in str(caught.value)
+    assert "open_app" not in str(caught.value)
     assert len(fake.calls("PUT", "/me/player/play")) == 1  # the one try; no player was opened
     assert not fake.transfers
 
@@ -975,7 +975,7 @@ def test_pause_next_and_previous_never_launch_or_look_up_devices(
     result = ops[f"spotify_{run}"].run({})
 
     assert not result.ok  # nothing was done, so a reply may not say it was
-    assert result.text == "Nothing is playing."
+    assert result.text == "Failed: nothing is playing."
     assert not fake.calls("GET", "/me/player/devices")
     assert not fake.transfers
 
@@ -1081,7 +1081,7 @@ def test_pausing_with_no_player_state_after_a_refusal_says_nothing_is_playing(
     result = find_op(build_ops(fake, tmp_path), "spotify_pause").run({})
 
     assert not result.ok
-    assert result.text == "Nothing is playing."
+    assert result.text == "Failed: nothing is playing."
 
 
 def test_resuming_while_paused_with_a_refusal_keeps_the_error(tmp_path: Path) -> None:
@@ -1148,7 +1148,7 @@ def test_now_playing_describes_a_track(tmp_path: Path) -> None:
 
     assert result.origin is Origin.SPOTIFY
     assert "Low Tide by Glass Harbor" in result.text
-    assert "volume 40%" in result.text
+    assert result.text == "Playing Low Tide by Glass Harbor, from the album Low Tide album."
     assert fake.calls("GET", "/me/player")[0].url.params["additional_types"] == "episode"
 
 
@@ -1166,10 +1166,10 @@ def test_like_saves_the_playing_track(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("state", "said"),
     [
-        (None, "Nothing is playing."),
-        ({"item": None, "currently_playing_type": "ad", "is_playing": True}, "An ad is playing."),
+        (None, "nothing is playing"),
+        ({"item": None, "currently_playing_type": "ad", "is_playing": True}, "an ad is playing"),
         ({"item": EPISODE, "currently_playing_type": "episode", "is_playing": True}, "podcast"),
-        ({"item": None, "currently_playing_type": "unknown", "is_playing": True}, "can't tell"),
+        ({"item": None, "currently_playing_type": "unknown", "is_playing": True}, "does not say"),
     ],
 )
 def test_like_declines_what_is_not_a_song(
@@ -1208,7 +1208,7 @@ def test_change_volume_cannot_go_below_zero(tmp_path: Path) -> None:
 def test_change_volume_says_so_when_the_volume_is_unknown(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(volume=None))
 
-    with pytest.raises(OperationError, match="can't read the current volume"):
+    with pytest.raises(OperationError, match="does not say the current volume"):
         find_op(build_ops(fake, tmp_path), "spotify_change_volume").run({"delta": 10})
 
     assert not fake.calls("PUT", "/me/player/volume")
@@ -1217,7 +1217,7 @@ def test_change_volume_says_so_when_the_volume_is_unknown(tmp_path: Path) -> Non
 def test_a_device_without_volume_control_is_refused_without_sending(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(supports_volume=False))
 
-    with pytest.raises(OperationError, match="doesn't allow volume control"):
+    with pytest.raises(OperationError, match="does not allow volume control"):
         find_op(build_ops(fake, tmp_path), "spotify_change_volume").run({"delta": 10})
 
     assert not fake.calls("PUT", "/me/player/volume")
@@ -1236,7 +1236,7 @@ def test_a_volume_refusal_from_spotify_gets_the_same_answer(tmp_path: Path) -> N
     result = find_op(build_ops(fake, tmp_path), "spotify_set_volume").run({"percent": 30})
 
     assert not result.ok
-    assert result.text == "This device doesn't allow volume control from here."
+    assert result.text == "Failed: this device does not allow volume control from here."
     assert result.origin is Origin.TOOL_STATUS
 
 
@@ -1252,8 +1252,8 @@ def test_another_volume_refusal_keeps_its_error(tmp_path: Path) -> None:
 
 # --- The queue: no song twice (5) ---
 
-ALREADY_QUEUED = "That's already in the queue."
-QUEUED_LATELY = "I queued that a few minutes ago."
+ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
+QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
 
 
 def test_asking_for_the_same_song_twice_in_a_row_queues_it_once(tmp_path: Path) -> None:
@@ -1456,7 +1456,7 @@ def test_the_same_title_by_another_artist_is_a_different_song(tmp_path: Path) ->
 
     result = build_ops(fake, tmp_path).queue({"query": "Stay", "artist": "Night Circuit"})
 
-    assert result.text.startswith("Queued 1 song(s)")
+    assert result.text.startswith("Queued 1 song")
     assert fake.queued == ["spotify:track:b"]
 
 
@@ -1475,7 +1475,7 @@ def test_the_same_title_by_another_artist_is_not_held_back_by_the_memory(tmp_pat
     again = ops.queue({"query": "Stay", "artist": "Night Circuit"})
     repeat = ops.queue({"query": "Stay", "artist": "Glass Harbor"})
 
-    assert again.text.startswith("Queued 1 song(s)")
+    assert again.text.startswith("Queued 1 song")
     assert repeat.text == QUEUED_LATELY
     assert fake.queued == ["spotify:track:a", "spotify:track:b"]
 
@@ -1511,7 +1511,7 @@ def test_a_version_by_the_same_artist_without_a_uri_is_the_same_song(tmp_path: P
     different = build_ops(other, tmp_path).queue({"query": "low tide"})
 
     assert same.text == ALREADY_QUEUED
-    assert different.text.startswith("Queued 1 song(s)")
+    assert different.text.startswith("Queued 1 song")
 
 
 def test_a_song_whose_outcome_is_unknown_is_remembered_as_queued(tmp_path: Path) -> None:
@@ -1536,7 +1536,7 @@ def test_a_song_whose_outcome_is_unknown_part_way_is_remembered_too(tmp_path: Pa
     again = ops.queue({"query": "Night Circuit", "count": 2})
 
     assert fake.queued == [f"spotify:track:{i}" for i in range(4)]
-    assert again.text.startswith("Queued 2 song(s)")
+    assert again.text.startswith("Queued 2 songs")
 
 
 def test_a_song_whose_queueing_failed_may_be_asked_for_again(tmp_path: Path) -> None:
@@ -1642,7 +1642,8 @@ def test_a_failure_part_way_reports_what_was_queued(tmp_path: Path) -> None:
     assert result.text.startswith(
         "Queued 2 of 5 (Song 0 by Night Circuit, Song 1 by Night Circuit)"
     )
-    assert "Spotify failed" in result.text
+    assert "Spotify could not queue the next one" in result.text
+    assert result.note == wording.GO_ON
     assert result.origin is Origin.SPOTIFY
     assert fake.queued == ["spotify:track:0", "spotify:track:1", "spotify:track:2"]
 
@@ -1660,7 +1661,7 @@ def test_a_timeout_part_way_says_not_to_retry(tmp_path: Path) -> None:
 
     assert result.text.startswith("Queued 1 of 3")
     assert "may not have gone through" in result.text
-    assert "do not retry" in result.text
+    assert result.note == wording.NO_RETRY
 
 
 def test_a_failure_before_anything_is_queued_is_raised(tmp_path: Path) -> None:
@@ -1734,7 +1735,7 @@ def test_like_prepare_refuses_when_nothing_is_playing(tmp_path: Path) -> None:
     like = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_like")
     assert like.prepare is not None
 
-    with pytest.raises(OperationError, match=r"^Nothing is playing\.$"):
+    with pytest.raises(OperationError, match=r"^nothing is playing$"):
         like.prepare({})
 
 
@@ -1746,7 +1747,7 @@ def test_play_binds_the_item_it_asks_about(tmp_path: Path) -> None:
     bound = play.prepare({"query": "low tide", "kind": "track"})
 
     assert bound["uri"] == "spotify:track:lowtide"
-    assert play.spoken_summary(bound) == "play the track Low Tide by Glass Harbor"
+    assert play.spoken_summary(bound) == "play Low Tide by Glass Harbor"
 
 
 def test_play_plays_exactly_what_it_asked_about(tmp_path: Path) -> None:
@@ -1828,13 +1829,13 @@ def test_change_volume_binds_a_clamped_level(tmp_path: Path) -> None:
 def test_change_volume_prepare_refuses_without_a_player_or_a_level(tmp_path: Path) -> None:
     volume = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_change_volume")
     assert volume.prepare is not None
-    with pytest.raises(OperationError, match=r"^Nothing is playing\.$"):
+    with pytest.raises(OperationError, match=r"^nothing is playing$"):
         volume.prepare({"delta": 10})
 
     fake = FakeSpotify(state=playing_state(volume=None))
     volume = find_op(build_ops(fake, tmp_path), "spotify_change_volume")
     assert volume.prepare is not None
-    with pytest.raises(OperationError, match="can't read the current volume"):
+    with pytest.raises(OperationError, match="does not say the current volume"):
         volume.prepare({"delta": 10})
 
 
@@ -2363,7 +2364,10 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
 ]
 SUMMARIES: list[tuple[str, dict[str, Any], str]] = [
-    ("spotify_play", {"kind": "track", "query": "Low Tide"}, "play the track Low Tide"),
+    ("spotify_play", {"kind": "track", "query": "Low Tide"}, "play Low Tide"),
+    ("spotify_play", {"kind": "artist", "query": "Glass Harbor"}, "play songs by Glass Harbor"),
+    ("spotify_play", {"kind": "album", "query": "Tidal"}, "play the album Tidal"),
+    ("spotify_play", {"kind": "playlist", "query": "Chill"}, "play the playlist Chill"),
     ("spotify_play", {"kind": "liked"}, "play your liked songs"),
     ("spotify_play", {"kind": "liked", "query": "my liked songs"}, "play your liked songs"),
     ("spotify_pause", {}, "pause the music"),
@@ -2373,7 +2377,8 @@ SUMMARIES: list[tuple[str, dict[str, Any], str]] = [
     ("spotify_previous", {}, "go back a track"),
     ("spotify_previous", {"count": 2}, "go back 2 tracks"),
     ("spotify_set_volume", {"percent": 40}, "set the volume to 40 percent"),
-    ("spotify_change_volume", {"delta": 10}, "change the volume by 10"),
+    ("spotify_change_volume", {"delta": 10}, "turn the volume up by 10 percent"),
+    ("spotify_change_volume", {"delta": -10}, "turn the volume down by 10 percent"),
     (
         "spotify_change_volume",
         {"delta": 10, "current": 40, "target": 50},
@@ -2381,9 +2386,25 @@ SUMMARIES: list[tuple[str, dict[str, Any], str]] = [
     ),
     ("spotify_shuffle", {"on": True}, "turn shuffle on"),
     ("spotify_shuffle", {"on": False}, "turn shuffle off"),
-    ("spotify_repeat", {"mode": "track"}, "set repeat to track"),
-    ("spotify_queue", {"query": "Night Circuit", "count": 3}, "queue 3 of Night Circuit"),
-    ("spotify_queue", {"query": "Low Tide"}, "queue 1 of Low Tide"),
+    ("spotify_repeat", {"mode": "track"}, "repeat this track"),
+    ("spotify_repeat", {"mode": "context"}, "repeat the album or playlist"),
+    ("spotify_repeat", {"mode": "off"}, "turn repeat off"),
+    (
+        "spotify_queue",
+        {"query": "Night Circuit", "count": 3},
+        "queue 3 different songs by Night Circuit",
+    ),
+    (
+        "spotify_queue",
+        {"query": "Night Circuit", "count": 4, "random_order": True},
+        "queue 4 different songs by Night Circuit, in random order",
+    ),
+    ("spotify_queue", {"query": "Low Tide"}, "queue Low Tide"),
+    (
+        "spotify_queue",
+        {"query": "Low Tide", "artist": "Glass Harbor"},
+        "queue Low Tide by Glass Harbor",
+    ),
     ("spotify_like", {}, "save this track to your library"),
     (
         "spotify_like",
@@ -2454,7 +2475,7 @@ def test_skipping_is_one_track_without_a_count(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state())
     op = find_op(build_ops(fake, tmp_path), "spotify_next")
 
-    assert op.run(validate_args(op, {})).spoken == "Skipped."
+    assert op.run(validate_args(op, {})).spoken == "Skipped to the next track."
     assert len(fake.calls("POST", "/me/player/next")) == 1
 
 
@@ -2474,8 +2495,8 @@ def test_a_skip_that_fails_part_way_says_how_far_it_got(tmp_path: Path) -> None:
 
     assert not result.ok
     assert result.acted
-    assert result.text.startswith("Skipped 1 of 3 tracks")
-    assert "do not retry" in result.text
+    assert result.text.startswith("Stopped: skipped 1 of 3 tracks")
+    assert result.text.endswith("Don't try it again in this request.")
     assert len(fake.calls("POST", "/me/player/next")) == 2
 
 
@@ -2490,3 +2511,41 @@ def test_a_skip_that_fails_at_once_raises(tmp_path: Path) -> None:
 
 def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _asked(args: dict[str, Any], name: str, tmp_path: Path) -> str:
+    """Return the question the agent asks for `name` with `args` (`Agent._question`'s shape)."""
+    operation = find_op(build_ops(FakeSpotify(), tmp_path), name)
+    return f"Should I {operation.spoken_summary(args)}?"
+
+
+_SEEKS: list[tuple[str, dict[str, Any]]] = [
+    ("spotify_seek", {"by_s": 30, "position_ms": 30000}),
+    ("spotify_seek", {"by_s": -90, "position_ms": 0}),
+    ("spotify_seek", {"to_s": 95, "position_ms": 95000}),
+    ("spotify_seek", {"to_s": 0, "position_ms": 0}),
+    ("spotify_seek", {"to_s": 900, "position_ms": 199000, "to_end": True}),
+    ("spotify_library", {"change": "unlike", "name": "Low Tide by Glass Harbor"}),
+    (
+        "spotify_library",
+        {"change": "add_to_playlist", "name": "Low Tide", "playlist_name": "Road Trip"},
+    ),
+    ("spotify_resume", {"device_name": "Kitchen speaker", "device": "kitchen"}),
+]
+_SYMBOLS = re.compile(r"[%:/\\_<>{}\[\]|~^*=+#@]|\bNone\b|…|\b[0-9A-Za-z]{22}\b|-\d")
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [(name, args) for name, args, _summary in SUMMARIES] + _SEEKS,
+    ids=[f"{name}-{n}" for n, (name, _args, _s) in enumerate(SUMMARIES)]
+    + [f"{name}-{n}" for n, (name, _args) in enumerate(_SEEKS, start=len(SUMMARIES))],
+)
+def test_every_question_reads_as_a_sentence_without_symbols_or_ids(
+    tmp_path: Path, name: str, args: dict[str, Any]
+) -> None:
+    question = _asked(args, name, tmp_path)
+
+    assert not _SYMBOLS.search(question), question
+    assert question.startswith("Should I ")
+    assert question.endswith("?")

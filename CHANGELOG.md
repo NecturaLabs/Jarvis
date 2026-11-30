@@ -770,6 +770,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Spotify tells the model and you less noise. Playing your liked songs no longer counts as outside text (only
+  a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
+  and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
+  is at 40 percent.", "Skipped to the next track."); questions read as sentences ("Should I queue 3 different
+  songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
+  or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
+  in this request.
 - What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of

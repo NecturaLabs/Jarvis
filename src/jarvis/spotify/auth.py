@@ -26,10 +26,11 @@ from typing import TYPE_CHECKING, override
 
 import httpx
 
+from jarvis import wording
 from jarvis.jsonutil import obj
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private, write_private_json
-from jarvis.spotify.errors import SpotifyAuthError, SpotifyLoginExpired
+from jarvis.spotify.errors import LOGIN_AGAIN, SpotifyAuthError, SpotifyLoginExpired
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -57,7 +58,6 @@ _DAY_S = 86400.0
 _CALLBACK_IDLE_S = 5
 _SERVER_ERROR = 500
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
-_LOGIN_AGAIN = "run `jarvis spotify-login`"
 
 
 def redirect_uri(port: int) -> str:
@@ -263,19 +263,19 @@ def _token_request(http: httpx.Client | None, form: dict[str, str]) -> _Grant:
             else httpx.post(TOKEN_URL, data=form, timeout=20.0, trust_env=False)
         )
     except httpx.HTTPError as exc:
-        msg = "Spotify's token service could not be reached; try again later"
+        msg = f"Spotify's token service could not be reached. {wording.NO_RETRY}"
         raise SpotifyAuthError(msg) from exc
     status = response.status_code
     if status >= _SERVER_ERROR:
-        msg = f"Spotify's token service could not be reached (it answered {status}); try later"
+        msg = f"Spotify's token service could not be reached. {wording.NO_RETRY}"
         raise SpotifyAuthError(msg)
     if status != HTTPStatus.OK:
         code = _error_code(_json(response).get("error"))
         if refreshing and status == HTTPStatus.BAD_REQUEST and code == "invalid_grant":
-            msg = f"Spotify login has expired; {_LOGIN_AGAIN}"
+            msg = f"Spotify's login has expired. {LOGIN_AGAIN}"
             raise SpotifyLoginExpired(msg)
         if code is None:
-            msg = f"Spotify's token service refused the request (HTTP {status})"
+            msg = "Spotify's token service refused the request"
             raise SpotifyAuthError(msg)
         msg = f"Spotify's token service refused the request ({code})"
         raise SpotifyAuthError(msg, origin=Origin.SPOTIFY)
@@ -310,7 +310,7 @@ def _parse_record(text: str) -> _Record:
     if not (isinstance(access, str) and access and isinstance(refresh, str) and refresh):
         expires_at = None
     if expires_at is None:
-        msg = f"Spotify's saved login is damaged; {_LOGIN_AGAIN}"
+        msg = f"Spotify's saved login is damaged. {LOGIN_AGAIN}"
         raise SpotifyAuthError(msg)
     return _Record(
         str(access),
@@ -431,13 +431,13 @@ class TokenStore:
         try:
             text = read_private(self._path)
         except OSError as exc:
-            msg = f"Spotify's saved login can't be used ({exc}); {_LOGIN_AGAIN}"
+            msg = f"Spotify's saved login can't be read. {LOGIN_AGAIN}"
             raise SpotifyAuthError(msg) from exc
         except ValueError:  # not UTF-8; the decoder's message would quote file bytes
-            msg = f"Spotify's saved login is damaged; {_LOGIN_AGAIN}"
+            msg = f"Spotify's saved login is damaged. {LOGIN_AGAIN}"
             raise SpotifyAuthError(msg) from None
         if text is None:
-            msg = f"Spotify is not connected; {_LOGIN_AGAIN}"
+            msg = f"Spotify is not connected. {LOGIN_AGAIN}"
             raise SpotifyAuthError(msg)
         return _parse_record(text)
 

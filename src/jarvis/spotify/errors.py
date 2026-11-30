@@ -7,6 +7,8 @@ Words that Spotify wrote (error messages, names) are untrusted: an error built f
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 
+LOGIN_AGAIN = "Tell the owner Spotify needs them to log in again."
+
 
 class SpotifyError(OperationError):
     """Spotify refused or failed a request.

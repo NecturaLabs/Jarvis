@@ -45,11 +45,11 @@ def _positions(fake: FakeSpotify) -> list[str]:
     ("args", "position", "summary"),
     [
         ({"to_s": 0}, "0", "restart this track"),
-        ({"to_s": 95}, "95000", "jump to 1:35 in this track"),
+        ({"to_s": 95}, "95000", "jump 1 minute 35 seconds into this track"),
         ({"by_s": 30}, "90000", "skip ahead 30 seconds"),
-        ({"by_s": -90}, "0", "go back 90 seconds"),
-        ({"by_s": 600}, "199000", "jump to the end of this track, at 3:19"),
-        ({"to_s": 900}, "199000", "jump to the end of this track, at 3:19"),
+        ({"by_s": -90}, "0", "go back 1 minute 30 seconds"),
+        ({"by_s": 600}, "199000", "jump to the end of this track"),
+        ({"to_s": 900}, "199000", "jump to the end of this track"),
     ],
 )
 def test_seeking_is_bound_to_its_position_before_any_question(
@@ -76,7 +76,7 @@ def test_a_seek_needs_one_place_to_go(tmp_path: Path) -> None:
 
 def test_seeking_with_nothing_playing_says_so(tmp_path: Path) -> None:
     fake = FakeSpotify(state=None)
-    with pytest.raises(OperationError, match="Nothing is playing"):
+    with pytest.raises(OperationError, match="nothing is playing"):
         _run(find_op(build_ops(fake, tmp_path), "spotify_seek"), {"to_s": 0})
 
 
@@ -206,7 +206,7 @@ def test_a_playlist_someone_else_owns_is_not_offered(tmp_path: Path) -> None:
 
 def test_adding_to_a_playlist_needs_its_name(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
-    with pytest.raises(OperationError, match="which playlist"):
+    with pytest.raises(OperationError, match="Ask the owner which playlist"):
         _run(_with_scopes(fake, tmp_path, " ".join(SCOPES)), {"change": "add_to_playlist"})
 
 
@@ -217,7 +217,7 @@ def test_a_login_from_before_playlists_could_be_changed_says_to_log_in_again(
     old = " ".join(s for s in SCOPES if not s.startswith("playlist-modify"))
     library = _with_scopes(fake, tmp_path, old)
 
-    with pytest.raises(OperationError, match="jarvis spotify-login"):
+    with pytest.raises(OperationError, match="log in again"):
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
     assert not [r for r in fake.requests if r.method == "POST"]
 
@@ -285,6 +285,6 @@ def test_a_playlist_with_an_odd_id_is_not_offered(tmp_path: Path, playlist_id: s
     fake = FakeSpotify(state=playing_state(), playlists=[odd])
     library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
 
-    with pytest.raises(OperationError, match="None of your playlists"):
+    with pytest.raises(OperationError, match="none of the owner's playlists"):
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
     assert not [r for r in fake.requests if r.method == "POST"]

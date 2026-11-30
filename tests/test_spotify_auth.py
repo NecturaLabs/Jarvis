@@ -265,7 +265,7 @@ def test_a_damaged_token_file_says_to_log_in_again(tmp_path: Path, content: str 
     else:
         write_private(path, content)
 
-    with pytest.raises(SpotifyAuthError, match="jarvis spotify-login"):
+    with pytest.raises(SpotifyAuthError, match="log in again"):
         _store(path, Accounts(_ok())).access_token()
 
 
@@ -273,7 +273,7 @@ def test_no_login_says_to_log_in(tmp_path: Path) -> None:
     store = _store(tmp_path / "token.json", Accounts(_ok()))
 
     assert not store.has_login()
-    with pytest.raises(SpotifyAuthError, match="jarvis spotify-login"):
+    with pytest.raises(SpotifyAuthError, match="log in again"):
         store.access_token()
 
 
@@ -376,7 +376,7 @@ def test_invalid_grant_means_log_in_again_and_keeps_the_file(tmp_path: Path) -> 
         400, json={"error": "invalid_grant", "error_description": "Refresh token revoked"}
     )
 
-    with pytest.raises(SpotifyLoginExpired, match="jarvis spotify-login"):
+    with pytest.raises(SpotifyLoginExpired, match="log in again"):
         _store(path, Accounts(gone)).access_token()
 
     assert _saved(path)["refresh_token"] == "ref-0"
@@ -509,7 +509,7 @@ def test_has_login_is_true_for_a_file_that_is_not_text(tmp_path: Path) -> None:
     store = _store(path, Accounts(_ok()))
 
     assert store.has_login()
-    with pytest.raises(SpotifyAuthError, match="jarvis spotify-login"):
+    with pytest.raises(SpotifyAuthError, match="log in again"):
         store.access_token()
 
 
