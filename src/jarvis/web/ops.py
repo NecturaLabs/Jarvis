@@ -77,7 +77,9 @@ _WIND_WORDS = {
 _STRONG_WIND = {"kmh": 30, "mph": 20, "ms": 8, "kn": 16}  # from here the wind is worth saying
 WORTH_RAIN = 40  # percent chance of rain from which the rain is worth saying
 # Conditions that read as a state ("partly cloudy"); the others name what falls ("light rain").
-_STATES = frozenset({"clear", "mostly clear", "partly cloudy", "overcast", "foggy"})
+_STATES = frozenset(
+    {"clear", "mostly clear", "partly cloudy", "overcast", "foggy", "foggy with frost"}
+)
 
 _TIME = Shortcut(
     r"(?:what time is it|whats the time|what is the time|tell me the time|(?:the )?time)",
@@ -129,6 +131,17 @@ def _host(url: str) -> str:
 def _unavailable(exc: Exception) -> str:
     """Return what a service that did not answer is told as: what it said, and not to retry."""
     return f"{exc}. {wording.NO_RETRY}"
+
+
+def _search_failure(exc: SearchUnavailableError) -> tuple[str, dict[str, Any]]:
+    """Return the message and the `OperationError` fields for a search that did not answer.
+
+    SearXNG's engine names and reasons are outside text: such an error has the web origin, with
+    Jarvis's own step beside it, so it is data and not a trusted `Failed:` line.
+    """
+    if exc.outside:
+        return str(exc), {"origin": Origin.WEB, "note": wording.NO_RETRY}
+    return _unavailable(exc), {}
 
 
 def _round(value: float) -> int:
@@ -238,7 +251,8 @@ def _weather_result(forecast: Forecast, when: str, where: str, *, details: bool 
         now = forecast.now
         differs = abs(now.feels_like - now.temperature) >= WORTH_SAYING
         feels = f", feeling like {_round(now.feels_like)}" if differs else ""
-        joiner = " and " if now.condition in _STATES else ", with "
+        # "and" also joins a condition that holds a "with", not "with thunderstorms with hail".
+        joiner = " and " if now.condition in _STATES or " with " in now.condition else ", with "
         spoken = f"It's {_round(now.temperature)} degrees{joiner}{now.condition}{feels}."
         return Result(_now_text(forecast, where, details=details), spoken=spoken)
     index = {"today": 0, "tomorrow": 1}.get(when)
@@ -581,7 +595,8 @@ class WebOps:
         try:
             return self._search.search(query, limit=count, site=site)
         except SearchUnavailableError as exc:
-            raise OperationError(_unavailable(exc)) from exc
+            message, fields = _search_failure(exc)
+            raise OperationError(message, **fields) from exc
 
     def web_search(self, args: dict[str, Any]) -> Result:
         """Search the web and list the results; their addresses may then be read.
@@ -677,7 +692,8 @@ class WebOps:
         try:
             found = self._search.images(query, limit=int(args.get("count", self._research.results)))
         except SearchUnavailableError as exc:
-            raise OperationError(_unavailable(exc)) from exc
+            message, fields = _search_failure(exc)
+            raise OperationError(message, **fields) from exc
         if not found:
             return Result("The search found no pictures.")
         lines: list[str] = []

@@ -50,6 +50,7 @@ from jarvis.operations import (
     UNASKED_ARG,
     Operation,
     OperationError,
+    OperationRefusedError,
     Result,
     cut_inert,
     inert_chars,
@@ -178,7 +179,9 @@ _REPEAT_COUNT = re.compile(r"\{(\d*)(,?)(\d*)\}")
 
 
 class FileRefusalError(OperationError):
-    """A refused or failed file operation, whose words reach the model as `file` data.
+    """A failed file operation, whose words reach the model as `file` data (`Failed:`).
+
+    A denial by the boundaries is its subclass `FileBoundaryError`, worded `Refused:`.
 
     It names paths found on disk (a link's target, a folder's entries), which anyone can choose.
     """
@@ -186,6 +189,14 @@ class FileRefusalError(OperationError):
     def __init__(self, message: str, *, note: str = "") -> None:
         """Keep the message, marked as file data, and Jarvis's own word beside it (`note`)."""
         super().__init__(message, origin=Origin.FILE, note=note)
+
+
+class FileBoundaryError(FileRefusalError, OperationRefusedError):
+    """A file the owner's boundaries do not allow: outside the folders, private or hidden.
+
+    The agent words it `Refused:`, as every other boundary denial; nothing was tried. It is still
+    a `FileRefusalError`, so what catches that or `OperationError` catches it too.
+    """
 
 
 def _content(line: str) -> str:
@@ -383,7 +394,8 @@ class Boundary:
         there only if something of that name is, else under home, as before the workspace.
 
         Raises:
-            FileRefusalError: the path is empty or names another user's home.
+            FileRefusalError: the path is empty.
+            FileBoundaryError: it names another user's home.
         """
         text = raw.strip()
         if not text or "\x00" in text:
@@ -393,7 +405,7 @@ class Boundary:
             text = str(self.home) + text[1:]
         elif text.startswith("~"):
             msg = f"{text} is outside the folders that may be used."
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         elif not text.startswith("/"):
             text = str(self._relative(text, write=write))
         return Path(os.path.realpath(text))
@@ -457,21 +469,21 @@ class Boundary:
         """Return the resolved path to read, or to list when `folder`.
 
         Raises:
-            FileRefusalError: it is outside the read roots, private, or hidden and not opened.
+            FileBoundaryError: it is outside the read roots, private, or hidden and not opened.
         """
         path = self._resolve(raw)
         if not _inside(path, self.read_roots):
             msg = f"{self.show(path)} is outside the folders that may be read."
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         if self.secret(path):
             msg = f"{self.show(path)} is private (keys, tokens or logins), so it was not read."
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         if self.hidden_closed(path, folder=folder):
             msg = (
                 f"{self.show(path)} is hidden, and hidden files under home stay shut, so it was "
                 "not read."
             )
-            raise FileRefusalError(
+            raise FileBoundaryError(
                 msg, note="Tell the owner it is hidden; they can open it in the file settings."
             )
         return path
@@ -480,7 +492,8 @@ class Boundary:
         """Return the resolved path to write.
 
         Raises:
-            FileRefusalError: it is outside the write roots, hidden or private.
+            FileRefusalError: it is the workspace folder itself.
+            FileBoundaryError: it is outside the write roots, hidden or private.
         """
         path = self._resolve(raw, write=True)
         if path == self.workspace:
@@ -489,7 +502,7 @@ class Boundary:
         roots = [root for root in self.write_roots if path.is_relative_to(root) and path != root]
         if not roots:
             msg = f"{self.show(path)} is outside the folders that may be written to."
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         root = max(roots, key=lambda root: len(root.parts))
         below = path.relative_to(root).parts
         if root == self.workspace:
@@ -497,15 +510,15 @@ class Boundary:
                 msg = (
                     f"{self.show(path)} is inside a version-control folder, so it was not written."
                 )
-                raise FileRefusalError(msg)
+                raise FileBoundaryError(msg)
         elif any(part.startswith(".") for part in below):
             msg = f"{self.show(path)} is a hidden file or folder, so it was not written."
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         if self.secret(path):
             msg = (
                 f"{self.show(path)} looks private (keys, tokens or logins), so it was not written."
             )
-            raise FileRefusalError(msg)
+            raise FileBoundaryError(msg)
         return path
 
 
@@ -1509,7 +1522,7 @@ class FileOps:
         folder = self._boundary.show(path.parent).removeprefix("~/")
         if folder == "~":
             return f"{_printable(path.name)} in your home folder"
-        names = [path.name, *reversed(folder.split("/"))]
+        names = [path.name, *reversed([part for part in folder.split("/") if part])]
         return " in ".join(_printable(name) for name in names)
 
     @staticmethod

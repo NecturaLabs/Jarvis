@@ -22,7 +22,16 @@ TIMEOUT = httpx.Timeout(15.0, connect=2.0)
 
 
 class SearchUnavailableError(Exception):
-    """The local search service did not answer, or answered with something unusable."""
+    """The local search service did not answer, or answered with something unusable.
+
+    `outside` says the message holds words SearXNG took from the engines (their names and the
+    reasons they gave), which are outside text and not Jarvis's own.
+    """
+
+    def __init__(self, message: str, *, outside: bool = False) -> None:
+        """Keep the message and whether it holds the engines' words."""
+        super().__init__(message)
+        self.outside = outside
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +147,7 @@ class Searxng:
             # Engines that refuse this PC (a CAPTCHA, a rate limit) leave an empty answer that is
             # not "nothing found"; SearXNG keeps them suspended for a while.
             msg = f"the search engines did not answer ({refused})"
-            raise SearchUnavailableError(msg)
+            raise SearchUnavailableError(msg, outside=True)
         return results
 
     def search(self, query: str, *, limit: int, site: str = "") -> list[Hit]:

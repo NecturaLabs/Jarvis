@@ -282,6 +282,17 @@ def test_the_question_reads_the_command_out_and_names_the_folder_by_its_name(hom
     assert "/" not in said
 
 
+def test_a_command_too_long_to_read_out_says_so_and_is_written_exactly(home: Path) -> None:
+    (op,) = _shell(home, FakeRunner()).operations()
+    command = "echo " + "$(date) | tr a-z A-Z; " * 70
+
+    said = op.spoken_summary({"command": command, "folder": str(home / "Projects" / "game")})
+
+    assert said.startswith("run this command in the project folder game")
+    assert "too long to read out" in said
+    assert said.endswith(command)  # the written question keeps the exact command
+
+
 def test_a_command_for_a_request_that_is_not_the_owners_is_refused_in_the_one_shape(
     home: Path,
 ) -> None:
@@ -302,6 +313,7 @@ def test_a_folder_that_is_not_allowed_keeps_the_file_data_origin_of_its_words(
         op.prepare({"command": "ls", "folder": str(home / "Documents")})
 
     assert caught.value.origin is Origin.FILE
+    assert isinstance(caught.value, OperationRefusedError)  # a boundary denial reads `Refused:`
 
 
 def test_a_scope_that_could_not_be_seen_ended_names_no_unit(home: Path) -> None:

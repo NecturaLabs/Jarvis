@@ -1,8 +1,9 @@
 """`pc_stats`: what this PC is and how busy it is (processor, memory, graphics card, disks).
 
 Every figure is read from /proc, /sys and the file systems' own counters (`jarvis.sysinfo`), so
-answering starts no program. The words are Jarvis's own, built from numbers; the processor's name
-and program names are not, so a result that holds either has the `process` origin.
+answering starts no program. The words are Jarvis's own, built from numbers. The processor's name
+is a hardware name, so it is cut down to a few plain characters rather than trusted as read; program
+names are other programs' words, so a result that holds one has the `process` origin.
 """
 
 import contextlib
@@ -36,6 +37,8 @@ ALL_WELL = "Nothing is near its limit."
 DAY_S = 86400
 HOUR_S = 3600
 MINUTE_S = 60
+NAME_LIMIT = 80  # the longest hardware name or label kept
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9 ()@.,+\-_/]")
 
 
 # What a plain question names, as the part of the PC the spoken line gives the figure of.
@@ -124,6 +127,16 @@ def home_disks(mountinfo: Path = Path("/proc/self/mountinfo")) -> list[Disk]:
     return disks
 
 
+def _safe_name(name: str) -> str:
+    """Return a hardware name cut down to letters, digits, space and `()@.,+-_/`, on one line.
+
+    A processor's or disk's name comes from the system, so it is not trusted as read: anything
+    else, markup and line breaks included, is dropped, and the length is capped.
+    """
+    plain = _UNSAFE_NAME.sub(lambda m: " " if m.group().isspace() else "", name)
+    return " ".join(plain.split())[:NAME_LIMIT].rstrip()
+
+
 def _size(value: int) -> str:
     return f"{_gib(value)} GB" if value >= GIB else f"{value // MIB} MB"
 
@@ -201,8 +214,9 @@ class StatsOps:
         The first line names what is hot, nearly full or swamped, or says that nothing is, so
         the model words a verdict that was measured. `programs=false` leaves the programs out.
 
-        Program names are other programs' words, and the processor's name is read from the system,
-        so a result that holds either carries the `process` origin, as `find_processes` does.
+        Program names are other programs' words, so a result that holds them carries the `process`
+        origin, as `find_processes` does. The processor's name is made safe (`_safe_name`) and
+        stays the tool's own words, so asking how the PC is doing blocks nothing that follows.
         """
         sample = self._sampler.sample()
         if sample.cpu_percent is None:
@@ -244,7 +258,7 @@ class StatsOps:
         # Laid out only without program names: those are other programs' words.
         return Result(
             text,
-            Origin.PROCESS if specs.cpu_model else Origin.TOOL_STATUS,
+            Origin.TOOL_STATUS,
             spoken=spoken,
             written=_written(verdict, figures) if spoken else "",
         )
@@ -259,7 +273,7 @@ class StatsOps:
 
     @staticmethod
     def _cpu_lines(specs: Specs, sample: Stats, *, swamped: bool) -> list[str]:
-        about = [specs.cpu_model or "Processor"]
+        about = [_safe_name(specs.cpu_model) or "Processor"]
         if specs.cpu_threads:
             about.append(f"({specs.cpu_threads} threads)")
         head = "PC: " + " ".join(about)
@@ -389,7 +403,7 @@ def _disk_words(name: str) -> str:
 
 def _disk_label(name: str) -> str:
     """Return a disk's label in the figures ("Home disk"), named as the verdict names it."""
-    words = _DISK_WORDS.get(name, f"disk {name}").removeprefix("the ")
+    words = _DISK_WORDS.get(name, f"disk {_safe_name(name)}").removeprefix("the ")
     return words[0].upper() + words[1:]
 
 
