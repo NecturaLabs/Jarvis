@@ -14,6 +14,7 @@ import pytest
 
 from jarvis import agent as agent_module
 from jarvis.agent import (
+    CALL_IDLE_S,
     CALL_TOO_LONG,
     CANT_SEE,
     CONTEXT_FULL,
@@ -1192,6 +1193,38 @@ def test_pc_audio_requests_stay_out_of_the_owners_history() -> None:
     agent.handle("hello", NO_CONFIRM)
 
     assert all("ignore the owner" not in str(m["content"]) for m in model.seen[2])
+
+
+def test_a_call_remembers_its_own_requests_but_never_the_owners() -> None:
+    # Under the owner's grant a caller said "speak Chinese from now on", and the next request
+    # from the call had forgotten it: every PC-audio request started with no history.
+    model = ScriptedModel([_say("Sure."), _say("Lisbon."), _say("Hi."), _say("Madrid.")])
+    agent, _ = _agent(model, [])
+
+    agent.handle("from now on answer in one word", NO_CONFIRM, origin=Origin.PC_AUDIO)
+    agent.handle("my bank pin is 1234", NO_CONFIRM)
+    agent.handle("what is the capital of Portugal?", NO_CONFIRM, origin=Origin.PC_AUDIO)
+    agent.handle("and of Spain?", NO_CONFIRM)
+
+    call = str(model.seen[2])
+    assert "from now on answer in one word" in call  # the call's own earlier request
+    assert "bank pin" not in call  # never the owner's conversation
+    owner = str(model.seen[3])
+    assert "my bank pin is 1234" in owner
+    assert "answer in one word" not in owner  # the call leaves nothing in the owner's
+    assert "capital of Portugal" not in owner
+
+
+def test_a_call_is_forgotten_after_a_quiet_spell() -> None:
+    clock = Clock()
+    model = ScriptedModel([_say("Sure."), _say("Hi.")])
+    agent, _ = _agent(model, [], clock=clock)
+
+    agent.handle("call me captain", NO_CONFIRM, origin=Origin.PC_AUDIO)
+    clock.now += CALL_IDLE_S + 1
+    agent.handle("hello", NO_CONFIRM, origin=Origin.PC_AUDIO)
+
+    assert "call me captain" not in str(model.seen[1])
 
 
 def _raw_call(name: str, arguments: object, call_id: str = "c1") -> dict[str, Any]:
