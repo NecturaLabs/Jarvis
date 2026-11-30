@@ -455,6 +455,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Setting a class for `run_command` in `boundaries.classes` (`jarvis tools run_command off`, or by hand) no
+  longer stops Jarvis starting with "names no operation": coding-only tools are known to the class overrides,
+  and `jarvis tools` and the chat's Tools list show `run_command`.
 - The settings page for coding mode's limits (`[coding.chat]` and `[coding.voice]`) now says what a key you
   take out really does: it takes coding mode's own value from the table, not the channel's, and a test keeps
   it so. To have the channel's value there, write it.

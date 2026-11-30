@@ -1189,6 +1189,14 @@ SETTING_ONLY = frozenset(
         handoff.NAME,
     }
 )
+# ... and only in coding mode (`run_command`, which also needs `bwrap`).
+CODING_ONLY = frozenset({"run_command"})
+# Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
+CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
+    ("voice", False),
+    ("chat", False),
+    ("chat", True),
+)
 # Tools whose result is a sound, and the voice-channel callers that cannot play one (`jarvis ask`
 # prints its reply): they are not offered there, so nothing is made only to be thrown away.
 MAKES_SOUND = frozenset({"sing"})
@@ -1243,9 +1251,11 @@ def _spotify_ops(config: Config) -> SpotifyOps:
 
 def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
     """Return the names in `boundaries.classes` that no operation of either channel has."""
-    known: set[str] = set(INSTALLED_ONLY | SETTING_ONLY)
-    for channel in ("voice", "chat"):
-        registry = channel_registry(config, spotify, channel_limits(config, channel), channel)
+    known: set[str] = set(INSTALLED_ONLY | SETTING_ONLY | CODING_ONLY)
+    for channel, coding in CHANNEL_VIEWS:
+        registry = channel_registry(
+            config, spotify, channel_limits(config, channel), channel, coding=coding
+        )
         known.update(registry.names())
     return sorted(set(config.boundaries.classes) - known)
 
@@ -1257,8 +1267,10 @@ def overrides_below_floor(config: Config, spotify: list[Operation]) -> dict[str,
     """
     classes = config.boundaries.classes
     low: dict[str, list[str]] = {}
-    for channel in ("voice", "chat"):
-        registry = channel_registry(config, spotify, channel_limits(config, channel), channel)
+    for channel, coding in CHANNEL_VIEWS:
+        registry = channel_registry(
+            config, spotify, channel_limits(config, channel), channel, coding=coding
+        )
         for name, override in classes.items():
             op = registry.get(name)
             if op is not None and effective_class(op, {name: override}).value != override:

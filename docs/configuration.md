@@ -1167,7 +1167,7 @@ spotify_queue = "deny"
 reddit_search = "deny"
 ```
 
-Without editing the file: `jarvis tools` lists every tool with its setting, and `jarvis tools NAME on|ask|key|off`
+Without editing the file: `jarvis tools` lists every tool with its setting (`run_command`, which only coding mode offers, included where `bwrap` is installed and `[coding.shell]` is on; naming it in `boundaries.classes` is valid either way), and `jarvis tools NAME on|ask|key|off`
 sets one (`default` puts it back as shipped); in `jarvis chat`, `/config` has a Tools tab where Enter or → moves a tool
 on to its next setting and ← back, from as shipped to stricter and round, never below how it ships (that takes `jarvis tools
 NAME on`). Either way the change is audited (`tool_class_changed`, with the old setting and where it was made).
