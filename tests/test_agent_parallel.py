@@ -396,3 +396,45 @@ def test_look_ups_approved_before_jarvis_stopped_do_not_run() -> None:
     assert board.log == []
     results = [e for e in audit.events if e["event"] == "tool_result"]
     assert [e["ok"] for e in results] == [False, False]
+
+
+def test_a_confirmed_action_does_not_run_when_stopped_after_the_yes() -> None:
+    board = Board()
+    stopping = threading.Event()
+
+    def confirm(_question: str) -> bool:
+        stopping.set()  # the owner says yes, then stops the request before the action starts
+        return True
+
+    model = ScriptedModel([_message(("a", {"q": "1"})), _say("Done.")])
+    agent, audit = _agent(model, [_lookup(board, "a", concurrent=False, cls=OpClass.CONFIRM)])
+
+    agent.handle("do it", Hooks(confirm=confirm, cancelled=stopping.is_set))
+
+    assert board.log == []
+    results = [e for e in audit.events if e["event"] == "tool_result"]
+    assert [e["ok"] for e in results] == [False]
+
+
+def test_a_queued_look_up_does_not_start_once_the_request_was_stopped() -> None:
+    board = Board()
+    stopping = threading.Event()
+    names = [chr(ord("a") + n) for n in range(MAX_SIDE_BY_SIDE + 1)]
+    meet = threading.Barrier(MAX_SIDE_BY_SIDE)  # every worker is busy before the first one ends
+    ops = [
+        _lookup(
+            board,
+            name,
+            meet=meet if name != names[-1] else None,
+            wait_for=None if name in {"a", names[-1]} else stopping,
+            then=stopping if name == "a" else None,
+        )
+        for name in names
+    ]
+    model = ScriptedModel([_message(*((name, {"q": name}) for name in names)), _say("Done.")])
+    agent, _ = _agent(model, ops)
+
+    agent.handle("look them up", Hooks(confirm=lambda _q: False, cancelled=stopping.is_set))
+
+    assert board.log.count(f"start {names[-1]}") == 0
+    assert "end a" in board.log  # what was already running finished with its real outcome

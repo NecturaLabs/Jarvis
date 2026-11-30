@@ -452,6 +452,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A stop that comes after you said yes to an action but before it began now cancels it; the action no
+  longer runs once the request was stopped. A look-up that was still waiting for its turn when you stopped
+  does not start either. Work already running keeps its real outcome.
 - Screen watches (`pc_watch`, `pc_watches`, `pc_watch_stop`) are offered by the running voice service. They
   were built only for an untagged agent, so `jarvis run` never offered them. While a watch waits at the lock
   screen, Jarvis asks whether the screen is locked less often the longer it stays locked, up to once a
