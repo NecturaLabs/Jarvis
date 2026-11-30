@@ -632,7 +632,19 @@ def _group_start(pattern: str, at: int) -> tuple[int, bool]:
     flags = re.compile(r"\(\?[aiLmsux-]+([:)])").match(pattern, at)
     if flags is not None:
         return flags.end(), flags.group(1) == ":"
-    return pattern.index(")", at) + 1, False  # a comment or a named back-reference
+    # A conditional, `(?(1)yes|no)`, is a group whose condition ends here; a comment or a named
+    # back-reference is no group.
+    return pattern.index(")", at) + 1, kind == "("
+
+
+def _close(groups: list[_Group]) -> _Group | None:
+    """Close the innermost group and return it, or None for a `)` that closes none."""
+    if len(groups) == 1:
+        return None
+    done = groups.pop()
+    _note(done, "*")
+    groups[-1].open_repeat = groups[-1].open_repeat or done.open_repeat
+    return done
 
 
 def _regex_problem(pattern: str) -> str:
@@ -664,10 +676,7 @@ def _regex_problem(pattern: str) -> str:
             _note(groups[-1], "*")
             groups[-1].starting, closed, at = True, None, at + 1
         elif char == ")":
-            done = groups.pop()
-            _note(done, "*")
-            groups[-1].open_repeat = groups[-1].open_repeat or done.open_repeat
-            closed, at = done, at + 1
+            closed, at = _close(groups), at + 1
         elif char == "(":
             _note(groups[-1], "*")
             at, opens = _group_start(pattern, at)
@@ -1328,7 +1337,7 @@ class FileOps:
             raise FileRefusalError(msg)
         bound = {**args, "path": str(path), "mode": mode, "new_folders": new_folders}
         if mode in {"replace", "edit"}:
-            _bind_old(bound, path, shown)
+            _bind_old(bound, path, shown, single=path.is_relative_to(self._boundary.home))
         return bound
 
     def unasked(self, args: dict[str, Any]) -> str:
@@ -1775,8 +1784,9 @@ def _how_written(args: dict[str, Any], changed: str) -> tuple[str, str]:
     """Return how a confirmed write writes (its mode) and the text it puts in.
 
     A write let through as "a new file" makes the file exclusively, whatever its mode: one that
-    appeared since is the owner's, and was never asked about. A whole file ends in a line break;
-    an edit's text is put in as it is.
+    appeared since is the owner's, and was never asked about. A whole file (`create`, `replace`)
+    ends in a line break unless it is empty; an `append` or an edit's text is put in as it is,
+    since a file written in parts may be cut anywhere.
 
     Raises:
         FileRefusalError: an edit was judged as making a new file (there was none to change).
@@ -1786,7 +1796,7 @@ def _how_written(args: dict[str, Any], changed: str) -> tuple[str, str]:
     if asked == "edit" and claim == NEW_FILE:
         raise FileRefusalError(changed)
     content = str(args["content"])
-    if asked != "edit" and not content.endswith("\n"):
+    if asked in {"create", "replace"} and content and not content.endswith("\n"):
         content += "\n"
     return ("create" if claim == NEW_FILE else asked), content
 
@@ -1799,7 +1809,8 @@ def _in_full(target: _Target, path: Path, mode: str, content: str, args: dict[st
     """
     if mode != "edit":
         return content
-    return _edited(_read_text(path, target.shown, target.folder, target.old), args, target.shown)
+    text = _read_text(path, target.shown, target.folder, target.old, single=target.single)
+    return _edited(text, args, target.shown)
 
 
 def _written(mode: str, shown: str, content: str, args: dict[str, Any]) -> str:
@@ -1811,29 +1822,37 @@ def _written(mode: str, shown: str, content: str, args: dict[str, Any]) -> str:
     return f"{done} {shown} ({len(content)} characters)."
 
 
-def _bind_old(bound: dict[str, Any], path: Path, shown: str) -> None:
+def _bind_old(bound: dict[str, Any], path: Path, shown: str, *, single: bool) -> None:
     """Bind the file a `replace` or `edit` changes: its size and identity, None when it is absent.
 
     Raises:
         FileRefusalError: an `edit` meets no file, or a passage missing or not unique (said now,
-            before any question).
+            before any question), or the file is hard-linked when `single`.
     """
     try:
         old = path.stat(follow_symlinks=False)
     except FileNotFoundError:
         bound["old_size"] = bound["old_file"] = None
     else:
+        if single and old.st_nlink > 1:
+            msg = f"{shown} has another name on disk (a hard link), so I don't write it."
+            raise FileRefusalError(msg)
         bound["old_size"], bound["old_file"] = old.st_size, _identity(old)
     if bound["mode"] != "edit":
         return
     if bound["old_size"] is None:
         msg = f"There is no {shown} to change; create it instead."
         raise FileRefusalError(msg)
-    _edited(_read_text(path, shown), bound, shown)
+    _edited(_read_text(path, shown, single=single), bound, shown)
 
 
 def _read_text(
-    path: Path, shown: str, folder: int | None = None, named: tuple[int, ...] | None = None
+    path: Path,
+    shown: str,
+    folder: int | None = None,
+    named: tuple[int, ...] | None = None,
+    *,
+    single: bool = False,
 ) -> str:
     """Return the text of the file an `edit` changes, never through a link at its last name.
 
@@ -1841,7 +1860,8 @@ def _read_text(
     `_state`), the one the question was about.
 
     Raises:
-        FileRefusalError: it is not a regular file, not that file, too long or not UTF-8 text.
+        FileRefusalError: it is not a regular file, not that file, hard-linked when `single`, too
+            long or not UTF-8 text.
     """
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
@@ -1855,6 +1875,9 @@ def _read_text(
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or (folder is not None and _state(info) != named):
             msg = f"{shown} changed after you were asked, so I didn't write it."
+            raise FileRefusalError(msg)
+        if single and info.st_nlink > 1:
+            msg = f"{shown} has another name on disk (a hard link), so I don't write it."
             raise FileRefusalError(msg)
         if info.st_size > MAX_READ_BYTES:
             msg = f"{shown} is too long to edit in place; replace it instead."
@@ -1903,6 +1926,9 @@ def _check_replaced(target: _Target) -> os.stat_result | None:
     found = None if info is None else _state(info)
     if (info is not None and not stat.S_ISREG(info.st_mode)) or found != target.old:
         msg = f"{target.shown} changed after you were asked, so I didn't write it."
+        raise FileRefusalError(msg)
+    if target.single and info is not None and info.st_nlink > 1:
+        msg = f"{target.shown} has another name on disk (a hard link), so I don't write it."
         raise FileRefusalError(msg)
     return info
 

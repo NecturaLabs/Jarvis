@@ -452,6 +452,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A file Jarvis writes in parts now comes out as written: `append` no longer adds a line break to the
+  end of each part, so a part cut in the middle of a line joins the next one, and `replace` with nothing
+  leaves an empty file instead of one line break. Editing or replacing a file under your home that has a
+  second name on disk (a hard link) is refused, as reading and adding to it already were.
+- A search with a regular expression that has a conditional group, such as `(x)?(?(1)a|b)`, no longer fails
+  with an internal error, and the helper process it starts is stopped even if it cannot be reached.
+- Showing one of Jarvis's own configuration files hides more secrets: names run together (`secretkey`,
+  `accesstoken`), a singular or plural name (`credential`, `keys`, `passphrase`, `auth`), several assignments
+  on one `Environment=` line, values in an inline table or in JSON on one line, the value after
+  `--api-key`, and values that run over several lines. Private files now create every folder above them as
+  private, not only the last, and one that is not text is reported as a file error, not a crash.
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and
