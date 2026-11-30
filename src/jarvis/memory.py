@@ -173,6 +173,19 @@ class Conversation:
         self.turns.append(turn)
         self.last = turn.at
 
+    def insert(self, turn: Turn) -> None:
+        """Remember a turn of the other channel where it falls in time among the kept turns.
+
+        It goes after every turn that ended at or before it, so one that finished while this
+        channel's request ran comes before that request's turn. A loaded turn counts as older
+        than any (its time is from an earlier boot, so it is set to 0 on load).
+        """
+        index = len(self.turns)
+        while index and self.turns[index - 1].at > turn.at:
+            index -= 1
+        self.turns.insert(index, turn)
+        self.last = max(self.last, turn.at)
+
     @property
     def holds_outside_text(self) -> bool:
         """Whether anything remembered came from outside text."""
@@ -331,6 +344,8 @@ class Conversation:
             _set_aside(path)
             return False
         turns, summary, (summary_outside, summary_private), saved_at, shared_mark = saved
+        for turn in turns:
+            turn.at = 0.0  # a time since an earlier boot: older than anything said since
         self.turns, self.summary = turns, summary
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.shared_mark = saved_at, 0.0, shared_mark

@@ -1745,8 +1745,9 @@ class Agent:
         except OSError as exc:
             log.warning("the other channel's turns could not be read: %s", exc)
             return
-        for shared in taken:
-            self._memory.add(shared.turn(self._clock()))
+        now = self._clock()
+        for shared in taken:  # in the order they happened, not the order they were read
+            self._memory.insert(shared.turn(now - self._shared.age(shared)))
         self._memory.shared_mark = self._shared.mark
         if taken:
             self._audit.record("shared_turns_taken", turns=len(taken))
