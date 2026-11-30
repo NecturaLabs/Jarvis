@@ -156,7 +156,7 @@ def _refusing(clock: Clock, seconds: float, seen: list[httpx.Request]) -> httpx.
 def test_the_local_facts_line_is_devs_and_only_remote_words_it_differently() -> None:
     limits = Limits(tool_text_chars=3000)
     local = facts(config.Config(), "voice", limits)
-    assert "GPL-3.0-or-later, running only on this PC; one agent, no hosted model." in local
+    assert "free software, running only on this PC; one agent, no hosted model." in local
     remote = facts(_remote(), "voice", limits)
     assert "running only on this PC" not in remote
     assert "one agent on this PC, no hosted model" in remote

@@ -1,8 +1,8 @@
 """`pc_stats`: what this PC is and how busy it is (processor, memory, graphics card, disks).
 
 Every figure is read from /proc, /sys and the file systems' own counters (`jarvis.sysinfo`), so
-answering starts no program. The words are Jarvis's own, built from numbers and the processor's
-name, so the result needs no `file` or `web` origin.
+answering starts no program. The words are Jarvis's own, built from numbers; the processor's name
+and program names are not, so a result that holds either has the `process` origin.
 """
 
 import contextlib
@@ -201,8 +201,8 @@ class StatsOps:
         The first line names what is hot, nearly full or swamped, or says that nothing is, so
         the model words a verdict that was measured. `programs=false` leaves the programs out.
 
-        Program names are other programs' words, so a result that names them carries the
-        `process` origin, as `find_processes` does.
+        Program names are other programs' words, and the processor's name is read from the system,
+        so a result that holds either carries the `process` origin, as `find_processes` does.
         """
         sample = self._sampler.sample()
         if sample.cpu_percent is None:
@@ -242,7 +242,12 @@ class StatsOps:
         if top:
             return Result(text, Origin.PROCESS, spoken=spoken)
         # Laid out only without program names: those are other programs' words.
-        return Result(text, spoken=spoken, written=_written(verdict, figures) if spoken else "")
+        return Result(
+            text,
+            Origin.PROCESS if specs.cpu_model else Origin.TOOL_STATUS,
+            spoken=spoken,
+            written=_written(verdict, figures) if spoken else "",
+        )
 
     def _swamped(self) -> bool:
         """Whether more work has waited over the last minute than the CPU's threads can run."""

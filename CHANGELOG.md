@@ -849,6 +849,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- What `about_jarvis` tells the model is plain words first (the voice by its name, seconds in words, no setting
+  names or commands), with the paths, the port, the setting names, the licence and the link kept in a short block
+  marked to give only if you ask.
+- Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
+  `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
+  replaces the list, so add the folder back to keep it.
+- The processor's name `pc_stats` reads from the system reaches the model as outside text (`process`), as program
+  names already did, so a name that holds instructions is data. A result with no name and no programs stays the
+  tool's own words.
 - Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
   deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
   examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat

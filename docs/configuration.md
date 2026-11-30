@@ -1058,7 +1058,7 @@ than `idle_close_s`) does nothing; ask again and Jarvis opens the page anew.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `read_roots` | `["~"]` | `~`, paths under `~/`, absolute paths | Folders whose files Jarvis may list, read and search (`list_dir`, `read_file`, `search_files`). |
+| `read_roots` | `["~", "/usr/share/omarchy"]` | `~`, paths under `~/`, absolute paths | Folders whose files Jarvis may list, read and search (`list_dir`, `read_file`, `search_files`). The default holds Omarchy's own folder (its skills and docs), which is read-only: `write_roots` never includes it. A `read_roots` you set replaces the list, so add `/usr/share/omarchy` back to keep it. |
 | `write_roots` | `["~/Documents"]` | the same | Folders Jarvis may create files in, or replace, add to or edit them (`write_file`, asked first unless `bypass_consent` is on), and preview a page built there (`browser_preview`). |
 | `workspace` | `~/Documents/Jarvis` | `~`, a path under `~/`, an absolute path | Jarvis's own folder: always readable and writable whatever the roots say, and where a file written with a bare name or relative path goes. It is made mode 0700 if missing. It must be a real folder (not a link) of yours that nobody else can write to, under folders nobody else can write to or owns, root aside (unless sticky, like `/tmp`), else it is not used and `jarvis doctor` says why and which folder to `chmod go-w` (a group-writable `~` or `~/Documents` is refused even if the group is only you); it is judged again at every write. It may not be home, a hidden folder under home or inside one, hold or lie inside Jarvis's state or config folders, or use `..`. Inside it, hidden names are allowed but always asked about (secret names and `.git`, `.hg`, `.svn` are not allowed), and Jarvis does not ask before making a new file or changing one it made (with one name on disk), unless outside text is in the request or you set `write_file`'s class yourself. Replacing or adding to a file you put there asks as usual ([ADR 0025](adr/0025-workspace-folder.md)). Also the folder `/export` in the chat saves to and where `pc_shell` starts (home if it is missing or a link when the command is prepared; the question says where, and the run uses that folder). |
 | `deny` | `[]` | shell-style patterns | More names (`diary*`), paths under home (`.config/app`, `~/Documents/private`) or absolute paths (`/data/finance`) never read or written, with what is inside them. A trailing slash or a leading `./` makes no difference. An entry that could never match (`..` in it, `~` alone, another user's `~name`) is refused when the config loads. |
@@ -1091,7 +1091,7 @@ Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed li
 say: `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
-change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed without reading a
+change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed (plain facts first, then the paths and setting names to give only if you ask) without reading a
 file.
 
 The question before a write names the file, how much text, the folders it would make ("making the new
