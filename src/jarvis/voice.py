@@ -1028,6 +1028,11 @@ class VoiceLoop:
         self._note_told()
         self._said_nothing = True
 
+    @property
+    def paused(self) -> bool:
+        """Whether Jarvis is paused (`jarvis pause`): it holds no microphone and no model."""
+        return self._paused()
+
     def _cancelled(self) -> bool:
         return self._should_stop() or self._paused() or self._barged_at is not None
 
@@ -1868,6 +1873,11 @@ class VoiceLoop:
                 session = next(sessions, None)
                 if session is None:
                     return
+                if self.state is State.CONFIRM:
+                    # A stream that starts now (a call) may be what answers: its first frames are
+                    # held back while its recorder is checked, so its start counts as PC speech.
+                    log.info("a PC audio stream started while waiting for an answer")
+                    self._pc_speech += 1
                 with contextlib.closing(session):
                     frames = session if pc.hearing is None else self._heard(pc.hearing, session)
                     if self._watch_session(pc, frames, should_stop):

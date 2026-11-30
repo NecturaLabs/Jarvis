@@ -452,6 +452,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With PC audio on, an idle Jarvis no longer starts `pw-dump` every two seconds: one long-lived `pw-dump
+  --monitor` follows PipeWire's graph and Jarvis waits for it to change. An app stream that holds no sound
+  (a paused tab, a call between voices) is no longer recorded, which started and stopped a recorder every few
+  seconds. While Jarvis is paused, a model server that stopped is not started again until you resume. A call
+  that starts while Jarvis waits for your yes counts as other speech, so its first words cannot be taken as
+  your answer.
 - The voice service is quieter and keeps fewer things open at the wrong time. `jarvis pause` now closes the
   PC-audio recorders and stops looking for app streams until you resume. The service's own notices (the model
   server keeps failing) wait while you dictate or a meeting runs, like reminders. A reply cut short by `jarvis

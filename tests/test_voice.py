@@ -5251,3 +5251,26 @@ def test_a_pause_closes_the_pc_audio_streams_until_resume() -> None:
 
     assert seen == {"open": 0, "opened": 1}  # closed, and no stream looked for while paused
     assert pc.opened == 2  # opened again after the resume
+
+
+class OneStreamPcAudio:
+    """PC audio with one short stream, then none."""
+
+    @staticmethod
+    def sessions() -> Generator[Generator[NDArray[np.int16]]]:
+        yield (frame for frame in (SILENCE, SILENCE))
+
+    def drain(self) -> None:
+        pass
+
+
+def test_a_pc_stream_that_starts_during_a_confirmation_counts_as_pc_speech() -> None:
+    # A call that starts while Jarvis waits for a yes may be what says "yes"; its first frames
+    # are held back while its recorder is checked, so its start counts (VC-2).
+    loop = _loop(Agent(), Mic(), Speaker(), pc=OneStreamPcAudio())  # pyright: ignore[reportArgumentType]
+    loop.state = State.CONFIRM
+    before = loop._pc_speech  # pyright: ignore[reportPrivateUsage]
+
+    loop._watch_sessions(lambda: False)  # pyright: ignore[reportPrivateUsage]
+
+    assert loop._pc_speech == before + 1  # pyright: ignore[reportPrivateUsage]
