@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The calculator reads a decimal from the digits you gave it: `123456789012345678.5 - 123456789012345678` is
+  0.5 and `1.00000000000000000001 - 1` is 1e-20, not 2 and 0. `sin(pi)` and `cos(radians(90))` are 0, not
+  1.2e-16; `tan` at 90 degrees is undefined instead of a huge number. `17 mod sqrt(4)` and `17 % pi` are remainders,
+  `.5%` is a percentage, and `7%-3` is refused as unclear (write `7 % -3` or `7% - 3`).
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and
