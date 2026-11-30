@@ -1442,7 +1442,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         pc_audio_source=config.audio.pc_audio_source,
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
-        style=persona.style,
+        style=persona.described,
         limits=normal.limits,
         memory_file=remembered,
         pictures=normal.pictures,

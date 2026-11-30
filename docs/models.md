@@ -453,6 +453,14 @@ the sentences before and after it can.
   `I`, `tʃ` to `ʧ`, `r` to `ɹ`); `audio.kokoro_phoneme_map` applies that table (misaki 0.9.4, `EspeakFallback`,
   Apache-2.0), off by default until it is heard to help. Over about 2,200 words of these docs the table loses
   no symbol to the model's vocabulary; whether it sounds better is not yet heard.
+- Other languages: the espeak-ng data in the `piper-tts` wheel reads every language Kokoro was trained on, so
+  no voice file is added for them, and the speaking voice keeps its own style (an RVC voice converts it after).
+  `set_persona`'s `language` picks Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese or Mandarin
+  for Latin text; Han characters are read as Mandarin (Japanese with kana or when chosen), kana as Japanese and
+  Devanagari as Hindi whatever is chosen, never as English espeak's "Chinese letter" (`src/jarvis/speechlang.py`).
+  espeak's Mandarin tone digits become Kokoro's tone arrows, and Japanese kanji are written in kana first with
+  pykakasi, as espeak reads only kana. The accent is the voice's own; how natural each language sounds is not
+  yet heard.
 - Licence: Apache-2.0 for the Kokoro-82M v1.0 weights and voices, rechecked against the
   [model card](https://huggingface.co/hexgrad/Kokoro-82M) on 2026-11-21. The card says it was trained only on
   public-domain audio, audio under permissive licences (Apache, MIT and the like) and synthetic audio from
@@ -676,6 +684,7 @@ alone never scored above 0.052. The full table and the choice are in
 | piper-tts | 1.8.0 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
 | pydantic | 2.14.4 | MIT |
+| pykakasi (Japanese kanji as kana, for speaking Japanese) | 2.3.0 | GPL-3.0-or-later |
 | textual (the `jarvis chat` window) | 8.2.8 | MIT |
 | textual-image (pictures in the chat window) | 0.14.4 | LGPL-3.0-or-later |
 | tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.2 | MIT |
@@ -686,6 +695,9 @@ What textual pulls in: rich 15.0.0, markdown-it-py 4.3.0, mdit-py-plugins 0.7.0,
 
 textual-image needs only pillow and rich, both above. It is LGPL-3.0-or-later, which a GPL-3.0-or-later
 program may use. Version 0.14.2 (2026-10-20) is pinned because 0.14.3 and 0.14.4 were under two weeks old.
+
+pykakasi pulls in jaconv 0.5.0 (MIT, read from its LICENSE; its metadata names none) and deprecated 3.0.1 (MIT)
+with wrapt 2.5.2 (BSD-2-Clause). It is imported only when Jarvis first speaks Japanese.
 
 tomlkit has no dependencies of its own. praat-parselmouth needs only numpy, and is imported only when Jarvis
 first sings.

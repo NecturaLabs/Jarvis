@@ -16,10 +16,11 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import onnxruntime as ort
 
-from jarvis import espeak, voices
+from jarvis import espeak, speechlang, voices
 from jarvis.phonemes import trained_phonemes
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -104,7 +105,7 @@ class Timed:
 class Kokoro:
     """One Kokoro model and voice pack; `synthesize` returns int16 PCM at 24 kHz."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments] - the model, its voice and how it speaks
         self,
         model_path: Path,
         voices_path: Path,
@@ -112,8 +113,12 @@ class Kokoro:
         *,
         speed: float = 1.0,
         phoneme_map: bool = False,
+        language: Callable[[], str] = str,
     ) -> None:
         """Load the model and pick a voice (e.g. `bm_george`).
+
+        `language` returns the code of the language the owner chose (`jarvis.speechlang`), ""
+        for English; it is read for each text, so a change takes effect on the next sentence.
 
         With `phoneme_map`, espeak's phonemes are rewritten into the symbols the model was trained
         on (`trained_phonemes`) before they are looked up; off, they are looked up as espeak gives
@@ -147,16 +152,26 @@ class Kokoro:
         self._espeak_voice = "en-gb-x-rp" if self._british else "en-us"
         self._speed = speed
         self._phoneme_map = phoneme_map
+        self._language = language
 
     def tokens(self, text: str) -> list[list[int]]:
         """Return the token ids of each sentence, split to fit the model's window."""
         out: list[list[int]] = []
-        for sentence in _espeak_phonemes(text, self._espeak_voice):
-            spoken = (
-                trained_phonemes(sentence, british=self._british) if self._phoneme_map else sentence
-            )
-            known = "".join(ch for ch in spoken if ch in self._vocab)
-            out.extend([self._vocab[ch] for ch in chunk] for chunk in _chunks(known))
+        for espeak_voice, piece in speechlang.runs(text, self._language(), self._espeak_voice):
+            english = espeak_voice == self._espeak_voice
+            for sentence in _espeak_phonemes(
+                speechlang.prepared(piece, espeak_voice), espeak_voice
+            ):
+                if english:
+                    spoken = (
+                        trained_phonemes(sentence, british=self._british)
+                        if self._phoneme_map
+                        else sentence
+                    )
+                else:
+                    spoken = speechlang.phonemes_for_kokoro(sentence, espeak_voice)
+                known = "".join(ch for ch in spoken if ch in self._vocab)
+                out.extend([self._vocab[ch] for ch in chunk] for chunk in _chunks(known))
         return [ids for ids in out if ids]
 
     def _feed(self, ids: list[int], speed: float) -> dict[str, Any]:

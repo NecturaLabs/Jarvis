@@ -2364,7 +2364,12 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     cli._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - the helper that builds the speaker from config
 
     ((_data, voice, speed, options),) = made
-    assert (voice, speed, options) == ("kokoro:bm_george", 1.0, {"phoneme_map": phoneme_map})
+    assert isinstance(options, dict)
+    kwargs = cast("dict[str, object]", options)
+    language = kwargs.pop("language")
+    assert (voice, speed, kwargs) == ("kokoro:bm_george", 1.0, {"phoneme_map": phoneme_map})
+    assert callable(language)
+    assert not language()  # English until set_persona chooses another language
 
 
 def test_the_lock_screen_is_not_asked_about_while_listening_there_is_on(

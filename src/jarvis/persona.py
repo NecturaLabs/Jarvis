@@ -16,6 +16,7 @@ from jarvis.files import write_atomic
 from jarvis.jsonutil import obj
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.policy import OpClass
+from jarvis.speechlang import LANGUAGES, language_name
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,6 +39,14 @@ def style_note(style: str) -> str:
     )
 
 
+def described(style: str, language: str) -> str:
+    """Return `style` with the language the owner chose to be answered in, for `style_note`."""
+    if language not in LANGUAGES:
+        return style
+    written = f"Write every reply in {language_name(language)}."
+    return f"{style} {written}" if style else written
+
+
 class PersonaStore:
     """The owner's current style, in a private file (`style` reads it, `save` writes it)."""
 
@@ -46,22 +55,42 @@ class PersonaStore:
         super().__init__()
         self._path = path
 
-    def style(self) -> str:
-        """Return the style kept now, "" when none is or the file cannot be read."""
+    def _kept(self) -> dict[str, object]:
         try:
             data: object = json.loads(self._path.read_text(encoding="utf-8"))
         except OSError, ValueError:
-            return ""
-        style = obj(data).get("style")
+            return {}
+        return obj(data)
+
+    def style(self) -> str:
+        """Return the style kept now, "" when none is or the file cannot be read."""
+        style = self._kept().get("style")
         return style.strip()[:MAX_STYLE] if isinstance(style, str) else ""
 
-    def save(self, style: str) -> None:
-        """Keep `style` ("" removes it)."""
-        if not style.strip():
+    def language(self) -> str:
+        """Return the code of the language replies are written and spoken in, "" for English."""
+        language = self._kept().get("language")
+        return language if isinstance(language, str) and language in LANGUAGES else ""
+
+    def described(self) -> str:
+        """Return the style with the chosen language, as the system prompt's note holds it."""
+        kept = self._kept()
+        style = kept.get("style")
+        return described(
+            style.strip()[:MAX_STYLE] if isinstance(style, str) else "", self.language()
+        )
+
+    def save(self, style: str, language: str = "") -> None:
+        """Keep `style` and `language` (both empty removes them)."""
+        language = language if language in LANGUAGES else ""
+        if not style.strip() and not language:
             self._path.unlink(missing_ok=True)
             return
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        write_atomic(self._path, json.dumps({"style": style.strip()}), mode=0o600)
+        kept: dict[str, str] = {"style": style.strip()}
+        if language:
+            kept["language"] = language
+        write_atomic(self._path, json.dumps(kept), mode=0o600)
 
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()
@@ -69,11 +98,18 @@ class PersonaStore:
             msg = "Only the owner's own request can change how Jarvis talks."
             raise OperationError(msg)
         style = str(args["style"]).strip()
+        # Left out, the language stays as it is; "" is English again.
+        language = str(args["language"]) if "language" in args else self.language()
         try:
-            self.save(style)
+            self.save(style, language)
         except OSError as exc:
             msg = "Could not keep the style."
             raise OperationError(msg) from exc
+        if language:
+            return Result(
+                f"From your next reply on you write and speak {language_name(language)}. Answer "
+                "the request in it now, without saying that you switched."
+            )
         if not style:
             return Result("Back to your own way of talking. Say so in a few words or not at all.")
         return Result(
@@ -86,8 +122,8 @@ class PersonaStore:
         return Operation(
             "set_persona",  # NAME, written out for the product-rule scan
             "Change how you talk when the owner asks you to act, talk or sound like someone or "
-            "some way, for now; it holds until they ask you to stop. Pass an empty style to go "
-            "back to your own.",
+            "some way, or to speak another language, for now; it holds until they ask you to "
+            "stop. Pass an empty style and an empty language to go back to your own.",
             {
                 "type": "object",
                 "properties": {
@@ -98,7 +134,17 @@ class PersonaStore:
                             "The style in a few words: who or what to sound like and how (their "
                             "energy, slang, catchphrases), or empty to stop."
                         ),
-                    }
+                    },
+                    "language": {
+                        "type": "string",
+                        "enum": ["", *LANGUAGES],
+                        "description": (
+                            "The language to reply and speak in, when the owner asks for one: "
+                            + ", ".join(f"{code} {lang.name}" for code, lang in LANGUAGES.items())
+                            + "; empty for English. Leave it out to keep the current one. Another "
+                            "language: say you can't speak it."
+                        ),
+                    },
                 },
                 "required": ["style"],
                 "additionalProperties": False,
@@ -109,6 +155,8 @@ class PersonaStore:
             # read just now or remembered) asks for the owner's yes first, like any action.
             side_effect=True,
             spoken_summary=lambda args: (
-                "change how I talk" if args.get("style") else "talk as usual"
+                "change how I talk"
+                if args.get("style") or args.get("language")
+                else "talk as usual"
             ),
         )
