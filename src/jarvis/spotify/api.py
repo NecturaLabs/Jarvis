@@ -5,11 +5,13 @@ A request whose result is unknown (a failure after it may have been sent) raises
 a rate limit is waited out only when it is short. Quota errors are reported, never looped on.
 """
 
+import email.utils
 import logging
 import math
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http import HTTPStatus
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, cast
@@ -46,6 +48,11 @@ DEFAULT_RETRY_AFTER_S = 1.0
 # Calls pause this long after a 429 that gave no usable wait, or one for a used-up quota.
 UNKNOWN_BLOCK_S = 60.0
 QUOTA_BLOCK_S = 3600.0
+# However long a 429 asks for, nothing is held back longer than this; the next request after it
+# goes out as a probe (a 429 again blocks for another hour at most).
+MAX_BLOCK_S = 3600.0
+_MINUTE_S = 60
+_HOUR_S = 3600
 LIBRARY_TTL_S = 6 * 3600.0
 _LIBRARY_RETRY_S = 60.0
 # (part, path, parameters, keys to descend before `items`)
@@ -110,6 +117,9 @@ class _LibraryCache:
     parts: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     result: dict[str, list[dict[str, Any]]] | None = None
     loaded_at: float | None = None
+    retry_after: float = (
+        0.0  # after a load in which every part failed: nothing is asked before this
+    )
 
 
 class SpotifyApi:
@@ -253,11 +263,9 @@ class SpotifyApi:
                 "Spotify's request limit was reached, and it is not known for how long. "
                 f"{wording.NO_RETRY}"
             )
-        seconds = math.ceil(wait)
-        plural = "" if seconds == 1 else "s"
         return (
-            f"Spotify's request limit was reached; it allows requests again in {seconds} "
-            f"second{plural}. {wording.NO_RETRY}"
+            f"Spotify's request limit was reached; it allows requests again in {_spoken(wait)}. "
+            f"{wording.NO_RETRY}"
         )
 
     def _block(self, seconds: float, *, quota: bool = False) -> None:
@@ -283,7 +291,8 @@ class SpotifyApi:
         """Return how long Spotify wants us to wait after a 429, or None when it said something odd.
 
         A missing or unreadable header means a short default wait; a number that is negative or
-        not finite (`inf`, `nan`) is an unknown wait.
+        not finite (`inf`, `nan`) is an unknown wait; a date is the time from now until then. No
+        wait is longer than `MAX_BLOCK_S`.
 
         Raises:
             SpotifyError: the 429 says the developer quota is used up; waiting will not help.
@@ -294,11 +303,8 @@ class SpotifyApi:
             self._block(QUOTA_BLOCK_S, quota=True)
             msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
             raise SpotifyError(msg, status=response.status_code, reason=reason)
-        try:
-            wait = float(response.headers["Retry-After"])
-        except KeyError, ValueError:
-            return DEFAULT_RETRY_AFTER_S
-        return wait if math.isfinite(wait) and wait >= 0 else None
+        wait = _retry_after(response.headers.get("Retry-After"))
+        return None if wait is None else min(wait, MAX_BLOCK_S)
 
     def _parse(self, method: str, path: str, response: httpx.Response) -> object:
         status = response.status_code
@@ -330,6 +336,10 @@ class SpotifyApi:
         """Whether the stored login was granted every one of `scopes`; None when not known."""
         have = self._tokens.granted()
         return None if have is None else set(scopes) <= have
+
+    def has_login(self) -> bool:
+        """Whether a login file is stored (a file read; nothing is sent to Spotify)."""
+        return self._tokens.has_login()
 
     def my_id(self) -> str:
         """Return the owner's Spotify user id (asked once, then kept)."""
@@ -436,11 +446,14 @@ class SpotifyApi:
         """Return the owner's own artists, tracks and albums (top, followed, recently played).
 
         The answer is kept for `max_age_s` (default: the client's time to live); when one endpoint
-        fails, the previous good list for that part is kept. A lost login is raised.
+        fails, the previous good list for that part is kept. After a load in which every part
+        failed, nothing is asked again for a minute. A lost login is raised.
         """
         ttl = self._library_ttl_s if max_age_s is None else max_age_s
         cache, now = self._library, self._clock()
-        if cache.result is not None and cache.loaded_at is not None and now - cache.loaded_at < ttl:
+        if cache.result is not None and (
+            now < cache.retry_after or (cache.loaded_at is not None and now - cache.loaded_at < ttl)
+        ):
             return cache.result
         return self._load_library()[0]
 
@@ -468,8 +481,43 @@ class SpotifyApi:
             "track": tracks,
             "album": [a for a in albums if a.get("uri")],
         }
-        cache.loaded_at = now if loaded else now - self._library_ttl_s + _LIBRARY_RETRY_S
+        if loaded:
+            cache.loaded_at, cache.retry_after = now, 0.0
+        else:  # keep what was loaded before; ask again in a minute, whatever age a caller allows
+            cache.retry_after = now + _LIBRARY_RETRY_S
         return cache.result, loaded
+
+
+def _spoken(seconds: float) -> str:
+    """Say a wait in seconds, minutes or hours, rounded up ("37 seconds", "5 minutes")."""
+    whole = math.ceil(seconds)
+    if whole < _MINUTE_S:
+        count, unit = whole, "second"
+    elif whole < _HOUR_S:
+        count, unit = math.ceil(whole / _MINUTE_S), "minute"
+    else:
+        count, unit = math.ceil(whole / _HOUR_S), "hour"
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+def _retry_after(header: str | None) -> float | None:
+    """Read a `Retry-After` header (seconds or an HTTP date): None when it is an unknown wait.
+
+    A missing or unreadable value is a short default wait; a date in the past is no wait.
+    """
+    if header is None:
+        return DEFAULT_RETRY_AFTER_S
+    try:
+        wait = float(header)
+    except ValueError:
+        try:
+            when = email.utils.parsedate_to_datetime(header)
+        except TypeError, ValueError:
+            return DEFAULT_RETRY_AFTER_S
+        when = when.replace(tzinfo=UTC) if when.tzinfo is None else when
+        wait = (when - datetime.now(UTC)).total_seconds()
+        return max(wait, 0.0)
+    return wait if math.isfinite(wait) and wait >= 0 else None
 
 
 def _count(value: object) -> int:

@@ -8,6 +8,7 @@ work except where the owner's words call for it (a pause, a mode switch).
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import os
 import signal
@@ -370,6 +371,7 @@ def test_the_voice_request_ends_with_one_short_line_after_a_hand_off() -> None:
     sent: list[str] = []
     model = _Model([_call(handoff.NAME)])
     op = handoff.operation(lambda said: sent.append(said) or Sent(State.STEERED))
+    op = dataclasses.replace(op, offered=lambda: True)  # a chat window is open: it is offered
     agent = Agent(model, Registry([op, no_action_operation()]), "system", AuditLog(None), {})
     spoken: list[str] = []
 
@@ -879,9 +881,10 @@ def test_a_hand_off_the_window_may_have_taken_is_neither_resent_nor_done_by_the_
         raise UncertainOutcomeError("the window did not answer")
 
     model = _Model([_call(handoff.NAME), _reply_of("I can't tell if it arrived.")])
+    op = dataclasses.replace(handoff.operation(deliver), offered=lambda: True)  # a chat is open
     agent = Agent(
         model,
-        Registry([handoff.operation(deliver), no_action_operation()]),
+        Registry([op, no_action_operation()]),
         "system",
         audit,
         {},

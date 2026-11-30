@@ -18,6 +18,7 @@ in the voice service's process (`jarvis run`) and ends with it; the other channe
 Checks are made only between requests, never while Jarvis speaks or is paused, and a check is
 dropped when a request begins (`voice.py` decides when). Times are the wall clock, which runs on
 through a suspend: a watch whose time passed while the PC slept ends at the first look after it.
+The time a freeze or a wait on a disk has lasted counts only awake time.
 """
 
 import hashlib
@@ -307,7 +308,8 @@ class ScreenWatch:
     ) -> None:
         """Capture through `shots`, find windows through `windows`, read time from `clock`.
 
-        Wall time runs through suspend. The freeze clock counts only awake time.
+        Wall time runs through suspend. The freeze clock counts only awake time, for a freeze and
+        for a wait on a disk.
         """
         super().__init__()
         self._windows = windows
@@ -753,13 +755,13 @@ class ScreenWatch:
         watch.next_at = now + watch.every_s
         if watch.kind == "process":
             state = self._processes.state_of(watch.pid, watch.started)
-            if (line := self._process_check(watch, now, state)) is not None:
+            if (line := self._process_check(watch, state)) is not None:
                 lines.append(line)
             return
 
         ticks = 0
         if watch.freeze is not None:
-            line, ticks = self._freeze_process_check(watch, watch.freeze, now)
+            line, ticks = self._freeze_process_check(watch, watch.freeze)
             if line is not None:
                 lines.append(line)
                 if not watch.active or not watch.condition:
@@ -775,16 +777,14 @@ class ScreenWatch:
             return
         lines.extend(self._screen_check(watch, now, ticks, stop, visual_due=not lines))
 
-    def _freeze_process_check(
-        self, watch: Watch, freeze: _Freeze, now: float
-    ) -> tuple[Line | None, int]:
+    def _freeze_process_check(self, watch: Watch, freeze: _Freeze) -> tuple[Line | None, int]:
         try:
             sample = self._processes.sample(watch.pid, watch.started)
         except OSError:
             watch.waiting_since, watch.waits = 0.0, 0  # the wait was not confirmed at this check
             raise
         state, ticks = sample if sample is not None else (None, 0)
-        line = self._process_check(watch, now, state)
+        line = self._process_check(watch, state)
         if watch.trouble:
             freeze.suppressed = True
             freeze.last_sample = None
@@ -843,16 +843,20 @@ class ScreenWatch:
         if state == "moving":
             return Line.plain(f"{watch.program} is moving again.")
         return Line(
-            f"Heads up: {watch.program} seems frozen. Its picture has not changed for "
-            f"{about(freeze.elapsed)}.",
-            f"Heads up: {watch.program} seems frozen: its picture has not changed for "
-            f"{freeze.elapsed:.0f} seconds.",
+            f"Heads up: {watch.program}'s picture has not changed for {about(freeze.elapsed)}, "
+            "so it may be frozen.",
+            f"Heads up: {watch.program}'s picture has not changed for "
+            f"{freeze.elapsed:.0f} seconds, so it may be frozen.",
         )
 
-    def _process_check(self, watch: Watch, now: float, state: str | None) -> Line | None:
-        """Say once when the sampled process exits, stops, gets stuck or runs again."""
+    def _process_check(self, watch: Watch, state: str | None) -> Line | None:
+        """Say once when the sampled process exits, stops, gets stuck or runs again.
+
+        A wait on a disk is timed with the awake clock: a suspend is not time spent waiting.
+        """
         if not watch.active:
             return None
+        now = self._freeze_clock()
         name, said = watch.process_name(), watch.said_name()
         if state is None or state in _ENDED:
             line = Line(

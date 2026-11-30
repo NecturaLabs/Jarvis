@@ -34,6 +34,20 @@ stop a program only when a request heard in PC audio opened it (`pc.spawned.Call
 `open_app`, checked by `pc_window_close` and `stop_process`). The owner chose no limit on what callers
 may make Jarvis say.
 
+Amended again (2026-11-30, the logic audit, PCD-1, PCD-2, PCD-8): what a call opened is kept by
+identity, not by label, because Hyprland reuses window addresses and the kernel reuses PIDs. A window
+is the call's only with the same address, stable id, class and PID, and is forgotten once a listing no
+longer shows it; a program is the call's only with the same PID and start time, and only if it
+started after the call asked for it (a single-instance program that only showed a new window stays
+the owner's). The same rule now covers `pc_window`: a call may focus, move, float or fullscreen only a
+window one of its requests opened, as for closing. A caller who opened a program can still arrange
+it; the owner's own windows stay the owner's.
+Stopping the fullscreen program itself stays allowed: a frozen fullscreen game is a reason to stop it,
+and the strong question names it; `stop_process` refuses only a program with a window beside another
+program's fullscreen window, and any program while Hyprland does not answer. Two races stay open, as
+the design cannot close them: a window or program may be replaced between the last check and Hyprland's
+dispatch by address (milliseconds), and a window of the same program that the owner opens during
+`open_app`'s wait (up to about 16 seconds) is recorded as the call's.
 ## Amendment (2026-11-30): a revoke holds under bypass
 
 On 2026-11-30 the owner revoked the grant three times in two minutes while callers kept playing and

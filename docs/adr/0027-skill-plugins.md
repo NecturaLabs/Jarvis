@@ -28,6 +28,8 @@ Chosen option 3.
   plugins). A plugin's source is a folder of that repository (`./` or `./path`), a GitHub repository or an
   https Git address; a source that pins a `ref` or `sha` is refused, since Jarvis follows the latest. A plugin's
   `skills/<name>/SKILL.md` files, with their front matter `description`, are its skills, named `plugin:skill`.
+  A skill name that plugins of two enabled marketplaces share is read from neither (`jarvis doctor` says so),
+  because `always_on` and `hide` name a skill without its marketplace and one would take the other's approval.
 - **Skills only.** Hooks, commands, agents, MCP servers, scripts and settings are never read or run
   (`jarvis plugins` names those a plugin holds). Jarvis starts nothing from a downloaded repository: Git is the
   only program involved, with hooks off, https only, no links written, no submodules and none of the owner's own

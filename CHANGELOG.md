@@ -458,6 +458,45 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A model server that is slow to send the start of its answer, or sends a whole answer a byte at a
   time, no longer holds a request past `model.request_timeout_s`: the time limit now covers the whole
   call, not only the streamed words.
+- A chat window opened with no saved conversation no longer takes in what another chat window was asked
+  before it opened. A window reads the turns of the voice and never of another window; only the voice
+  service takes back its own earlier turns after a restart.
+- A plugin skill whose name two enabled marketplaces share is no longer read from either, so an always-on
+  or hidden skill you chose cannot be replaced by another marketplace's skill of the same name.
+  `jarvis doctor` names both marketplaces.
+- A blocked audit log no longer holds a request up for good. Each event waits at most two seconds
+  for the log's lock; after that it goes to the service log, as any event that cannot be written does.
+- The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
+  waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
+- Asking to move the music to "the bedroom" when there is a "Bedroom 1" and a "Bedroom 2" (or to add a song to
+  "road trip" when there are two such playlists) now asks which one, instead of taking whichever Spotify listed first.
+  A name said in full still goes to that device or playlist at once, even when another name differs by one character.
+- Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
+  hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
+- A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
+  until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
+  date is read as that date instead of one second, and a long wait is told in minutes or hours.
+- A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
+  says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
+  tried less and less often, up to the normal refresh period, instead of every minute for ever.
+- After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
+  refresh period, re-sends all four requests on every play): it is asked again a minute later.
+- A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
+  asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
+  words could set a repeating request that then acted on its own. Reminders are not affected.
+- A forecast with no chance of rain for a day or hour no longer says "0 percent chance of rain", and a
+  week missing any day's chance no longer says "little rain expected".
+- A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
+- A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
+  be run by naming it; the model is told there is no such tool.
+- The project folder a coding app opens a conversation in now reaches the model as the app's data, so
+  an odd folder name cannot pass for Jarvis's own instructions.
+- Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
+  on: the extra question could outlast the ten seconds before the change. Every change is still asked.
+- A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is
+  waiting; calling it off now also clears what such a change left behind.
+- A question that opened while you were being asked about an action no longer gets extra time for the
+  part of that wait before it opened.
 - A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
   `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
   is still in coding mode and switches it back, or answers with why it cannot.
@@ -475,6 +514,35 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   made whole by the next switch instead of being forgotten. A model server that stops answering right after
   its load counts as not back, instead of "still loading".
 - Waking the model at start no longer sends a load into memory a game took while it waited to retry.
+- The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
+  screenshot: under the owner's grant it can, as the docs for that grant already said.
+- Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player
+  the system listed first, and the owner could only refuse it.
+- A screen watch for a freeze says that the window's picture has not changed for so long and that the
+  program may be frozen, not that it is: an idle program that shows the same picture looks the same.
+- A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
+  slept between two checks: time asleep does not count as waiting.
+- Asking how the CPU is doing again later gives its load right now, not an average since you last asked
+  (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
+  Jarvis call an idle CPU overloaded.
+- A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
+  program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
+  identity instead of by address or PID, both of which get reused, so a call can no longer close or stop
+  something of yours that took over an old address or PID, or a program that was already running.
+- Stopping a program is refused when one of its windows shares a workspace with another program's
+  fullscreen window, as closing that window already was (a game there can crash). The fullscreen
+  program itself can still be stopped.
+- Closing a window no longer fails just because its title changed while you were asked (a browser tab,
+  say), when Hyprland gives the window a stable id that proves it is the same window.
+- A process watch no longer says a program exited when its process entry merely could not be read; that
+  counts as a failed check. A program that exits in the middle of a check is reported as exited.
+- Opening a program stops waiting for its window as soon as you talk over Jarvis or hush it, and asking
+  to open a program that is already open on another workspace now offers to move that window.
+- Stopping a program is refused when Hyprland does not answer, because a fullscreen game cannot then be
+  ruled out; it used to go ahead as if none was open. A fullscreen window with an unreadable field is no
+  longer skipped by that check.
+- Asking from PC audio to open a program that is already open elsewhere no longer suggests moving it,
+  as a request heard in PC audio cannot move your window.
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.
