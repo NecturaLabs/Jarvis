@@ -620,7 +620,48 @@ def test_both_channels_offer_omarchy_skills_when_they_are_installed(
         result = op.run({"file": "omarchy/SKILL.md", "part": 1})
         assert "# Omarchy" in result.text
         assert len(result.text) <= limits.tool_text_chars
-        assert "  - omarchy: Change the desktop.\n" in system_prompt(config, channel)
+        assert f"  - omarchy: {osskills.SUMMARIES['omarchy']}\n" in system_prompt(config, channel)
+
+
+def _guides(root: Path) -> None:
+    for name in ("omarchy", "diagnose-crash", "omarchy-app"):
+        (root / name).mkdir(parents=True)
+        (root / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Guide to {name}.\n---\n# {name}\n",
+            encoding="utf-8",
+        )
+
+
+@pytest.mark.parametrize(
+    ("channel", "coding", "offered"),
+    [
+        ("voice", False, {"omarchy"}),
+        ("voice", True, {"omarchy", "omarchy-app"}),
+        ("chat", False, {"omarchy", "diagnose-crash"}),
+        ("chat", True, {"omarchy", "diagnose-crash", "omarchy-app"}),
+    ],
+)
+def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    channel: Channel,
+    coding: bool,
+    offered: set[str],
+) -> None:
+    root = tmp_path / "skills"
+    _guides(root)
+    monkeypatch.setattr("jarvis.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    config = Config()
+
+    registry = channel_registry(config, [], channel_limits(config, channel), channel, coding=coding)
+    op = registry.get("os_skill")
+    prompt = system_prompt(config, channel, coding=coding)
+
+    assert op is not None
+    assert {f.partition("/")[0] for f in op.parameters["properties"]["file"]["enum"]} == offered
+    for name in ("omarchy", "diagnose-crash", "omarchy-app"):
+        assert (f"  - {name}: " in prompt) is (name in offered)
 
 
 def test_no_omarchy_skill_operation_without_the_folder(

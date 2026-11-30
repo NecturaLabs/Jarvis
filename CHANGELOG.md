@@ -770,6 +770,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Omarchy's guides are described in Jarvis's own words, not by their "REQUIRED for ..." headlines. Every part
+  of a guide now starts with a note that it is reference text: Jarvis explains the steps and gives you the
+  change and the command, never says it ran, reads the settings it may and never changes them, and uses
+  `schedule_add`, `pc_screenshot`, `pc_power` and `open_app` where a guide names those jobs. Part 1 of a long guide lists
+  its headings with their part numbers. The crash guide is left out of voice and, in the chat, asks you to run
+  two commands and paste the output; the app guide is offered in coding mode only, in your workspace, and
+  never installs a package.
 - What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of

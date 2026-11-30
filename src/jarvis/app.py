@@ -351,7 +351,8 @@ def system_prompt(
         "toolbox": toolbox_section(registry)
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
-        "skills": skills.prompt_section(listed) + osskills.prompt_section(osskills.catalog()),
+        "skills": skills.prompt_section(listed)
+        + osskills.prompt_section(osskills.available(osskills.catalog(), channel, coding=coding)),
         "name": config.persona.name,
         "version": __version__,
         "model": _served_model(config),
@@ -928,7 +929,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         update={"research": config.research.model_copy(update={"page_chars": pages})}
     )
     shipped = skills.available(extra=plugins.loaded(config.plugins, config.data_dir).skills)
-    guides = osskills.catalog()
+    guides = osskills.available(osskills.catalog(), channel, coding=coding)
     shown = chat_pictures() if channel == "chat" else None
     online = web_ops(web, shown, found)
     browsing = browser_ops(
