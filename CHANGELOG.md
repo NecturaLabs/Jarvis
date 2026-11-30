@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The control socket (`jarvis status`, the bar, the chat window) now holds a connection for 2 seconds in all
+  to send its request, not 2 seconds per byte received, and serves at most 32 connections at once, telling
+  one more to try again. Before, a program sending a byte every 1.5 seconds kept a thread for about 25 minutes,
+  and nothing limited how many.
 - `jarvis doctor` on a machine that only serves the model (a Strata backend) now says when its Strata is behind,
   as it does elsewhere; before, the backend's report left the update check out although `jarvis update --apply`
   updates that Strata.
