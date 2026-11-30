@@ -132,7 +132,8 @@ DESCRIPTION = (
     "yourself as notes: a melody you know or make up, and its words, at most "
     f"{MAX_SECONDS:g} seconds and {MAX_NOTES} notes. It plays in your voice after what you have "
     "said; afterwards say a few words at most, and never the lyrics again. To sing it over "
-    "and over, write it once and set times."
+    "and over, write it once and set times. Singing is in English: write every word in Latin "
+    "letters as it sounds, never in another script."
 )
 NOTES = (
     "The notes in order, separated by commas, each 'TEXT PITCH BEATS'. TEXT is one word (numbers "

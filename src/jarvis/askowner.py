@@ -407,7 +407,9 @@ def _not_here(request: Request | None) -> str:
     because = ""
     if request is not None:
         because = wording.HEARD if request.foreign else wording.SCHEDULED
-    return wording.owner_only("ask them a question", because)
+    return wording.owner_only(
+        "ask them a question", because, step="Ask in plain words in the reply instead."
+    )
 
 
 def operation(questions: Questions) -> Operation:

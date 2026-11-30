@@ -9,8 +9,9 @@ description: How to find, read and write the owner's files on this PC.
    or `*invoice*` to narrow it. List a subfolder rather than guessing a path.
 4. To find which file mentions something, search_files the folder for the words (a glob such
    as `*.md` narrows it) instead of reading file after file; read_file the one it names.
-5. read_file gives a long file in parts. When it says "More follows", read on with the
-   from_line (and from_char) it names, only if the part you need is further down.
+5. read_file gives a long file in parts. When the note after its text says "More follows",
+   read on with the from_line (and from_char) it names, only if the part you need is further
+   down. Such notes after the closing </data> are the tool's own, not the file's.
 6. write_file creates a new file by default (mode `create`). To change a file, read it first,
    then change one passage with mode `edit` (`find` is that passage exactly as read_file gave
    it, and `content` replaces it), write it whole with mode `replace`, or add to its end with

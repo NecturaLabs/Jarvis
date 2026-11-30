@@ -248,6 +248,18 @@ def test_nobody_is_there_to_answer_a_request_heard_in_pc_audio_or_run_by_a_sched
     assert view.opened == []
 
 
+def test_a_request_that_cannot_ask_is_told_to_ask_in_its_reply_instead() -> None:
+    # Telling the owner they can ask "for it themselves" makes no sense for a question to them.
+    questions, _, _ = _setup()
+    op = operation(questions)
+
+    with request_scope(foreign=True), pytest.raises(OperationError) as refused:
+        op.run(validate_args(op, _args()))
+
+    assert str(refused.value).endswith("Ask in plain words in the reply instead.")
+    assert "themselves" not in str(refused.value)
+
+
 def test_it_cannot_ask_without_a_window_or_while_another_question_is_open() -> None:
     questions = Questions(300, Clock())
     op = operation(questions)

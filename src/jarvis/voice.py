@@ -409,13 +409,18 @@ class Watching(Protocol):
         """Make the checks that are due, dropping one when `stop()` turns true; return the lines."""
         ...
 
+    @property
+    def written_lines(self) -> list[str]:
+        """The last check's lines as they read written (with PIDs and exact seconds), in order."""
+        ...
+
 
 @dataclass(slots=True)
 class _Screens:
     """The screen watches' checks as the loop runs them: what they said, and the one in progress."""
 
     watching: Watching
-    lines: list[str] = field(default_factory=list[str])
+    lines: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])  # said, written
     thread: threading.Thread | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     activity: int = 0  # counts what is not idleness: a wake word, a request, a line said
@@ -1691,11 +1696,14 @@ class VoiceLoop:
 
         try:
             lines = screens.watching.check_due(busy)
+            written = screens.watching.written_lines
         except Exception:
             log.exception("a screen watch's check failed")
             return
+        if len(written) != len(lines):
+            written = lines  # each line said must have its written form beside it
         with screens.lock:
-            screens.lines.extend(lines)
+            screens.lines.extend(zip(lines, written, strict=True))
 
     def _served_watch(self) -> bool:
         """Say what the screen watches found, and start the next check when one is due.
@@ -1732,16 +1740,20 @@ class VoiceLoop:
                 with screens.lock:
                     screens.lines[:0] = lines
                 return False
-            for line in lines:
-                self._serve(functools.partial(self._announce, line))
+            for said, written in lines:
+                self._serve(functools.partial(self._announce, said, written))
         self._mic.drain()
         self._wake.reset()
         return True
 
-    def _announce(self, line: str) -> None:
-        """Say a line a screen watch made, after a chime: the one way a watch line is said."""
+    def _announce(self, line: str, written: str) -> None:
+        """Say a line a screen watch made, after a chime: the one way a watch line is said.
+
+        A text front end shows it too, `written` as it reads on a screen (`announce.WATCH`).
+        """
         self._note_activity()
         self.state = State.SPEAK
+        announce.publish(written, announce.WATCH)
         self._chime()
         self._say(line)
 

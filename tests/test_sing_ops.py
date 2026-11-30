@@ -254,6 +254,11 @@ def test_singing_is_safe_and_counts_as_an_action() -> None:
     assert op.side_effect
 
 
+def test_the_model_is_told_to_write_the_words_in_latin_letters() -> None:
+    # The score refuses words in another script, so the model is told before it writes one.
+    assert "Latin letters" in _op(Singer()).description
+
+
 def test_the_question_before_a_song_holds_all_of_its_words() -> None:
     op = _op(Singer())
     # The same harmless start; what follows differs.

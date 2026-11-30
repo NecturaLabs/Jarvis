@@ -452,6 +452,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A screen watch's alert now shows in the chat window and T3 Code as well as being said, as a
+  reminder does, written with the program's PID and the exact seconds the spoken line leaves out.
 - A Strata run config that loads the speed projection the way Strata's setup writes it
   (`--control-vector-scaled FILE:1.0`) is no longer refused as naming a missing file: the scale after the
   colon was read as part of the file name. After a Strata update such a vector moves to the version in use and
@@ -806,7 +808,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   list, the question and the result, and the descriptions no longer grade voices. `calculate` says that `n%` is a
   percentage and `mod` the remainder, and its failures say what to do next. `sing`, handing a request to the
   chat and changing the voice use the shared wording for "only your own request", and `sing` puts "numbers in
-  words" with the lyrics instead of after the beats.
+  words" with the lyrics instead of after the beats and says to write every sung word in Latin letters. A
+  request that may not ask you a question is told to ask in its reply instead.
 - Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
   (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
   as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to

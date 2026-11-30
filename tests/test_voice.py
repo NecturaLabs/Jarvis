@@ -4501,11 +4501,13 @@ class Screens:
     """The screen watches as the loop sees them: due once, then their lines are given."""
 
     lines: list[str] = field(default_factory=list[str])
+    written: list[str] = field(default_factory=list[str])  # the lines as they read; else `lines`
     due: bool = True
     checks: int = 0
     broken: bool = False
     asked: int = 0
     stops: list[object] = field(default_factory=list[object])
+    written_lines: list[str] = field(default_factory=list[str])
 
     def ready(self) -> bool:
         self.asked += 1
@@ -4519,6 +4521,7 @@ class Screens:
             msg = "the model server is down"
             raise RuntimeError(msg)
         lines, self.lines = self.lines, []
+        self.written_lines, self.written = self.written or lines, []
         return lines
 
 
@@ -4532,6 +4535,26 @@ def test_a_watch_line_is_said_after_a_chime_when_the_loop_is_idle() -> None:
     assert screens.checks == 1  # one check, however many frames passed
     assert speaker.said == ["Heads up: the build finished."]
     assert speaker.chimes == 1
+
+
+def test_a_watch_line_is_published_for_text_front_ends_as_it_reads_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = announce.Hub()
+    monkeypatch.setattr(announce, "HUB", hub)
+    speaker = Speaker()
+    screens = Screens(
+        ["Heads up: the editor stopped responding."],
+        written=["Heads up: code (PID 4242) stopped responding 31 seconds ago."],
+    )
+    mic = Mic(SILENCE, Idle(lambda: bool(speaker.said)), SILENCE)
+
+    _run(_loop(Agent(), mic, speaker, watching=screens))
+
+    assert speaker.said == ["Heads up: the editor stopped responding."]
+    assert [(a.kind, a.text) for a in hub.recent()] == [
+        ("watch", "Heads up: code (PID 4242) stopped responding 31 seconds ago.")
+    ]
 
 
 def test_no_check_is_made_while_jarvis_speaks_is_paused_or_the_owner_dictates() -> None:
