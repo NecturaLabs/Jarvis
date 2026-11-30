@@ -1484,3 +1484,14 @@ def test_an_hour_without_a_rain_chance_says_nothing_about_rain() -> None:
     result = hour_result(forecast, ("today", 15), "Berlin", twelve_hour=False, details=True)
 
     assert "chance" not in result.text
+
+
+def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
+    # One dry day known and the rest without a chance: the week's rain is not known.
+    dry = Day("2026-11-28", "cloudy", 6.0, 1.0, 5)
+    unknown = Day("2026-11-29", "cloudy", 6.0, 1.0, None)
+    forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (dry, unknown), "celsius", "kmh")
+
+    week = web_ops._weather_result(forecast, "week", "Berlin")  # pyright: ignore[reportPrivateUsage]
+
+    assert "little rain" not in week.text

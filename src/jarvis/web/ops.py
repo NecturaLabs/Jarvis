@@ -241,7 +241,7 @@ def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
         for d in days
         if d.rain_chance is not None and d.rain_chance >= WORTH_RAIN
     ]
-    known = any(d.rain_chance is not None for d in days)  # no chance given: nothing claimed
+    known = all(d.rain_chance is not None for d in days)  # a day without one: no dry claim
     rain = f"rain likely on {_and(wet)}" if wet else "little rain expected" if known else ""
     low, high = _round(min(d.low for d in days)), _round(max(d.high for d in days))
     summary = f"Week in {where}: {low} to {high} {sign}{f', {rain}' if rain else ''}."
