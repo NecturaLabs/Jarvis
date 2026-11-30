@@ -38,6 +38,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.hyprland import HYPR_TIMEOUT_S
+from jarvis.pc.spawned import SPAWNS, CallerSpawns
 from jarvis.policy import OpClass, Origin
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
 
@@ -314,9 +315,14 @@ class ProcessOps:
         timer: Callable[[], float] = time.monotonic,
         page_size: int | None = None,
         cpus: int | None = None,
+        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Read processes under `proc` as the owner `uid`; Jarvis's own PID is `self_pid`."""
+        """Read processes under `proc` as the owner `uid`; Jarvis's own PID is `self_pid`.
+
+        `spawns` is what requests heard in PC audio opened: all that such a request may stop.
+        """
         super().__init__()
+        self._spawns = spawns
         self._proc = proc
         self._uid = os.getuid() if uid is None else uid
         self._self = os.getpid() if self_pid is None else self_pid
@@ -886,12 +892,20 @@ class ProcessOps:
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind the PID to the program and start time `find_processes` listed in this request.
 
-        It refuses (`OperationError`) when no owner's request is being handled or it was heard in
-        PC audio, when `find_processes` did not list the PID in it, and when the process is no
-        longer the one listed or is protected.
+        Raises:
+            OperationError: no owner's request is being handled, or one heard in PC audio asks
+                to stop a program it did not open, `find_processes` did not list the PID in it,
+                or the process is no longer the one listed or is protected.
         """
         pid = int(args["pid"])
-        program, start, window = self._listed(self._owner_request(), pid)
+        request = self._owner_request()
+        if request.foreign and not self._spawns.opened_process(pid):
+            msg = (
+                "That program was not opened from PC audio, so a request heard there may not stop "
+                "it; nothing was stopped"
+            )
+            raise OperationError(msg)
+        program, start, window = self._listed(request, pid)
         self._check(pid, program, start)
         return {
             "pid": pid,

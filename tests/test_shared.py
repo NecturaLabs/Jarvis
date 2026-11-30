@@ -185,6 +185,29 @@ def test_what_was_said_aloud_is_in_the_chats_next_request_and_the_other_way_roun
     assert "(said aloud) what is the capital of Portugal?" not in _texts(voice_model.seen[1])
 
 
+def test_a_turn_the_other_channel_finished_first_is_remembered_before_this_ones(
+    tmp_path: Path,
+) -> None:
+    # The chat answered while a spoken request was still running, so its turn came first.
+    path = tmp_path / "shared.jsonl"
+    chat = _agent(ScriptedModel([say("It is sunny.")]), SharedTurns(path, "chat"))
+
+    def meanwhile(_args: dict[str, Any]) -> Result:
+        chat.handle("is it sunny?", NO_CONFIRM)
+        return Result("Lisbon", Origin.TOOL_STATUS)
+
+    look = Operation("look", "look", {"type": "object", "properties": {}}, meanwhile)
+    voice_model = ScriptedModel([call("look"), say("Lisbon."), say("Madrid.")])
+    voice = _agent(voice_model, SharedTurns(path, "voice"), look)
+
+    voice.handle("what is the capital of Portugal?", NO_CONFIRM)
+    voice.handle("and of Spain?", NO_CONFIRM)
+
+    texts = _texts(voice_model.seen[2])
+    first = texts.index("(typed in the chat) is it sunny?")
+    assert first < texts.index("what is the capital of Portugal?")
+
+
 def test_a_scheduled_request_is_not_shared(tmp_path: Path) -> None:
     path = tmp_path / "shared.jsonl"
     voice = _agent(ScriptedModel([say("It is noon.")]), SharedTurns(path, "voice"))

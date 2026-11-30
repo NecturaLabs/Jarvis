@@ -755,7 +755,7 @@ the playlist ones: everything else works, and adding to a playlist says to run `
 | `follow_up_s` | `6.0` | 0 to 15 | Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off. The window opens once the reply has finished playing, only after a request in your own voice, and never while Voxtype dictation is recording or transcribing or a Voxtype meeting runs, or while that cannot be read (`voxtype status`, see [Dictation and meetings](#dictation-and-meetings)); with `listen_to_pc` on, speech heard while PC audio also held speech is dropped; speech shorter than 0.3 s (a cough, a click) is ignored and the window listens on; speech in it that cannot be made out is dropped without a word. No window opens while another program plays audio (music, a video, a game, a call), or while PipeWire cannot be read (`pw-dump`), and speech heard in the window is dropped if such audio started meanwhile (see `follow_up_over_audio`). The wake word inside the window starts a request as usual. Background speech in a quiet room can still start a request: if it does, shorten the window or set 0. |
 | `follow_up_over_audio` | `false` | true or false | `true` opens the follow-up window even while another program plays audio. Sung lyrics, a video or a game's voices are then taken as your next request as readily as your own voice. |
 | `working_line_s` | `6.0` | 0 to 60 | Seconds into a request, with nothing said yet, after which Jarvis says what it is doing, once: the tool it is running ("Searching the web.", "Reading a page."), or "Still thinking.", or "Working on it.". It says nothing when words are already on their way, after the line about the model waking up or a question it asked you, while paused or after a hush, for a scheduled request, or for one heard in PC audio. 0 turns it off. |
-| `voice` | `kokoro:bm_george` | text | `kokoro:<name>` for a Kokoro voice, otherwise a Piper voice name. `jarvis voice` lists the 28 English Kokoro voices with their accent, grade and how each sounds, and `jarvis voice af_heart` switches and restarts the voice service (`female` and `male` pick `af_heart` and `am_michael`). Each listed voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. See [models.md](models.md). |
+| `voice` | `kokoro:bm_george` | text | `kokoro:<name>` for Kokoro, `rvc:<name>` for a configured RVC voice, or a Piper voice name. `jarvis voice` lists your RVC voices and the 28 English Kokoro voices, and `jarvis voice af_heart` switches and restarts the voice service (`female` and `male` pick `af_heart` and `am_michael`). Each Kokoro voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. See [models.md](models.md). |
 | `speech_speed` | `1.0` | 0.5 to 3.0 | Speaking speed, for Kokoro and Piper voices: 2.0 says the same words in half the time. `jarvis speed` shows it, and `jarvis speed 1.5` sets it and restarts the voice service. Past about 2.0 words start to blur. |
 | `kokoro_phoneme_map` | `false` | true or false | Kokoro voices only. Rewrite espeak's phonemes into the symbols Kokoro was trained on (`eɪ` to `A`, `aɪ` to `I`, `tʃ` to `ʧ`, `r` to `ɹ`, and the rest of the table in `src/jarvis/phonemes.py`) before they are spoken. Off, Kokoro gets espeak's raw output, as the kokoro-onnx package does. It is off until you have heard it help: set it, run `jarvis restart` and compare a few sentences. |
 | `transcribe_engine` | empty | text | Voxtype `--engine`. Empty means Voxtype's own. Jarvis supports `whisper`, `parakeet`, `cohere` and `gguf` (Qwen3-ASR and other checkpoints Voxtype runs natively). |
@@ -783,33 +783,43 @@ The explicit grant stays on until you revoke it, including across service restar
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
-and confirmations, and a serious action (below) heard there is refused even with the grant. Only you
+and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
+grant, callers may never change the volume, and may close a window or stop a program only when a
+request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
 
 You can also ask the voice service to switch to one of the listed voices by name or by describing it.
 The `set_voice` operation changes `audio.voice` and takes effect with the next sentence synthesis.
-Only your own spoken request can change it, never PC audio or a scheduled request, and after Jarvis
-has read outside text (a search, a page) it asks for your yes first. Set
+Your spoken request or PC audio with an explicit authority grant can change it. Scheduled requests
+cannot. When outside text taints the request, the usual confirmation rules apply. Set
 `set_voice = "deny"` in `[boundaries.classes]` to turn off voice changes by request.
 
 ### RVC
 
-`[audio.rvc]` applies a [local RVC model](models.md#rvc-voice-conversion) to speech after Kokoro
-or Piper synthesizes it. Restart the voice service after changing these settings.
+Add each [RVC voice](models.md#rvc-voice-conversion) under `[audio.rvc.voices.<name>]`.
+`jarvis voice` lists it as `rvc:<name>`. Restart the voice service after editing these
+tables so spoken voice selection sees the new entries.
 
-| Key | Default | Range | What it does |
+| `[audio.rvc]` key | Default | Range | What it does |
 |---|---|---|---|
-| `directory` | empty | absolute path | RVC checkout containing `infer/cli.py`. Required when a model is set. |
-| `python` | empty | absolute path | Python interpreter with RVC's dependencies. Empty uses `.venv/bin/python` in the RVC checkout. |
-| `model` | empty | absolute `.pth` path | RVC v1 or v2 inference checkpoint. Empty turns conversion off. |
+| `directory` | empty | absolute path | RVC WebUI checkout containing `infer/cli.py`. Required when any RVC voice is configured. |
+| `python` | empty | absolute path | Interpreter with RVC's dependencies. Empty uses `.venv/bin/python` in the checkout. |
+| `f0_method` | `"rmvpe"` | `"pm"` or `"rmvpe"` | Pitch detection. RMVPE needs its own weight file. |
+| `timeout_s` | `20.0` | above 0, up to 120 | Time allowed for one sentence before Jarvis uses base speech. |
+
+| `[audio.rvc.voices.<name>]` key | Default | Range | What it does |
+|---|---|---|---|
+| `model` | required | absolute `.pth` path | RVC v1 or v2 inference checkpoint. |
 | `index` | empty | absolute `.index` path | Matching added retrieval index. Empty turns retrieval off. |
 | `index_rate` | `0.75` | 0 to 1 | How much to blend from the index. 0 turns retrieval off. |
-| `speaker_id` | automatic | integer, at least 0 | Choose a speaker in a multi-speaker checkpoint. Omit to use RVC's default speaker. |
-| `pitch` | `0` | integer, −24 to 24 | Raise or lower pitch by this many semitones. |
-| `f0_method` | `"pm"` | `"pm"` or `"rmvpe"` | Pitch detection method. RMVPE needs the additional model file. |
-| `timeout_s` | `20.0` | above 0, up to 120 | Seconds allowed for one conversion before Jarvis uses source speech. |
+| `speaker_id` | automatic | integer, at least 0 | Speaker in a multi-speaker checkpoint. Omit to use RVC's default. |
+| `pitch` | `0` | integer, −24 to 24 | Raise or lower the pitch by this many semitones. |
+| `base` | `"kokoro:am_michael"` | voice setting | Kokoro or Piper voice that supplies the source speech. |
+| `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
+
+Names are 1–32 lowercase letters, digits, hyphens or underscores and begin with a letter or digit.
 
 ### Dictation and meetings
 
@@ -1167,7 +1177,10 @@ o.bind("SUPER + CTRL + Y", "Jarvis confirm", "jarvis confirm")
 
 ## Opening a program
 
-Jarvis opens a program only when you ask it to, in any words, and only one listed in `[apps]`. It
+Jarvis opens a program only when you ask it to, in any words: one listed in `[apps]`, or, with
+`[apps] installed = true` (the default), any installed program by the name the app launcher shows.
+Jarvis reads the installed ones from their desktop entries and starts one as Omarchy's menu does
+(`uwsm-app -- <entry>`); a name no program has opens nothing, and Jarvis hears the closest names. It
 needs to know where: a workspace from 1 to 10, or the background (Hyprland's special workspace
 `jarvis`: running, out of sight until you show it). When you did not say where, it asks; it never
 picks one itself. Nothing else opens a program: with Spotify closed, a request to play says so and
@@ -1177,7 +1190,8 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. A request heard in PC audio opens nothing. `open_app` is `safe`: your own request needs
+where it is. A request heard in PC audio opens a program only under your grant, and only what such a
+request opened may later be closed or stopped from PC audio. `open_app` is `safe`: your own request needs
 no yes, while outside text in the request raises it to `confirm` as for any action.
 
 ```toml

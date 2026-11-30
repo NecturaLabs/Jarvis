@@ -166,6 +166,15 @@ WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."
 )
+# Operations a request heard in PC audio may never change, granted or not (#81): the owner's
+# volume. A call without arguments only reads it. Shutting down the PC is serious and refused
+# there too, and closing or stopping a program the call did not open is refused by those tools.
+HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
+_VOLUME_HEARD = Result(
+    "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. "
+    "Say so in a few words.",
+    ok=False,
+)
 CALL_AS_TEXT = (
     "System check: your last answer wrote a tool call as text, so it did not run and the owner "
     "heard none of it. Make the call as a tool call, or answer the owner in words."
@@ -1745,8 +1754,9 @@ class Agent:
         except OSError as exc:
             log.warning("the other channel's turns could not be read: %s", exc)
             return
-        for shared in taken:
-            self._memory.add(shared.turn(self._clock()))
+        now = self._clock()
+        for shared in taken:  # in the order they happened, not the order they were read
+            self._memory.insert(shared.turn(now - self._shared.age(shared)))
         self._memory.shared_mark = self._shared.mark
         if taken:
             self._audit.record("shared_turns_taken", turns=len(taken))
@@ -3280,6 +3290,9 @@ class Agent:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
+        if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
+            self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
+            return _VOLUME_HEARD
         serious = self._serious(op, args)
         if serious and turn.foreign:
             self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")

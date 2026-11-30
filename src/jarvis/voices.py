@@ -1,4 +1,7 @@
-"""The Kokoro voices Jarvis can speak with, each with a short description (`jarvis voice`).
+"""The voices Jarvis can speak with, each with a short description (`jarvis voice`).
+
+The catalogue is the Kokoro voices below plus the owner's RVC voices (`[audio.rvc.voices]`,
+`jarvis.rvc`), each an RVC model that converts a Kokoro or Piper voice's speech.
 
 Jarvis reads text with American English sounds for an `a*` voice and British (RP) for a `b*`
 one (`kokoro.py`), so only those 28 voices of Kokoro's voice file are listed; the others are
@@ -19,9 +22,10 @@ from jarvis.operations import Operation, OperationError, Result, current_request
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.config import Config
+    from jarvis.config import Config, RvcConfig
 
 KOKORO = "kokoro:"
+RVC = "rvc:"
 SET_VOICE = "set_voice"
 DEFAULT_FEMALE = "af_heart"  # the voice "female" picks
 DEFAULT_MALE = "am_michael"  # the voice "male" picks
@@ -29,7 +33,10 @@ DEFAULT_MALE = "am_michael"  # the voice "male" picks
 
 @dataclass(frozen=True, slots=True)
 class Voice:
-    """One Kokoro voice: its id, accent, gender, grade, what it sounds like and its gain in dB."""
+    """One voice: its id, accent, gender, grade, what it sounds like and its gain in dB.
+
+    An RVC voice has the `rvc:` prefix, no accent or gender of its own, and grade "RVC".
+    """
 
     id: str
     accent: str
@@ -37,11 +44,24 @@ class Voice:
     grade: str
     about: str
     gain_db: float
+    prefix: str = KOKORO
 
     @property
     def setting(self) -> str:
         """The voice as `audio.voice` takes it."""
-        return KOKORO + self.id
+        return self.prefix + self.id
+
+    @property
+    def choice(self) -> str:
+        """The name `set_voice` and `jarvis voice` take: a Kokoro id, or `rvc:<name>`."""
+        return self.id if self.prefix == KOKORO else self.setting
+
+    @property
+    def summary(self) -> str:
+        """What the voice is, in a few words."""
+        if self.prefix == RVC:
+            return f"{self.about or 'an RVC voice'} (RVC)"
+        return f"{self.accent} {self.gender}, {self.about}"
 
 
 def _v(voice_id: str, grade: str, gain_db: float, about: str) -> Voice:
@@ -82,19 +102,39 @@ VOICES: tuple[Voice, ...] = (
 )
 
 
-def find(name: str) -> Voice | None:
-    """Return the listed voice called `name` (with or without `kokoro:`), else None.
+def rvc_voices(rvc: RvcConfig) -> tuple[Voice, ...]:
+    """Return the owner's RVC voices, by name."""
+    return tuple(
+        Voice(name, "", "", "RVC", voice.about, 0.0, RVC)
+        for name, voice in sorted(rvc.voices.items())
+    )
 
-    "female" and "male" are the default voice of each.
+
+def catalogue(rvc: RvcConfig | None = None) -> tuple[Voice, ...]:
+    """Return every voice: the Kokoro ones, then the RVC voices of `rvc`."""
+    return VOICES if rvc is None else VOICES + rvc_voices(rvc)
+
+
+def find(name: str, rvc: RvcConfig | None = None) -> Voice | None:
+    """Return the catalogue voice called `name`, else None.
+
+    A Kokoro voice is named with or without `kokoro:`, an RVC voice with or without `rvc:`
+    (a Kokoro voice of the same name wins without it). "female" and "male" are the default
+    voice of each.
     """
-    wanted = name.strip().lower().removeprefix(KOKORO)
+    wanted = name.strip().lower()
+    if wanted.startswith(RVC):
+        return next((v for v in catalogue(rvc)[len(VOICES) :] if v.setting == wanted), None)
+    listed = VOICES if wanted.startswith(KOKORO) else catalogue(rvc)
+    wanted = wanted.removeprefix(KOKORO)
     wanted = {"female": DEFAULT_FEMALE, "male": DEFAULT_MALE}.get(wanted, wanted)
-    return next((v for v in VOICES if v.id == wanted), None)
+    return next((v for v in listed if v.id == wanted), None)
 
 
 def with_voice(config: Config, setting: str) -> Config:
     """Return the same configuration with a different speaking voice."""
-    return config.model_copy(update={"audio": config.audio.model_copy(update={"voice": setting})})
+    audio = type(config.audio).model_validate(config.audio.model_dump() | {"voice": setting})
+    return config.model_copy(update={"audio": audio})
 
 
 def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
@@ -113,11 +153,18 @@ def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
 class VoiceControl:
     """The voice actually in use by the running speaker."""
 
-    def __init__(self, setting: str, switch: Callable[[Voice], None] | None = None) -> None:
-        """Start with `setting`. A settings listing has no live speaker to switch."""
+    def __init__(
+        self,
+        setting: str,
+        switch: Callable[[Voice], None] | None = None,
+        rvc: RvcConfig | None = None,
+    ) -> None:
+        """Start with `setting`; `rvc` adds its voices. A settings listing has no live speaker."""
         super().__init__()
         self._setting = setting
         self._switch = switch
+        self._voices = catalogue(rvc)
+        self._rvc = rvc
 
     def setting(self) -> str:
         """Return the current speaking voice setting (for example, `kokoro:bf_emma`)."""
@@ -128,24 +175,26 @@ class VoiceControl:
         if self._switch is None:
             msg = "The voice service is not available to switch voices."
             raise OperationError(msg)
-        chosen = find(str(args["voice"]))
+        chosen = find(str(args["voice"]), self._rvc)
         if chosen is None:
             msg = "That voice is not in the speaking voice catalogue."
             raise OperationError(msg)
         self._switch(chosen)
         self._setting = chosen.setting
-        return Result(f"Speaking voice switched to {chosen.id}.", acted=True)
+        return Result(f"Speaking voice switched to {chosen.choice}.", acted=True)
 
     def operation(self) -> Operation:
         """Let Jarvis select a fixed catalogue voice for a spoken request."""
-        catalogue = "\n".join(f"{v.id}: {v.accent} {v.gender}, {v.about}" for v in VOICES)
+        listed = "\n".join(f"{v.choice}: {v.summary}" for v in self._voices)
         return Operation(
             "set_voice",
             "Change the speaking voice when the owner asks. Choose an ID below that fits "
-            "the owner's description:\n" + catalogue,
+            "the owner's description:\n" + listed,
             {
                 "type": "object",
-                "properties": {"voice": {"type": "string", "enum": [v.id for v in VOICES]}},
+                "properties": {
+                    "voice": {"type": "string", "enum": [v.choice for v in self._voices]}
+                },
                 "required": ["voice"],
                 "additionalProperties": False,
             },
@@ -159,6 +208,6 @@ class VoiceControl:
 
 
 def gain(voice_id: str) -> float:
-    """Return the factor that brings `voice_id`'s speech to the common level (1 if unlisted)."""
+    """Return the factor that brings Kokoro voice `voice_id` to the common level (1: unlisted)."""
     found = find(voice_id)
     return 1.0 if found is None else 10 ** (found.gain_db / 20)

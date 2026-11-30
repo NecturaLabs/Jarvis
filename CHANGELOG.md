@@ -8,10 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Jarvis can apply a local RVC v1 or v2 voice model to speech from Kokoro or Piper. Configure
-  `[audio.rvc]` to use your own model and optional retrieval index. If conversion fails, Jarvis
-  speaks the sentence in the source voice.
-
+- Add local RVC v1 and v2 models to the voice catalogue and select them with `jarvis voice` or
+  by spoken request. Jarvis keeps the selected model loaded between sentences and uses the base
+  Kokoro or Piper voice when conversion fails.
 - After six seconds of silence on a voice request, Jarvis can give one progress update, such as
   "Searching the web" or "Still thinking." Set `audio.working_line_s` to change the delay or use
   0 to turn it off. Jarvis skips the update after it starts replying, asks a question, says the
@@ -35,7 +34,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first and you can still call it off.
 - `jarvis pc-audio --authority on|off` gives the people heard in PC audio your tool access, or takes
   it back, from a terminal; it lasts until you change it, as the spoken grant does.
-- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify.
+- `open_app` can open Omarchy's terminal, browser and file manager as well as Spotify, and any
+  program installed with a desktop entry, by the name the app launcher shows (`[apps] installed`,
+  on by default).
 - Jarvis can list your Spotify playlists by name and size (`spotify_playlists`), so it can say what
   you have and pick the one you meant when the name you said does not match one. Asked for a
   genre or mood ("some rock"), Jarvis now plays a playlist, not an artist that happens to be
@@ -448,6 +449,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A turn the other channel finished while a request here was running is remembered before that
+  request's turn, in the order the two happened, instead of after it.
 - A reply that says Jarvis changed something (patched, fixed, edited, updated, verified, tested,
   installed) when no tool did is challenged like other false claims, also when the claim follows
   "and", "so" or "then" ("I found the bug, so I patched it").
@@ -741,6 +744,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   for. A home set in `[weather]` is always the place it names.
 
 ### Changed
+
+- Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
+  Spotify's), and can close a window or stop a program only when one of their requests opened it
+  (#81). Everything else they ask for still runs as your own request would.
 
 - With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
   or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes

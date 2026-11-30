@@ -167,7 +167,8 @@ class PcAudioAuthority:
         self._audit.record(AUDIO_AUTHORITY, granted=granted, source=self._source)
         if granted:
             return Result(
-                f"{self._source} now has the owner's tool access until the owner revokes it."
+                f"{self._source} now has the owner's tool access until the owner revokes it,"
+                " except the volume and closing or stopping what it did not open."
                 " The usual confirmation rules apply.",
                 acted=True,
             )

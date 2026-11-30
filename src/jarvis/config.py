@@ -17,6 +17,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -449,37 +450,64 @@ WakeWordName = Annotated[str, StringConstraints(pattern=WAKE_WORD_PATTERN)]
 WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 
 
-class RvcConfig(_Section):
-    """Optional offline voice conversion applied to synthesized speech."""
+RVC_PREFIX = "rvc:"
+RVC_VOICE_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
+RvcVoiceName = Annotated[str, StringConstraints(pattern=RVC_VOICE_PATTERN)]
 
-    directory: SafePath = Path()
-    python: SafePath = Path()  # empty: the RVC checkout's .venv/bin/python
-    model: SafePath = Path()  # empty: conversion is off
-    index: SafePath = Path()
+
+class RvcVoiceConfig(_Section):
+    """One RVC voice: a model that converts a Kokoro or Piper voice's speech into another voice."""
+
+    model: SafePath  # the RVC .pth model
+    index: SafePath = Path()  # its added .index file; empty: no index
     index_rate: float = Field(default=0.75, ge=0, le=1)
     speaker_id: int | None = Field(default=None, ge=0)
-    pitch: int = Field(default=0, ge=-24, le=24)
-    f0_method: Literal["pm", "rmvpe"] = "pm"
-    timeout_s: float = Field(default=20.0, gt=0, le=120)
+    pitch: int = Field(default=0, ge=-24, le=24)  # semitones
+    base: str = "kokoro:am_michael"  # the voice whose speech is converted
+    about: SafeText = Field(default="", max_length=200)  # what it sounds like, for the catalogue
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not self.model.is_absolute() or self.model.suffix.lower() != ".pth":
+            msg = "an RVC voice's model must be the absolute path of a .pth file"
+            raise ValueError(msg)
+        if self.index != Path() and (
+            not self.index.is_absolute() or self.index.suffix.lower() != ".index"
+        ):
+            msg = "an RVC voice's index must be the absolute path of an .index file"
+            raise ValueError(msg)
+        if self.base.startswith(RVC_PREFIX):
+            msg = "an RVC voice's base must be a Kokoro or Piper voice"
+            raise ValueError(msg)
+        return self
+
+
+class RvcConfig(_Section):
+    """Where the RVC runtime is, and the RVC voices `audio.voice` can name as `rvc:<name>`."""
+
+    directory: SafePath = Path()  # the RVC WebUI checkout
+    python: SafePath = Path()  # empty: the checkout's .venv/bin/python
+    f0_method: Literal["pm", "rmvpe"] = "rmvpe"
+    timeout_s: float = Field(default=20.0, gt=0, le=120)  # for one sentence
+    voices: dict[RvcVoiceName, RvcVoiceConfig] = Field(default_factory=dict[str, RvcVoiceConfig])
+
+    @field_serializer("voices", when_used="json")
+    @staticmethod
+    def _dump_voices(voices: dict[str, RvcVoiceConfig]) -> dict[str, dict[str, Any]]:
+        # TOML has no value for an unspecified speaker within a named voice table.
+        return {
+            name: voice.model_dump(mode="json", exclude_none=True) for name, voice in voices.items()
+        }
 
     @model_validator(mode="after")
     def _check_paths(self) -> Self:
-        if self.model == Path():
+        if not self.voices:
             return self
-        for name, path in (
-            ("directory", self.directory),
-            ("model", self.model),
-            ("python", self.python),
-            ("index", self.index),
-        ):
-            if (name in {"directory", "model"} or path != Path()) and not path.is_absolute():
-                msg = f"audio.rvc.{name} must be an absolute path"
-                raise ValueError(msg)
-        if self.model.suffix.lower() != ".pth":
-            msg = "audio.rvc.model must be a .pth file"
+        if not self.directory.is_absolute():
+            msg = "audio.rvc.directory must be an absolute path"
             raise ValueError(msg)
-        if self.index != Path() and self.index.suffix.lower() != ".index":
-            msg = "audio.rvc.index must be an added .index file"
+        if self.python != Path() and not self.python.is_absolute():
+            msg = "audio.rvc.python must be an absolute path"
             raise ValueError(msg)
         return self
 
@@ -542,6 +570,27 @@ class AudioConfig(_Section):
     # Legacy setting accepted so existing config files still load.
     pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)
     pc_audio_recall_s: float = Field(default=0.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
+
+    @model_validator(mode="after")
+    def _rvc_voice_is_declared(self) -> Self:
+        name = self.voice.removeprefix(RVC_PREFIX)
+        if self.voice.startswith(RVC_PREFIX) and name not in self.rvc.voices:
+            msg = f"audio.voice {self.voice!r} names no voice in [audio.rvc.voices]"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def rvc_voice(self) -> RvcVoiceConfig | None:
+        """The RVC voice `voice` names, or None for a Kokoro or Piper voice."""
+        if not self.voice.startswith(RVC_PREFIX):
+            return None
+        return self.rvc.voices[self.voice.removeprefix(RVC_PREFIX)]
+
+    @property
+    def synth_voice(self) -> str:
+        """The Kokoro or Piper voice that synthesizes speech (an RVC voice's base)."""
+        rvc = self.rvc_voice
+        return self.voice if rvc is None else rvc.base
 
     @model_validator(mode="after")
     def _wake_words_are_distinct(self) -> Self:
@@ -839,9 +888,14 @@ def _default_programs() -> dict[str, AppConfig]:
 
 
 class AppsConfig(_Section):
-    """The programs Jarvis may open when the owner asks, by name; nothing else is ever started."""
+    """The programs Jarvis may open when asked, by name.
+
+    `programs` are listed by name with their own command; with `installed` on, any program
+    installed with a desktop entry (as the app launcher shows it) may be opened too.
+    """
 
     programs: dict[AppName, AppConfig] = Field(default_factory=_default_programs)
+    installed: bool = True
 
 
 class ShellConfig(_Section):

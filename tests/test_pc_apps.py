@@ -16,9 +16,12 @@ from jarvis.operations import (
 )
 from jarvis.pc import hyprland
 from jarvis.pc.apps import OPEN_WAIT_S, SPECIAL, AppOps, HyprlandCompositor, Placed
+from jarvis.pc.desktopapps import installed_apps
+from jarvis.pc.spawned import CallerSpawns
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 SPOTIFY = AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b")
 
@@ -234,7 +237,6 @@ def test_hyprland_refusing_the_command_is_an_error() -> None:
         {"app": "spotify"},  # where is required: the model must have asked
         {"app": "spotify", "where": "11"},
         {"app": "spotify", "where": "0"},
-        {"app": "firefox", "where": "3"},  # only what [apps] lists
         {"app": "spotify", "where": "3", "class": "x"},
     ],
 )
@@ -406,7 +408,7 @@ def test_a_fullscreen_client_with_odd_fields_is_still_seen(monkeypatch: pytest.M
 def test_a_stray_is_never_moved_onto_a_workspace_that_turned_fullscreen() -> None:
     fake = FakeHyprland(opens_on="5", shown={"1"})
     ops = _ops(fake)
-    mine = ops._mine("spotify")  # pyright: ignore[reportPrivateUsage] - the matcher under test
+    mine = ops._mine(ops._resolve("spotify")[1])  # pyright: ignore[reportPrivateUsage] - the matcher under test
     fake.open = [
         Placed("0xs", "5", "Spotify", "Spotify"),
         Placed("0xg", "4", "a_game", "A game", fullscreen=True),  # came fullscreen meanwhile
@@ -435,3 +437,66 @@ def test_an_unreadable_read_back_is_not_claimed_as_opened() -> None:
     assert not result.ok
     assert result.acted
     assert "did not say where" in result.text
+
+
+def _installed(tmp_path: Path) -> dict[str, AppConfig]:
+    folder = tmp_path / "applications"
+    folder.mkdir()
+    (folder / "discord.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Discord\nStartupWMClass=discord\n"
+    )
+    (folder / "hidden.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Secret Tool\nNoDisplay=true\n"
+    )
+    (folder / "org.gnome.Nautilus.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Files\n"
+    )
+    return installed_apps([folder])
+
+
+def test_installed_programs_are_read_from_their_desktop_entries(tmp_path: Path) -> None:
+    apps = _installed(tmp_path)
+
+    assert sorted(apps) == ["discord", "files"]
+    assert apps["discord"].command == ["uwsm-app", "--", "discord.desktop"]
+    assert re.fullmatch(apps["files"].window, "org.gnome.Nautilus")
+
+
+def test_an_installed_program_is_opened_by_the_name_the_launcher_shows(tmp_path: Path) -> None:
+    fake = FakeHyprland(window_class="discord")
+    clock = Clock()
+    apps = _installed(tmp_path)
+    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    (op,) = ops.operations()
+
+    with request_scope(foreign=False):
+        result = op.run(validate_args(op, {"app": "Discord", "where": "3"}))
+
+    assert result.ok, result.text
+    assert any("discord.desktop" in lua for lua in fake.ran)
+
+
+def test_a_name_no_program_has_opens_nothing_and_gives_the_closest(tmp_path: Path) -> None:
+    fake = FakeHyprland()
+    clock = Clock()
+    apps = _installed(tmp_path)
+    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    (op,) = ops.operations()
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="closest are: discord"):
+        op.run(validate_args(op, {"app": "discorb thing", "where": "3"}))
+    assert fake.ran == []
+
+
+def test_a_program_a_call_opens_is_one_the_call_may_close(tmp_path: Path) -> None:
+    fake = FakeHyprland(window_class="discord")
+    clock = Clock()
+    spawns = CallerSpawns()
+    apps = _installed(tmp_path)
+    ops = AppOps({}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps, spawns=spawns)
+    (op,) = ops.operations()
+
+    with request_scope(foreign=True, delegated=True):
+        op.run(validate_args(op, {"app": "discord", "where": "3"}))
+
+    assert any(spawns.opened_window(w.address) for w in fake.open)

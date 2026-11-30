@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-    from typing import IO
+    from typing import IO, BinaryIO
 
     from numpy.typing import NDArray
 
@@ -1970,6 +1970,41 @@ def run_audio_program(
     return proc.returncode, kept.decode("utf-8", errors="replace")
 
 
+type AudioWorker = subprocess.Popen[bytes]
+
+
+def start_audio_worker(
+    command: list[str], *, cwd: Path, env: dict[str, str], errors: BinaryIO
+) -> AudioWorker:
+    """Start a converter with a byte stream in each direction."""
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=errors,
+        bufsize=0,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+
+
+def stop_audio_worker(worker: AudioWorker) -> None:
+    """Close the request pipe, then reap the worker and close its reply pipe."""
+    with contextlib.suppress(OSError):
+        if worker.stdin is not None:
+            worker.stdin.close()
+    try:
+        worker.wait(timeout=AUDIO_PROGRAM_END_S)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(worker.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            worker.wait(timeout=AUDIO_PROGRAM_END_S)
+    if worker.stdout is not None:
+        worker.stdout.close()
+
+
 def pw_play_command(rate: int) -> list[str]:
     """Return the `pw-play` command for raw mono 16-bit PCM on standard input."""
     return ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "-"]
@@ -2169,6 +2204,18 @@ class OwnVoiceCheck:
             wake.reset()
 
 
+class Converter(Protocol):
+    """Turns synthesized speech into another voice (`jarvis.rvc.RvcSpeech`)."""
+
+    def convert(self, pcm: bytes, rate: int, stopped: Callable[[], bool]) -> tuple[bytes, int]:
+        """Return the sentence converted, or as it was when `stopped()` or on failure."""
+        ...
+
+    def close(self) -> None:
+        """Release what the converter holds; it converts nothing after this."""
+        ...
+
+
 class Speaker:
     """Speaks through `pw-play` with a synthesizer from `make_synthesizer`.
 
@@ -2186,7 +2233,7 @@ class Speaker:
         synthesize: Callable[[str], tuple[bytes, int]],
         *,
         player: Callable[[int], list[str]] = pw_play_command,
-        convert: Callable[[bytes, int, Callable[[], bool]], tuple[bytes, int]] | None = None,
+        converter: Converter | None = None,
         grace_s: float = PLAY_GRACE_S,
         own_wake: Callable[[bytes, int, str], bool] | None = None,
         linger_s: float = LINGER_S,
@@ -2195,13 +2242,13 @@ class Speaker:
     ) -> None:
         """Use `synthesize` for text to speech; `player` builds the playback command for a rate.
 
-        `convert` can change PCM and rate before playback and check for cancellation.
+        `converter` turns each synthesized sentence into another voice (an RVC voice).
         `own_wake` tells whether a synthesized sentence (its sound, its rate and its text) would
         trigger the wake word itself. `clock` times when each sentence plays (tests).
         """
         super().__init__()
         self._synthesize = synthesize
-        self._convert = convert
+        self._converter = converter
         self._player = player
         self._grace_s = grace_s
         self._own_wake = own_wake
@@ -2256,10 +2303,18 @@ class Speaker:
         self.queue(text)
         self.wait()
 
-    def set_synthesizer(self, synthesize: Callable[[str], tuple[bytes, int]]) -> None:
-        """Use `synthesize` for sentences that have yet to start synthesis."""
+    def set_synthesizer(
+        self, synthesize: Callable[[str], tuple[bytes, int]], converter: Converter | None = None
+    ) -> None:
+        """Use `synthesize` and `converter` for sentences that have yet to start synthesis.
+
+        The converter used until now is closed.
+        """
         with self._lock:
             self._synthesize = synthesize
+            old, self._converter = self._converter, converter
+        if old is not None and old is not converter:
+            old.close()
 
     def queue(self, text: str, *, track_reply: bool = False) -> None:
         """Have `text` spoken after what is already queued, and return at once."""
@@ -2441,10 +2496,10 @@ class Speaker:
 
     def _speech_pcm(self, run: int, text: str) -> tuple[bytes, int]:
         with self._lock:
-            synthesize = self._synthesize
+            synthesize, converter = self._synthesize, self._converter
         pcm, rate = synthesize(text)
-        if pcm and self._convert is not None and self._current(run):
-            return self._convert(pcm, rate, lambda: not self._current(run))
+        if pcm and converter is not None and self._current(run):
+            return converter.convert(pcm, rate, lambda: not self._current(run))
         return pcm, rate
 
     def _speak(self, run: int, speech: _Playback) -> None:
@@ -2708,6 +2763,10 @@ class Speaker:
         """
         self._stopped.set()
         self.hush()
+        with self._lock:
+            converter, self._converter = self._converter, None
+        if converter is not None:
+            converter.close()
         chime = self._chime
         if chime is not None:
             with contextlib.suppress(OSError):

@@ -26,7 +26,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   The model answers without thinking first, and thinks harder, up to a ceiling you set, only for a request
   that needs it ([thinking](docs/configuration.md)).
 - **Voice:** Kokoro by default (`kokoro:bm_george`); a Piper voice can be set instead. Ask Jarvis for a voice
-  by name or describe how it should sound. The voice service uses the new Kokoro voice for its next sentence.
+  by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
   Voice requests get spoken replies, with no desktop notifications.
   Tell Jarvis to be quiet, in any words, and it stops without a word. Say the wake word while it speaks
@@ -51,8 +51,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one once you press the confirm key. It
   protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
-  audio needs an explicit authority grant and your confirm key to stop a program
-  ([Stopping a program](docs/configuration.md#stopping-a-program)).
+  audio needs an explicit authority grant and your confirm key to stop a program, and may stop or
+  close only what a request from PC audio opened; it never changes the volume
+  ([Stopping a program](docs/configuration.md#stopping-a-program)). Jarvis opens any installed
+  program you name, on the workspace you say.
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default), after
   your confirm key (or, with questions off, unasked unless it is serious, such as `sudo`, `rm -r` or
   `git push`), with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
@@ -241,6 +243,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvis plugins [list\|install\|uninstall\|update]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
+| `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry. |
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
 | `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |

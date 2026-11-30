@@ -480,34 +480,40 @@ the sentences before and after it can.
 
 ### RVC voice conversion
 
-RVC changes the voice of speech that Kokoro or Piper has already synthesized. Your `audio.voice`
-and `audio.speech_speed` settings control that source speech. RVC starts a local process for each
-sentence, so it adds model-loading and conversion time before playback.
+RVC converts speech from Kokoro or Piper. The voice service keeps the selected RVC model in
+one local worker and reuses it across sentences. If conversion fails, Jarvis plays the sentence
+in the base voice and tries to reload the model after a short delay.
 
-1. Set up [RVC WebUI's Python 3.12 environment][rvc-setup] in a separate checkout. Use a revision
-   with the [offline inference CLI][rvc-cli], such as the revision linked here, and make FFmpeg
-   available on the voice service's PATH. Put HuBERT's
-   `config.json`, `preprocessor_config.json` and weights in the checkout's `assets/hubert_base/`.
-   For RMVPE pitch detection, also put `rmvpe.pt` in `assets/rmvpe/`.
-2. Choose an RVC v1 or v2 inference `.pth` checkpoint you trust and have permission to use. If
-   the voice has a matching added `.index` file, you can use it to enable retrieval. The RVC
-   installation runs under your account and reads these files, so use trusted code and checkpoints.
-3. Add this to your Jarvis config, replacing both paths. See [RVC settings](configuration.md#rvc)
-   for pitch, speaker ID, and the optional index.
+1. Set up [RVC WebUI's Python 3.12 environment][rvc-setup] in a separate checkout. Use the linked
+   revision or one with the same [inference interface][rvc-cli]. Make FFmpeg available on the
+   voice service's PATH. Put HuBERT's `config.json`, `preprocessor_config.json` and weights in the
+   checkout's `assets/hubert_base/`. RMVPE also needs `assets/rmvpe/rmvpe.pt`.
+2. Choose an RVC v1 or v2 inference checkpoint and, optionally, its matching added retrieval
+   index. The worker requests PyTorch's weights-only loading mode. Use a trusted RVC checkout,
+   interpreter and model files, and only use voices you have permission to use.
+3. Add a name and the absolute paths to [your config](configuration.md#rvc).
 
    ```toml
    [audio.rvc]
-   directory = "/path/to/Retrieval-based-Voice-Conversion-WebUI"
-   model = "/path/to/voice.pth"
+   directory = "/path/to/RVC-WebUI"
+
+   [audio.rvc.voices.example]
+   model = "/path/to/example.pth"
+   index = "/path/to/added_example.index"
+   base = "kokoro:am_michael"
+   about = "A low speaking voice"
    ```
 
-4. Run `jarvis doctor` to check the local files, then `jarvis restart` to use the voice.
-   Jarvis logs conversion errors and plays the source speech if conversion fails or times out.
-   To turn RVC off, clear `audio.rvc.model` and restart.
+4. Run `jarvis voice` to see the entry. Run `jarvis voice rvc:example` to select it and
+   `jarvis doctor` to check its runtime and files. The voice service can switch to it by
+   spoken request once it has loaded the catalogue. Select a Kokoro voice to stop conversion.
 
-The [upstream CLI is MIT-licensed][rvc-license]. Each checkpoint and auxiliary model has its own
-terms. Jarvis ships no RVC files and uses no hosted inference. Setup downloads and storage depend
-on the RVC environment and weights you choose.
+If you tried the earlier RVC configuration from the feature branch, move `model`, `index`,
+`index_rate`, `pitch` and `speaker_id` into a named voice table. Set `base` to your previous
+`audio.voice`, then select the named entry.
+
+RVC WebUI is [MIT-licensed][rvc-license]. Models and indexes have their own terms. Jarvis ships
+no RVC files and the worker runs locally.
 
 [rvc-setup]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/docs/en/README.en.md
 [rvc-cli]: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/docs/en/cli.md#offline-inference-cli

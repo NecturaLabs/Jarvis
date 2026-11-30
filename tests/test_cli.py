@@ -53,6 +53,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from jarvis.audio import Converter
+
 
 real_systemctl = cli._systemctl  # pyright: ignore[reportPrivateUsage] - the `home` fixture replaces it in `cli`
 
@@ -2104,11 +2106,21 @@ def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
             raise OSError(msg)
         return speak
 
+    def swap(
+        synthesize: Callable[[str], tuple[bytes, int]], _converter: Converter | None = None
+    ) -> None:
+        swapped.append(synthesize)
+
     def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
         (control,) = run.voice_controls
         assert control is not None
         (speaker,) = run.kinds["Speaker"]
-        monkeypatch.setattr(speaker, "set_synthesizer", swapped.append, raising=False)
+        monkeypatch.setattr(
+            speaker,
+            "set_synthesizer",
+            swap,
+            raising=False,
+        )
         monkeypatch.setattr(cli, "_speech_synthesizer", load)
         operation = control.operation()
         args = validate_args(operation, {"voice": "bf_emma"})
@@ -4156,3 +4168,30 @@ def test_colour_never_reaches_a_pipe(capsys: pytest.CaptureFixture[str]) -> None
     main(["doctor", "--no-service"])
 
     assert "\x1b[" not in capsys.readouterr().out
+
+
+def test_voice_lists_and_selects_a_configured_rvc_voice(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runtime = config.RvcConfig(
+        directory=home,
+        voices={"example": config.RvcVoiceConfig(model=home / "example.pth", about="a test voice")},
+    )
+    config.save(config.Config(audio=config.AudioConfig(rvc=runtime)))
+
+    assert main(["voice"]) == 0
+    assert "rvc:example" in capsys.readouterr().out
+    assert main(["voice", "rvc:example"]) == 0
+    assert config.load().audio.voice == "rvc:example"
+    capsys.readouterr()
+    assert main(["voice", "--agent"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["voice"] == "rvc:example"
+    assert result["voices"][-1] == {
+        "id": "rvc:example",
+        "accent": "",
+        "gender": "",
+        "grade": "RVC",
+        "about": "a test voice",
+        "current": True,
+    }

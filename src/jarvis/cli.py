@@ -105,6 +105,7 @@ if TYPE_CHECKING:
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
+    from jarvis.rvc import RvcSpeech
     from jarvis.todos import Todo
     from jarvis.voice import VoiceLoop
 
@@ -1888,10 +1889,32 @@ def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]
 
     return make_synthesizer(
         cfg.data_dir,
-        cfg.audio.voice,
+        cfg.audio.synth_voice,
         cfg.audio.speech_speed,
         phoneme_map=cfg.audio.kokoro_phoneme_map,
     )
+
+
+def _load_voice(
+    running: config.Config, chosen: voices.Voice, cancelled: Callable[[], bool]
+) -> tuple[Callable[[str], tuple[bytes, int]], RvcSpeech | None]:
+    """Load `chosen`'s synthesizer and, for an RVC voice, its converter with the model loaded.
+
+    An RVC voice raises `RvcStoppedError` when `cancelled()` turns true while its model loads,
+    and `RvcError` when the model could not be loaded.
+    """
+    from jarvis.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
+
+    new = voices.with_voice(running, chosen.setting)
+    synthesize = _speech_synthesizer(new)
+    converter = RvcSpeech.for_audio(new.audio)
+    if converter is not None:
+        try:
+            converter.start(cancelled)  # the model is loaded before the switch is promised
+        except BaseException:
+            converter.close()
+            raise
+    return synthesize, converter
 
 
 def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice) -> None:
@@ -1901,16 +1924,35 @@ def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice
         OperationError: The voice or its setting could not be loaded or saved.
         OperationStoppedError: The request ended while the new voice was loading.
     """
+    from jarvis.rvc import RvcError, RvcStoppedError  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
+
+    request = current_request()
+    cancelled = request.cancelled if request is not None else _never
+    interrupted = "The voice change was interrupted."
     try:
-        synthesize = _speech_synthesizer(voices.with_voice(running, chosen.setting))
-        if (request := current_request()) is not None and request.cancelled():
-            raise OperationStoppedError("The voice change was interrupted.")
-        config.save(voices.with_voice(config.load(), chosen.setting))
-    except (OSError, ValueError, config.ConfigError) as exc:
-        log.warning("could not switch to voice %s: %s", chosen.id, exc)
-        msg = f"I couldn't switch to {chosen.id}."
+        synthesize, converter = _load_voice(running, chosen, cancelled)
+    except RvcStoppedError as exc:
+        raise OperationStoppedError(interrupted) from exc
+    except (OSError, ValueError, RvcError) as exc:
+        log.warning("could not switch to voice %s: %s", chosen.choice, exc)
+        msg = f"I couldn't switch to {chosen.choice}."
         raise OperationError(msg) from exc
-    speaker.set_synthesizer(synthesize)
+    failure: Exception | None = None
+    if not cancelled():
+        try:
+            config.save(voices.with_voice(config.load(), chosen.setting))
+        except (OSError, ValueError, config.ConfigError) as exc:
+            log.warning("could not save voice %s: %s", chosen.choice, exc)
+            failure = exc
+        else:
+            speaker.set_synthesizer(synthesize, converter)
+            return
+    if converter is not None:
+        converter.close()
+    if failure is not None:
+        msg = f"I couldn't switch to {chosen.choice}."
+        raise OperationError(msg) from failure
+    raise OperationStoppedError(interrupted)
 
 
 def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Speaker:
@@ -1919,7 +1961,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
         OwnVoiceCheck,
         Speaker,
     )
-    from jarvis.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - imports jarvis.audio
+    from jarvis.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
 
     own_wake = None
     if cfg.audio.barge_in:
@@ -1927,10 +1969,14 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
             livekit_wake(cfg),
             WAKE_NAME if cfg.audio.wake_engine == "azure" else None,
         )
+    synthesize = _speech_synthesizer(cfg)
+    converter = RvcSpeech.for_audio(cfg.audio)
+    if converter is not None:
+        converter.warm()
     return Speaker(
-        _speech_synthesizer(cfg),
+        synthesize,
         own_wake=own_wake,
-        convert=RvcSpeech(cfg.audio.rvc).convert if cfg.audio.rvc.model != Path() else None,
+        converter=converter,
         record_output=None if recording is None else recording.feed,
     )
 
@@ -1980,7 +2026,7 @@ def _load_for_run() -> config.Config:
     return _load_client()
 
 
-def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] - the voice service's parts, wired together here
+def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
     """Run the voice loop until stopped."""
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         MIC_STALL_S,
@@ -2016,7 +2062,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
             listening=listening,
             recording=recording,
             voice_control=voices.VoiceControl(
-                cfg.audio.voice, lambda chosen: _switch_voice(speaker, cfg, chosen)
+                cfg.audio.voice, lambda chosen: _switch_voice(speaker, cfg, chosen), cfg.audio.rvc
             ),
         )
     except SetupError as exc:
@@ -2041,7 +2087,8 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
         if listening is not None:
             listening.hearing.stop()
 
-    threading.Thread(target=stopper, name="jarvis-stopper", daemon=True).start()
+    stopping = threading.Thread(target=stopper, name="jarvis-stopper", daemon=True)
+    stopping.start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     # Off the request path: the Spotify login and library (for the hint and matching) are kept
@@ -2118,14 +2165,18 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals] 
     )
     speech_model.start()
     jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
-    return _run_until_stopped(
-        loop,
-        stop_requested,
-        _serve_controls(handler, jarvis.audit),
-        voxtype,
-        wakes,
-        recording=recording,
-    )
+    try:
+        return _run_until_stopped(
+            loop,
+            stop_requested,
+            _serve_controls(handler, jarvis.audit),
+            voxtype,
+            wakes,
+            recording=recording,
+        )
+    finally:
+        stop_requested.set()
+        stopping.join()
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -2363,8 +2414,8 @@ def _model_files(cfg: config.Config) -> list[tuple[str, Path]]:
     from jarvis.sing.engines import singer_files  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as above
 
     found = [*(("wake", path) for path in wake_files(cfg)), ("vad", cfg.data_dir / VAD_MODEL)]
-    if cfg.audio.voice.startswith(KOKORO_PREFIX):
-        model, voices = voice_files(cfg.data_dir, cfg.audio.voice)
+    if cfg.audio.synth_voice.startswith(KOKORO_PREFIX):
+        model, voices = voice_files(cfg.data_dir, cfg.audio.synth_voice)
         found += [("kokoro-model", model), ("kokoro-voices", voices)]
     found += singer_files(cfg)
     if cfg.strata.mode == "local":
@@ -2699,7 +2750,7 @@ def _greedy_notes(cfg: config.Config) -> list[str]:
 def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the local checks shared by doctor and the update health check."""
     from jarvis.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-    from jarvis.rvc import doctor_checks as rvc_checks  # ruff: ignore[import-outside-top-level] - imports jarvis.audio
+    from jarvis.rvc import doctor_checks as rvc_checks  # ruff: ignore[import-outside-top-level] - loads NumPy, as above
     from jarvis.sing.engines import doctor_checks  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as above
 
     config_check = (
@@ -2715,14 +2766,14 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
     wake_checks, wake_notes = _wake_checks(cfg)
     tool_checks, tool_notes = _tool_checks(cfg)
     sing_checks, sing_notes = doctor_checks(cfg)
-    files = [cfg.data_dir / VAD_MODEL, *voice_files(cfg.data_dir, cfg.audio.voice)]
+    files = [cfg.data_dir / VAD_MODEL, *voice_files(cfg.data_dir, cfg.audio.synth_voice)]
     local = cfg.strata.mode == "local"
     return [
         config_check,
         key_check,
         *wake_checks,
         *((f.is_file(), f"file {f}", FETCH_MODELS) for f in files),
-        *rvc_checks(cfg.audio.rvc),
+        *rvc_checks(cfg.audio),
         *_whisper_model(cfg),
         *(_model_url(cfg) if local else []),
         *(_model_checks(cfg) if local else []),
@@ -3849,7 +3900,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
     """List the voices with what each sounds like, or switch to one and restart the voice."""
     cfg = _load()
     if args.name is not None:
-        chosen = voices.find(args.name)
+        chosen = voices.find(args.name, cfg.audio.rvc)
         if chosen is None:
             print(
                 f"jarvis: no voice is called {args.name!r}; `jarvis voice` lists them",
@@ -3858,7 +3909,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
             return 2
         config.save(voices.with_voice(cfg, chosen.setting))
         _restart_if_running()
-        print(f"voice: {chosen.id} ({chosen.accent} {chosen.gender}, {chosen.about})")
+        print(f"voice: {chosen.choice} ({chosen.summary})")
         return 0
     current = cfg.audio.voice
     print(f"voice: {current.removeprefix(voices.KOKORO)}")
@@ -3867,6 +3918,11 @@ def cmd_voice(args: argparse.Namespace) -> int:
         default = {voices.DEFAULT_FEMALE: "; female default", voices.DEFAULT_MALE: "; male default"}
         about = v.about + default.get(v.id, "")
         print(f"{mark} {v.id:<12} {v.accent:<8} {v.gender:<6} {v.grade:<3} {about}")
+    for v in voices.rvc_voices(cfg.audio.rvc):
+        mark = "*" if v.setting == current else " "
+        base = cfg.audio.rvc.voices[v.id].base.removeprefix(voices.KOKORO)
+        about = f"{v.about}; " if v.about else ""
+        print(f"{mark} {v.choice:<12} {'RVC':<8} {'':<6} {'':<3} {about}converts {base}")
     print("Grades are Kokoro's own; `jarvis voice <name>`, `female` or `male` switches.")
     return 0
 
@@ -4323,19 +4379,20 @@ def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:
 
 
 def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
-    current = config.load().audio.voice
+    audio = config.load().audio
+    current = audio.voice
     return {
         "voice": current,
         "voices": [
             {
-                "id": v.id,
+                "id": v.choice,
                 "accent": v.accent,
                 "gender": v.gender,
                 "grade": v.grade,
                 "about": v.about,
                 "current": v.setting == current,
             }
-            for v in voices.VOICES
+            for v in voices.catalogue(audio.rvc)
         ],
     }
 

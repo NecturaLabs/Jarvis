@@ -23,7 +23,7 @@ DEFAULT_KOKORO_VOICE = "bm_george"
 
 def kokoro_voice(cfg: Config) -> str:
     """Return the Kokoro voice that sings: the speaking one if it is Kokoro's, else the default."""
-    voice = cfg.audio.voice
+    voice = cfg.audio.synth_voice  # an RVC voice sings with its base voice
     return (
         voice.removeprefix(KOKORO_PREFIX)
         if voice.startswith(KOKORO_PREFIX)
@@ -132,7 +132,7 @@ def singer_files(cfg: Config) -> list[tuple[str, Path]]:
     if cfg.boundaries.classes.get("sing") == "deny":
         return []
     out: list[tuple[str, Path]] = []
-    if not cfg.audio.voice.startswith(KOKORO_PREFIX):
+    if not cfg.audio.synth_voice.startswith(KOKORO_PREFIX):
         model, voices = voice_files(cfg.data_dir, KOKORO_PREFIX + kokoro_voice(cfg))
         out += [("kokoro-model", model), ("kokoro-voices", voices)]
     if cfg.sing.engine != "speech":

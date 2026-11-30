@@ -37,6 +37,7 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 | `doctor` | `checks` (each `status` `ok` or `fail`, `what`, `fix`), `notes`, `summary` |
 | `tools` | `tools` (each `name`, `setting`, `state`, `shipped`, `changed`, `description` in full); after `tools NAME SETTING`, `tool` |
 | `speed` | `speech_speed` |
+| `voice` | `voice`, `voices` (catalogue entries with `id`, `accent`, `gender`, `grade`, `about`, `current`), including configured RVC voices |
 | `consent` | `consent` (`bypassed` or `asks`), `said` |
 | `archive` | `path`, `transcripts`, `user_recordings`, `jarvis_recordings` |
 | `plugins` | `marketplaces` (each `source`, `downloaded`, `name`, `commit`, `date`, `refused`, and `plugins` with `name`, `description`, `enabled`, `skills`, `ignored`) |
