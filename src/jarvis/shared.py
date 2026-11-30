@@ -192,7 +192,7 @@ class SharedTurns:
             row = {
                 "number": number,
                 "channel": self._channel,
-                "at": round(self._clock(), 3),
+                "at": self._clock(),  # full precision: turns ending a moment apart keep their order
                 "request": turn.request[:MAX_FIELD],
                 "reply": turn.reply[:MAX_FIELD],
                 "actions": turn.actions[:MAX_FIELD],
