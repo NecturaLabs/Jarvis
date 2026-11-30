@@ -42,7 +42,11 @@ only says whether Strata is behind. The update:
 Removal goes through `strata components remove`, which refuses the engine in use, a running engine
 and a pinned choice; Jarvis also keeps the newest engine of each family. An engine Strata installed
 without a full test start keeps the engine before it, which Strata falls back to if the new one
-fails. Old Control folders are deleted when no process runs from them. A failed Strata update is
+fails; Jarvis remembers such an engine (`strata-unproven.json` in its state folder) across applies until
+a later apply finds it running. Old Control folders are deleted when no process runs from them. Before
+it removes any engine or Control folder, Jarvis reads the run configs of both modes
+(`strata.run_config` and `strata.coding_run_config`): a folder that one still names a file in, which the
+Control or engine in use does not have, stays, and Jarvis says so. A failed Strata update is
 reported and audited (`strata-update`) and leaves Jarvis's own update in place.
 
 Nothing runs for a Strata on another machine (`strata.mode = "remote"`) or a PC without a Strata

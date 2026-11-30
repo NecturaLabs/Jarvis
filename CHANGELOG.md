@@ -452,6 +452,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Cleaning up old Strata versions no longer deletes a Control or engine folder that your Strata run config
+  (normal or coding) still names a file in and the version in use lacks; it keeps the folder and says why.
+  The engine before a new one that Strata could not fully test also stays across later updates, until the new
+  engine has run, not only during the update that installed it.
 - A `jarvis update --apply` that fails before it changes anything (a file you edited blocks the merge, say) now
   starts the voice service it stopped again. Before, the same edit that blocked the update also blocked the
   rollback, which left the voice service stopped.
