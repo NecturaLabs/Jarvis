@@ -457,6 +457,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
+  until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
+  date is read as that date instead of one second, and a long wait is told in minutes or hours.
 - A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
   says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
   tried less and less often, up to the normal refresh period, instead of every minute for ever.
