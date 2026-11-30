@@ -457,6 +457,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
+  says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
+  tried less and less often, up to the normal refresh period, instead of every minute for ever.
+- After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
+  refresh period, re-sends all four requests on every play): it is asked again a minute later.
 - Words you ask to hear a number of times are said that many times even when they make a whole sentence
   ("Perfect." three times), instead of being cut short as if the model were repeating itself.
 - After you ask for a style and a language at once, or end one of them, the model is told exactly what changed,

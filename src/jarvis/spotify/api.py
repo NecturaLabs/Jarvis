@@ -110,6 +110,9 @@ class _LibraryCache:
     parts: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     result: dict[str, list[dict[str, Any]]] | None = None
     loaded_at: float | None = None
+    retry_after: float = (
+        0.0  # after a load in which every part failed: nothing is asked before this
+    )
 
 
 class SpotifyApi:
@@ -331,6 +334,10 @@ class SpotifyApi:
         have = self._tokens.granted()
         return None if have is None else set(scopes) <= have
 
+    def has_login(self) -> bool:
+        """Whether a login file is stored (a file read; nothing is sent to Spotify)."""
+        return self._tokens.has_login()
+
     def my_id(self) -> str:
         """Return the owner's Spotify user id (asked once, then kept)."""
         if not self._my_id:
@@ -436,11 +443,14 @@ class SpotifyApi:
         """Return the owner's own artists, tracks and albums (top, followed, recently played).
 
         The answer is kept for `max_age_s` (default: the client's time to live); when one endpoint
-        fails, the previous good list for that part is kept. A lost login is raised.
+        fails, the previous good list for that part is kept. After a load in which every part
+        failed, nothing is asked again for a minute. A lost login is raised.
         """
         ttl = self._library_ttl_s if max_age_s is None else max_age_s
         cache, now = self._library, self._clock()
-        if cache.result is not None and cache.loaded_at is not None and now - cache.loaded_at < ttl:
+        if cache.result is not None and (
+            now < cache.retry_after or (cache.loaded_at is not None and now - cache.loaded_at < ttl)
+        ):
             return cache.result
         return self._load_library()[0]
 
@@ -468,7 +478,10 @@ class SpotifyApi:
             "track": tracks,
             "album": [a for a in albums if a.get("uri")],
         }
-        cache.loaded_at = now if loaded else now - self._library_ttl_s + _LIBRARY_RETRY_S
+        if loaded:
+            cache.loaded_at, cache.retry_after = now, 0.0
+        else:  # keep what was loaded before; ask again in a minute, whatever age a caller allows
+            cache.retry_after = now + _LIBRARY_RETRY_S
         return cache.result, loaded
 
 

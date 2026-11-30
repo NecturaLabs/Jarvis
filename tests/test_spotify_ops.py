@@ -2046,7 +2046,7 @@ def test_a_failed_refresh_is_tried_again_after_a_minute_not_a_period(tmp_path: P
     thread = ops.start_refresh(stop)
     thread.join(timeout=5)
 
-    assert stop.waited == [REFRESH_RETRY_S, REFRESH_RETRY_S]
+    assert stop.waited == [REFRESH_RETRY_S, REFRESH_RETRY_S * 2]
 
 
 def test_a_refresh_in_which_every_part_of_the_library_failed_is_tried_again_soon(
@@ -2075,6 +2075,60 @@ def test_an_expired_login_is_not_retried_every_minute(tmp_path: Path) -> None:
     thread.join(timeout=5)
 
     assert stop.waited == [SpotifyConfig().library_refresh_s] * 3
+
+
+def test_a_spotify_that_is_not_connected_is_not_retried_or_logged_every_minute(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeSpotify(top_artists=[GLASS_HARBOR])
+    ops = build_ops(fake, tmp_path)
+    (tmp_path / "token-0.json").unlink()  # `jarvis spotify-login` was never run
+    stop = _Waits(rounds=5)
+
+    with caplog.at_level(logging.WARNING, logger="jarvis.spotify.ops"):
+        thread = ops.start_refresh(stop)
+        thread.join(timeout=5)
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # said once, not every minute
+    assert fake.requests == []  # and nothing reached Spotify
+
+
+def test_a_login_that_appears_later_is_picked_up_without_a_restart(tmp_path: Path) -> None:
+    fake = FakeSpotify(top_artists=[GLASS_HARBOR])
+    ops = build_ops(fake, tmp_path)
+    token_file = tmp_path / "token-0.json"
+    saved = token_file.read_text()
+    token_file.unlink()
+
+    class _LoginAppears(_Waits):
+        @override
+        def wait(self, timeout: float | None = None) -> bool:
+            if len(self.waited) == 1:  # the owner logs in during the second wait
+                token_file.write_text(saved)
+                token_file.chmod(0o600)
+            return super().wait(timeout)
+
+    stop = _LoginAppears(rounds=2)
+    thread = ops.start_refresh(stop)
+    thread.join(timeout=5)
+
+    assert ops.artist_names() == ["Glass Harbor"]
+
+
+def test_a_library_that_keeps_failing_is_tried_less_and_less_often(tmp_path: Path) -> None:
+    ops, api = _failing_ops(FakeSpotify(top_artists=[GLASS_HARBOR]), tmp_path)
+    api.failure = SpotifyError("Spotify is down")
+    stop = _Waits(rounds=12)
+    period = SpotifyConfig().library_refresh_s
+
+    thread = ops.start_refresh(stop)
+    thread.join(timeout=5)
+
+    waits = [w for w in stop.waited if w is not None]
+    assert waits[:3] == [REFRESH_RETRY_S, REFRESH_RETRY_S * 2, REFRESH_RETRY_S * 4]
+    assert max(waits) == period  # it never waits longer than a normal period
+    assert waits == sorted(waits)
 
 
 # --- What goes over the wire, and what ships (9) ---

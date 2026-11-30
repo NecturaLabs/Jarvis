@@ -700,6 +700,36 @@ def test_a_failing_endpoint_with_no_history_is_empty(tmp_path: Path) -> None:
     assert api.library()["artist"] == []
 
 
+def _failing_library_wire() -> Wire:
+    wire = Wire()
+    for path in (
+        "/me/top/artists",
+        "/me/following",
+        "/me/top/tracks",
+        "/me/player/recently-played",
+    ):
+        wire.on("GET", path, _error(500, "boom"))
+    return wire
+
+
+@pytest.mark.parametrize("max_age_s", [60.0, 100.0, 2 * 3600.0])
+def test_a_library_that_failed_entirely_is_not_asked_again_for_a_minute(
+    tmp_path: Path, max_age_s: float
+) -> None:
+    wire = _failing_library_wire()
+    api, _, clock = _make(tmp_path, wire, ttl=100.0)
+
+    api.library(max_age_s=max_age_s)
+    asked = len(wire.seen)
+    clock.now += 30
+    api.library(max_age_s=max_age_s)
+
+    assert len(wire.seen) == asked  # still inside the minute: nothing is sent again
+    clock.now += 31
+    api.library(max_age_s=max_age_s)
+    assert len(wire.seen) > asked  # a minute later it tries again, however long the caller waits
+
+
 def test_a_lost_login_is_not_hidden_by_the_library(tmp_path: Path) -> None:
     wire = Wire()
     wire.on("GET", "/me/top/artists", _error(401, "no"))

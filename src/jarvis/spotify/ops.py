@@ -376,6 +376,7 @@ class SpotifyOps:
         self._names: list[str] = []
         self._warm = False
         self._login_expired = False
+        self._not_connected = False
         self._playlist_cache: list[dict[str, Any]] | None = None
         self._playlist_at = 0.0
         self._recent: dict[str, float] = {}
@@ -397,6 +398,7 @@ class SpotifyOps:
         """
         self._warm = False
         self._login_expired = False
+        self._not_connected = False
         try:
             self._api.ensure_login()
             library = self._api.reload_library()
@@ -405,6 +407,7 @@ class SpotifyOps:
             log.warning("Spotify login has expired; run `jarvis spotify-login`")
             return
         except SpotifyError as exc:
+            self._not_connected = isinstance(exc, SpotifyAuthError) and not self._api.has_login()
             log.warning("Spotify library refresh failed: %s", exc)
             return
         except Exception:  # a warm-up must never take Jarvis down
@@ -426,16 +429,28 @@ class SpotifyOps:
     def start_refresh(self, stop: threading.Event) -> threading.Thread:
         """Refresh now and then every `library_refresh_s` on a daemon thread, until `stop` is set.
 
-        A refresh that failed (offline at start-up, say) is tried again after a minute; one that
-        failed because the login expired is not, as only a new login can fix that.
+        A refresh that failed (offline at start-up, say) is tried again after a minute, then after
+        two, four and so on up to one period. One that failed because the login expired is not
+        tried again until the next period, as only a new login can fix that. With no login at all
+        it waits quietly, looking for the login file once a minute, and refreshes when it appears.
         """
 
         def loop() -> None:
+            delay = REFRESH_RETRY_S
             while not stop.is_set():
                 self.refresh()
                 period = self._settings.library_refresh_s
-                retry_soon = not (self._warm or self._login_expired)
-                if stop.wait(min(period, REFRESH_RETRY_S) if retry_soon else period):
+                if self._not_connected:
+                    delay = REFRESH_RETRY_S
+                    while not self._api.has_login():
+                        if stop.wait(REFRESH_RETRY_S):
+                            return
+                    continue
+                if self._warm or self._login_expired:
+                    delay, wait = REFRESH_RETRY_S, period
+                else:
+                    wait, delay = min(delay, period), min(delay * 2, period)
+                if stop.wait(wait):
                     return
 
         thread = threading.Thread(target=loop, name="jarvis-spotify-refresh", daemon=True)
