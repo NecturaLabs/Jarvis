@@ -32,6 +32,9 @@ instructions written for other agents with other powers.
   `~/.config`, is followed), its name is lowercase letters, digits and hyphens, and it fits the
   limits: 20 skills, 200 characters for each description and 1,600 for all of them, and 16,000 bytes for each
   file. A name a shipped skill has stays the shipped skill's. `jarvis doctor` says which files were left out and why.
+- A `requires:` line in the front matter (tool names, comma separated) leaves the skill out of a channel that
+  does not offer those tools, in the prompt and in `read_skill`. A skill longer than one tool result is read
+  in parts (`part`).
 - The prompt marks an owner skill "(yours)". The folder is read once per process, so the prompt and
   `read_skill` always list the same skills, and a new or changed skill takes effect at the next `jarvis restart`
   or chat window. `jarvis doctor` reads it afresh.

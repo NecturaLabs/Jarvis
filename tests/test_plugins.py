@@ -14,7 +14,15 @@ from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
-from jarvis.operations import ArgumentError, Operation, Registry, Result, inert_chars, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Operation,
+    OperationError,
+    Registry,
+    Result,
+    inert_chars,
+    validate_args,
+)
 from jarvis.pc.files import FileRefusalError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.update import UpdateError
@@ -366,6 +374,89 @@ def test_descriptions_are_cut_and_bounded(data: Path) -> None:
     assert sum(len(s.description) for s in loaded.skills) <= plugins.MAX_DESCRIPTIONS_CHARS
     assert len(loaded.skills) < plugins.MAX_SKILLS_PER_PLUGIN + 1
     assert any("all descriptions together" in note for note in loaded.notes)
+
+
+def test_a_long_description_is_cut_at_a_sentence_or_word_end_never_in_a_word(data: Path) -> None:
+    sentence = "Use it to look at the things in a folder and say what each one is. " + "wordy " * 40
+    install_market(
+        data,
+        {
+            "skills/words/SKILL.md": skill_text("words", "alpha beta gamma " * 20),
+            "skills/said/SKILL.md": skill_text("said", sentence),
+        },
+    )
+
+    found = {s.name: s.description for s in plugins.load(settings(), data).skills}
+
+    assert (
+        found["tidy:said"] == "Use it to look at the things in a folder and say what each one is."
+    )
+    assert found["tidy:words"].endswith(("gamma…", "beta…", "alpha…"))
+    assert len(found["tidy:words"]) <= plugins.MAX_DESCRIPTION_CHARS
+    assert "gam…" not in found["tidy:words"]
+
+
+def test_a_hidden_skill_is_not_listed_nor_readable_and_takes_no_room(data: Path) -> None:
+    install_market(
+        data,
+        {
+            "skills/gain/SKILL.md": skill_text("gain", "x" * 200),
+            "skills/help/SKILL.md": skill_text("help", "Help."),
+        },
+    )
+    chosen = settings(hide=["tidy:gain", "tidy:nowhere"])
+
+    loaded = plugins.load(chosen, data)
+    op = skills.skill_operation(skills.available(extra=loaded.skills))
+
+    assert {s.name for s in loaded.skills} == {"tidy:style", "tidy:help"}
+    assert "tidy:gain" not in op.parameters["properties"]["name"]["enum"]
+    assert "tidy:gain" not in skills.prompt_section(skills.available(extra=loaded.skills))
+    assert "hide names tidy:nowhere, which is not loaded" in loaded.notes
+
+
+def test_a_hidden_skill_that_is_also_always_on_stays_on(data: Path) -> None:
+    install_market(data)
+    chosen = settings(hide=["tidy:style"], always_on={"chat": ["tidy:style"]})
+
+    loaded = plugins.load(chosen, data)
+
+    assert loaded.always_on("chat") == ("tidy:style",)
+    assert "tidy:style" not in {s.name for s in loaded.skills}
+
+
+def test_the_hide_list_takes_only_plugin_skill_names() -> None:
+    with pytest.raises(ValueError, match="pattern"):
+        PluginsConfig(hide=["not a skill"])
+
+
+def test_a_plugin_skill_that_requires_tools_carries_them_from_its_front_matter(data: Path) -> None:
+    text = skill_text("watcher", "Watches.").replace(
+        "\n---\n# watcher", "\nrequires: pc_watch, pc_windows\n---\n# watcher", 1
+    )
+    install_market(data, {"skills/watcher/SKILL.md": text})
+
+    found = {s.name: s for s in plugins.load(settings(), data).skills}
+
+    assert found["tidy:watcher"].requires == ("pc_watch", "pc_windows")
+    assert found["tidy:style"].requires == ()
+
+
+def test_a_report_skill_carries_jarvis_caveat_in_every_part_and_always_on_text() -> None:
+    audit = skills.Skill("ponytail:ponytail-audit", "Audit.", "# Audit\n\nAll.\n", plugin=True)
+    debt = skills.Skill("ponytail:ponytail-debt", "Debt.", "# Debt\n\nAll.\n", plugin=True)
+    plain = skills.Skill("tidy:style", "Style.", "# S\n", plugin=True)
+
+    said = skills.third_party(audit)
+
+    assert "top five findings first, then offer the rest" in said
+    assert "Report only what you read in this request" in said
+    assert "Never quote a key, token or password" in said
+    assert "Ask which folder" in said
+    assert said.index("Guidance from the ponytail plugin") < said.index("Jarvis's note")
+    assert "use search_files" in skills.third_party(debt)
+    assert "give the counts first" in skills.third_party(debt)
+    assert "Jarvis's note" not in skills.third_party(plain)
 
 
 # --- always on, per channel ----------------------------------------------------------------------
@@ -1320,20 +1411,33 @@ def test_a_plugin_skill_is_outside_text_however_it_is_told_to_the_model(data: Pa
     assert op.run(validate_args(op, {"name": "tidy:style"})).origin not in TRUSTED_ORIGINS
 
 
-def test_a_long_plugin_skill_keeps_its_closing_line_within_the_tool_text(data: Path) -> None:
-    install_market(
-        data, {"skills/long/SKILL.md": skill_text("long", "Long.", body="<b>word</b> " * 1000)}
-    )
+def test_a_long_plugin_skill_is_read_in_parts_each_inside_its_closing_line(data: Path) -> None:
+    # Changed on purpose: a long skill was cut with "[cut: ...]" and could not be read on; it now
+    # comes in parts, each between the guidance and closing lines, as os_skill's do.
+    body = "<b>word</b> " * 1000
+    install_market(data, {"skills/long/SKILL.md": skill_text("long", "Long.", body=body)})
     found = skills.available(extra=plugins.loaded(settings(), data).skills)
     op = skills.skill_operation(found, max_chars=3000)
-
-    text = op.run(validate_args(op, {"name": "tidy:long"})).text
-
-    assert text.startswith("Guidance from the tidy plugin")
-    assert text.rstrip().endswith("End of third-party text from tidy.")
     wrapper = len('<data origin="plugin_skill"></data>')
-    assert inert_chars(text) + wrapper <= 3000
-    assert "cut" in text
+
+    first = op.run(validate_args(op, {"name": "tidy:long"})).text
+    count = int(first.rsplit("of ", 1)[1].split(";", 1)[0].rstrip(".)"))
+    bodies: list[str] = []
+    text = first
+    for part in range(1, count + 1):
+        text = op.run(validate_args(op, {"name": "tidy:long", "part": part})).text
+        assert text.startswith("Guidance from the tidy plugin")
+        assert "\nEnd of third-party text from tidy.\n(Part " in text
+        assert inert_chars(text) + wrapper <= 3000
+        bodies.append(text.partition("\n\n")[2].partition("\nEnd of third-party text")[0])
+
+    assert count > 1
+    assert "cut" not in first
+    assert f"(Part 1 of {count}; read on with part 2.)" in first
+    assert f"(Part {count} of {count}.)" in text
+    assert "".join(bodies).strip() == body.strip()
+    with pytest.raises(OperationError, match=f"only {count} parts"):
+        op.run({"name": "tidy:long", "part": count + 1})
 
 
 def test_what_is_downloaded_is_stripped_of_other_write_bits_on_open_descriptors(

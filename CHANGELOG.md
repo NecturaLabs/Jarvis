@@ -770,6 +770,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis's skills are written from your settings: the files skill names your read and write folders, your
+  workspace, and the desktop settings it may read and never write, tells the model to start every path with
+  `~/` (a bare name lands in the workspace), and says how long one `write_file` part is on that channel; the
+  PC skill takes its hot and nearly full limits from what `pc_stats` uses, mentions the busy-CPU flag, and says
+  VRAM is never near empty only for a local model. The web skill leaves the date to the prompt; the game
+  skill answers in a short list or table in the chat and the two or three numbers asked for when spoken.
+  Rules the skills repeated from the main prompt are gone.
 - Omarchy's guides are described in Jarvis's own words, not by their "REQUIRED for ..." headlines. Every part
   of a guide now starts with a note that it is reference text: Jarvis explains the steps and gives you the
   change and the command, never says it ran, reads the settings it may and never changes them, and uses
@@ -777,6 +784,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   its headings with their part numbers. The crash guide is left out of voice and, in the chat, asks you to run
   two commands and paste the output; the app guide is offered in coding mode only, in your workspace, and
   never installs a package.
+- The skills line in the prompt lists skills indented under their heading and says to read one once per
+  request, since what it said is not kept for the next one.
+- A plugin skill longer than one tool result is read in parts (`read_skill` takes a `part`), where the end was
+  cut silently. A skill whose front matter has `requires:` tool names is not listed on a channel without those
+  tools. Plugin descriptions are cut at a sentence or word end and the list says they are the plugin authors'
+  words. `[plugins] hide` leaves named skills out of the list. Report-style plugin skills come with Jarvis's
+  note: top five findings first, only what was read, never quote a secret, ask which folder.
 - What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
   `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
   not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of

@@ -344,7 +344,10 @@ def system_prompt(
     slot = "coding" if coding else channel  # coding work has its own always-on skills
     listed = tuple(
         skill
-        for skill in skills.available(extra=extra.skills)
+        for skill in skills.usable(
+            skills.available(extra=extra.skills),
+            None if registry is None else lambda tool: registry.get(tool) is not None,
+        )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
     fill = {
@@ -930,6 +933,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     )
     shipped = skills.available(extra=plugins.loaded(config.plugins, config.data_dir).skills)
     guides = osskills.available(osskills.catalog(), channel, coding=coding)
+    skill_values = skills.values_for(config, part_chars=write_part_chars(limits))
+
+    def read_skill(found: tuple[skills.Skill, ...]) -> Operation:
+        return skills.skill_operation(found, max_chars=limits.tool_text_chars, values=skill_values)
+
     shown = chat_pictures() if channel == "chat" else None
     online = web_ops(web, shown, found)
     browsing = browser_ops(
@@ -955,7 +963,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
         ).operations(),
-        *([skills.skill_operation(shipped, max_chars=limits.tool_text_chars)] if shipped else []),
+        *([read_skill(shipped)] if shipped else []),
         *(
             [
                 osskills.os_skill_operation(
@@ -1012,6 +1020,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         ),
     ]
     ops = [op for op in ops if op.name not in off]
+    offered = {op.name for op in ops}
+    usable = skills.usable(shipped, offered.__contains__)  # a skill needing a missing tool is out
+    if usable != shipped:
+        ops = [read_skill(usable) if op.name == "read_skill" else op for op in ops]
+        ops = [op for op in ops if usable or op.name != "read_skill"]
     if limits.tools == "routed":
         groups = [group.name for group in Registry(ops).groups()]
         ops.insert(-1, use_tools_operation(groups))

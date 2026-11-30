@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from jarvis import config, paths
-from jarvis.skills import Skill, third_party
+from jarvis.skills import Skill, cut_at_word, third_party, tool_names
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -55,6 +55,7 @@ MAX_SKILL_BYTES = 16_000  # one SKILL.md, read whole as one tool result
 MAX_SKILLS_PER_PLUGIN = 30
 MAX_PLUGIN_SKILLS = 60  # all plugins together
 MAX_DESCRIPTION_CHARS = 120  # one skill's line in the prompt
+MAX_DESCRIPTION_SOURCE = 2000  # of a description read, before it is cut for the prompt
 MAX_DESCRIPTIONS_CHARS = 1500  # all plugin skills' lines together
 MAX_ALWAYS_ON_BYTES = 8_000  # one always-on skill's body
 MAX_ALWAYS_ON_TOTAL_BYTES = 12_000  # one channel's always-on bodies together
@@ -496,8 +497,9 @@ def _skill_into(skills_fd: int, name: str, plugin: str, found: list[Skill]) -> s
     body = _CONTROL.sub("", head[1]).strip()
     if not body:
         return "SKILL.md has no instructions"
-    shown = tidy(description, MAX_DESCRIPTION_CHARS)
-    found.append(Skill(f"{plugin}:{name}", shown, body + "\n", plugin=True))
+    shown = cut_at_word(tidy(description, MAX_DESCRIPTION_SOURCE), MAX_DESCRIPTION_CHARS)
+    needs = tool_names(head[0].get("requires", ""))
+    found.append(Skill(f"{plugin}:{name}", shown, body + "\n", plugin=True, requires=needs))
     return ""
 
 
@@ -613,20 +615,24 @@ def load(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
                 if len(found) >= MAX_PLUGIN_SKILLS:
                     notes.append(f"only {MAX_PLUGIN_SKILLS} plugin skills are read")
                     break
-                if len(skill.description) > room:
+                hidden = skill.name in settings.hide
+                if not hidden and len(skill.description) > room:
                     notes.append(
                         f"{skill.name}: all descriptions together may be "
                         f"{MAX_DESCRIPTIONS_CHARS} characters"
                     )
                     continue
                 found.append(skill)
-                room -= len(skill.description)
+                room -= 0 if hidden else len(skill.description)
     return _arranged(settings, tuple(found), notes)
 
 
 def _arranged(settings: config.PluginsConfig, found: tuple[Skill, ...], notes: list[str]) -> Loaded:
     """Decide each channel's always-on skills, within the size limits."""
     by_name = {skill.name: skill for skill in found}
+    notes.extend(
+        f"hide names {name}, which is not loaded" for name in settings.hide if name not in by_name
+    )
     sections: dict[str, str] = {}
     active: list[tuple[str, tuple[str, ...]]] = []
     for channel in CHANNELS:
@@ -654,7 +660,8 @@ def _arranged(settings: config.PluginsConfig, found: tuple[Skill, ...], notes: l
                 argument = settings.always_on_args.get(name, "")
                 sections[name] = third_party(skill, argument)
         active.append((channel, tuple(on)))
-    return Loaded(found, tuple(notes), tuple(sections.items()), tuple(active))
+    listed = tuple(skill for skill in found if skill.name not in settings.hide)
+    return Loaded(listed, tuple(notes), tuple(sections.items()), tuple(active))
 
 
 @cache
