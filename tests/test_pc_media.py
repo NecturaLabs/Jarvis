@@ -96,8 +96,17 @@ def test_status_names_each_player_and_never_a_title() -> None:
 
     result = _run(fake, {"action": "status"})
 
-    assert result.spoken == "firefox is playing; vlc is paused."
+    assert result.spoken == "firefox is playing and vlc is paused."
+    assert ";" not in result.spoken  # a voice reads a semicolon badly
     assert fake.sent == []
+
+
+def test_status_of_three_players_reads_as_a_list() -> None:
+    fake = FakePlayerctl({"firefox": "Playing", "vlc": "Paused", "mpv": "Stopped"})
+
+    result = _run(fake, {"action": "status"})
+
+    assert result.spoken == "firefox is playing, vlc is paused and mpv is stopped."
 
 
 def test_no_player_open_is_said() -> None:

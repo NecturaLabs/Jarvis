@@ -39,7 +39,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
-from jarvis.operations import Operation, OperationError, Result, current_request, cut_inert
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+    cut_inert,
+)
 from jarvis.pc.files import FileRefusalError
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.serious import serious_command
@@ -149,7 +156,10 @@ class CodingShell:
         try:
             path = self._boundary.writable(raw)
         except FileRefusalError as exc:
-            raise OperationError(str(exc), origin=exc.origin, note=exc.note) from exc
+            error = (
+                OperationRefusedError if isinstance(exc, OperationRefusedError) else OperationError
+            )
+            raise error(str(exc), origin=exc.origin, note=exc.note) from exc
         if not path.is_dir():
             msg = "that is not a folder. Make the project folder first."
             raise OperationError(msg)
@@ -240,11 +250,17 @@ class CodingShell:
 
     @staticmethod
     def _summary(args: dict[str, Any]) -> str:
-        """Word the question: the command, read out when it fits, and the folder by its name."""
+        """Word the question: the command, read out when it fits, and the folder by its name.
+
+        One question serves every channel, so a command too long to read out stays exact, and
+        the question says so rather than claim it was read out.
+        """
         folder = Path(str(args.get("folder", "")))
         command = str(args.get("command", ""))
-        said = spelled(command) if len(spelled(command)) <= MAX_SPELLED else command
-        return f"run this command in the project folder {folder.name}: {said}"
+        where = f"run this command in the project folder {folder.name}"
+        if len(spelled(command)) <= MAX_SPELLED:
+            return f"{where}: {spelled(command)}"
+        return f"{where}, which is too long to read out, so here it is as written: {command}"
 
     @staticmethod
     def serious(args: dict[str, Any]) -> str:

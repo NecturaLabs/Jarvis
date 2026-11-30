@@ -12,11 +12,10 @@ read back, and said as done only once the window shows the change.
 
 A fullscreen window is left alone: a program such as a game can crash when it is moved,
 resized, closed or covered, or when a window is moved onto, laid out beside or focused over it.
-So nothing but focusing the fullscreen window itself, or taking it out of fullscreen, is done to
-it, nothing is done to another
-window on its workspace, no window is moved there, and no special workspace is opened over a
-monitor that shows one. Fullscreen is Hyprland's live state (`fullscreen` or `fullscreenClient`
-above 0), read when acting, on any workspace.
+So nothing but focusing the fullscreen window itself, or taking it out of fullscreen, is done
+to it; nothing is done to another window on its workspace, no window is moved there, and no
+special workspace is opened over a monitor that shows one. Fullscreen is Hyprland's live state
+(`fullscreen` or `fullscreenClient` above 0), read when acting, on any workspace.
 """
 
 import re
@@ -399,8 +398,9 @@ class WindowOps:
     def now(self, window: Win) -> tuple[Win, list[Win]]:
         """Return `window` as it is now, with every window.
 
-        It is refused when the window is closed or its address now holds another program's
-        window, and the desktop's own error passes through when it cannot list its windows.
+        A window that is closed, or whose address now holds another program's window, ends in a
+        plain `OperationError` (`_deny`), not a refusal; the desktop's own error passes through
+        when it cannot list its windows.
         """
         windows = self.desktop.windows()
         current = next((w for w in windows if w.address == window.address), None)

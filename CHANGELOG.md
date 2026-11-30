@@ -452,6 +452,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking how the PC is doing no longer blocks a shell command or closing a window afterwards. The processor's
+  name and disk labels `pc_stats` reads from the system are cut down to letters, digits and a few signs (at
+  most 80 characters), so they cannot carry instructions, and the result stays Jarvis's own words unless it
+  names programs.
+- The question before a write to a folder outside your home names its folders without an empty one ("todo.md in
+  sub in notes in data").
+- The weather line reads well for every condition: "Today will be foggy with frost", "It's 3 degrees and
+  thunderstorms with hail".
+- Several media players are read out as "firefox is playing and vlc is paused", not with a semicolon.
+- A refused file read or write (outside the folders, private, hidden) is told to the model as `Refused:`, not
+  `Failed:`, as other boundaries are; a search whose engines did not answer reaches it as outside text, with the
+  engines' words kept apart from Jarvis's own.
+- The question for a `run_command` command too long to read out says so and shows the command as written, instead
+  of seeming to have read it out.
 - A screen watch's alert now shows in the chat window and T3 Code as well as being said, as a
   reminder does, written with the program's PID and the exact seconds the spoken line leaves out.
 - Setting the PC's volume while its sound is muted says it is still muted, instead of only the new level.
@@ -880,9 +894,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
   `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
   replaces the list, so add the folder back to keep it.
-- The processor's name `pc_stats` reads from the system reaches the model as outside text (`process`), as program
-  names already did, so a name that holds instructions is data. A result with no name and no programs stays the
-  tool's own words.
 - Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
   deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
   examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat

@@ -98,15 +98,13 @@ class MediaOps:
             if not players:
                 said = "No media player is open."
             else:
-                said = (
-                    "; ".join(
-                        f"{_said(n)} is {s.lower()}"
-                        if s != "Unknown"
-                        else f"{_said(n)} did not say what it is doing"
-                        for n, s in players
-                    )
-                    + "."
-                )
+                parts = [
+                    f"{_said(n)} is {s.lower()}"
+                    if s != "Unknown"
+                    else f"{_said(n)} did not say what it is doing"
+                    for n, s in players
+                ]
+                said = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] + "."
             return Result(said, Origin.PROCESS, spoken=said)
         prepared = args if "players" in args else self.prepare(args)
         targets = [str(name) for name in prepared["players"]]

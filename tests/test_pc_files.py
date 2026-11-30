@@ -7,7 +7,7 @@ import stat
 import subprocess
 import threading
 import time
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -17,9 +17,6 @@ from jarvis.pc import files as files_module
 from jarvis.pc import regexwork
 from jarvis.pc.files import Boundary, FileOps, FileRefusalError
 from jarvis.policy import OpClass, Origin
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 @pytest.fixture
@@ -1831,3 +1828,67 @@ def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
         regexwork.RegexWorker("a", fold=False)
 
     assert started[0].poll() is not None
+
+
+def test_a_write_question_names_a_folder_outside_home_without_an_empty_part(
+    home: Path, tmp_path: Path
+) -> None:
+    notes = tmp_path / "data" / "notes"
+    (notes / "sub").mkdir(parents=True)
+    ops = _ops(home, write_roots=[str(notes)])
+
+    said = ops._said_file(notes / "sub" / "todo.md")  # pyright: ignore[reportPrivateUsage]
+
+    assert said.startswith("todo.md in sub in notes in data in ")
+    assert all(part.strip() for part in said.split(" in "))  # no empty folder name
+
+
+def test_a_write_question_for_a_file_in_the_root_folder_has_no_empty_part(home: Path) -> None:
+    said = _ops(home)._said_file(Path("/todo.md"))  # pyright: ignore[reportPrivateUsage]
+
+    assert said == "todo.md"
+
+
+def _agent_line(error: OperationError) -> str:
+    """Return how the agent words a tool's error for the model: its prefix and the reason."""
+    from jarvis import wording  # ruff: ignore[import-outside-top-level]
+    from jarvis.operations import OperationRefusedError  # ruff: ignore[import-outside-top-level]
+
+    prefix = wording.REFUSED if isinstance(error, OperationRefusedError) else wording.FAILED
+    return f"{prefix}: {error}"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/etc/hostname", "~/.ssh/id_ed25519", "~/.bashrc"],
+    ids=["outside", "private", "hidden"],
+)
+def test_a_file_boundary_denial_is_refused_not_failed(home: Path, path: str) -> None:
+    from jarvis.operations import OperationRefusedError  # ruff: ignore[import-outside-top-level]
+
+    boundary = Boundary.of(FilesConfig(), home)
+
+    with pytest.raises(FileRefusalError) as caught:
+        boundary.readable(path.replace("~", str(home)))
+
+    assert isinstance(caught.value, OperationRefusedError)
+    assert isinstance(caught.value, OperationError)  # an `except OperationError` still catches it
+    assert _agent_line(caught.value).startswith("Refused: ")
+    assert caught.value.origin is Origin.FILE
+
+
+def test_a_write_outside_the_write_folders_is_refused_not_failed(home: Path) -> None:
+    boundary = Boundary.of(FilesConfig(), home)
+
+    with pytest.raises(FileRefusalError) as caught:
+        boundary.writable("/etc/hostname")
+
+    assert _agent_line(caught.value).startswith("Refused: ")
+
+
+def test_a_plain_file_failure_stays_failed(home: Path) -> None:
+    with pytest.raises(FileRefusalError) as caught:
+        _read(_ops(home), str(home / "Documents" / "missing.md"))
+
+    assert _agent_line(caught.value).startswith("Failed: ")
+    assert caught.value.origin is Origin.FILE

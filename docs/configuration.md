@@ -666,6 +666,8 @@ command in a project folder, as a developer runs at a terminal (`git`, `bun`, te
 build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
 ([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). It needs `bwrap` (the `bubblewrap`
 package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
+When it asks first, the question reads the command out character by character, as `pc_shell`'s does; one too
+long to read out is shown as written, and the question says so.
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
 workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
@@ -745,7 +747,8 @@ The login (`jarvis spotify-login`) asks Spotify for: reading and controlling pla
 what played recently, reading and changing your library (Liked Songs), reading your playlists and changing
 them (`playlist-modify-private`, `playlist-modify-public`, added 2026-11-25 so the song playing can go into one of
 your playlists), and reading your top items and the artists you follow. A login from before 2026-11-25 lacks
-the playlist ones: everything else works, and adding to a playlist says to run `jarvis spotify-login` once.
+the playlist ones: everything else works, and adding to a playlist tells Jarvis that Spotify needs you to log in
+again. Run `jarvis spotify-login` once to log in again; Jarvis then asks Spotify for the playlist permissions too.
 
 ## `[audio]`: microphone, wake word, speech and voice
 
