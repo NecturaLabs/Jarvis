@@ -278,10 +278,23 @@ _DATA_TAG = re.compile(
 # A tool call the model wrote into its text, which the server did not take as a call (Qwen's
 # XML form, or the tags round a JSON call): it never ran, so none of it is the reply.
 _CALL_MARKUP = re.compile(r"</?tool_call>|<function=[^>\s]*>", re.IGNORECASE)
+_CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)  # markup shown as code is words
+
 _REPLY_KEY = '{"reply":"'
 _REPLY_START = re.compile(r'\s*\{\s*"reply"\s*:\s*"')
 _WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
 _HIGH_SURROGATE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
+
+
+def _call_markup(text: str) -> int | None:
+    """Return where a tool call written as text starts in `text`, or None when there is none.
+
+    Markup inside a code span or block is the reply's own words (a coding answer about the
+    format), so it does not count.
+    """
+    shown = _CODE.sub(lambda code: " " * len(code.group()), text)
+    found = _CALL_MARKUP.search(shown)
+    return found.start() if found else None
 
 
 def claims_action(reply: str) -> bool:
@@ -704,7 +717,7 @@ class _ReplyStream:
         It does past the stream's cap, when it claims an action that may not have been done, and
         when it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too).
         """
-        if _CALL_MARKUP.search(said):
+        if _call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or (not self._may_claim and claims_action(piece)):
             return True
@@ -2379,9 +2392,9 @@ class Agent:
         A tool call written into the text never ran: the words before it are the reply, and with
         none the model is asked once to make the call or answer.
         """
-        if markup := _CALL_MARKUP.search(text):
-            self._audit.record("call_in_text", text=text[markup.start() :][:MAX_AUDIT_TEXT])
-            text = text[: markup.start()].strip()
+        if (markup := _call_markup(text)) is not None:
+            self._audit.record("call_in_text", text=text[markup:][:MAX_AUDIT_TEXT])
+            text = text[:markup].strip()
             if not text:
                 self._cut(turn.stream)
                 turn.messages.append({"role": "assistant", "content": ""})

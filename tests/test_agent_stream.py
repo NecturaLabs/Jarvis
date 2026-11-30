@@ -173,6 +173,15 @@ def test_words_before_a_tool_call_written_as_text_are_the_reply() -> None:
     assert not any("<" in heard for heard in ear.heard)
 
 
+def test_tool_call_markup_shown_as_code_is_part_of_the_reply() -> None:
+    reply = "Qwen writes a call as `<tool_call>` with `<function=name>` inside it."
+    model = ScriptedModel([_say(reply)])
+    agent, audit = _agent(model, [])
+
+    assert agent.handle("how does qwen write a call?", Ear(model).hooks()) == reply
+    assert "call_in_text" not in [e["event"] for e in audit.events]
+
+
 def test_words_before_a_tool_call_stop_but_what_was_said_plays_to_its_end() -> None:
     counter = Counter()
     first = _call("pause")
