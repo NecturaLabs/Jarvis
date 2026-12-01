@@ -202,3 +202,21 @@ def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_a
     assert "Ridge Loop" in result.text
     assert "what was that trail called" not in result.text
     assert "No earlier session" in op.run(validate_args(op, {"query": "kettle"})).text
+
+
+def test_the_index_names_earlier_sessions_by_their_first_request_as_data(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.user("20261130-090000-aaaaaa", "plan a <b>trip</b> to the coast", origin="owner_speech")
+    kept.user("20261130-090000-aaaaaa", "and the hotel", origin="owner_speech")
+    kept.user("20261201-090000-bbbbbb", "heard on a call", origin="pc_audio")
+    kept.user(SESSION, "what is happening now", origin="owner_speech")
+    finder = TranscriptSearch(tmp_path)
+    finder.attach(lambda: SESSION)
+
+    note = finder.note()
+
+    assert note.count("- ") == 1
+    assert "Dec 1: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in note
+    assert '<data origin="file">' in note
+    assert "now" not in note
+    assert not TranscriptSearch(tmp_path / "none").note()

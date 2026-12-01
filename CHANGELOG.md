@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): every request's prompt
+  lists the newest eight by date and the first thing asked in each, and `search_transcripts` finds what was said
+  in them. Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a coding-agent plugin
+  with a second agent and a hosted model).
 - Session transcripts, kept the way Claude Code keeps its sessions ([ADR 0036](docs/adr/0036-session-transcripts.md)):
   one JSON Lines file per session in `~/.local/state/jarvis/transcripts/`, written as it happens, by voice and in
   the chat, with every request and its pictures, the model's thinking, words and tool calls, each tool's whole

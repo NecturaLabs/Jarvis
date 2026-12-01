@@ -1654,7 +1654,9 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
         style=persona.note,
-        notes=notes.note,
+        notes=(lambda: notes.note() + transcripts.note())
+        if config.privacy.transcripts
+        else notes.note,
         language=persona.language,
         limits=normal.limits,
         memory_file=remembered,

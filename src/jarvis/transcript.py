@@ -26,12 +26,12 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs
-from jarvis.operations import Operation, OperationError, Result
+from jarvis.operations import Operation, OperationError, Result, inert
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -437,6 +437,10 @@ class TranscriptSearch:
         """Leave out the session `current` names (the agent's own, once it is made)."""
         self._current = current
 
+    def note(self) -> str:
+        """Return the system prompt's index of the newest earlier sessions (`index_note`)."""
+        return index_note(self._folder, self._current())
+
     def operation(self) -> Operation:
         """Return the operation."""
         return Operation(
@@ -471,3 +475,65 @@ class TranscriptSearch:
             f"- {hit.when[:16].replace('T', ' ')} UTC, {hit.kind}: {hit.text}" for hit in found
         )
         return Result("\n".join(lines), Origin.FILE)
+
+
+# --- the index of earlier sessions (ADR 0037) ---------------------------------------------------
+
+INDEX_SESSIONS = 8  # earlier sessions the prompt names
+INDEX_CHARS = 100  # of each one's first request
+INDEX_LINES = 40  # lines of a transcript read for its first request
+
+
+def _head(path: Path) -> list[str]:
+    """Return a transcript's first lines, none when it cannot be read."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            return [line for _, line in zip(range(INDEX_LINES), lines, strict=False)]
+    except OSError:
+        return []
+
+
+def first_request(path: Path) -> tuple[str, str] | None:
+    """Return when a session began and its first request the owner made, from its first lines."""
+    for line in _head(path):
+        try:
+            record = obj(json.loads(line))
+        except ValueError:
+            continue
+        if record.get("type") != "user" or record.get("steering"):
+            continue
+        if record.get("origin") != "owner_speech":
+            continue
+        for kind, text in _texts(record):
+            if kind == "request" and (words := " ".join(text.split())):
+                cut = words if len(words) <= INDEX_CHARS else f"{words[:INDEX_CHARS]}..."
+                return str(record.get("timestamp", "")), cut
+    return None
+
+
+def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> str:
+    """Return the system prompt's note naming the newest earlier sessions, "" when there are none.
+
+    Each is its date and the first request the owner made in it: an index to search from
+    (`search_transcripts`), not their content. The requests are the owner's words, but a typed
+    one may hold pasted text, so the list is data.
+    """
+    listed: list[str] = []
+    for path in sessions(folder):
+        if len(listed) >= INDEX_SESSIONS:
+            break
+        if path.stem == skip or (found := first_request(path)) is None:
+            continue
+        when, words = found
+        try:
+            day = datetime.fromisoformat(when).astimezone(zone)
+        except ValueError:
+            continue
+        listed.append(f"- {day:%b} {day.day}: {words}")
+    if not listed:
+        return ""
+    return (
+        "\n\nEarlier sessions, newest first, each by the first thing the owner asked in it; "
+        "search_transcripts finds what was said in them:\n"
+        f'<data origin="file">{inert(chr(10).join(listed))}</data>'
+    )
