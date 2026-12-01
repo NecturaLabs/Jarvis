@@ -60,3 +60,7 @@ the owner's, and the index changing in the middle of a conversation whenever ano
   not folded into the notes, works it out when the conversation's session changes (`Agent._follow_index`: begun,
   forgotten or expired) and keeps it byte for byte meanwhile. A watch check's prompt never has it. It sits after the notes, at the end of the system
   prompt, so a new one rereads only that tail.
+- **Measured, not cold.** The consequence above, that the first request after a session change reads the
+  prompt cold, does not hold. On the benchmark's voice prompt (12,599 tokens, Strata on this PC, 2026-12-01),
+  the first model call after one more session joined the index reused 12,480 tokens and took 0.62 s, against
+  0.31 s with nothing changed and 0.67 s for a warm first run.
