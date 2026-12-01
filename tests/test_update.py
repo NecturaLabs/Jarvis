@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -190,43 +191,35 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
-@pytest.mark.parametrize("owner_edit", [False, True])
-def test_a_rollback_puts_back_the_config_file_the_new_version_migrated(
-    checkout: tuple[Path, Path, str],
-    called: list[tuple[str, ...]],
-    monkeypatch: pytest.MonkeyPatch,
-    owner_edit: bool,
+@pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
+def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
+    monkeypatch: pytest.MonkeyPatch, phase: str, written: bool
 ) -> None:
-    # The new version writes the config at its schema in its health step (C-03); a rollback
-    # must leave a file the old version reads. A file still at the old schema is left alone.
-    remote, _local, _previous = checkout
-    _commit(remote, "new upstream")
+    # The version that ran before reads only its own schema, and its rollback cannot put the file
+    # back: the new version writes it as the update's last step, never before (C-03).
     old = "# mine\nschema_version = 1\n[audio]\nspeech_speed = 1.1\n"
     target = paths.config_file()
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(old, encoding="utf-8")
-    written = (
-        "schema_version = 1\n[audio]\nspeech_speed = 1.3\n"
-        if owner_edit
-        else (f"# mine\nschema_version = {config.SCHEMA_VERSION}\n[audio]\nspeech_speed = 1.1\n")
-    )
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the fixture stub
+    monkeypatch.setattr(sys, "argv", ["jarvis", phase])
 
-    def migrate_then_fail(
-        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
-    ) -> update.Finished:
-        if "health" in args:
-            target.write_text(written, encoding="utf-8")
-            return subprocess.CompletedProcess(args, 1, "", "")
-        return original(args, cwd=cwd, timeout=timeout, show=show)
+    def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
+        return [], []
 
-    monkeypatch.setattr(update, "_run", migrate_then_fail)
+    def no_profiles(_cfg: config.Config) -> tuple[None, None]:
+        return None, None
 
-    assert cli.main(["update", "--apply"]) != 0
+    def no_units(*_args: object) -> None:
+        return None
 
-    assert _results() == ["rolled back"]
-    assert target.read_text(encoding="utf-8") == (written if owner_edit else old)
-    assert called
+    monkeypatch.setattr(cli, "essential_checks", no_checks)
+    monkeypatch.setattr(cli, "_write_mode_profiles", no_profiles)
+    monkeypatch.setattr(services, "write_units", no_units)
+
+    assert cli.finish_update() == 0
+
+    assert (target.read_text(encoding="utf-8") != old) is written
+    assert (config.pending_migration() is None) is written
 
 
 def test_timer_is_opt_in_and_can_be_removed(

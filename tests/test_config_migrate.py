@@ -40,11 +40,14 @@ def test_a_file_from_before_asking_became_the_default_keeps_acting_without_askin
     assert config.load(path).boundaries.bypass_consent is True
 
 
-def test_a_file_without_a_schema_version_is_read_as_the_first_one(tmp_path: Path) -> None:
+def test_a_file_without_a_schema_version_is_read_as_the_current_one(tmp_path: Path) -> None:
+    # Every release wrote the key; a file without it was written by hand, and gets today's
+    # defaults rather than the old one that acted without asking.
     path = tmp_path / "config.toml"
     path.write_text("[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
 
-    assert config.load(path).boundaries.bypass_consent is True
+    assert config.load(path).boundaries.bypass_consent is False
+    assert config.pending_migration(path) is None
 
 
 @pytest.mark.parametrize("written", [False, True])
@@ -125,14 +128,16 @@ def test_a_second_save_keeps_the_first_backup(tmp_path: Path) -> None:
     assert config.backup_file(path, 1).read_text(encoding="utf-8") == "schema_version = 1\n"
 
 
-def test_a_retired_key_is_ignored_with_a_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_a_retired_key_is_ignored_with_one_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
     path = tmp_path / "config.toml"
     path.write_text(
         f"schema_version = {config.SCHEMA_VERSION}\n[model]\nmax_tokens = 200\n", encoding="utf-8"
     )
 
     config.load(path)
+    config.load(path)
 
-    assert "model.max_tokens" in caplog.text
+    assert caplog.text.count("model.max_tokens") == 1

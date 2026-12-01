@@ -10,8 +10,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A config file from an older release loads: `config_migrate.py` brings it up to the current
   `schema_version` step by step, `jarvis doctor` says what that changes, and `jarvis update` (or the next
-  settings save) writes it, keeping the old file once as `config.toml.v<N>.bak` and putting it back if the
-  update rolls back. A newer file than the release reads is refused with how to recover.
+  settings save) writes it, keeping the old file once as `config.toml.v<N>.bak`; the update writes it only
+  as its last step, once the services answer, so a rollback never meets a file the older version cannot
+  read. A newer file than the release reads is refused with how to recover.
 - `boundaries.bypass_floor` (`"trifecta"` by default): with consent bypassed, a call that sends words off the
   PC while the conversation holds both outside text and the owner's own data still asks.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis

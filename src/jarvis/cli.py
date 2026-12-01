@@ -3194,6 +3194,20 @@ def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     return notes
 
 
+def _write_migrated(cfg: config.Config) -> None:
+    """Write a config file from an older release at this one's schema, once the update is ready.
+
+    The last step of an update: the version that ran before reads only its own schema, so the file
+    is written only when nothing is left to roll back. A failure leaves the old file, which this
+    version reads as well.
+    """
+    try:
+        if config.pending_migration() is not None:
+            config.save(cfg, base=cfg)
+    except (config.ConfigError, OSError, TimeoutError) as exc:
+        print(f"jarvis: the config file stays as it was: {exc}", file=sys.stderr)
+
+
 def _migration_notes() -> list[str]:
     """Say what the next save or update writes into a config file from an older release."""
     try:
@@ -3381,11 +3395,10 @@ def finish_update() -> int:
             if not reply or not reply.get("ok"):
                 print("jarvis: voice service did not open its control socket", file=sys.stderr)
                 return 1
+        _write_migrated(cfg)
         return 0
     if sys.argv[1] != "health":
         return 2
-    if config.pending_migration() is not None:  # written now, read by the restart that follows
-        config.save(cfg, base=cfg)
     match cfg.strata.mode:
         case "remote":
             services.write_voice_unit()

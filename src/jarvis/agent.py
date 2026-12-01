@@ -1052,6 +1052,13 @@ def _own_words(text: str, outside: Sequence[str]) -> str:
     return text
 
 
+# The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
+# What PC audio carries is private (it stays on the PC) but is a stranger's speech, so it is outside
+# text too. A file or a command's output can hold outside text the owner fetched; the floor counts
+# it as the owner's (ADR 0033, 2026-12-01 amendment).
+OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO}
+
+
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     """Count the outside text a request was handed over with as in its conversation from the start.
 
@@ -1064,7 +1071,8 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     turn.outside = turn.outside or carried[0]
     private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
-    turn.public = turn.public or any(origin not in private for origin in carried)
+    owners = {origin.value for origin in OWNERS_DATA} | {REMEMBERED_PRIVATE}
+    turn.public = turn.public or any(origin not in owners for origin in carried)
 
 
 def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
@@ -2446,6 +2454,7 @@ class Agent:
             loaded=self._kept_groups(call=foreign) if remembered else (),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
+        turn.public = foreign  # a request heard in PC audio is a stranger's words
         if pictures:
             turn.untrusted = turn.public = True
             turn.outside = Origin.PICTURE.value
@@ -3444,7 +3453,7 @@ class Agent:
             if turn.request is not None:
                 turn.request.saw(result.origin.value)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            turn.public = turn.public or result.origin not in PRIVATE_ORIGINS
+            turn.public = turn.public or result.origin not in OWNERS_DATA
             body = _wrapped(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
         turn.messages.append(

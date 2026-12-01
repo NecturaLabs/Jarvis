@@ -7,13 +7,12 @@ import re
 import shutil
 import sys
 import time
-import tomllib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from jarvis import config, config_migrate, modes, paths, ramguard, services, strataupdate
+from jarvis import config, modes, paths, ramguard, services, strataupdate
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
 
@@ -311,12 +310,6 @@ def _worker(root: Path, phase: str, *options: str) -> None:
     )
 
 
-def _schema(contents: bytes) -> int:
-    """Return the schema version a config file's contents say they have."""
-    version = tomllib.loads(contents.decode()).get("schema_version", config_migrate.FIRST_VERSION)
-    return int(version)
-
-
 def wait_for[T](check: Callable[[], T | None]) -> T | None:
     """Poll a read-only service check until it returns a value or startup times out."""
     until = time.monotonic() + WAIT_S
@@ -403,7 +396,6 @@ class Apply:
         self.profile = SavedFile.read(services.strata_profile_file())
         self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
         self.voice_unit = SavedFile.read(unit_dir / services.JARVIS_UNIT)
-        self.config = SavedFile.read(paths.config_file())
         self.started_voice = False
 
     def apply(self) -> None:
@@ -497,22 +489,6 @@ class Apply:
             _sync(self.root, self.uv)
         self._restore_services()
 
-    def _restore_config(self) -> None:
-        """Put back the config file the update migrated, which the old version cannot read.
-
-        The new version writes the file at its schema (`config_migrate`) before it starts; a file
-        still at a schema the old version reads is the owner's and stays as it is.
-        """
-        old, now = self.config.contents, SavedFile.read(self.config.path).contents
-        if old is None or now is None:
-            return
-        try:
-            older = _schema(old) < _schema(now)
-        except tomllib.TOMLDecodeError, UnicodeDecodeError, TypeError:
-            return
-        if older:
-            write_atomic_bytes(self.config.path, old, 0o600)
-
     def _unmoved(self) -> bool:
         """Whether HEAD is still where it was and no generated file has been rewritten."""
         try:
@@ -534,7 +510,6 @@ class Apply:
         strata_changed = self.profile.changed() or self.strata_unit.changed()
         for saved in (self.profile, self.strata_unit, self.voice_unit):
             saved.restore()
-        self._restore_config()
         if units_changed:
             _systemctl(self.root, "daemon-reload")
         if self.strata:

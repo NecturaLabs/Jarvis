@@ -45,11 +45,14 @@ def _keep_consent_bypass(raw: Table) -> list[str]:
 # STEPS[n] takes a file at schema_version n + 1 to n + 2.
 STEPS: tuple[Step, ...] = (_keep_consent_bypass,)
 SCHEMA_VERSION = len(STEPS) + 1
-FIRST_VERSION = 1  # a file without schema_version was written before the field existed
+FIRST_VERSION = 1  # every release wrote schema_version; a file without it was written by hand
 
 # Keys this release no longer has, taken out without a step: section to keys. A file holding one
 # still loads, with a warning, until the next schema step drops it for good.
 RETIRED: dict[str, tuple[str, ...]] = {"model": ("max_tokens",)}  # now reply_tokens
+
+
+_WARNED: set[str] = set()
 
 
 class MigrationError(ValueError):
@@ -75,7 +78,7 @@ def file_version(raw: Table) -> int:
     Raises:
         MigrationError: the value is not a whole number this release can read.
     """
-    version = raw.get("schema_version", FIRST_VERSION)
+    version = raw.get("schema_version", SCHEMA_VERSION)  # by hand: as this release reads it
     if isinstance(version, bool) or not isinstance(version, int) or version < FIRST_VERSION:
         msg = f"schema_version {version!r} is not a version number"
         raise MigrationError(msg)
@@ -114,5 +117,7 @@ def _drop_retired(raw: Table) -> list[str]:
                 del cast("Table", table)[key]
                 dropped.append(f"{section}.{key} is no longer read; remove it")
     for note in dropped:
-        log.warning("config: %s", note)
+        if note not in _WARNED:  # every load reads the file: say it once a process
+            _WARNED.add(note)
+            log.warning("config: %s", note)
     return dropped

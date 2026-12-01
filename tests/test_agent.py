@@ -4215,6 +4215,63 @@ def test_the_bypass_floor_asks_only_before_words_leave_with_outside_and_file_tex
     assert search.get("consent") == ("kept by the floor" if asks else bypassed)
 
 
+def test_the_bypass_floor_counts_what_pc_audio_carried_as_outside_text() -> None:
+    # A call or a video is a stranger's speech: with a file read beside it, a search still asks.
+    counter = Counter()
+    asked: list[str] = []
+    ops = [
+        counter.op("listen", origin=Origin.PC_AUDIO, side_effect=False),
+        counter.op("read", origin=Origin.FILE, side_effect=False),
+        counter.op("search", side_effect=False, outbound=True),
+    ]
+    calls = [_call("listen"), _call("read", call_id="c2"), _call("search", call_id="c3")]
+    agent, _ = _bypassing(ScriptedModel([*calls, _say("Done.")]), ops, floor=True)
+
+    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize(("steered", "asks"), [("web", True), ("file", False)])
+def test_the_bypass_floor_counts_outside_text_a_request_was_handed_with(
+    steered: str, asks: bool
+) -> None:
+    counter = Counter()
+    asked: list[str] = []
+    calls = [_call("read"), _call("search", call_id="c2")]
+    agent, _ = _bypassing(
+        ScriptedModel([*calls, _say("Done.")]), _file_and_search(counter), floor=True
+    )
+
+    agent.handle(
+        "look it up",
+        Hooks(confirm=lambda q: asked.append(q) or False),
+        steered_by=frozenset({steered}),
+    )
+
+    assert len(asked) == int(asks)
+
+
+def test_the_bypass_floor_counts_outside_text_the_conversation_remembers() -> None:
+    counter = Counter()
+    asked: list[str] = []
+    model = ScriptedModel(
+        [
+            _call("page"),
+            _say("It says x."),
+            _call("read", call_id="c2"),
+            _call("search", call_id="c3"),
+            _say("Done."),
+        ]
+    )
+    agent, _ = _bypassing(model, _file_and_search(counter), floor=True)
+    agent.handle("open the page", Hooks(confirm=_never_asked))
+
+    agent.handle("now check my notes against it", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert len(asked) == 1
+
+
 def test_the_bypass_floor_leaves_a_call_that_sends_nothing_off_the_pc_unasked() -> None:
     counter = Counter()
     ops = [*_file_and_search(counter), counter.op("pause")]
