@@ -1786,3 +1786,20 @@ def test_two_first_uses_at_once_make_one_web_client(service: str) -> None:
 
     assert len(ended) == 2
     assert len(made) == 1
+
+
+@pytest.mark.parametrize(
+    "asked", [{"Retry-After": "0"}, {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}]
+)
+def test_a_busy_answer_that_asks_no_wait_still_leaves_the_archive_a_second(
+    asked: dict[str, str],
+) -> None:
+    arctic, clock, answered = _busy_once(asked, times=2)
+
+    with pytest.raises(RedditBusyError):
+        arctic.posts(["1w4c63y"])
+    with pytest.raises(RedditBusyError):
+        arctic.posts(["1w4c63y"])
+    assert answered == [429, 429]  # the second read was not sent
+    clock.now += 1
+    assert "1w4c63y" in arctic.posts(["1w4c63y"])
