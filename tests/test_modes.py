@@ -312,12 +312,25 @@ def test_a_symlink_to_the_normal_run_config_is_the_same_model(tmp_path: Path) ->
 def test_an_unreadable_state_file_is_the_normal_mode() -> None:
     modes.state_file().parent.mkdir(parents=True)
     modes.state_file().write_text("{not json", encoding="utf-8")
+    modes.state_file().chmod(0o600)  # as Jarvis writes it
 
     assert modes.read_state() == modes.State()
 
     modes.state_file().write_text('{"mode": "turbo", "by": 7, "used": "x"}', encoding="utf-8")
+    modes.state_file().chmod(0o600)
 
     assert modes.read_state() == modes.State()
+
+
+def test_a_mode_file_of_the_format_before_versions_still_loads() -> None:
+    modes.state_file().parent.mkdir(parents=True)
+    modes.state_file().write_text(  # as releases before the state-file helper wrote it
+        '{"mode": "coding", "by": "model", "used": 5.0, "load_s": {"coding": 12.0}}\n',
+        encoding="utf-8",
+    )
+    modes.state_file().chmod(0o600)
+
+    assert modes.read_state() == modes.State("coding", "model", 5.0, {"coding": 12.0})
 
 
 def test_a_switch_serves_the_coding_model_restarts_the_server_and_is_audited(
@@ -735,6 +748,7 @@ def test_a_state_file_with_numbers_that_are_not_finite_reads_as_none(tmp_path: P
         '{"mode": "coding", "used": Infinity, "load_s": {"normal": NaN, "coding": 1e999}}',
         encoding="utf-8",
     )
+    modes.state_file().chmod(0o600)  # as Jarvis writes it
 
     state = modes.read_state()
 

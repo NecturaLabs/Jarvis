@@ -11,14 +11,13 @@ tell its own file from one the owner put in the folder.
 """
 
 import contextlib
-import json
 import os
 import stat
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
-from jarvis.files import write_atomic
+from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
     from jarvis.config import FilesConfig
@@ -26,6 +25,7 @@ if TYPE_CHECKING:
 FOLDER_MODE = 0o700
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
 MAX_REMEMBERED = 5000
+FILE_VERSION = 1  # the record: {"version", "files": {path: identity}}
 
 
 def workspace_path(config: FilesConfig, home: Path) -> Path:
@@ -120,7 +120,7 @@ class Ledger:
     def __init__(self, file: Path) -> None:
         """Keep the list in `file`."""
         super().__init__()
-        self._file = file
+        self._file = StateFile(file, FILE_VERSION, "the record of Jarvis's files")
         self._lock = threading.Lock()
 
     @staticmethod
@@ -134,11 +134,11 @@ class Ledger:
         return [info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size]
 
     def _read(self) -> dict[str, list[int]]:
+        loaded = self._file.read() or {}
         try:
-            loaded = cast("dict[str, Any]", json.loads(self._file.read_text(encoding="utf-8")))
-            entries = cast("dict[str, list[int]]", loaded["files"])
+            entries = cast("dict[str, list[int]]", loaded.get("files", {}))
             return {key: [int(part) for part in identity] for key, identity in entries.items()}
-        except OSError, ValueError, KeyError, TypeError, AttributeError:
+        except ValueError, TypeError, AttributeError:
             return {}
 
     def made(self, path: Path, info: os.stat_result) -> bool:
@@ -155,4 +155,4 @@ class Ledger:
             for old in list(entries)[: max(0, len(entries) - MAX_REMEMBERED)]:
                 del entries[old]
             with contextlib.suppress(OSError):  # not remembering only means asking next time
-                write_atomic(self._file, json.dumps({"version": 1, "files": entries}), 0o600)
+                self._file.write({"files": entries})

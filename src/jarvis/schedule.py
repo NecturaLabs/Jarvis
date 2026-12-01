@@ -25,7 +25,6 @@ job is listed, and for `RESULT_KEEP_S` after that.
 
 import contextlib
 import fcntl
-import json
 import logging
 import os
 import re
@@ -35,11 +34,10 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jarvis import announce, wording
-from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
 from jarvis.policy import Origin
-from jarvis.secretfile import read_private
+from jarvis.statefile import NewerStateError, StateFile
 from jarvis.web.ops import spoken_time
 
 if TYPE_CHECKING:
@@ -391,12 +389,12 @@ class JobStore:
         """Keep the jobs in `path` (with a lock file beside it); `clock` is wall time (tests)."""
         super().__init__()
         self._path = path
+        self._file = StateFile(path, FILE_VERSION, "the saved reminders")
         self._clock = clock
         self._seen: tuple[int, int, int] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._hands_off: str | None = None  # why the file as read must never be written over
-        self._damaged = False  # the file as read held no jobs file: kept aside before replacing it
         self._results: list[Ran] = []  # as the file held them at the last read
 
     @contextlib.contextmanager
@@ -413,27 +411,22 @@ class JobStore:
     def _read(self) -> tuple[int, list[Job]]:
         """Return the next free id and the jobs; a missing or damaged file holds none.
 
-        A file of another version, or one that could not be read (not private, say), holds none
-        either and is kept as it is; a damaged one is kept aside when it is replaced (`_write`).
+        A file of a newer version, or one that could not be read (not private, say), holds none
+        either and is kept as it is, so it is never written over; a damaged one is set aside
+        (`StateFile`).
         """
         self._hands_off = None
-        self._damaged = False
         self._results = []
         try:
-            text = read_private(self._path)
+            data = self._file.read_strict() or {}
         except OSError as exc:
             log.warning("the jobs file could not be read: %s", exc)
             self._hands_off = (
                 "the saved reminders could not be read, so none can be changed now. Tell the owner."
             )
             return 1, []
-        try:
-            data = obj(json.loads(text or "{}"))
-        except ValueError as exc:
-            log.warning("the jobs file is damaged: %s", exc)
-            self._damaged = True
-            return 1, []
-        if data.get("version") not in {None, FILE_VERSION}:
+        except NewerStateError as exc:
+            log.warning("the jobs file is from a newer Jarvis: %s", exc)
             self._hands_off = (
                 "the saved reminders are from a newer version, so none can be changed now. "
                 "Tell the owner to update."
@@ -459,18 +452,12 @@ class JobStore:
         """
         if self._hands_off is not None:
             raise OperationError(self._hands_off)
-        if self._damaged:
-            aside = self._path.with_name(self._path.name + ".damaged")
-            log.warning("the damaged jobs file is kept as %s", aside)
-            self._path.replace(aside)
-            self._damaged = False
         data = {
-            "version": FILE_VERSION,
             "next_id": free,
             "jobs": [asdict(job) for job in jobs],
             "results": [_ran_entry(ran) for ran in self._kept_results(jobs)],
         }
-        write_atomic(self._path, json.dumps(data, ensure_ascii=False, indent=1), mode=0o600)
+        self._file.write(data, ensure_ascii=False, indent=1)
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:

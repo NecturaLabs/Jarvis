@@ -498,7 +498,20 @@ def test_the_ledger_survives_a_restart_and_a_damaged_file_reads_as_empty(home: P
     file.write_text("{not json", encoding="utf-8")
     assert not Ledger(file).made(made, info)
     file.write_text('{"files": {"/x": "wrong"}}', encoding="utf-8")
+    file.chmod(0o600)  # as Jarvis writes it
     assert not Ledger(file).made(made, info)
+
+
+def test_a_ledger_in_todays_format_still_loads(home: Path) -> None:
+    made = home / "a.md"
+    made.write_text("x", encoding="utf-8")
+    info = made.stat()
+    identity = [info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size]
+    file = home / "ledger.json"  # as releases before the state-file helper wrote it
+    file.write_text(json.dumps({"version": 1, "files": {str(made): identity}}), encoding="utf-8")
+    file.chmod(0o600)
+
+    assert Ledger(file).made(made, info)
 
 
 # --- what the model and the owner are told ----------------------------------------------------

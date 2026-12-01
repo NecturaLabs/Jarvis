@@ -31,10 +31,10 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private
+from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -402,7 +402,6 @@ class Conversation:
     def save(self, path: Path, *, at: float | None = None) -> None:
         """Write the conversation to `path`, readable by the owner only, as saved `at` (now)."""
         data = {
-            "version": FILE_VERSION,
             "summary": self.summary,
             "summary_outside": self.summary_outside,
             "summary_private": self.summary_private,
@@ -412,7 +411,7 @@ class Conversation:
             "views": {name: asdict(view) for name, view in self.views.items()},
             "budgets": self.budgets,
         }
-        write_atomic(path, json.dumps(data, ensure_ascii=False), mode=0o600)
+        conversation_file(path).write(data, ensure_ascii=False)
 
     def load(self, path: Path) -> bool:
         """Read a conversation saved by `save`; return whether one was read.
@@ -521,15 +520,17 @@ def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> in
 DAMAGED = (OSError, ValueError, TypeError, RecursionError)
 
 
+def conversation_file(path: Path) -> StateFile:
+    """Return the reader and writer of a conversation saved at `path`."""
+    return StateFile(path, FILE_VERSION, "the saved conversation")
+
+
 def set_aside(path: Path) -> None:
-    """Rename a saved conversation that cannot be read, so the next save does not replace it."""
-    aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%dT%H%M%S')}")
-    try:
-        path.rename(aside)
-    except OSError as exc:
-        log.warning("the unreadable conversation could not be set aside: %s", exc)
-        return
-    log.warning("the unreadable conversation was kept as %s", aside)
+    """Rename a saved conversation that cannot be read, so the next save does not replace it.
+
+    It is kept as `<file>.bad-<UTC time>` (`StateFile.set_aside`).
+    """
+    conversation_file(path).set_aside()
 
 
 def origin_name(value: object) -> str:
@@ -563,9 +564,7 @@ def _read(path: Path) -> _Saved | None:
     text = read_private(path)
     if text is None:
         raise FileNotFoundError(path)
-    data = obj(json.loads(text))
-    if data.get("version") != FILE_VERSION:
-        return None
+    data = conversation_file(path).parse(text)  # a `ValueError` for a damaged or newer file
     turns = [
         Turn(
             str(t.get("request", "")),

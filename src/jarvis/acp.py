@@ -65,11 +65,10 @@ from jarvis.activity import call_target, describe, progress_label
 from jarvis.agent import Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement, written
 from jarvis.config import EFFORTS
-from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
 from jarvis.pictures import MAX_FILE_BYTES, Picture, PictureError, prepare
 from jarvis.policy import is_yes
-from jarvis.secretfile import read_private
+from jarvis.statefile import StateFile
 from jarvis.t3push import Delivery
 
 if TYPE_CHECKING:
@@ -86,6 +85,7 @@ MAX_BASE64 = MAX_FILE_BYTES * 4 // 3 + 4  # characters of one picture
 MAX_IMAGES = 4
 MAX_TEXT = 100_000  # characters of one prompt
 MAX_SESSIONS = 32
+META_VERSION = 1  # a kept session's meta file: {"version", "model", "effort", "at"}
 MAX_FOLDER = 4096  # characters of a session's project folder (PATH_MAX)
 MAX_STEP = 200  # characters of one call or result line shown as a thought
 # The audit events shown as the calls made and how they ended (`_step`).
@@ -123,6 +123,11 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 BUSY = -32000
+
+
+def kept_meta_file(store: Path, session_id: str) -> StateFile:
+    """Return the reader and writer of a kept session's meta file (version 1; none before it)."""
+    return StateFile(store / f"{session_id}.json", META_VERSION, "a kept session's settings")
 
 
 class StartError(Exception):
@@ -760,15 +765,11 @@ class AcpServer:
         for model, agent in agents.items():
             if isinstance(agent, Kept):
                 agent.save(self._kept_file(store, session.id, model))
-        write_atomic(store / f"{session.id}.json", json.dumps(meta), mode=0o600)
+        kept_meta_file(store, session.id).write(meta)
 
     @staticmethod
     def _kept_meta(store: Path, session_id: str) -> dict[str, Any]:
-        try:
-            text = read_private(store / f"{session_id}.json")
-            return obj(json.loads(text)) if text is not None else {}
-        except OSError, ValueError, RecursionError, TypeError:
-            return {}
+        return kept_meta_file(store, session_id).read() or {}
 
     @contextlib.contextmanager
     def _kept_locked(self) -> Generator[None]:

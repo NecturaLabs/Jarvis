@@ -221,3 +221,22 @@ def test_the_result_says_the_voice_is_not_part_of_it(tmp_path: Path, args: dict[
         result = op.run(validate_args(op, args))
 
     assert "not the voice you speak in" in result.text
+
+
+def test_a_style_file_of_the_format_before_versions_still_loads(tmp_path: Path) -> None:
+    path = tmp_path / "persona.json"  # as releases before the state-file helper wrote it
+    path.write_text('{"style": "Short and dry.", "language": "fr"}')
+    path.chmod(0o600)
+
+    store = PersonaStore(path)
+
+    assert (store.style(), store.language()) == ("Short and dry.", "fr")
+
+
+def test_a_style_file_from_a_newer_jarvis_is_kept_aside(tmp_path: Path) -> None:
+    path = tmp_path / "persona.json"
+    path.write_text('{"version": 99, "style": "Short."}')
+    path.chmod(0o600)
+
+    assert not PersonaStore(path).style()
+    assert len(list(tmp_path.glob("persona.json.bad-*"))) == 1

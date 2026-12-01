@@ -375,3 +375,12 @@ def test_the_engine_before_an_unproven_one_stays_across_later_updates(cfg: confi
     assert strataupdate.remove_old(cfg, FakeStrata({"components engines": running})) == [
         f"engine {OLD_ENGINE}"
     ]
+
+
+def test_the_unproven_list_in_the_format_before_versions_still_loads() -> None:
+    path = paths.state_dir() / "strata-unproven.json"  # as releases before the helper wrote it
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"engines": [ENGINE]}, indent=1, sort_keys=True), encoding="utf-8")
+    path.chmod(0o600)
+
+    assert strataupdate.unproven_engines() == {ENGINE}

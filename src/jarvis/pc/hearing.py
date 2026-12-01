@@ -11,7 +11,6 @@ to disk. What was said comes back as `Origin.PC_AUDIO` data, never instructions 
 from __future__ import annotations
 
 import collections
-import json
 import logging
 import math
 import threading
@@ -21,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
 from jarvis.config import MIN_PC_RECALL_S
-from jarvis.jsonutil import obj
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -33,7 +31,7 @@ from jarvis.operations import (
 )
 from jarvis.pc.ownerrequest import not_owner_because, refuse_unless_owner
 from jarvis.policy import OpClass, Origin
-from jarvis.secretfile import read_private, write_private_json
+from jarvis.statefile import StateFile
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +50,7 @@ if TYPE_CHECKING:
 FRAME_S = 0.08  # one frame of the watcher's (`jarvis.audio.FRAME` at 16 kHz)
 MIN_LISTEN_S = int(MIN_PC_RECALL_S)  # the shortest listen, and the shortest recall kept
 MAX_LISTEN_S = 60
+GRANT_VERSION = 1  # the saved grant: {"version", "granted", "apps"}; none before it
 GRACE_S = 2.0  # how much longer than asked a listen waits for frames that come late
 CHECK_S = 0.2  # how often a listen checks for a pause or a sleep while frames do not come
 SLEPT_S = 2.0  # the boot clock ahead of the steady one by this much: the PC slept
@@ -75,13 +74,19 @@ def _apps_of(audio: AudioConfig) -> list[str]:
     return sorted({app.strip().casefold() for app in audio.pc_audio_apps})
 
 
+def _grant_file(path: Path) -> StateFile:
+    """Return the saved grant's reader and writer (version 1; none before it)."""
+    return StateFile(path, GRANT_VERSION, "the saved PC audio authority")
+
+
 def saved_authority(audio: AudioConfig, path: Path) -> bool:
     """Return whether a saved grant is on for these capture settings (the apps heard).
 
-    A grant saved for other apps is off: it was given for what was heard then. An `OSError`
-    (unreadable) or `ValueError` (not JSON) passes through.
+    A grant saved for other apps is off: it was given for what was heard then. A damaged file is
+    set aside and off. An `OSError` (unreadable, not private) or a `NewerStateError` (a
+    `ValueError`: a newer Jarvis wrote it, so it stays) passes through.
     """
-    state = obj(json.loads(read_private(path) or "{}"))
+    state = _grant_file(path).read_strict() or {}
     return state.get("granted") is True and state.get("apps") == _apps_of(audio)
 
 
@@ -90,7 +95,7 @@ def save_authority(audio: AudioConfig, path: Path, *, granted: bool) -> None:
 
     An `OSError` from writing passes through.
     """
-    write_private_json(path, {"granted": granted, "apps": _apps_of(audio)})
+    _grant_file(path).write({"granted": granted, "apps": _apps_of(audio)}, indent=1, sort_keys=True)
 
 
 class PcAudioAuthority:

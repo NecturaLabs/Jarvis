@@ -8,12 +8,9 @@ stay as they are. An empty style is Jarvis's own `[persona]` again. With outside
 conversation it waits for the owner's yes, as an action does, so a page cannot set one.
 """
 
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from jarvis.files import write_atomic
-from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -23,12 +20,14 @@ from jarvis.operations import (
 )
 from jarvis.policy import OpClass
 from jarvis.speechlang import LANGUAGES, language_name
+from jarvis.statefile import StateFile
 from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 NAME = "set_persona"
+FILE_VERSION = 1  # the style file: {"version", "style", "language"}; none before it
 MAX_STYLE = 300
 log = logging.getLogger(__name__)
 
@@ -65,13 +64,10 @@ class PersonaStore:
         """Keep the style in `path` (mode 0600)."""
         super().__init__()
         self._path = path
+        self._file = StateFile(path, FILE_VERSION, "the saved style")
 
     def _kept(self) -> dict[str, object]:
-        try:
-            data: object = json.loads(self._path.read_text(encoding="utf-8"))
-        except OSError, ValueError:
-            return {}
-        return obj(data)
+        return self._file.read() or {}
 
     def style(self) -> str:
         """Return the style kept now, "" when none is or the file cannot be read."""
@@ -93,11 +89,10 @@ class PersonaStore:
         if not style.strip() and not language:
             self._path.unlink(missing_ok=True)
             return
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        kept: dict[str, str] = {"style": style.strip()}
+        kept: dict[str, object] = {"style": style.strip()}
         if language:
             kept["language"] = language
-        write_atomic(self._path, json.dumps(kept), mode=0o600)
+        self._file.write(kept)
 
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()

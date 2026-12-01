@@ -24,17 +24,20 @@ to put back and goes on as if the file were new.
 import contextlib
 import errno
 import fcntl
-import json
 import logging
 import os
 import secrets
 import time
 from typing import TYPE_CHECKING, Literal
 
-from jarvis.files import write_atomic
-from jarvis.jsonutil import obj
-from jarvis.memory import DAMAGED, Conversation, Turn, expire_outside, set_aside
-from jarvis.secretfile import read_private
+from jarvis.memory import (
+    DAMAGED,
+    Conversation,
+    Turn,
+    conversation_file,
+    expire_outside,
+    set_aside,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -160,12 +163,11 @@ class Session:
         with self._locked():
             if self._path.exists():
                 return
-            text = read_private(earlier)
-            if text is None:
+            data = conversation_file(earlier).read_strict()  # a damaged one is set aside
+            if data is None:
                 return
-            data = obj(json.loads(text))
             data["revision"] = secrets.token_hex(8)
-            write_atomic(self._path, json.dumps(data, ensure_ascii=False), mode=0o600)
+            conversation_file(self._path).write(data, ensure_ascii=False)
             earlier.unlink()
 
     def _newer(self, mine: Conversation) -> Conversation | None:

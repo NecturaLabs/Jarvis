@@ -94,3 +94,11 @@ view keeps the marks of what it was written from, and goes with them when they e
 server refuses a request as too long, the file is still trimmed to this side's room, as before. A budget
 read from the file above 1,000,000 tokens is ignored, and a push that finds the other side wrote first
 keeps this side's budget and view.
+
+## Amendment (2026-12-01): a file that cannot be read is kept as `.bad-<UTC time>`
+
+The conversation file, like every JSON state file of Jarvis's, is now read and written through
+`statefile.StateFile` (practices audit C-04). A file set aside is kept as `<file>.bad-<UTC time>` with mode
+0600 instead of `<file>.unreadable-<time>`, and only the newest three are kept. A file without a `version` is
+read as version 1. `/forget all` and `privacy.keep_days` delete both names, so copies an earlier release set
+aside still go.

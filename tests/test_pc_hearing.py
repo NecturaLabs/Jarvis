@@ -37,6 +37,7 @@ from jarvis.pc.hearing import (
     Listening,
     PcAudioAuthority,
     PcHearing,
+    saved_authority,
 )
 from jarvis.policy import OpClass, Origin
 
@@ -759,3 +760,30 @@ def test_a_listen_with_too_little_of_the_requests_time_left_is_refused(
 
     assert transcriber.heard == []
     assert "ask again" not in str(refused.value)  # no closing offer for the model to repeat
+
+
+def test_a_grant_saved_in_the_format_before_versions_still_holds(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"  # as releases before the state-file helper wrote it
+    path.write_text('{\n "apps": [\n  "discord"\n ],\n "granted": true\n}', encoding="utf-8")
+    path.chmod(0o600)
+
+    assert saved_authority(AudioConfig(), path)
+
+
+def test_a_damaged_grant_is_off_and_kept_aside(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"
+    path.write_text('{"granted": tru', encoding="utf-8")
+    path.chmod(0o600)
+
+    assert not saved_authority(AudioConfig(), path)
+    assert len(list(tmp_path.glob("authority.json.bad-*"))) == 1
+
+
+def test_a_grant_a_newer_jarvis_saved_stays_in_place_and_is_off_here(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"
+    path.write_text('{"version": 2, "apps": ["discord"], "granted": true}', encoding="utf-8")
+    path.chmod(0o600)
+    authority = PcAudioAuthority(AudioConfig(), path, AuditLog(None))
+
+    assert not authority.allows(time.monotonic())
+    assert path.exists()

@@ -789,6 +789,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
+  grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
+  one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as
+  `<file>.bad-<UTC time>` (0600, the newest three) instead of being lost or overwritten, and the reminders and
+  the PC audio grant stay in place when a newer Jarvis wrote them. Such files must be private: one others can
+  read is not used. A conversation set aside is no longer named `.unreadable-`; both names are still deleted
+  by `/forget all` and `privacy.keep_days`.
 - The conversation the voice and the chat share is condensed only to the larger of their two memory budgets.
   The voice, with less room, reads and summarizes its own view of it, so a spoken request no longer folds
   away what the chat still reads.
@@ -1237,6 +1244,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Expiring what is kept no longer warns that a chat file that was never written could not be deleted.
 - The pull request commit check says a subject is too long (with its length) instead of that its form is wrong,
   which is what it said, and sent people to rewrite a subject that was already in the right form.
 - Saving the settings waits 5 s at most for another save to finish, then fails with a message, instead of

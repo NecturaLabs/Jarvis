@@ -317,3 +317,24 @@ def test_instructions_are_not_read_ahead_while_a_request_runs(tmp_path: Path) ->
     agent[0].handle("look", Hooks(confirm=lambda _q: False))
 
     assert seen == [False]
+
+
+def test_a_notes_file_of_the_format_before_versions_still_loads(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"  # as releases before the state-file helper wrote it
+    path.write_text('{"notes": [{"text": "The owner\'s name is Sam.", "at": 1796000000}]}')
+    path.chmod(0o600)
+
+    assert NotesStore(path).notes() == ["The owner's name is Sam."]
+
+
+def test_a_damaged_notes_file_is_kept_aside_and_the_notes_start_empty(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    path.write_text("{cut short")
+    path.chmod(0o600)
+    store = NotesStore(path)
+
+    assert store.notes() == []
+    store.save(["A new note."])
+
+    assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
+    assert store.notes() == ["A new note."]

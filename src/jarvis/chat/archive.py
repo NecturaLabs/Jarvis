@@ -22,12 +22,12 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from jarvis.acpstore import ForgetError
 from jarvis.files import write_atomic
-from jarvis.jsonutil import obj, objs
-from jarvis.secretfile import read_private
+from jarvis.jsonutil import objs
+from jarvis.statefile import BAD_MARK, NewerStateError, StateFile
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,7 +41,9 @@ FIRST_VERSION = 1  # the log inside the meta file: read, and moved to its own fi
 MAX_NAME = 60  # characters of a name, given or taken from the first request
 MEMORY_SUFFIX = ".memory.json"
 LOG_SUFFIX = ".log.jsonl"
-UNREADABLE = ".unreadable-"  # what `memory.py` adds to a conversation file it cannot read
+UNREADABLE = ".unreadable-"  # what `memory.py` added to a conversation file it could not read
+# What a state file set aside now carries (`StateFile.set_aside`), and what releases before it used.
+SET_ASIDE = (BAD_MARK, UNREADABLE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +197,6 @@ class ChatArchive:
             _append(self._log(self.current), _lines(self._unwritten))
             self._unwritten = []
         data = {
-            "version": FILE_VERSION,
             "id": self.current,
             "name": self.name,
             "named": self._named,
@@ -203,7 +204,7 @@ class ChatArchive:
             "updated": self._clock().isoformat(),
             "requests": self._requests,
         }
-        write_atomic(self._meta(self.current), json.dumps(data, ensure_ascii=False), mode=0o600)
+        self._meta_file(self.current).write(data, ensure_ascii=False)
 
     def start(self) -> None:
         """Begin a new conversation; the one before stays as it was last saved."""
@@ -219,34 +220,49 @@ class ChatArchive:
         self._created = self._clock()
         self._kept = self._changed = False
 
+    def _meta_file(self, conversation_id: str) -> StateFile:
+        """Return the reader and writer of a conversation's meta data (`FIRST_VERSION` up)."""
+
+        def upgrade(data: dict[str, Any]) -> dict[str, Any]:
+            return self._upgrade(conversation_id, data)
+
+        return StateFile(
+            self._meta(conversation_id),
+            FILE_VERSION,
+            "an archived conversation",
+            steps=(upgrade,),
+            first=FIRST_VERSION,
+        )
+
     def _read(self, conversation_id: str) -> dict[str, object] | None:
-        """Return a conversation's meta data, its log moved out of a file in the first format."""
+        """Return a conversation's meta data, its log moved out of a file in the first format.
+
+        One that cannot be read, or that a newer Jarvis wrote, is skipped and stays as it is; a
+        damaged one is set aside (`StateFile`).
+        """
         try:
-            text = read_private(self._meta(conversation_id))
-            data = obj(json.loads(text)) if text is not None else None
-        except (OSError, ValueError, RecursionError) as exc:
+            return self._meta_file(conversation_id).read_strict()
+        except (OSError, NewerStateError) as exc:
             log.warning("skipped an archived conversation that could not be read: %s", exc)
             return None
-        if data is not None and data.get("version") == FIRST_VERSION:
-            return self._upgrade(conversation_id, data)
-        return data if data is not None and data.get("version") == FILE_VERSION else None
 
-    def _upgrade(self, conversation_id: str, data: dict[str, object]) -> dict[str, object] | None:
-        """Move a first-format conversation's log into its own file; return its new meta data."""
+    def _upgrade(self, conversation_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Move a first-format conversation's log into its own file; return its new meta data.
+
+        Raises:
+            OSError: the log or the meta data could not be written; the first-format file stays.
+        """
         entries = objs(data.get("log"))
         upgraded = {key: value for key, value in data.items() if key != "log"}
-        upgraded["version"] = FILE_VERSION
         upgraded["requests"] = sum(e.get("event") == "request" for e in entries)
         try:
             # Written whole or not at all, and before the meta data lets go of the entries: a
             # move that was cut short is made again from the first-format file.
             write_atomic(self._log(conversation_id), _lines(entries), mode=0o600)
-            write_atomic(
-                self._meta(conversation_id), json.dumps(upgraded, ensure_ascii=False), mode=0o600
-            )
+            self._meta_file(conversation_id).write(upgraded, ensure_ascii=False)
         except OSError as exc:
             log.warning("an archived conversation could not be moved to the new format: %s", exc)
-            return None
+            raise
         return upgraded
 
     def listed(self) -> list[Archived]:
@@ -309,7 +325,7 @@ class ChatArchive:
         """Delete every kept conversation and begin a new one; return how many there were.
 
         The copies of a conversation that could not be read (`memory.py` sets them aside as
-        `<file>.unreadable-<time>`) go too.
+        `<file>.bad-<time>`, before that `<file>.unreadable-<time>`) go too.
 
         Raises:
             ForgetError: a file could not be deleted after others were; it says how many
@@ -323,7 +339,7 @@ class ChatArchive:
                     [
                         *self._folder.glob("*.json"),
                         *self._folder.glob(f"*{LOG_SUFFIX}"),
-                        *self._folder.glob(f"*.json{UNREADABLE}*"),
+                        *(p for mark in SET_ASIDE for p in self._folder.glob(f"*.json{mark}*")),
                     ]
                 )
                 try:
@@ -342,8 +358,8 @@ class ChatArchive:
         """Delete the conversations last written more than `keep_days` ago; return how many.
 
         The conversation being written stays. A copy set aside because it could not be read
-        (`<file>.unreadable-<time>`) goes once it is that old by the time its file says.
-        With no `keep_days` nothing is deleted.
+        (`<file>.bad-<time>` or, from an earlier release, `.unreadable-`) goes once it is that
+        old by the time its file says. With no `keep_days` nothing is deleted.
         """
         with self._lock:
             return self._expire(self._listed())
@@ -359,7 +375,7 @@ class ChatArchive:
             if old.updated < cutoff and old.id != self.current:
                 self._delete(old.id)
                 gone += 1
-        for path in self._folder.glob(f"*.json{UNREADABLE}*"):
+        for path in (p for mark in SET_ASIDE for p in self._folder.glob(f"*.json{mark}*")):
             with contextlib.suppress(OSError):
                 aged = now - datetime.fromtimestamp(path.stat().st_mtime, UTC)
                 if aged > timedelta(days=self._keep_days):

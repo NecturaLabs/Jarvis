@@ -2583,3 +2583,15 @@ def test_a_long_think_is_shown_as_thought_lines_while_it_goes_on() -> None:
         "Thinking · about 1.3k tokens · 66 tok/s\n",
         "Preparing write file · about 1.3k tokens · 64 tok/s\n",
     ]
+
+
+def test_a_kept_sessions_settings_in_the_format_before_versions_still_load(tmp_path: Path) -> None:
+    meta = (
+        tmp_path / "jarvis-0123456789ab.json"
+    )  # as releases before the state-file helper wrote it
+    meta.write_text('{"model": "local", "effort": "high", "at": 1796000000.0}', encoding="utf-8")
+    meta.chmod(0o600)
+
+    loaded = acp.kept_meta_file(tmp_path, "jarvis-0123456789ab").read()
+
+    assert loaded == {"model": "local", "effort": "high", "at": 1796000000.0, "version": 1}

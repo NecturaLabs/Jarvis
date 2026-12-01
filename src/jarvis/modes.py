@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, Self, cast
 
 from jarvis import paths, services
 from jarvis.config import EFFORTS, CodingChatConfig, ConfigError
-from jarvis.files import write_atomic
+from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -41,6 +41,7 @@ PURPOSE: dict[Mode, str] = {
 }
 type By = Literal["owner", "model", "idle"]
 
+STATE_VERSION = 1  # mode.json: {"version", "mode", "by", "used", "load_s", "pending"}
 READY_S = 60.0  # how long a restarted model server may take to answer
 READY_POLL_S = 0.5
 BUSY = "Jarvis is answering a request. Try again when it has finished."
@@ -52,6 +53,11 @@ _STRATA_KEYS = ("kv_resident", "keep_in_ram", "pictures", "effort_position")
 def state_file() -> Path:
     """Return where the mode is kept."""
     return paths.state_dir() / "mode.json"
+
+
+def _state_file() -> StateFile:
+    """Return the mode file's reader and writer (version 1; none before it)."""
+    return StateFile(state_file(), STATE_VERSION, "the saved mode")
 
 
 def _lock_file() -> Path:
@@ -78,11 +84,7 @@ class State:
 
 def read_state() -> State:
     """Return the saved state; a missing or unreadable file is the normal mode."""
-    try:
-        loaded: object = json.loads(state_file().read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return State()
-    data = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+    data: dict[str, object] = _state_file().read() or {}
     used, loads = data.get("used"), data.get("load_s")
     said = data.get("by")
     by: By = "model" if said == "model" else "idle" if said == "idle" else "owner"
@@ -119,8 +121,7 @@ def _write_state(state: State) -> None:
     }
     if state.pending is not None:
         data["pending"] = state.pending
-    text = json.dumps(data)
-    write_atomic(state_file(), text + "\n", 0o600)
+    _state_file().write(data)
 
 
 def current() -> Mode:

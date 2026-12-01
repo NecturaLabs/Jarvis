@@ -15,14 +15,12 @@ owner has consent bypassed, so a page cannot plant a standing instruction.
 import contextlib
 import errno
 import fcntl
-import json
 import logging
 import os
 import time
 from typing import TYPE_CHECKING, Any
 
-from jarvis.files import write_atomic
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import objs
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -31,6 +29,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import OpClass
+from jarvis.statefile import StateFile
 from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
@@ -38,6 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 NAME = "remember"
+FILE_VERSION = 1  # the notes file: {"version", "notes": [{"text", "at"}]}; none before it
 MAX_NOTE = 200  # characters a note may take
 MAX_NOTES = 40  # notes kept; the oldest goes when a new one would pass it
 LOCK_WAIT_S = 2.0  # how long a change waits for the other process (the voice, the chat) to finish
@@ -79,14 +79,11 @@ class NotesStore:
         """Keep the notes in `path` (mode 0600)."""
         super().__init__()
         self._path = path
+        self._file = StateFile(path, FILE_VERSION, "the saved notes")
 
     def notes(self) -> list[str]:
         """Return the notes kept now, oldest first; none when the file cannot be read."""
-        try:
-            data: object = json.loads(self._path.read_text(encoding="utf-8"))
-        except OSError, ValueError:
-            return []
-        kept = objs(obj(data).get("notes"))
+        kept = objs((self._file.read() or {}).get("notes"))
         texts = (one_line(text) for entry in kept if isinstance(text := entry.get("text"), str))
         return [text for text in texts if text]
 
@@ -99,9 +96,8 @@ class NotesStore:
         if not notes:
             self._path.unlink(missing_ok=True)
             return
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         rows = [{"text": note, "at": round(time.time())} for note in notes[-MAX_NOTES:]]
-        write_atomic(self._path, json.dumps({"notes": rows}, ensure_ascii=False), mode=0o600)
+        self._file.write({"notes": rows}, ensure_ascii=False)
 
     def _run(self, args: dict[str, Any]) -> Result:
         request = current_request()

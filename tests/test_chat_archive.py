@@ -285,7 +285,11 @@ def test_forget_deletes_the_copies_of_conversations_that_could_not_be_read(tmp_p
     archive = ChatArchive(tmp_path / "a", keep=10)
     archive.save(_talk(archive, "request"))
     archive.start()
-    for name in ("abc.memory.json.unreadable-20261130T101010", "abc.json.unreadable-20261130T1"):
+    for name in (
+        "abc.memory.json.unreadable-20261130T101010",
+        "abc.json.unreadable-20261130T1",
+        "abc.memory.json.bad-20261201T101010Z",
+    ):
         (tmp_path / "a" / name).write_text("{", encoding="utf-8")
 
     archive.forget()
@@ -413,7 +417,8 @@ def test_a_copy_set_aside_as_unreadable_expires_by_its_files_age(tmp_path: Path)
     archive = ChatArchive(folder, keep=50, keep_days=30, clock=clock)
     archive.save(_talk(archive, "kept"))
     old, recent = folder / "x.json.unreadable-1", folder / "y.json.unreadable-2"
-    for path, age in ((old, 31), (recent, 29)):
+    old_bad, recent_bad = folder / "x.json.bad-1", folder / "y.json.bad-2"
+    for path, age in ((old, 31), (recent, 29), (old_bad, 31), (recent_bad, 29)):
         path.write_text("{", encoding="utf-8")
         stamp = (clock.now - timedelta(days=age)).timestamp()
         os.utime(path, (stamp, stamp))
@@ -422,3 +427,27 @@ def test_a_copy_set_aside_as_unreadable_expires_by_its_files_age(tmp_path: Path)
 
     assert not old.exists()
     assert recent.exists()
+    assert not old_bad.exists()
+    assert recent_bad.exists()
+
+
+def test_a_conversation_a_newer_jarvis_kept_is_skipped_and_left_as_it_is(tmp_path: Path) -> None:
+    folder = tmp_path / "a"
+    folder.mkdir(mode=0o700)
+    newer = folder / "20261125-214403-abcdef.json"
+    newer.write_text('{"version": 3, "id": "20261125-214403-abcdef"}')
+    newer.chmod(0o600)
+
+    assert ChatArchive(folder, keep=10).listed() == []
+    assert newer.exists()
+
+
+def test_a_damaged_conversation_is_set_aside_and_not_listed(tmp_path: Path) -> None:
+    folder = tmp_path / "a"
+    folder.mkdir(mode=0o700)
+    damaged = folder / "20261125-214403-abcdef.json"
+    damaged.write_text("{cut")
+    damaged.chmod(0o600)
+
+    assert ChatArchive(folder, keep=10).listed() == []
+    assert [p.read_text() for p in folder.glob("*.json.bad-*")] == ["{cut"]

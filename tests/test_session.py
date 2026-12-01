@@ -388,7 +388,7 @@ def test_a_damaged_file_is_set_aside_by_a_side_that_holds_none_of_it(tmp_path: P
     _agent(ScriptedModel([say("Hi.")]), path, "voice").handle("hello", NO)
 
     assert [turn.request for turn in _read(path)] == ["hello"]
-    assert list(tmp_path.glob("conversation.json.unreadable-*"))
+    assert list(tmp_path.glob("conversation.json.bad-*"))
 
 
 def test_the_old_turns_file_goes_even_when_the_chats_file_cannot_be_carried_over() -> None:

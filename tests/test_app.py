@@ -1086,6 +1086,7 @@ def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_id
     ensure_api_key(strata_key_file())
     modes.state_file().parent.mkdir(parents=True, exist_ok=True)
     modes.state_file().write_text('{"mode":"coding","used":1}', encoding="utf-8")
+    modes.state_file().chmod(0o600)  # as Jarvis writes it
     config = Config(coding=CodingConfig(back_after_s=60))
     run = tmp_path / "coding.json"
     config = config.model_copy(

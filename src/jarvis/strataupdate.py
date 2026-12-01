@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from jarvis import paths, ramguard, services
 from jarvis.audit import last_event
 from jarvis.secretfile import write_private_json
+from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 CHECK_S = 30  # reads the feed only
 UPDATE_S = 1800  # downloads the packages and test-starts the model
 REMOVE_S = 120
+UNPROVEN_VERSION = 1  # strata-unproven.json: {"version", "engines"}
 # A test start that loaded the model and answered: Strata's own proof that the new engine works.
 # Without it (no model fitted in memory, say) Strata keeps the previous engine to fall back to.
 _PROVEN = "full"
@@ -297,20 +299,21 @@ def _unproven_file() -> Path:
     return paths.state_dir() / "strata-unproven.json"
 
 
-def _remembered() -> frozenset[str]:
+def _unproven() -> StateFile:
+    """Return the unproven engines' file (version 1; none before it)."""
+    return StateFile(_unproven_file(), UNPROVEN_VERSION, "the list of unproven Strata engines")
+
+
+def unproven_engines() -> frozenset[str]:
     """Return the engines installed without a full test start that no run has proven since."""
-    try:
-        loaded: object = json.loads(_unproven_file().read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return frozenset()
-    raw = cast("dict[str, object]", loaded).get("engines") if isinstance(loaded, dict) else None
+    raw = (_unproven().read() or {}).get("engines")
     names = cast("list[object]", raw) if isinstance(raw, list) else []
     return frozenset(n for n in names if isinstance(n, str) and n)
 
 
 def _remember(folders: frozenset[str]) -> None:
     if folders:
-        write_private_json(_unproven_file(), {"engines": sorted(folders)})
+        _unproven().write({"engines": sorted(folders)}, indent=1, sort_keys=True)
     else:
         _unproven_file().unlink(missing_ok=True)
 
@@ -330,7 +333,7 @@ def update(cfg: Config, launch: Launch) -> Result:
         if test is not None:
             test.unlink(missing_ok=True)
     done = parse_update(_answer(code, out, err, "update"))
-    _remember(_remembered() | done.unproven)  # the next apply must still keep its fallback
+    _remember(unproven_engines() | done.unproven)  # the next apply must still keep its fallback
     return done
 
 
@@ -409,7 +412,7 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
     engines = _engines(cfg, launch)
     present = {_text(e.get("folder")) for e in engines}
     ran = {_text(e.get("folder")) for e in engines if e.get("running")}
-    earlier = {f for f in _remembered() - keep if f in present and f not in ran}
+    earlier = {f for f in unproven_engines() - keep if f in present and f not in ran}
     unproven = keep | earlier
     _remember(frozenset(unproven))
     cautious = {str(e.get("family")) for e in engines if e.get("folder") in unproven}

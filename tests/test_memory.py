@@ -449,6 +449,6 @@ def test_a_saved_conversation_that_cannot_be_read_is_kept_aside_not_overwritten(
 
     memory.add(Turn("new", "New."))
     memory.save(path)
-    kept = list(tmp_path.glob("conversation.json.unreadable*"))
+    kept = list(tmp_path.glob("conversation.json.bad-*"))
     assert len(kept) == 1
     assert "Hello." in kept[0].read_text(encoding="utf-8")

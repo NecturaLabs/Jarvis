@@ -887,7 +887,7 @@ def test_a_damaged_jobs_file_is_kept_aside_before_it_is_replaced(tmp_path: Path)
     store.add({"text": "tea", "in_minutes": 5})
 
     assert [job.text for job in store.jobs()] == ["tea"]
-    aside = path.with_name("schedule.json.damaged")
+    (aside,) = path.parent.glob("schedule.json.bad-*")  # one copy, named by when it was set aside
     assert aside.read_text(encoding="utf-8") == "not json"
     assert stat.S_IMODE(aside.stat().st_mode) == 0o600
 
