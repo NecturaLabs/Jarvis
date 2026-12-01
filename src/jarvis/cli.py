@@ -32,6 +32,7 @@ from jarvis import (
     __version__,
     acp,
     acpstore,
+    archivezip,
     cliout,
     config,
     control,
@@ -48,7 +49,6 @@ from jarvis import (
     skills,
     strataguard,
     t3push,
-    transcripts,
     update,
     voices,
 )
@@ -4772,7 +4772,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
     if inputs is None and debug_dir and Path(debug_dir).is_dir():
         inputs = Path(debug_dir)
     try:
-        saved = transcripts.export(paths.state_dir(), args.destination, input_recordings=inputs)
+        saved = archivezip.export(paths.state_dir(), args.destination, input_recordings=inputs)
     except FileExistsError:
         print(f"jarvis: {args.destination} already exists", file=sys.stderr)
         return 2

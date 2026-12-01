@@ -65,6 +65,7 @@ ORIGINS: dict[Origin, Origination] = {
     Origin.SHELL: Origination("tool", _outside(asks=True, bypass=True)),
     Origin.OS_SKILL: Origination("tool", _outside(asks=True, bypass=True)),
     Origin.PLUGIN_SKILL: Origination("tool", _outside(asks=True, bypass=True)),
+    Origin.TRANSCRIPT: Origination("tool", _outside(asks=True, bypass=True)),
 }
 CLASSES = tuple(OpClass)
 

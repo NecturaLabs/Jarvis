@@ -52,7 +52,8 @@ def redact_value(value: object) -> object:
         return redact(value)
     if isinstance(value, dict):
         return {
-            key: redact_value(item) for key, item in cast("dict[object, object]", value).items()
+            redact(key) if isinstance(key, str) else key: redact_value(item)
+            for key, item in cast("dict[object, object]", value).items()
         }
     if isinstance(value, list | tuple):
         return [redact_value(item) for item in cast("list[object] | tuple[object, ...]", value)]

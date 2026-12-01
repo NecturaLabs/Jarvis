@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -600,3 +601,18 @@ def test_a_request_is_dated_as_discord_dates_a_message(said: datetime, shown: st
     now = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
     assert when_said(said, now, UTC) == shown
+
+
+def test_today_is_worked_out_in_the_zone_of_now_across_a_clock_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        said = datetime(2026, 3, 8, 5, 30, tzinfo=UTC)  # 00:30, before the clocks went forward
+        now = datetime(2026, 3, 9, 4, 30, tzinfo=UTC)  # 00:30 the next day, on summer time
+
+        assert when_said(said, now) == "Yesterday at 00:30"
+    finally:
+        monkeypatch.undo()
+        time.tzset()

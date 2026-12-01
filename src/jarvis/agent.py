@@ -72,8 +72,7 @@ from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.speechlang import STATUS_LINES
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
-from jarvis.transcript import Picture as KeptPicture
-from jarvis.transcript import Transcript, new_session_id
+from jarvis.transcript import Index, Transcript, new_session_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -90,6 +89,7 @@ log = logging.getLogger(__name__)
 
 MAX_STEPS = 8
 MAX_SECONDS = 90.0
+CLAIM_TRIES = 3  # reads of the shared file a request may need to claim its session id
 COLD_LOAD_S = 180.0  # extra time when the model must load first (measured ~107 s while gaming)
 MIN_CALL_S = 1.0  # a model call always gets at least this long
 AFTER_ACTION_CALL_S = 15.0  # ...and at least this long once an action ran, to say how it went
@@ -1097,8 +1097,9 @@ def _own_words(text: str, outside: Sequence[str]) -> str:
 # The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
 # What PC audio carries is private (it stays on the PC) but is a stranger's speech, so it is outside
 # text too. A file or a command's output can hold outside text the owner fetched; the floor counts
-# it as the owner's (ADR 0033, 2026-12-01 amendment).
-OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO}
+# it as the owner's (ADR 0033, 2026-12-01 amendment). Text read back from a transcript may be a
+# page's or a caller's words kept in an earlier session, so it is both (ADR 0037).
+OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
 
 
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
@@ -1591,6 +1592,8 @@ class _Turn:
     first: int = 0  # where this request's own messages begin, after the remembered ones
     foreign: bool = False
     request: Request | None = None
+    session: str = ""  # the transcript session its records go to (`Agent._bind_session`)
+    when: float = 0.0  # on the wall clock, when the request began: what the turn is dated
     untrusted: bool = False
     outside: str = ""  # where the first outside text this request read came from
     private: bool = False  # the owner's own data (a file, a command's output) is in it
@@ -1765,6 +1768,7 @@ class Agent:
         today: Callable[[], date] = date.today,
         transcript: Transcript | None = None,
         wall: Callable[[], float] = time.time,
+        earlier: Callable[[str], Index] = lambda _skip: Index(),
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1787,6 +1791,8 @@ class Agent:
         each request, and this one's go to it. `today` gives the date the prompt's date line says.
         With `transcript`, every request, model answer, tool result and reply is kept in the
         session's transcript as it happens (ADR 0036). `wall` is the wall clock turns are dated by.
+        `earlier` gives the index of earlier sessions but the one named (ADR 0037): it goes into
+        the owner's own requests' prompt only, worked out once a conversation (`_follow_index`).
         """
         super().__init__()
         self._model = model
@@ -1796,13 +1802,15 @@ class Agent:
         self._overrides = overrides
         self._limits = limits or Limits()
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
-        self._folder = ""  # the note naming the project folder the conversation is about
+        # The note naming the project folder the conversation is about, and the index of earlier
+        # sessions with the session it was worked out for (`_follow_index`).
+        self._folder, self._index = "", cast("tuple[str, Index] | None", None)
         self._style = style  # the passing style's prompt note (`jarvis.persona`), read each request
         # The owner's notes' prompt note (`jarvis.notes`), read each request, and the code of the
         # language replies are in ("" for English).
         self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
-        self._today, self._transcript, self._wall = today, transcript, wall
+        self._today, self._transcript, self._wall, self._earlier = today, transcript, wall, earlier
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
@@ -1932,14 +1940,35 @@ class Agent:
         self._fixed = tokens(self._instructions()) + self._schemas
         self._set_budgets()
 
-    def _instructions(self) -> str:
-        """Return the system prompt, today's date, then the project folder's and style's notes.
+    def _instructions(self, *, owner: bool = True) -> str:
+        """Return the prompt, today's date, the folder's and style's notes, then the index.
+
+        The index of earlier sessions is for the `owner`'s own request only, none for anyone else's.
 
         The server keeps pinned everything before the date line (`date_line`): what changes, the
         date each day and the notes whenever the owner changes them, comes after it, so a change
         reads only those lines again, never the prompt and the tools.
         """
-        return self._system + date_line(self._today()) + self._folder + self._styled
+        index = self._index[1].text if owner and self._index is not None else ""
+        return self._system + date_line(self._today()) + self._folder + self._styled + index
+
+    def _follow_index(self) -> None:
+        """Work out the index of earlier sessions once a conversation, and keep it as it is.
+
+        Kept byte for byte while the conversation goes on, so a session started elsewhere does
+        not change the prompt in the middle of one; worked out again whenever the session
+        changes: forgotten, expired, or begun (one worked out at a prime, before the session had
+        an id, is worked out again for it, the same unless a session ended meanwhile).
+        """
+        session = self._memory.session
+        if self._index is not None and self._index[0] == session:
+            return
+        index = self._earlier(session)
+        changed = self._index is None or self._index[1].text != index.text
+        self._index = (session, index)
+        if changed:
+            self._fixed = tokens(self._instructions()) + self._schemas
+            self._set_budgets()
 
     def _follow_style(self) -> None:
         """Take up the style and notes the owner set since the last request (`jarvis.persona`).
@@ -1996,18 +2025,89 @@ class Agent:
             summarized=bool(self._memory.summary),
         )
 
-    def _keep_request(self, text: str, origin: Origin, pictures: Sequence[Picture]) -> None:
-        """Start the request's record in the session's transcript, with its pictures."""
-        if self._transcript is not None:
-            self._transcript.user(
-                self._session_id(),
-                text,
-                origin=origin.value,
-                pictures=[KeptPicture(p.name, p.mime, p.data) for p in pictures],
-            )
+    def _keep_request(
+        self,
+        session: str,
+        text: str,
+        source: tuple[Origin, Request, int],
+        pictures: Sequence[Picture],
+    ) -> None:
+        """Start the request's record in its session's transcript, with its pictures.
 
-    def _session_id(self) -> str:
-        """Return the session's transcript id, giving a conversation that has none a new one."""
+        With the owner's own words of it apart (`Request.words`) and how it came: scheduled,
+        begun by a note, or holding `pasted` characters (a paste of any length).
+        """
+        if self._transcript is None:
+            return
+        origin, request, pasted = source
+        self._transcript.user(
+            session,
+            text,
+            origin=origin.value,
+            words=request.words,
+            pictures=pictures,
+            how={"scheduled": request.scheduled, "noted": request.noted, "pasted": pasted},
+        )
+
+    def _open(
+        self,
+        started: float,
+        asked: tuple[str, Origin, Request],
+        shared: tuple[Sequence[Picture], Sequence[str]],
+        before: _Turn | None,
+    ) -> str:
+        """Bring the conversation up to date for a request; keep the request, return its session.
+
+        The conversation is expired and read again from the shared file first, so the request is
+        kept in the session it belongs to, and the index of earlier sessions is the one for this
+        conversation. A request begun anew in another mode (`before`) was kept once already and
+        stays in that session.
+        """
+        text, origin, request = asked
+        pictures, pasted = shared
+        if before is not None:  # the same request, begun anew: its conversation is already read
+            return before.session
+        self._expire(started)
+        self._take_shared(foreign=origin not in TRUSTED_ORIGINS)
+        session = self._bind_session(foreign=origin not in TRUSTED_ORIGINS)
+        self._follow_index()
+        self._read_digest = self._prompt_digest()  # what this request's first call starts with
+        self._keep_request(session, text, (origin, request, sum(map(len, pasted))), pictures)
+        return session
+
+    def _unseen(self, session: str) -> str:
+        """Answer a request with pictures the model cannot see, and keep that reply."""
+        self._audit.record("reply", text=PICTURES_OFF, seconds=0.0)
+        if self._transcript is not None:
+            self._transcript.reply(session, PICTURES_OFF, seconds=0.0)
+        return PICTURES_OFF
+
+    def _bind_session(self, *, foreign: bool) -> str:
+        """Return the transcript session a request is kept in, "" when none is kept (ADR 0036).
+
+        A request heard in PC audio (`foreign`) keeps nothing: not its words, the model's steps
+        or the reply.
+
+        Called once a request, after the conversation was expired and read again from the shared
+        file, so the id is the conversation's as the request finds it. A conversation without one
+        gets a new id; a shared one claims it under the file's lock (`Session.claim`), so the
+        voice and the chat starting together keep one session. Every record of the request uses
+        this id, even when the conversation is forgotten while it runs.
+        """
+        if self._transcript is None or foreign:
+            return ""  # what is heard in PC audio is a stranger's speech: never kept (ADR 0036)
+        shared = self._shared
+        for _ in range(CLAIM_TRIES):
+            if self._memory.session or shared is None:
+                break
+            try:
+                if shared.claim(self._memory):
+                    self._pulled = {id(turn): turn for turn in self._memory.turns}
+                    break
+            except OSError as exc:
+                log.warning("the shared conversation's session could not be claimed: %s", exc)
+                break
+            self._pull()  # the other side wrote first: its conversation, and its session
         if not self._memory.session:
             self._memory.session = new_session_id()
         return self._memory.session
@@ -2124,6 +2224,7 @@ class Agent:
         self._follow_mode()
         thinking = self._limits.thinking
         self._follow_style()  # the prompt the first request sends, style note and all
+        self._follow_index()
         self._read_digest = self._prompt_digest()
         began = self._clock()
         try:
@@ -2379,7 +2480,7 @@ class Agent:
                 work=work,
                 said=self._said(),
                 answered=self._shared.channel if self._shared is not None else "",
-                when=self._wall(),
+                when=turn.when,
             )
         )
         self._save_memory()
@@ -2538,6 +2639,7 @@ class Agent:
             date_line(self._today()),
             self._folder,
             self._style() + self._notes(),
+            self._index[1].text if self._index is not None else "",
             self._offered(()),
             None if thinking is None else thinking.effort,
         ]
@@ -2555,6 +2657,7 @@ class Agent:
             return False  # a request runs (a wake word spoken over it): it reads them itself
         try:
             self._follow_mode()  # another process may have switched the mode since
+            self._follow_index()
             if self._prompt_digest() == self._read_digest:
                 return False
             return self.prime()
@@ -2577,8 +2680,9 @@ class Agent:
         outside = self._outside_pastes(text, pasted)
         shown: dict[str, object] = {"pictures": [p.name for p in pictures]} if pictures else {}
         if outside:
-            whole = outside == [text]
-            shown["pasted"] = len(text) if whole else sum(len(paste) for paste in pasted)
+            shown["pasted"] = (
+                len(text) if outside == [text] else sum(len(paste) for paste in pasted)
+            )
         self._audit.record(
             "request",
             text=text,
@@ -2589,10 +2693,9 @@ class Agent:
             **({"source": "spoken"} if self._spoken else {}),
             **({"source": "note", "note": self._noted} if self._noted else {}),
         )
-        self._keep_request(text, origin, pictures)
+        session = self._open(started, (text, origin, request), shared, before)
         if pictures and not self._pictures:
-            self._audit.record("reply", text=PICTURES_OFF, seconds=0.0)
-            return PICTURES_OFF
+            return self._unseen(session)
         words = (
             f"{self._audio_note(delegated=request.delegated)} <heard>{inert(text)}</heard>"
             if foreign
@@ -2608,14 +2711,17 @@ class Agent:
                 text, self._registry.shortcuts(), self._names, reach=hooks.commands
             )
         )
-        self._expire(started)
-        self._take_shared(foreign=foreign)
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
         turn = _Turn(
             [
-                {"role": "system", "content": self._instructions()},
+                {
+                    "role": "system",
+                    "content": self._instructions(
+                        owner=request.owner_asked and not request.scheduled
+                    ),
+                },
                 *remembered,
                 {"role": "user", "content": content},
             ],
@@ -2627,6 +2733,8 @@ class Agent:
             request=request,
             thinking=self._limits.thinking,
             loaded=self._kept_groups(call=foreign) if remembered else (),
+            session=session,
+            when=before.when if before is not None else self._wall(),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         turn.public = foreign  # a request heard in PC audio is a stranger's words
@@ -2738,9 +2846,7 @@ class Agent:
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         if self._transcript is not None:
-            self._transcript.reply(
-                self._memory.session, reply, seconds=seconds, stopped=turn.stopped
-            )
+            self._transcript.reply(turn.session, reply, seconds=seconds, stopped=turn.stopped)
         return _Closed(reply, kept)
 
     def _settle(self, closed: _Closed, turn: _Turn, hooks: Hooks) -> str:
@@ -2759,6 +2865,8 @@ class Agent:
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
         if heard is not None:
             self._audit.record("reply_cut", heard=heard[:MAX_AUDIT_TEXT])
+            if self._transcript is not None:
+                self._transcript.heard(turn.session, heard)
             if kept is not None and any(t is kept for t in self._memory.turns):
                 kept.reply, kept.work = said, []
                 self._save_memory()
@@ -2929,7 +3037,7 @@ class Agent:
             self._audit.record("steered", text=words[:MAX_AUDIT_TEXT])
             if self._transcript is not None:
                 origin = (Origin.PC_AUDIO if turn.foreign else Origin.OWNER_SPEECH).value
-                self._transcript.user(self._memory.session, words, origin=origin, steering=True)
+                self._transcript.user(turn.session, words, origin=origin, steering=True)
             turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
             turn.steered.append(words)
             if turn.request is not None and not turn.foreign:
@@ -2945,6 +3053,15 @@ class Agent:
                 text=notice.text[:MAX_AUDIT_TEXT],
             )
             turn.messages.append({"role": "user", "content": f"{NOTED} {notice.text}"})
+            if self._transcript is not None:  # kept as the model read it; `words` are the owner's
+                self._transcript.user(
+                    turn.session,
+                    f"{NOTED} {notice.text}",
+                    origin=notice.origin.value,
+                    words="" if turn.foreign else notice.words,
+                    steering=True,
+                    how={"noted": notice.kind},
+                )
             turn.noted.append(notice.text)  # the note is not the owner's words, but `words` are
             if notice.words and turn.request is not None and not turn.foreign:
                 turn.request.added(notice.words)
@@ -3017,11 +3134,12 @@ class Agent:
         )
         if self._transcript is not None:
             self._transcript.assistant(
-                self._memory.session,
+                turn.session,
                 message,
                 step=step,
                 seconds=self._clock() - began,
                 mode=str(self._mode),
+                heard=turn.request is not None and Origin.PC_AUDIO.value in turn.request.outside,
             )
         calls = self._unique(objs(message.get("tool_calls")))
         if only_answer:
@@ -3154,7 +3272,7 @@ class Agent:
         with self._modes.answering():  # no mode switch restarts the model under this call
             message = self._model.chat(
                 [
-                    {"role": "system", "content": self._instructions()},
+                    {"role": "system", "content": self._instructions(owner=False)},
                     {"role": "user", "content": content},
                 ],
                 self._registry.tool_schemas() if forced else [],
@@ -3668,7 +3786,7 @@ class Agent:
         )
         if self._transcript is not None:
             self._transcript.tool_result(
-                self._memory.session,
+                turn.session,
                 str(call.get("id", "")),
                 name,
                 f"{result.text}{note}",

@@ -2,24 +2,30 @@
 
 import itertools
 import json
+import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from jarvis.operations import validate_args
+from jarvis import transcript
+from jarvis.operations import request_scope, validate_args
+from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.transcript import (
     CUT,
     MAX_BLOCK_CHARS,
     SESSION_ID,
-    Picture,
     Transcript,
     TranscriptSearch,
+    index_note,
     new_session_id,
     search,
     sessions,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 NOW = datetime(2026, 12, 1, 14, 6, 23, 650000, tzinfo=UTC)
 SESSION = "20261201-140446-b4766b"
@@ -104,7 +110,9 @@ def test_the_files_are_the_owners_only(tmp_path: Path) -> None:
     folder = tmp_path / "transcripts"
     kept = _transcript(folder)
 
-    kept.user(SESSION, "hi", origin="owner_speech", pictures=[Picture("a.png", "image/png", b"x")])
+    kept.user(
+        SESSION, "hi", origin="owner_speech", pictures=[Picture("a.png", "image/png", b"x", 1, 1)]
+    )
 
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert stat.S_IMODE((folder / f"{SESSION}.jsonl").stat().st_mode) == 0o600
@@ -114,7 +122,7 @@ def test_the_files_are_the_owners_only(tmp_path: Path) -> None:
 
 def test_a_picture_is_kept_once_and_named_by_the_record(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
-    picture = Picture("shot.png", "image/png", b"\x89PNG same bytes")
+    picture = Picture("shot.png", "image/png", b"\x89PNG same bytes", 1, 1)
 
     kept.user(SESSION, "look", origin="owner_speech", pictures=[picture])
     kept.user(SESSION, "again", origin="owner_speech", pictures=[picture])
@@ -186,7 +194,7 @@ def test_without_a_folder_records_are_kept_for_tests() -> None:
     assert kept.records[1]["parentUuid"] == kept.records[0]["uuid"]
 
 
-def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_as_a_files(
+def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_as_a_transcripts(
     tmp_path: Path,
 ) -> None:
     kept = _transcript(tmp_path)
@@ -196,9 +204,126 @@ def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_a
     finder.attach(lambda: SESSION)
     op = finder.operation()
 
-    result = op.run(validate_args(op, {"query": "trail"}))
+    with request_scope(foreign=False, words="what was that trail called"):
+        result = op.run(validate_args(op, {"query": "trail"}))
+        missing = op.run(validate_args(op, {"query": "kettle"}))
 
-    assert result.origin is Origin.FILE
+    assert result.origin is Origin.TRANSCRIPT
     assert "Ridge Loop" in result.text
     assert "what was that trail called" not in result.text
-    assert "No earlier session" in op.run(validate_args(op, {"query": "kettle"})).text
+    assert "No earlier session" in missing.text
+
+
+def test_the_index_names_earlier_sessions_by_their_first_request_as_data(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    trip = "plan a <b>trip</b> to the coast"
+    kept.user("20261130-090000-aaaaaa", trip, origin="owner_speech", words=trip)
+    kept.user("20261130-090000-aaaaaa", "and the hotel", origin="owner_speech", words="the hotel")
+    kept.user("20261201-090000-bbbbbb", "heard on a call", origin="pc_audio")
+    kept.user("20261201-090000-cccccc", "made before words were kept", origin="owner_speech")
+    kept.user(SESSION, "what is happening now", origin="owner_speech", words="happening now")
+    finder = TranscriptSearch(tmp_path)
+
+    index = finder.index(SESSION)
+
+    assert index.text.count("- ") == 1
+    assert "Dec 1: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in index.text
+    assert '<data origin="transcript">' in index.text
+    assert "now" not in index.text
+    assert index.sessions == {"20261130-090000-aaaaaa"}
+    assert not TranscriptSearch(tmp_path / "none").index("").text
+
+
+# --- writes and reads that cannot hurt (ADR 0036, 2026-12-01 amendment) ---
+
+
+def test_a_damaged_last_line_does_not_swallow_the_next_record(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.user(SESSION, "first", origin="owner_speech")
+    path = tmp_path / f"{SESSION}.jsonl"
+    with path.open("ab") as cut_off:
+        cut_off.write(b'{"type":"user","uuid":"cut-off-by-a-cra')  # a crash mid-write
+    kept.user(SESSION, "second", origin="owner_speech")
+
+    readable: list[str] = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        try:
+            readable.append(json.loads(line)["message"]["content"][0]["text"])
+        except ValueError:
+            continue
+    assert readable == ["first", "second"]
+
+
+def test_a_short_write_is_finished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = os.write
+    shortened: list[int] = []
+
+    def short(fd: int, data: bytes | memoryview) -> int:
+        if not shortened:
+            shortened.append(len(data))
+            return real(fd, bytes(data)[:10])
+        return real(fd, data)
+
+    monkeypatch.setattr(os, "write", short)
+    _transcript(tmp_path).user(SESSION, "a whole request", origin="owner_speech")
+    monkeypatch.undo()
+
+    assert shortened
+    (record,) = _lines(tmp_path / f"{SESSION}.jsonl")
+    assert record["message"] == {
+        "role": "user",
+        "content": [{"type": "text", "text": "a whole request"}],
+    }
+
+
+def test_a_record_holding_a_line_separator_is_found(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.tool_result(
+        SESSION, "c1", "web_read", "Ridge Loop\u2028is nine miles.", ok=True, origin="web"
+    )
+
+    assert [h.kind for h in search(tmp_path, "ridge")] == ["web_read result"]
+
+
+def test_search_and_the_index_read_no_linked_session_file(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _transcript(elsewhere).user(SESSION, "kettle", origin="owner_speech", words="kettle")
+    folder = tmp_path / "transcripts"
+    folder.mkdir()
+    (folder / f"{SESSION}.jsonl").symlink_to(elsewhere / f"{SESSION}.jsonl")
+
+    assert search(folder, "kettle") == []
+    assert not index_note(folder, skip="").text
+
+
+def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _transcript(tmp_path)
+    kept.tool_result("20261130-090000-aaaaaa", "c1", "x" * 500, "kettle", ok=True, origin="web")
+    kept.tool_result(SESSION, "c1", "web_read", "filler " * 400, ok=True, origin="web")
+    monkeypatch.setattr(transcript, "SEARCH_BYTES", 1000)
+
+    assert search(tmp_path, "kettle") == []  # the older file is past the budget
+    monkeypatch.undo()
+    (hit,) = search(tmp_path, "kettle")
+    assert len(hit.kind) <= transcript.MAX_KIND_CHARS
+
+
+def test_a_picture_kept_again_is_fresh_for_the_expiry(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    shot = Picture("shot.png", "image/png", b"\x89PNG", 1, 1)
+    kept.user(SESSION, "look", origin="owner_speech", pictures=[shot])
+    (picture,) = (tmp_path / "pictures").iterdir()
+    os.utime(picture, (1_000_000, 1_000_000))
+
+    kept.user(SESSION, "look again", origin="owner_speech", pictures=[shot])
+
+    assert picture.stat().st_mtime > 1_000_000
+
+
+def test_a_cleared_session_that_has_no_file_makes_none(tmp_path: Path) -> None:
+    _transcript(tmp_path).cleared(SESSION)
+
+    assert list(tmp_path.iterdir()) == []

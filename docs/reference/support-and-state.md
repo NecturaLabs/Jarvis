@@ -32,7 +32,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the chat archive, T3 Code's sessions, the two conversation files, the typed history, the shown pictures, the output recordings and the wake clips (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files, the typed history, the shown pictures, the output recordings and the wake clips (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `jsonutil.py`
 
@@ -128,7 +128,8 @@ audit log and Strata log under the state folder (the first two mode 0600); model
 `data_dir`. `paths.py` is the only module that knows the folder names. With `[channels] shared` on (the
 default) the voice service and the chat keep one conversation, 0600, in `conversation.json` under the state
 folder (ADR 0035); off, the voice keeps its own in memory only and drops it after `agent.memory_idle_s`, and the
-chat saves its own in `chat-conversation.json`. The model-file list is in
+chat saves its own in `chat-conversation.json`. Session transcripts are in `transcripts/` under the state folder
+(0700, files 0600, ADR 0036). The model-file list is in
 [models.md](../models.md).
 
 Jarvis's own JSON state files go through `statefile.StateFile`: owner-only, never through a link, size-capped,
