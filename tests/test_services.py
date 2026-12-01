@@ -984,3 +984,26 @@ def test_a_scaled_vector_in_both_option_lists_is_left_out_whole_when_off(tmp_pat
     assert "--control-vector-scaled" not in every
     assert not {str(tmp_path / "v.gguf"), "-0.5"} & set(every)
     assert "--vision" in every
+
+
+def _relative_model(tmp_path: Path) -> Config:
+    cfg = _config(tmp_path)
+    run = tmp_path / "install" / "strata-q4.json"
+    data = json.loads(run.read_text(encoding="utf-8"))
+    at = data["args"].index("--native") + 1
+    data["args"][at] = "models/q4.gguf"
+    run.write_text(json.dumps(data), encoding="utf-8")
+    return cfg
+
+
+def test_a_run_config_with_a_relative_model_path_is_refused_everywhere(tmp_path: Path) -> None:
+    # Every reader of the model (profile, unit, RAM guard, doctor) goes through the run config,
+    # so one refusal there is the same answer for all of them.
+    cfg = _relative_model(tmp_path)
+
+    with pytest.raises(services.StrataSetupError, match=r"models/q4\.gguf"):
+        services.read_run_config(cfg)
+    with pytest.raises(services.StrataSetupError, match="full path"):
+        services.strata_profile(cfg)
+    with pytest.raises(services.StrataSetupError, match="full path"):
+        services.strata_unit(cfg, tmp_path / "strata.env")

@@ -1,3 +1,6 @@
+import fcntl
+import os
+import threading
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -514,3 +517,115 @@ def test_the_t3_program_and_provider_are_one_plain_word_not_an_option(value: str
         config.AcpConfig(t3_command=value)
     with pytest.raises(ValueError, match="plain word"):
         config.AcpConfig(t3_provider=value)
+
+
+def _with(cfg: config.Config, section: str, **changes: object) -> config.Config:
+    part = getattr(cfg, section).model_copy(update=changes)
+    return cfg.model_copy(update={section: part})
+
+
+def test_a_save_with_a_base_writes_only_what_it_changed(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config.save(config.Config(), path)
+    start = config.load(path)
+    config.save(_with(start, "boundaries", bypass_consent=False), path)  # another command's save
+
+    config.save(_with(start, "audio", speech_speed=1.25), path, base=start)
+
+    saved = config.load(path)
+    assert saved.audio.speech_speed == pytest.approx(1.25)
+    assert saved.boundaries.bypass_consent is False
+
+
+def test_two_saves_that_change_different_entries_of_one_table_keep_both(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config.save(_with(config.Config(), "boundaries", classes={"web_fetch": "confirm"}), path)
+    start = config.load(path)
+    config.save(
+        _with(start, "boundaries", classes={"web_fetch": "confirm", "reddit_search": "deny"}),
+        path,
+        base=start,
+    )
+
+    config.save(
+        _with(start, "boundaries", classes={}), path, base=start
+    )  # web_fetch back as shipped
+
+    assert config.load(path).boundaries.classes == {"reddit_search": "deny"}
+
+
+def test_a_save_without_a_base_still_writes_the_whole_config(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config.save(_with(config.Config(), "boundaries", bypass_consent=False), path)
+
+    config.save(config.Config(), path)
+
+    assert config.load(path).boundaries.bypass_consent is True
+
+
+def test_a_save_that_changes_nothing_leaves_the_file_as_it_is(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("schema_version = 1\n# mine\n[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
+    start = config.load(path)
+    before = path.read_text(encoding="utf-8")
+
+    config.save(start, path, base=start)
+
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_saves_from_many_threads_each_keep_their_own_change(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config.save(config.Config(), path)
+    start = config.load(path)
+    changes = [
+        ("audio", {"speech_speed": 1.3}),
+        ("boundaries", {"bypass_consent": False}),
+        ("audio", {"listen_to_pc": True}),
+        ("audio", {"pc_audio_apps": ["discord"]}),
+    ]
+    barrier = threading.Barrier(len(changes))
+
+    def one(section: str, update: dict[str, Any]) -> None:
+        barrier.wait()
+        config.save(_with(start, section, **update), path, base=start)
+
+    threads = [threading.Thread(target=one, args=change) for change in changes]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    saved = config.load(path)
+    assert saved.audio.speech_speed == pytest.approx(1.3)
+    assert saved.boundaries.bypass_consent is False
+    assert saved.audio.listen_to_pc is True
+    assert saved.audio.pc_audio_apps == ["discord"]
+
+
+def test_a_save_holds_the_lock_from_the_read_to_the_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    config.save(config.Config(), path)
+    start = config.load(path)
+    held: list[bool] = []
+    real = config.write_atomic
+
+    def probe(target: Path, text: str, mode: int = 0o644) -> None:
+        other = os.open(config.lock_file(path), os.O_RDWR)
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            held.append(True)
+        else:
+            held.append(False)
+        finally:
+            os.close(other)
+        real(target, text, mode)
+
+    monkeypatch.setattr(config, "write_atomic", probe)
+
+    config.save(_with(start, "audio", speech_speed=1.2), path, base=start)
+
+    assert held == [True]

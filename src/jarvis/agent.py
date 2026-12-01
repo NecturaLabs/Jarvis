@@ -2927,7 +2927,14 @@ class Agent:
 
     @classmethod
     def _whole(cls, call: dict[str, Any]) -> bool:
-        """Whether a call's arguments arrived whole, as JSON the call can be read from."""
+        """Whether a call's arguments arrived whole, as JSON the call can be read from.
+
+        It is asked only of a message the length cap cut off, so a call with no arguments at all
+        was cut before they came: it is not read as a call without any.
+        """
+        raw = obj(call.get("function")).get("arguments")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return False
         try:
             cls._arguments(obj(call.get("function")))
         except ValueError, RecursionError:

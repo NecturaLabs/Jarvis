@@ -1888,6 +1888,22 @@ def test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write
     assert "call_cut" in _events(audit)
 
 
+@pytest.mark.parametrize("arguments", ["", None])
+def test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any(
+    arguments: str | None,
+) -> None:
+    counter = Counter()
+    cut = _call("shutdown", {})
+    cut["tool_calls"][0]["function"]["arguments"] = arguments
+    cut["finish_reason"] = "length"
+    model = ScriptedModel([cut, _say("I'll leave it.")])
+    agent, audit = _agent(model, [counter.op("shutdown")])
+
+    assert agent.handle("turn it all off", NO_CONFIRM) == "I'll leave it."
+    assert counter.runs == []
+    assert "call_cut" in _events(audit)
+
+
 def test_a_call_the_cap_cut_off_is_no_action_tried() -> None:
     """AG-9: it never ran, so it must not block switch_model or relax stay_quiet."""
     counter = Counter()

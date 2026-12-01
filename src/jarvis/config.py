@@ -1,5 +1,6 @@
 """`config.toml`: versioned, validated settings with documented defaults."""
 
+import fcntl
 import os
 import re
 import socket
@@ -1025,7 +1026,8 @@ class CodingChatConfig(_Section):
     """What coding mode changes for a typed request, laid over `[chat]`.
 
     Only these limits change: room for long, written programming work and more thinking.
-    Everything else stays as `[chat]` has it, and so does a limit taken out here (unset).
+    Everything else stays as `[chat]` has it, and so does a limit that ships unset here
+    (`None`: `memory_tokens`, `thinking_max`). A limit left out of the file takes the value shipped.
     `auto` lets the model move a typed request to coding mode itself when it is programming
     work, and back when that work is over.
     """
@@ -1421,11 +1423,77 @@ def _plain(item: object) -> object:
     return unwrap() if callable(unwrap) else item
 
 
-def save(config: Config, path: Path | None = None) -> None:
-    """Write the config file (not secret) in one step, so a reader never sees half of it."""
+def lock_file(path: Path | None = None) -> Path:
+    """Return the file whose lock makes saves of the config file one at a time."""
     target = path or paths.config_file()
+    return target.with_name(f".{target.name}.lock")
+
+
+def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseModel:
+    """Return `current` with what `config` changed from `base`, and nothing else.
+
+    A section is merged key by key, and so is a table (`boundaries.classes`): an entry `config`
+    did not touch keeps what `current` holds. Any other value `config` changed is taken whole.
+    """
+    updates: dict[str, object] = {}
+    for key in type(config).model_fields:
+        mine, was = getattr(config, key), getattr(base, key)
+        if mine == was:
+            continue
+        here = getattr(current, key)
+        if (
+            isinstance(mine, BaseModel)
+            and isinstance(was, BaseModel)
+            and isinstance(here, BaseModel)
+        ):
+            updates[key] = _changed(here, was, mine)
+        elif isinstance(mine, dict) and isinstance(was, dict) and isinstance(here, dict):
+            updates[key] = _changed_entries(
+                cast("dict[object, object]", here),
+                cast("dict[object, object]", was),
+                cast("dict[object, object]", mine),
+            )
+        else:
+            updates[key] = mine
+    return current.model_copy(update=updates)
+
+
+def _changed_entries(
+    current: dict[object, object], base: dict[object, object], config: dict[object, object]
+) -> dict[object, object]:
+    """Return `current` with the entries `config` added, changed or took out since `base`."""
+    merged = dict(current)
+    merged.update(
+        {key: value for key, value in config.items() if key not in base or base[key] != value}
+    )
+    for key in base:
+        if key not in config:
+            merged.pop(key, None)
+    return merged
+
+
+def save(config: Config, path: Path | None = None, *, base: Config | None = None) -> None:
+    """Write the config file (not secret) in one step, so a reader never sees half of it.
+
+    `base` is the config the caller started from. With it, only what `config` changed from `base`
+    is written, on top of what the file says now, so another command's save in between (a consent
+    switch, say) is not undone. The file is read, checked and written under one lock. Without
+    `base`, the file says exactly `config`; with it, a file that is not valid is refused as `load`
+    refuses it.
+    """
+    target = path or paths.config_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_file(target), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        text = target.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        text = ""
-    write_atomic(target, dumps(config, text))
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            text = target.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        if base is not None:
+            # Checked again whole: two saves may each be valid alone and not together.
+            merged = _changed(load(target), base, config)
+            config = Config.model_validate(merged.model_dump())
+        write_atomic(target, dumps(config, text))
+    finally:
+        os.close(fd)  # closing the file drops the lock
