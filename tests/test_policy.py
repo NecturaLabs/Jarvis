@@ -280,3 +280,19 @@ def test_a_yes_in_the_reply_language_is_a_yes(language: str, answer: str) -> Non
 )
 def test_a_near_miss_in_the_reply_language_stays_a_no(language: str, answer: str) -> None:
     assert not is_yes(answer, ("Jarvis",), language)
+
+
+@pytest.mark.parametrize("answer", ["si\u0301", "SI\u0301", "Si\u0301, claro"])
+def test_an_accent_typed_apart_from_its_letter_is_read_as_one(answer: str) -> None:
+    assert is_yes(answer, (), "es")
+
+
+def test_every_language_replies_can_be_in_has_its_own_yes_words_and_status_lines() -> None:
+    from jarvis import policy, speechlang  # ruff: ignore[import-outside-top-level] - the tables, not the API
+
+    others = set(speechlang.LANGUAGES) - {""}
+    assert set(policy._YES_IN) == others  # pyright: ignore[reportPrivateUsage]
+    assert set(speechlang.STATUS_LINES) == others
+    assert all(
+        set(lines) == {"undone", "maybe", "not_all"} for lines in speechlang.STATUS_LINES.values()
+    )

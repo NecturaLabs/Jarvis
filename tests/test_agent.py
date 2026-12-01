@@ -6759,3 +6759,23 @@ def test_a_reply_in_another_language_after_everything_worked_is_left_as_it_is() 
     agent, _ = _agent(model, [counter.op("pause")], language="es")
 
     assert agent.handle("pause", NO_CONFIRM) == "Pausado."
+
+
+def test_an_english_claim_of_nothing_done_is_caught_with_replies_in_another_language() -> None:
+    # The model may answer in English whatever the language; the English check still reads it,
+    # and what replaces a claim made again is said in the reply language.
+    model = ScriptedModel([_say("I paused it."), _say("I paused it, really.")])
+    agent, audit = _agent(model, [], language="es")
+
+    reply = agent.handle("pause", NO_CONFIRM)
+
+    assert "claimed_without_action" in _events(audit)
+    assert reply == STATUS_LINES["es"]["undone"]
+
+
+def test_an_uncertain_outcome_in_another_language_says_it_may_not_have_gone_through() -> None:
+    model = ScriptedModel([_call("send"), _say("Enviado.")])
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op], language="es")
+
+    assert agent.handle("send it", NO_CONFIRM) == f"Enviado. {STATUS_LINES['es']['maybe']}"

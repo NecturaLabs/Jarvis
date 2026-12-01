@@ -227,8 +227,10 @@ _LONGEST_YES = 6
 def _spoken_words(text: str) -> list[str]:
     """Return the words of `text` in lower case: letters with their marks, split at anything else.
 
-    A vowel sign or accent written as its own mark (Devanagari's) stays in its word.
+    A vowel sign or accent written as its own mark (Devanagari's) stays in its word, and an
+    accent typed apart from its letter is joined to it first (NFC), as the yes words are written.
     """
+    text = unicodedata.normalize("NFC", text)
     kept = (ch if ch.isalpha() or unicodedata.category(ch).startswith("M") else " " for ch in text)
     return "".join(kept).casefold().split()
 

@@ -500,16 +500,14 @@ def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
         turn.lost.append(name)
 
 
-def _with_status(reply: str, turn: _Turn, language: str) -> str:
-    """Return a reply in `language` with Jarvis's own word on an action that did not go through.
+def _with_status(reply: str, turn: _Turn, lines: Mapping[str, str]) -> str:
+    """Return a reply with Jarvis's own word on an action that did not go through.
 
     The checks on what a reply claims read English only, so after an action that failed, was
-    refused or may not have gone through, the reply ends with a sentence that says so in the
-    reply's language (`speechlang.STATUS_LINES`), whatever it claims (practices audit A-05).
+    refused or may not have gone through, a reply in another language ends with a sentence that
+    says so in that language (`lines`, from `speechlang.STATUS_LINES`), whatever it claims
+    (practices audit A-05).
     """
-    lines = STATUS_LINES.get(language)
-    if lines is None:
-        return reply
     if turn.uncertain:
         status = lines["maybe"]
     elif _missed(turn):
@@ -3283,14 +3281,17 @@ class Agent:
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
-        if language := self._language():
-            return _with_status(reply, turn, language)  # the claim checks read English only
+        # The claim checks read English: a reply in another language passes them and gets
+        # Jarvis's own word on what did not go through in that language instead (A-05).
+        lines = STATUS_LINES.get(self._language())
         if turn.succeeded and not turn.uncertain:
-            return self._partial(turn, reply)
+            return self._partial(turn, reply) if lines is None else _with_status(reply, turn, lines)
         if not claims_action(_report_of(reply)):
-            return reply
+            return reply if lines is None else _with_status(reply, turn, lines)
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
+            if lines is not None:
+                return lines["maybe" if turn.uncertain else "undone"]
             return MAYBE_DONE if turn.uncertain else UNDONE
         turn.nudged = True
         self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
