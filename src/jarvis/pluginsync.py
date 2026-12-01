@@ -2,12 +2,14 @@
 
 Jarvis follows the latest of each repository, never a pinned version. A marketplace (and a plugin
 that lives in a repository of its own) is cloned once, shallow, and later fast-forwarded to the
-default branch's newest commit. Git never runs anything from the repository: hooks are off, only
-https is allowed, links are not written (so none can point outside the folder), submodules are
-not fetched, and Git reads none of the owner's own configuration. Jarvis starts Git only through
-the launcher the CLI gives it (`cli.launch_for_update`), as `jarvis update` does.
+default branch's newest commit that has waited `plugins.cooldown_days` since Jarvis first saw it
+(`pluginheads.py`), or that the owner accepted with `jarvis plugins review`. Git never runs
+anything from the repository: hooks are off, only https is allowed, links are not written (so
+none can point outside the folder), submodules are not fetched, and Git reads none of the owner's
+own configuration. Jarvis starts Git only through the launcher the CLI gives it
+(`cli.launch_for_update`), as `jarvis update` does.
 
-Each change is audited with the commit before and after.
+Each change is audited with the commit before and after and the files that changed.
 """
 
 import contextlib
@@ -16,11 +18,14 @@ import os
 import re
 import shutil
 import sys
+import time
+import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from jarvis import config, paths, plugins
+from jarvis import config, paths, pluginheads, plugins
 from jarvis.audit import AuditLog, last_event
 from jarvis.update import UpdateError
 
@@ -34,6 +39,8 @@ CLONE_S = 180
 GIT_S = 60
 FETCH_DEPTH = 100  # enough history to see that a new commit builds on the one held
 MAX_CLONE_BYTES = 50 * 2**20  # a repository bigger than this (`.git` included) is not used
+MAX_AUDITED_FILES = 100  # changed file names one audit event lists (it says how many there were)
+MAX_REVIEW_CHARS = 30_000  # of skill text changes `jarvis plugins review` shows for one repository
 _OTHERS_WRITE = 0o022
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
@@ -83,10 +90,13 @@ class Change:
     """What one download or update did to one repository."""
 
     name: str
-    action: Literal["downloaded", "updated", "current", "failed"]
+    action: Literal["downloaded", "updated", "current", "held", "failed"]
     before: str = ""
     after: str = ""
     error: str = ""
+    files: tuple[str, ...] = ()  # updated: every file that changed between the two commits
+    skill_files: tuple[str, ...] = ()  # updated: those of them the loader reads as skills
+    until: float = 0.0  # held: when the next commit may be used (seconds since the epoch)
 
     def line(self) -> str:
         """Return the line `jarvis plugins update` prints for it."""
@@ -97,8 +107,45 @@ class Change:
                 return f"{self.name}: {self.before[:12]} → {self.after[:12]}"
             case "current":
                 return f"{self.name}: up to date at {self.after[:12]}"
+            case "held":
+                return (
+                    f"{self.name}: new commit {self.after[:12]} is held until "
+                    f"{_when(self.until)}; `jarvis plugins review` shows what changed"
+                )
             case "failed":
                 return f"{self.name}: failed ({self.error})"
+
+    def audit(self) -> dict[str, object]:
+        """Return the fields of the audit event that records it."""
+        fields: dict[str, object] = {
+            "name": self.name,
+            "result": self.action,
+            "before": self.before,
+            "after": self.after,
+            "error": self.error,
+        }
+        if self.action == "updated":
+            fields |= {
+                "files": list(self.files[:MAX_AUDITED_FILES]),
+                "files_total": len(self.files),
+                "skill_files": list(self.skill_files[:MAX_AUDITED_FILES]),
+            }
+        if self.action == "held":
+            fields["until"] = _when(self.until)
+        return fields
+
+
+def _when(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+@dataclass(slots=True)
+class Follow:
+    """What moving a repository to a newer commit needs: the heads seen, the wait and the clock."""
+
+    heads: pluginheads.Heads
+    wait_s: float
+    clock: Callable[[], float]
 
 
 def _env() -> dict[str, str]:
@@ -240,10 +287,46 @@ def _partial(destination: Path) -> Path:
     return destination.parent / f".{destination.name}.partial"
 
 
+def _checkout(git: Git, partial: Path, commit: str, abort_when: Callable[[], bool]) -> None:
+    """Put the clone in `partial` at `commit` (detached), fetching it first if the clone lacks it.
+
+    Git failing, or the repository not having `commit`, raises `PluginError`.
+    """
+    if git.run(partial, "cat-file", "-e", f"{commit}^{{commit}}")[0]:
+        git.read(
+            partial,
+            "fetch",
+            "--depth",
+            str(FETCH_DEPTH),
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--quiet",
+            "--",
+            "origin",
+            commit,
+            timeout=CLONE_S,
+            abort_when=abort_when,
+        )
+    git.read(
+        partial,
+        "checkout",
+        "--quiet",
+        "--detach",
+        commit,
+        "--",
+        timeout=CLONE_S,
+        abort_when=abort_when,
+    )
+
+
 def _fill(
-    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, depth: int
+    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, commit: str
 ) -> str:
-    """Clone `url` into `partial`, judge it and return its commit.
+    """Clone `url` into `partial`, judge it and return its commit: `commit` when one is named.
+
+    The newest commit alone is cloned, or with a `commit` the newest `FETCH_DEPTH` ones, and the
+    named one is checked out whatever the newest is, so what is used is the commit that was judged
+    ready and never one that arrived since.
 
     Raises:
         PluginError: Git failed, or the copy is too big or did not pass `check`.
@@ -258,7 +341,7 @@ def _fill(
             partial.parent,
             "clone",
             "--depth",
-            str(depth),
+            str(FETCH_DEPTH if commit else 1),
             "--filter=blob:limit=1m",
             "--no-recurse-submodules",
             "--single-branch",
@@ -274,6 +357,13 @@ def _fill(
         if too_big():
             raise PluginError(msg) from None
         raise
+    if commit and git.head(partial)[0] != commit:
+        try:
+            _checkout(git, partial, commit, too_big)
+        except PluginError:
+            if too_big():
+                raise PluginError(msg) from None
+            raise
     if too_big():
         raise PluginError(msg)
     _only_yours(partial)
@@ -283,9 +373,12 @@ def _fill(
 
 
 def _download(
-    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, depth: int
+    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, commit: str = ""
 ) -> str:
     """Clone `url` into the new folder `partial`, check it and return its commit.
+
+    With `commit` the copy is at that commit, which must be among the newest `FETCH_DEPTH` or
+    reachable by name; without, it is at the newest.
 
     A copy bigger than `MAX_CLONE_BYTES` or failing `check` is refused and removed.
 
@@ -296,7 +389,7 @@ def _download(
     _prepare(partial.parent)
     shutil.rmtree(partial, ignore_errors=True)
     try:
-        return _fill(git, url, partial, check, depth)
+        return _fill(git, url, partial, check, commit)
     except PluginError, OSError:
         shutil.rmtree(partial, ignore_errors=True)
         raise
@@ -315,7 +408,7 @@ def _clone(
         OSError: a folder or permission could not be set, or the move failed.
     """
     partial = _partial(destination)
-    commit = _download(git, url, partial, check, depth=1)
+    commit = _download(git, url, partial, check)
     try:
         partial.rename(destination)
     except OSError:
@@ -324,51 +417,101 @@ def _clone(
     return commit
 
 
-def _replace(git: Git, folder: Path, partial: Path, before: str) -> str:
-    """Swap the new copy in `partial` for `folder`, if it builds on the commit `before`.
-
-    Returns the new commit, which is `before` when nothing changed (the copy is then dropped).
+def _builds_on(git: Git, partial: Path, folder: Path, before: str, after: str) -> None:
+    """Check that the commit `after` in `partial` builds on the commit `before` held in `folder`.
 
     Raises:
-        PluginError: the new commit does not build on `before`.
+        PluginError: it does not.
     """
-    after = git.head(partial)[0]
-    if after == before:
-        shutil.rmtree(partial, ignore_errors=True)
-    elif git.run(partial, "merge-base", "--is-ancestor", before, after)[0]:
+    if git.run(partial, "merge-base", "--is-ancestor", before, after)[0]:
         msg = (
             f"upstream no longer builds on {before[:12]} (rewritten, or over {FETCH_DEPTH} "
             f"commits ahead); delete {folder} and update again"
         )
         raise PluginError(msg)
-    else:
-        _swap(folder, partial)
-    return after
 
 
-def _refresh(
-    git: Git, folder: Path, url: str, check: Callable[[Path], None] | None = None
-) -> tuple[str, str]:
-    """Move a downloaded repository to the newest commit of its default branch.
+def _changed(git: Git, partial: Path, before: str, after: str) -> tuple[tuple[str, ...], ...]:
+    """Return the files that differ between two commits, and which of them are skill files."""
+    out = git.read(partial, "diff", "--name-only", "-z", "--no-renames", before, after, "--")
+    names = tuple(sorted(name for name in out.split("\0") if name))
+    return names, tuple(name for name in names if plugins.is_skill_file(name))
 
-    The newest commit is cloned into a new folder beside the old one, checked, and only then
-    swapped in, so what is read is always the old copy whole or the new one whole. Returns the
-    commit it was at and the one it is at now.
+
+def _replace(
+    git: Git, folder: Path, partial: Path, before: str
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """Swap the new copy in `partial` for `folder`, if it builds on the commit `before`.
+
+    Returns the new commit and the files that changed, with the skill files among them. The new
+    commit is `before` when nothing changed (the copy is then dropped). One that does not build on
+    `before` raises `PluginError`.
+    """
+    after = git.head(partial)[0]
+    if after == before:
+        shutil.rmtree(partial, ignore_errors=True)
+        return after, (), ()
+    _builds_on(git, partial, folder, before, after)
+    files, skill_files = _changed(git, partial, before, after)
+    _swap(folder, partial)
+    return after, files, skill_files
+
+
+def _remote_head(git: Git, folder: Path, url: str) -> str:
+    """Return the commit `url` names as its newest.
 
     Raises:
-        PluginError: the clone failed, or the new commit does not build on the old one.
+        PluginError: the remote could not be asked or did not name a commit.
+    """
+    named = git.read(folder.parent, "ls-remote", "--", url, "HEAD").split()[:1]
+    if not named or not pluginheads.is_commit(named[0]):
+        msg = "the remote did not name its newest commit"
+        raise PluginError(msg)
+    return named[0]
+
+
+def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one repository: what it is called, where, from where
+    git: Git,
+    name: str,
+    folder: Path,
+    url: str,
+    check: Callable[[Path], None] | None,
+    follow: Follow,
+) -> Change:
+    """Move a downloaded repository to the newest commit that has waited long enough.
+
+    The remote's newest commit is noted as seen now (its wait never restarts), and the commit moved
+    to is the newest seen one that has waited `follow.wait_s` or was accepted: that may be an older
+    commit than the remote's, and with none the repository is held, nothing is downloaded and the
+    change says when one will be allowed. The commit is cloned into a new folder beside the old
+    one, checked, and only then swapped in, so what is read is always the old copy whole or the new
+    one whole.
+
+    Raises:
+        PluginError: the remote or the clone failed, or the commit does not build on the old one.
         OSError: a folder or permission could not be set, or the swap failed.
     """
     before = git.head(folder)[0]
-    if git.read(folder.parent, "ls-remote", "--", url, "HEAD").split()[:1] == [before]:
-        return before, before  # the remote has not moved: nothing is downloaded
+    head = _remote_head(git, folder, url)
+    if head == before:
+        follow.heads.clear(url)  # nothing is waiting
+        return Change(name, "current", before, before)
+    now = follow.clock()
+    follow.heads.see(url, head, now)
+    target, until = follow.heads.choose(url, before, now, follow.wait_s)
+    if not target:
+        return Change(name, "held", before, head, until=until)
     partial = _partial(folder)
-    _download(git, url, partial, check, depth=FETCH_DEPTH)
+    _download(git, url, partial, check, target)
     try:
-        return before, _replace(git, folder, partial, before)
+        after, files, skill_files = _replace(git, folder, partial, before)
     except PluginError, OSError:
         shutil.rmtree(partial, ignore_errors=True)
         raise
+    follow.heads.moved(url, target)
+    if after == before:
+        return Change(name, "current", before, before)
+    return Change(name, "updated", before, after, files=files, skill_files=skill_files)
 
 
 def _old(folder: Path) -> Path:
@@ -425,22 +568,21 @@ def _locked() -> Generator[None]:
         os.close(fd)
 
 
-def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from where, whether to fetch news
+def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from where, whether to move it on
     git: Git,
     name: str,
     folder: Path,
     url: str,
     *,
-    update: bool,
+    follow: Follow | None = None,
     check: Callable[[Path], None] | None = None,
 ) -> Change:
-    """Download a repository when it is missing, else (with `update`) move it to the newest."""
+    """Download a repository when it is missing, else (with `follow`) move it to the newest."""
     try:
         if folder.exists() or folder.is_symlink():
-            if not update:
+            if follow is None:
                 return Change(name, "current", after=git.head(folder)[0])
-            before, after = _refresh(git, folder, url, check)
-            return Change(name, "current" if before == after else "updated", before, after)
+            return _refresh(git, name, folder, url, check, follow)
         return Change(name, "downloaded", after=_clone(git, url, folder, check))
     except (PluginError, OSError) as error:
         return Change(name, "failed", error=plugins.tidy(str(error), 200))
@@ -466,15 +608,19 @@ def _wanted(settings: config.PluginsConfig, root: Path) -> Iterable[tuple[str, P
                 yield ref, folder, entry.source.url, False
 
 
-def sync(
+def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run Git, the log, whether to update
     settings: config.PluginsConfig,
     data_dir: Path,
     launch: Launch,
     audit: AuditLog,
     *,
     update: bool,
+    clock: Callable[[], float] = time.time,
 ) -> list[Change]:
     """Download what the enabled plugins call for that is missing and, with `update`, update it.
+
+    An update takes a repository's newest commit only after `settings.cooldown_days` since `clock`
+    first saw it, or once the owner accepted it; until then the repository is held.
 
     Nothing is done, and nothing fetched, while no plugin is enabled.
 
@@ -488,20 +634,36 @@ def sync(
     root = plugins.plugins_root(data_dir)
     with _locked():
         plugins.recover_folders(root)
+        follow = (
+            Follow(pluginheads.load(root), settings.cooldown_days * pluginheads.DAY_S, clock)
+            if update
+            else None
+        )
+        urls: set[str] = set()
         for name, folder, url, market in _wanted(settings, root):
+            urls.add(url)
             change = _bring(
-                git, name, folder, url, update=update, check=_is_marketplace if market else None
+                git, name, folder, url, follow=follow, check=_is_marketplace if market else None
             )
             changes.append(change)
-            audit.record(
-                "plugin",
-                name=name,
-                result=change.action,
-                before=change.before,
-                after=change.after,
-                error=change.error,
-            )
+            audit.record("plugin", **change.audit())
+        if follow is not None:
+            follow.heads.keep_only(urls)
+            _save_heads(root, follow.heads)
     return changes
+
+
+def _save_heads(root: Path, heads: pluginheads.Heads) -> None:
+    """Write the heads seen into the plugins folder.
+
+    Raises:
+        PluginError: they could not be written.
+    """
+    try:
+        pluginheads.save(root, heads)
+    except OSError as error:
+        msg = f"could not record the commits seen ({error.strerror})"
+        raise PluginError(msg) from error
 
 
 def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
@@ -517,7 +679,7 @@ def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
     for change in changes:
         if change.action == "failed":
             print(f"jarvis: plugin {change.line()}", file=sys.stderr)
-        elif change.action != "current":
+        elif change.action not in {"current", "held"}:  # a held one is audited and in `doctor`
             print(f"jarvis: plugin {change.line()}")
 
 
@@ -612,6 +774,179 @@ def _update(cfg: config.Config, launch: Launch) -> int:
     return int(any(change.action == "failed" for change in changes))
 
 
+def _shown(text: str) -> str:
+    """Return `text` with every control and invisible-format character shown as `?`.
+
+    What a repository's text and file names say reaches only the owner's terminal, and a terminal
+    obeys escape sequences, so none is passed on.
+    """
+    return "".join(
+        "?" if unicodedata.category(ch) in {"Cc", "Cf"} and ch not in "\n\t" else ch for ch in text
+    )
+
+
+def _compare(
+    git: Git, folder: Path, url: str, before: str, head: str
+) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+    """Return the files that differ between the installed `before` and the remote's `head`.
+
+    Also the skill files among them and the text changes in those. The commit is cloned beside
+    the installed copy for the comparison and the clone is removed again. A commit that does not
+    build on the installed one, or a Git failure, raises `PluginError`.
+    """
+    partial = _partial(folder)
+    try:
+        _download(git, url, partial, None, head)
+        _builds_on(git, partial, folder, before, head)
+        files, skill_files = _changed(git, partial, before, head)
+        diff = git.read(
+            partial,
+            *("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"),
+            *(before, head, "--", plugins.SKILL_PATHSPEC),
+        )
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    return files, skill_files, diff
+
+
+def _review_one(  # ruff: ignore[too-many-arguments] - one repository: what it is called, where, from where
+    git: Git, name: str, folder: Path, url: str, follow: Follow, *, accept: bool
+) -> dict[str, Any]:
+    """Return what one repository's waiting commit changes in the skill text.
+
+    With `accept` the next update takes that commit at once. Nothing in the commit is run or read
+    as instructions, and what it says is only shown. A comparison that fails is a row with an
+    `error` and accepts nothing.
+    """
+    before = git.head(folder)[0]
+    row: dict[str, Any] = {"name": name, "installed": before, "state": "current"}
+    now = follow.clock()
+    try:
+        head = _remote_head(git, folder, url)
+        if head == before:
+            follow.heads.clear(url)
+            return row
+        follow.heads.see(url, head, now)
+        files, skill_files, diff = _compare(git, folder, url, before, head)
+    except (PluginError, OSError) as error:
+        return row | {"state": "failed", "error": plugins.tidy(str(error), 200)}
+    first = follow.heads.first_seen(url, head) or now
+    shown = _shown(diff)
+    row |= {
+        "state": "held",
+        "waiting": head,
+        "first_seen": _when(first),
+        "eligible": _when(first + follow.wait_s),
+        "files": [_shown(file) for file in files],
+        "skill_files": [_shown(file) for file in skill_files],
+        "diff": shown[:MAX_REVIEW_CHARS],
+        "diff_cut": len(shown) > MAX_REVIEW_CHARS,
+        "accepted": accept,
+    }
+    if accept:
+        follow.heads.accept(url, head, now)
+    return row
+
+
+def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, the log, which one, whether to accept
+    cfg: config.Config,
+    launch: Launch,
+    audit: AuditLog,
+    *,
+    only: str | None = None,
+    accept: bool = False,
+    clock: Callable[[], float] = time.time,
+) -> list[dict[str, Any]]:
+    """Return what the commit waiting in each downloaded repository (or in `only`) changes.
+
+    Each row has the repository's `name`, its `state` (`current`, `held` or `failed`) and, when a
+    commit waits, its skill text changes and the names of the files that changed. With `accept`
+    the next update takes each waiting commit at once. Nothing is changed otherwise.
+
+    Raises:
+        PluginError: another update is running, no such repository is wanted, or the record could
+            not be written.
+    """
+    git = Git(launch)
+    root = plugins.plugins_root(cfg.data_dir)
+    rows: list[dict[str, Any]] = []
+    with _locked():
+        plugins.recover_folders(root)
+        follow = Follow(
+            pluginheads.load(root), cfg.plugins.cooldown_days * pluginheads.DAY_S, clock
+        )
+        known: list[str] = []
+        for name, folder, url, _market in _wanted(cfg.plugins, root):
+            known.append(name)
+            if (only is None or only == name) and folder.is_dir():
+                row = _review_one(git, name, folder, url, follow, accept=accept)
+                rows.append(row)
+                if row.get("accepted"):
+                    audit.record(
+                        "plugin",
+                        name=name,
+                        result="accepted",
+                        before=row["installed"],
+                        after=row["waiting"],
+                    )
+        if only is not None and only not in known:
+            msg = f"no repository named {only} (jarvis plugins lists them: {', '.join(known)})"
+            raise PluginError(msg)
+        _save_heads(root, follow.heads)
+    return rows
+
+
+def _show(row: dict[str, Any]) -> None:
+    """Print one review row for a person."""
+    installed = row["installed"][:12]
+    match row["state"]:
+        case "current":
+            print(f"{row['name']}: nothing waits, it is at {installed}")
+        case "failed":
+            print(f"{row['name']}: could not be reviewed ({row['error']})", file=sys.stderr)
+        case _:
+            print(
+                f"{row['name']}: {installed} → {row['waiting'][:12]}, "
+                f"first seen {row['first_seen']}, used from {row['eligible']}"
+            )
+            others = [file for file in row["files"] if file not in row["skill_files"]]
+            print(
+                f"  {len(row['files'])} files changed, {len(row['skill_files'])} of them skills"
+                + (f"; others (never read or run): {', '.join(others[:20])}" if others else "")
+            )
+            print("  skill text changes:" if row["diff"] else "  no skill text changed")
+            for line in row["diff"].splitlines():
+                print(f"    {line}")
+            if row["diff_cut"]:
+                print(f"    … cut after {MAX_REVIEW_CHARS} characters")
+            if row["accepted"]:
+                print("  accepted: the next `jarvis plugins update` takes it")
+            else:
+                print(
+                    f"  `jarvis plugins review {row['name']} --accept` takes it at the next update"
+                )
+
+
+def _review(args: Namespace, cfg: config.Config, launch: Launch) -> int:
+    if not cfg.plugins.enabled:
+        print("No plugin is enabled, so there is nothing to review.")
+        args.plugin_reviews = []
+        return 0
+    try:
+        rows = review(
+            cfg, launch, AuditLog(paths.audit_file()), only=args.target, accept=args.accept
+        )
+    except PluginError as error:
+        print(f"jarvis: {error}", file=sys.stderr)
+        return 1
+    args.plugin_reviews = rows
+    if not rows:
+        print("No plugin repository is downloaded yet; `jarvis plugins update` downloads them.")
+    for row in rows:
+        _show(row)
+    return int(any(row["state"] == "failed" for row in rows))
+
+
 def _save(**changes: object) -> None:
     """Write `[plugins]` settings into the config file, leaving the rest of it as it is."""
     current = config.load()
@@ -657,9 +992,7 @@ def _find(
     fetched: list[str] = []
     for spec in (*have, *missing):
         if spec in missing:
-            change = _bring(
-                git, spec, folder(spec), plugins.address(spec), update=False, check=_is_marketplace
-            )
+            change = _bring(git, spec, folder(spec), plugins.address(spec), check=_is_marketplace)
             if change.action == "failed":
                 failures.append(f"{spec}: {change.error}")
                 audit.record("plugin", name=spec, result="failed", error=change.error)
@@ -696,7 +1029,7 @@ def _fetch_for(
             folder = plugins.plugins_root(cfg.data_dir).joinpath(
                 *plugins.plugin_parts(spec, entry.source)
             )
-            change = _bring(git, ref, folder, entry.source.url, update=False)
+            change = _bring(git, ref, folder, entry.source.url)
             if change.action == "failed":
                 raise PluginError(change.error)
         audit.record("plugin", name=ref, result="installed")
@@ -780,19 +1113,29 @@ def _uninstall(ref: str, cfg: config.Config) -> int:
     return 0
 
 
+def _change_plugin(args: Namespace, cfg: config.Config, launch: Launch) -> int:
+    """Run `jarvis plugins install` or `uninstall`."""
+    if not args.target or not _REF.fullmatch(args.target):
+        print(f"jarvis: {args.action} takes PLUGIN@MARKETPLACE", file=sys.stderr)
+        return 2
+    if args.action == "install":
+        return _install(args.target, cfg, launch)
+    return _uninstall(args.target, cfg)
+
+
 def command(args: Namespace, launch: Launch) -> int:
-    """Run `jarvis plugins`: list, install, uninstall or update."""
+    """Run `jarvis plugins`: list, install, uninstall, update or review."""
     cfg = config.load()
+    if args.accept and args.action != "review":
+        print("jarvis: --accept belongs to `jarvis plugins review`", file=sys.stderr)
+        return 2
     match args.action:
+        case "review":
+            return _review(args, cfg, launch)
         case "update":
             return _update(cfg, launch)
         case "install" | "uninstall":
-            if not args.target or not _REF.fullmatch(args.target):
-                print(f"jarvis: {args.action} takes PLUGIN@MARKETPLACE", file=sys.stderr)
-                return 2
-            if args.action == "install":
-                return _install(args.target, cfg, launch)
-            return _uninstall(args.target, cfg)
+            return _change_plugin(args, cfg, launch)
         case _:
             return _list(cfg, launch)
 
@@ -813,6 +1156,14 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
             notes.append(
                 f"note plugin {row['source']} could not be updated at {last.get('ts')}: "
                 f"{last.get('error', 'unknown')}"
+            )
+    root = plugins.plugins_root(cfg.data_dir)
+    for name, _folder, _url, _market in _wanted(cfg.plugins, root):
+        last = last_event(paths.audit_file(), "plugin", name=name)
+        if last and last.get("result") == "held":
+            notes.append(
+                f"note plugin {name}: commit {str(last.get('after'))[:12]} is held until "
+                f"{last.get('until')}; `jarvis plugins review` shows what changed"
             )
     notes.append(
         "note plugin updates: "

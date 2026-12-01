@@ -1269,6 +1269,9 @@ class PluginsConfig(_Section):
     # the owner's own list, for skills that are no use to Jarvis, as `plugin:skill`.
     hide: Annotated[list[SkillRef], Field(max_length=60)] = Field(default_factory=list[str])
     auto_update: bool = True
+    # Days a repository's new commit waits, counted from when Jarvis first saw it (never from the
+    # commit's own date), before its text is used; `jarvis plugins review --accept` ends the wait.
+    cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
 class Config(_Section):

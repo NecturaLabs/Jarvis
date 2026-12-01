@@ -249,7 +249,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("speed", "show or set how fast Jarvis speaks (1.0 is normal)"),
             ("voice", "list the voices Jarvis can speak with, or switch to one"),
             ("pc-audio", "let Jarvis take requests from PC audio (Discord by default)"),
-            ("plugins", "list, install, uninstall and update skill plugins"),
+            ("plugins", "list, install, uninstall, update and review skill plugins"),
         ),
     ),
     (
@@ -317,8 +317,11 @@ _DETAILS = {
         "With no argument, lists the marketplaces set under [plugins] in the config and what "
         "each holds. `install` enables a plugin (downloading its marketplace first), `uninstall` "
         "disables it, and `update` moves what is enabled to the newest commit of its "
-        "repository. Nothing is downloaded while no plugin is enabled. Jarvis uses only a "
-        "plugin's skills; its hooks, commands, agents, MCP servers and scripts are never run."
+        "repository that has waited out the cooldown set in the config since Jarvis first saw "
+        "it; `review` shows the skill text such a waiting commit changes and `review --accept` "
+        "takes it at the next update. Nothing is downloaded while no plugin is enabled. Jarvis "
+        "uses only a plugin's skills; its hooks, commands, agents, MCP servers and scripts are "
+        "never run."
     ),
     "pc-audio": (
         "With no argument and no option, shows the settings. --apps and --all-output change "
@@ -580,18 +583,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="on: runs; ask: asks first; key: needs the confirm key; off: not offered; "
         "default: as Jarvis ships it",
     )
-    made["plugins"].add_argument(
+    _plugins_options(made["plugins"])
+    _pc_audio_options(made["pc-audio"])
+    return parser
+
+
+def _plugins_options(plugins: argparse.ArgumentParser) -> None:
+    plugins.add_argument(
         "action",
         nargs="?",
-        choices=["list", "install", "uninstall", "update"],
+        choices=["list", "install", "uninstall", "update", "review"],
         default="list",
         help="what to do",
     )
-    made["plugins"].add_argument(
-        "target", nargs="?", metavar="PLUGIN@MARKETPLACE", help="install and uninstall: the plugin"
+    plugins.add_argument(
+        "target",
+        nargs="?",
+        metavar="PLUGIN@MARKETPLACE",
+        help="install and uninstall: the plugin; review: the repository, as `update` names it",
     )
-    _pc_audio_options(made["pc-audio"])
-    return parser
+    plugins.add_argument(
+        "--accept",
+        action="store_true",
+        help="review: take the waiting commit at the next update without waiting out the cooldown",
+    )
 
 
 def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
@@ -4692,7 +4707,9 @@ def _agent_tools(args: argparse.Namespace) -> dict[str, object]:
 
 
 # Commands whose answer has fields of its own; any other command's answer carries its lines.
-def _agent_plugins(_args: argparse.Namespace) -> dict[str, object]:
+def _agent_plugins(args: argparse.Namespace) -> dict[str, object]:
+    if args.action == "review":
+        return {"reviews": args.plugin_reviews}
     return {"marketplaces": pluginsync.inventory(config.load(), launch_for_update)}
 
 

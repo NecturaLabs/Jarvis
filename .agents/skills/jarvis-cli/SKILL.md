@@ -40,7 +40,7 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 | `voice` | `voice`, `voices` (catalogue entries with `id`, `accent`, `gender`, `grade`, `about`, `current`), including configured RVC voices |
 | `consent` | `consent` (`bypassed` or `asks`), `said` |
 | `archive` | `path`, `transcripts`, `user_recordings`, `jarvis_recordings` |
-| `plugins` | `marketplaces` (each `source`, `downloaded`, `name`, `commit`, `date`, `refused`, and `plugins` with `name`, `description`, `enabled`, `skills`, `ignored`) |
+| `plugins` | `marketplaces` (each `source`, `downloaded`, `name`, `commit`, `date`, `refused`, and `plugins` with `name`, `description`, `enabled`, `skills`, `ignored`); after `plugins review`, `reviews` (each `name`, `state` `current`, `held` or `failed`, `installed`, and for a held one `waiting`, `first_seen`, `eligible`, `files`, `skill_files`, `diff`, `diff_cut`, `accepted`; a failed one `error`) |
 
 `acp`, `chat`, `logs`, `run`, `ask`, `speech-test` and `spotify-login` wait on a person or follow a live
 stream: with `--agent` they do nothing and answer `exit` 2. Read the journal with

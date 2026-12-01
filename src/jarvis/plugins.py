@@ -44,6 +44,10 @@ if TYPE_CHECKING:
 PLUGINS_DIR = "plugins"
 MARKETPLACE_FILE = (".claude-plugin", "marketplace.json")
 SKILL_FILE = "SKILL.md"
+# The files the loader reads for a skill, as a Git path filter and as a test of one path: every
+# `skills/<name>/SKILL.md` of a repository, at its top or inside a plugin's folder.
+SKILL_PATHSPEC = f":(glob)**/skills/*/{SKILL_FILE}"
+_SKILL_PATH = re.compile(rf"(?:.*/)?skills/[^/]+/{re.escape(SKILL_FILE)}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _RELATIVE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 _FRONT = re.compile(r"\A---\n(?P<head>.*?)\n---[ \t]*(?:\n(?P<body>.*))?\Z", re.DOTALL)
@@ -112,6 +116,11 @@ class Marketplace:
     def entry(self, name: str) -> Entry | None:
         """Return the plugin called `name`, if the marketplace lists it."""
         return next((entry for entry in self.entries if entry.name == name), None)
+
+
+def is_skill_file(path: str) -> bool:
+    """Return whether the repository path `path` is a file whose text becomes a plugin skill."""
+    return _SKILL_PATH.fullmatch(path) is not None
 
 
 def tidy(text: str, limit: int) -> str:

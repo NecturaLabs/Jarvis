@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A plugin repository's new commit now waits `plugins.cooldown_days` (7 by default, 0 to 90) before its skills
+  are used, counted from when Jarvis first saw it, not from the commit's date; the installed text stays in use,
+  the held update is audited and shown by `jarvis doctor`. `jarvis plugins review [NAME]` shows the skill text
+  the waiting commit changes, and `--accept` takes it at the next update. Every plugin update in the audit log
+  now names the files that changed and which of them are skills. This amends ADR 0027.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis import app, cli, config, osskills, paths, plugins, pluginsync, skills
+from jarvis import app, cli, config, osskills, paths, pluginheads, plugins, pluginsync, skills
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
@@ -60,6 +61,7 @@ def settings(**fields: object) -> PluginsConfig:
     base: dict[str, object] = {
         "marketplaces": ["acme/market"],
         "enabled": ["tidy@market"],
+        "cooldown_days": 0,  # the tests of the wait set their own
     }
     return PluginsConfig.model_validate(base | fields)
 
@@ -189,6 +191,7 @@ def test_the_default_settings_enable_nothing() -> None:
     plugins_config = Config().plugins
 
     assert plugins_config.enabled == []
+    assert plugins_config.cooldown_days == 7
     assert plugins_config.marketplaces == ["NecturaLabs/jarvis-plugins"]
     assert plugins_config.always_on.chat == plugins_config.always_on.voice == []
     assert plugins_config.always_on.coding == []
@@ -217,6 +220,9 @@ def test_the_default_settings_enable_nothing() -> None:
         {"enabled": ["../x@y"]},
         {"always_on": {"chat": ["noplugin"]}},
         {"always_on_args": {"a:b": "line\nbreak"}},
+        {"cooldown_days": -1},
+        {"cooldown_days": 91},
+        {"cooldown_days": "soon"},
     ],
 )
 def test_a_bad_plugin_setting_is_refused(fields: dict[str, object]) -> None:
@@ -707,6 +713,9 @@ class FakeGit:
         self.repos: dict[str, dict[str, str]] = {}
         self.commits: dict[str, str] = {}
         self.history: dict[str, list[str]] = {}
+        self.dates: dict[str, str] = {}  # the date a commit claims, by commit
+        self.snapshots: dict[tuple[str, str], dict[str, str]] = {}
+        self.beyond_depth: set[str] = set()  # commits a clone lacks until they are fetched by name
         self.calls: list[tuple[tuple[str, ...], dict[str, str]]] = []
         self.fail: set[str] = set()
         self.rewritten: set[str] = set()
@@ -716,6 +725,7 @@ class FakeGit:
         self.repos[url] = dict(files)
         self.commits[url] = commit
         self.history.setdefault(url, []).append(commit)
+        self.snapshots[url, commit] = dict(files)
 
     def __call__(
         self,
@@ -750,14 +760,76 @@ class FakeGit:
                 return self.done(args, "fatal: unable to access", 128)
             return self.done(args, f"{self.commits[words[-2]]}\tHEAD")
         if words[0] == "log":
-            out = f"{known} 2026-11-25T10:00:00+00:00"
+            out = f"{known} {self.dates.get(known, '2026-11-25T10:00:00+00:00')}"
         elif words[0] == "rev-parse":
             out = known if words[-1] == "HEAD" else self.commits[url]
         elif words[0] == "merge-base":
             code = int(words[-2] not in self.history[url] or url in self.rewritten)
         else:
+            return self.answer_more(args, words, cwd, url)
+        return self.done(args, out, code)
+
+    def answer_more(
+        self, args: tuple[str, ...], words: tuple[str, ...], cwd: Path, url: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Answer what an update to an older commit and a review ask.
+
+        Raises:
+            AssertionError: a command no test expects.
+        """
+        held = cwd / ".git"
+        out, code = "", 0
+        if words[0] == "cat-file":
+            commit = words[-1].removesuffix("^{commit}")
+            lacking = commit in self.beyond_depth and commit not in self.fetched(held)
+            code = int(lacking or commit not in self.history[url])
+        elif words[0] == "fetch":
+            if words[-1] not in self.history[url]:
+                return self.done(args, "fatal: not our ref", 128)
+            self.add_fetched(held, words[-1])
+        elif words[0] == "checkout":
+            self.check_out(cwd, url, words[-2])
+        elif words[0] == "diff":
+            out = self.fake_diff(url, words)
+        else:
             raise AssertionError(words)
         return self.done(args, out, code)
+
+    @staticmethod
+    def fetched(held: Path) -> set[str]:
+        path = held / "fetched"
+        return set(path.read_text(encoding="utf-8").split()) if path.exists() else set()
+
+    def add_fetched(self, held: Path, commit: str) -> None:
+        write(held, {"fetched": " ".join(self.fetched(held) | {commit})})
+
+    def check_out(self, cwd: Path, url: str, commit: str) -> None:
+        """Put the files of `commit` in the working tree, as a detached checkout does."""
+        for child in cwd.iterdir():
+            if child.name == ".git":
+                continue
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        write(cwd, self.snapshots[url, commit])
+        write(cwd, {".git/commit": commit})
+
+    def fake_diff(self, url: str, words: tuple[str, ...]) -> str:
+        """Answer `git diff` between two commits: the changed names, or the skill files' text."""
+        names_only = "--name-only" in words
+        before_at, after_at = (-3, -2) if names_only else (-4, -3)
+        old, new = self.snapshots[url, words[before_at]], self.snapshots[url, words[after_at]]
+        changed = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+        if names_only:
+            return "\0".join(changed)
+        return "".join(
+            f"diff --git a/{name} b/{name}\n"
+            + "".join(f"-{line}\n" for line in old.get(name, "").splitlines())
+            + "".join(f"+{line}\n" for line in new.get(name, "").splitlines())
+            for name in changed
+            if plugins.is_skill_file(name)
+        )
 
     def fake_clone(
         self, args: tuple[str, ...], url: str, destination: str
@@ -794,11 +866,27 @@ def audit_rows() -> list[dict[str, object]]:
     return [row for line in lines if (row := json.loads(line))["event"] == "plugin"]
 
 
+class Clock:
+    """A clock the tests set, in days since the first run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.days = 0.0
+
+    def __call__(self) -> float:
+        return 1_800_000_000 + self.days * pluginheads.DAY_S
+
+
 def run_sync(
-    git: FakeGit, data: Path, *, update: bool, **fields: object
+    git: FakeGit, data: Path, *, update: bool, clock: Clock | None = None, **fields: object
 ) -> list[pluginsync.Change]:
     return pluginsync.sync(
-        settings(**fields), data, git, AuditLog(paths.audit_file()), update=update
+        settings(**fields),
+        data,
+        git,
+        AuditLog(paths.audit_file()),
+        update=update,
+        **({} if clock is None else {"clock": clock}),
     )
 
 
@@ -1720,3 +1808,610 @@ def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
     saved = config.load()
     assert not saved.boundaries.bypass_consent
     assert saved.plugins.enabled == ["tidy@market"]
+
+
+# --- a new commit waits before it is used ---------------------------------------------------------
+
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+NEW = ("skills/new/SKILL.md", skill_text("new", "New."))
+NEWER = ("skills/newer/SKILL.md", skill_text("newer", "Newer."))
+WAIT = 7
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+def installed_commit(data: Path) -> str:
+    return (folder(data) / ".git" / "commit").read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def waiting(git: FakeGit, data: Path, clock: Clock) -> Clock:
+    """The marketplace is downloaded at `A`; what comes after waits seven days."""
+    config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT)))
+    run_sync(git, data, update=False, clock=clock)
+    return clock
+
+
+def update(git: FakeGit, data: Path, clock: Clock) -> pluginsync.Change:
+    (change,) = run_sync(git, data, update=True, clock=clock, cooldown_days=WAIT)
+    return change
+
+
+def accept(git: FakeGit, data: Path, clock: Clock) -> list[dict[str, object]]:
+    return pluginsync.review(
+        Config(data_dir=data, plugins=settings(cooldown_days=WAIT)),
+        git,
+        AuditLog(paths.audit_file()),
+        accept=True,
+        clock=clock,
+    )
+
+
+def test_a_fresh_commit_is_not_used_before_its_cooldown(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    git.calls.clear()
+
+    change = update(git, data, waiting)
+    waiting.days = WAIT - 0.1
+    again = update(git, data, waiting)
+
+    for held in (change, again):
+        assert (held.action, held.before, held.after) == ("held", A, B)
+    assert installed_commit(data) == A
+    assert {s.name for s in plugins.load(settings(), data).skills} == {"tidy:style"}
+    assert not any("clone" in c for c, _ in git.calls)  # nothing was downloaded
+    row = audit_rows()[-1]
+    assert (row["result"], row["before"], row["after"]) == ("held", A, B)
+    assert row["until"] == "2027-01-22 08:00 UTC"  # seven days after it was first seen
+    assert "held until 2027-01-22 08:00 UTC" in change.line()
+
+
+def test_a_commit_is_used_after_its_cooldown(git: FakeGit, data: Path, waiting: Clock) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+
+    waiting.days = WAIT
+    change = update(git, data, waiting)
+
+    assert (change.action, change.before, change.after) == ("updated", A, B)
+    assert "tidy:new" in {s.name for s in plugins.load(settings(), data).skills}
+
+
+def test_the_wait_counts_from_when_the_commit_was_first_seen_not_from_its_date(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.dates[B] = "1999-01-01T00:00:00+00:00"  # an author can claim any date
+    git.publish(URL, market_files(NEW), B)
+
+    change = update(git, data, waiting)
+
+    assert change.action == "held"
+    assert installed_commit(data) == A
+
+
+def test_a_newer_head_seen_later_does_not_restart_the_older_ones_wait(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    waiting.days = 3
+    git.publish(URL, market_files(NEW, NEWER), C)
+    assert update(git, data, waiting).action == "held"
+
+    waiting.days = 8  # B has waited eight days, C five
+    change = update(git, data, waiting)
+
+    assert (change.action, change.after) == ("updated", B)  # older than the remote's newest
+    assert {s.name for s in plugins.load(settings(), data).skills} == {"tidy:style", "tidy:new"}
+    waiting.days = 9
+    assert update(git, data, waiting).action == "held"  # C is still waiting
+    waiting.days = 10.5
+    assert update(git, data, waiting).action == "updated"
+    assert installed_commit(data) == C
+
+
+def test_a_head_seen_again_keeps_its_first_clock(git: FakeGit, data: Path, waiting: Clock) -> None:
+    git.publish(URL, market_files(NEW), B)
+    for day in (0, 2, 4, 6):
+        waiting.days = day
+        assert update(git, data, waiting).action == "held"
+
+    waiting.days = WAIT
+
+    assert update(git, data, waiting).action == "updated"
+
+
+def test_a_commit_the_owner_accepted_is_used_at_once(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+
+    (row,) = accept(git, data, waiting)
+    change = update(git, data, waiting)
+
+    assert row["accepted"] is True
+    assert (change.action, change.after) == ("updated", B)
+    assert [r["result"] for r in audit_rows()][-3:] == ["held", "accepted", "updated"]
+    git.publish(URL, market_files(NEW), C)
+    assert update(git, data, waiting).action == "held"  # the acceptance was for that commit only
+
+
+def test_accepting_an_older_commit_leaves_a_newer_one_waiting(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    accept(git, data, waiting)
+    git.publish(URL, market_files(NEW, NEWER), C)
+    waiting.days = 1
+
+    change = update(git, data, waiting)
+
+    assert (change.action, change.after) == ("updated", B)
+    assert update(git, data, waiting).action == "held"
+
+
+def test_a_cooldown_of_zero_uses_the_newest_commit_at_once(git: FakeGit, data: Path) -> None:
+    run_sync(git, data, update=False)
+    git.publish(URL, market_files(NEW), B)
+
+    (change,) = run_sync(git, data, update=True, cooldown_days=0)
+
+    assert (change.action, change.after) == ("updated", B)
+
+
+def test_a_first_download_is_not_held(git: FakeGit, data: Path) -> None:
+    (change,) = run_sync(git, data, update=True, cooldown_days=30)
+
+    assert (change.action, change.after) == ("downloaded", A)
+
+
+def test_a_remote_that_goes_back_to_the_installed_commit_leaves_nothing_waiting(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    git.commits[URL] = A
+    assert update(git, data, waiting).action == "current"
+    git.commits[URL] = B
+    waiting.days = WAIT  # B was forgotten when it went away: its wait starts again
+
+    assert update(git, data, waiting).action == "held"
+
+
+def test_a_commit_older_than_the_clone_is_fetched_by_name(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    waiting.days = 3
+    git.publish(URL, market_files(), C)
+    update(git, data, waiting)
+    git.beyond_depth.add(B)  # a busy repository: B is further back than the clone reaches
+    waiting.days = 8
+
+    change = update(git, data, waiting)
+
+    assert (change.action, change.after) == ("updated", B)
+    assert any("fetch" in c for c, _ in git.calls)
+
+
+def test_a_commit_that_cannot_be_fetched_fails_and_keeps_the_installed_copy(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    waiting.days = 3
+    git.publish(URL, market_files(), C)
+    update(git, data, waiting)
+    git.beyond_depth.add(B)
+    git.history[URL].remove(B)  # the host no longer serves it
+    waiting.days = 8
+
+    change = update(git, data, waiting)
+
+    assert change.action == "failed"
+    assert installed_commit(data) == A
+    assert list(folder(data).parent.iterdir()) == [folder(data)]
+
+
+def test_a_remote_that_names_no_commit_fails_without_downloading(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.commits[URL] = "not a commit"
+    git.calls.clear()
+
+    change = update(git, data, waiting)
+
+    assert change.action == "failed"
+    assert "did not name its newest commit" in change.error
+    assert not any("clone" in c for c, _ in git.calls)
+
+
+# --- the record of what was seen ----------------------------------------------------------------
+
+
+def record_text(seen: object, accepted: object = ()) -> str:
+    return json.dumps({"urls": {URL: {"seen": seen, "accepted": accepted}}})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "not json",
+        "[]",
+        "null",
+        '{"urls": []}',
+        json.dumps({"urls": {URL: []}}),
+        record_text([["b", 1]]),
+        record_text([[B, "now"]]),
+        record_text([[B, -5]]),
+        record_text([[B, True]]),
+        record_text([[B, 1, 2]]),
+        record_text([], B),
+        record_text([], ["../x"]),
+        "{" * 5000,
+        "x" * (pluginheads.MAX_BYTES + 1),
+        json.dumps({"urls": {f"u{n}": {"seen": [], "accepted": []} for n in range(70)}}),
+    ],
+)
+def test_a_damaged_record_is_ignored_and_the_wait_starts_again(
+    git: FakeGit, data: Path, waiting: Clock, text: str
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    record = data / "plugins" / pluginheads.FILE
+    record.write_text(text, encoding="utf-8")
+    waiting.days = WAIT
+
+    change = update(git, data, waiting)  # B's own record is gone, so it counts as seen just now
+
+    assert change.action == "held"
+    assert installed_commit(data) == A
+    assert [c for c, _ in pluginheads.load(data / "plugins").seen[URL]] == [B]
+
+
+def test_a_record_others_can_write_is_not_trusted(git: FakeGit, data: Path, waiting: Clock) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    record = data / "plugins" / pluginheads.FILE
+    assert record.stat().st_mode & 0o777 == 0o600
+    record.chmod(0o666)
+    waiting.days = WAIT
+
+    assert update(git, data, waiting).action == "held"
+
+
+def test_a_record_that_is_a_link_is_not_followed(
+    git: FakeGit, data: Path, waiting: Clock, tmp_path: Path
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    real = tmp_path / "elsewhere.json"
+    real.write_text((data / "plugins" / pluginheads.FILE).read_text(encoding="utf-8"))
+    real.chmod(0o600)
+    (data / "plugins" / pluginheads.FILE).unlink()
+    (data / "plugins" / pluginheads.FILE).symlink_to(real)
+    waiting.days = WAIT
+
+    assert update(git, data, waiting).action == "held"
+
+
+def test_the_record_is_written_whole_and_for_the_owner_alone(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+
+    seen = pluginheads.load(data / "plugins")
+
+    assert [c for c, _ in seen.seen[URL]] == [B]
+    assert sorted(p.name for p in (data / "plugins").iterdir()) == [
+        pluginheads.FILE,
+        "marketplaces",
+    ]
+    assert (data / "plugins" / pluginheads.FILE).stat().st_mode & 0o777 == 0o600
+
+
+def test_the_record_keeps_the_newest_twenty_heads_of_a_repository() -> None:
+    heads = pluginheads.Heads()
+    for n in range(pluginheads.MAX_PER_URL + 5):
+        heads.see(URL, f"{n:040x}", float(n))
+
+    assert [when for _, when in heads.seen[URL]] == [float(n) for n in range(5, 25)]
+    again = pluginheads.Heads.parse(heads.text())
+    assert again.seen == heads.seen
+
+
+def test_a_repository_no_longer_wanted_is_forgotten(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    heads = pluginheads.load(data / "plugins")
+    heads.see("https://github.com/acme/gone.git", C, 1.0)
+    pluginheads.save(data / "plugins", heads)
+
+    update(git, data, waiting)
+
+    assert list(pluginheads.load(data / "plugins").seen) == [URL]
+
+
+def test_a_record_that_cannot_be_written_is_said(
+    git: FakeGit, data: Path, waiting: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(pluginheads.os, "fsync", refuse)
+
+    with pytest.raises(pluginsync.PluginError, match="could not record the commits seen"):
+        update(git, data, waiting)
+
+
+# --- what an update changed ---------------------------------------------------------------------
+
+
+def test_an_update_is_audited_with_the_files_that_changed_and_the_skill_files_among_them(
+    git: FakeGit, data: Path
+) -> None:
+    run_sync(git, data, update=False)
+    git.publish(
+        URL,
+        market_files(
+            NEW,
+            ("skills/style/SKILL.md", skill_text(body="# style\n\nNew rules.\n")),
+            ("hooks/hooks.json", "{}"),
+            ("README.md", "hello"),
+        ),
+        B,
+    )
+
+    (change,) = run_sync(git, data, update=True)
+
+    names = ["README.md", "hooks/hooks.json", "skills/new/SKILL.md", "skills/style/SKILL.md"]
+    assert change.files == tuple(names)
+    assert change.skill_files == ("skills/new/SKILL.md", "skills/style/SKILL.md")
+    row = audit_rows()[-1]
+    assert row["files"] == names
+    assert row["files_total"] == len(names)
+    assert row["skill_files"] == ["skills/new/SKILL.md", "skills/style/SKILL.md"]
+
+
+def test_the_files_an_audit_event_lists_are_capped_but_counted(git: FakeGit, data: Path) -> None:
+    run_sync(git, data, update=False)
+    extra = pluginsync.MAX_AUDITED_FILES + 30
+    git.publish(URL, market_files(*((f"junk/{n:03}.txt", "x") for n in range(extra)), NEW), B)
+
+    run_sync(git, data, update=True)
+
+    row = audit_rows()[-1]
+    assert len(cast("list[str]", row["files"])) == pluginsync.MAX_AUDITED_FILES
+    assert row["files_total"] == extra + 1
+    assert row["skill_files"] == ["skills/new/SKILL.md"]
+
+
+def test_what_counts_as_a_skill_file_matches_what_the_loader_reads() -> None:
+    assert plugins.is_skill_file("skills/a/SKILL.md")
+    assert plugins.is_skill_file("plugins/tidy/skills/a/SKILL.md")
+    for other in (
+        "skills/a/README.md",
+        "skills/SKILL.md",
+        "skills/a/b/SKILL.md",
+        "hooks/skills/a/skill.md",
+        "myskills/a/SKILL.md",
+        "SKILL.md",
+    ):
+        assert not plugins.is_skill_file(other)
+
+
+# --- the review ---------------------------------------------------------------------------------
+
+
+def review_of(
+    git: FakeGit, data: Path, clock: Clock, *, only: str | None = None
+) -> list[dict[str, object]]:
+    return pluginsync.review(
+        Config(data_dir=data, plugins=settings(cooldown_days=WAIT)),
+        git,
+        AuditLog(paths.audit_file()),
+        only=only,
+        clock=clock,
+    )
+
+
+def test_the_review_shows_the_skill_text_that_changed_and_only_that(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(
+        URL,
+        market_files(
+            NEW,
+            ("skills/style/SKILL.md", skill_text(body="# style\n\nNew rules.\n")),
+            ("hooks/hooks.json", '{"secret": "hook text"}'),
+            ("README.md", "readme text"),
+            ("scripts/go.sh", "echo script text"),
+        ),
+        B,
+    )
+    waiting.days = 2
+
+    (row,) = review_of(git, data, waiting)
+
+    assert (row["state"], row["installed"], row["waiting"]) == ("held", A, B)
+    assert row["skill_files"] == ["skills/new/SKILL.md", "skills/style/SKILL.md"]
+    assert row["files"] == [
+        "README.md",
+        "hooks/hooks.json",
+        "scripts/go.sh",
+        "skills/new/SKILL.md",
+        "skills/style/SKILL.md",
+    ]
+    diff = str(row["diff"])
+    assert "+New rules." in diff
+    assert "+  New." in diff
+    assert "-Rules." in diff
+    for other in ("hook text", "readme text", "script text"):
+        assert other not in diff
+    assert row["first_seen"] == "2027-01-17 08:00 UTC"
+    assert row["eligible"] == "2027-01-24 08:00 UTC"
+    assert row["accepted"] is False
+    assert installed_commit(data) == A  # nothing moved
+    assert list(folder(data).parent.iterdir()) == [folder(data)]  # the comparison copy is gone
+    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    shown = next(w for w in asked if w[0] == "diff" and "--name-only" not in w)
+    assert shown[-2:] == ("--", plugins.SKILL_PATHSPEC)
+    assert "--no-ext-diff" in shown
+    assert "--no-textconv" in shown
+
+
+def test_the_review_cleans_what_a_repository_says_before_it_is_shown(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    flip = chr(0x202E)  # right-to-left override
+    hostile = skill_text(body=f"# style\n\nok\x1b]0;owned\x07{flip}evil\x9b2J\n")
+    git.publish(URL, market_files(("skills/style/SKILL.md", hostile), ("a\x1b[31mb.txt", "x")), B)
+
+    (row,) = review_of(git, data, waiting)
+
+    shown = str(row["diff"]) + "".join(cast("list[str]", row["files"]))
+    assert "\x1b" not in shown
+    assert "\x07" not in shown
+    assert flip not in shown
+    assert "\x9b" not in shown
+    assert "+ok?]0;owned??evil?2J" in str(row["diff"])
+
+
+def test_the_review_says_when_nothing_waits_and_names_only_wanted_repositories(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    (row,) = review_of(git, data, waiting)
+    assert (row["state"], row["name"]) == ("current", "acme/market")
+
+    with pytest.raises(pluginsync.PluginError, match="no repository named nope"):
+        review_of(git, data, waiting, only="nope")
+
+
+def test_the_review_of_a_rewritten_history_is_a_failure_and_accepts_nothing(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    git.rewritten.add(URL)
+
+    rows = accept(git, data, waiting)
+
+    assert [(r["state"], "no longer builds" in str(r["error"])) for r in rows] == [("failed", True)]
+    waiting.days = 1
+    assert update(git, data, waiting).action == "held"
+    assert list(folder(data).parent.iterdir()) == [folder(data)]
+
+
+def test_the_review_only_notes_the_commit_as_seen_and_does_not_restart_its_wait(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    waiting.days = 1
+    review_of(git, data, waiting)  # the review is the first to see B
+    waiting.days = 3
+    review_of(git, data, waiting)
+
+    waiting.days = 1 + WAIT
+
+    assert update(git, data, waiting).action == "updated"
+
+
+# --- the commands -------------------------------------------------------------------------------
+
+
+def test_the_review_command_prints_the_changes_and_accept_takes_them(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT)))
+    run_sync(cli_git, data, update=False)
+    cli_git.publish(URL, market_files(NEW, ("README.md", "readme text")), B)
+
+    assert cli.main(["plugins", "review"]) == 0
+
+    out = capsys.readouterr().out
+    assert f"acme/market: {A[:12]} → {B[:12]}" in out
+    assert "2 files changed, 1 of them skills; others (never read or run): README.md" in out
+    assert "    +  New." in out
+    assert "readme text" not in out
+    assert "`jarvis plugins review acme/market --accept`" in out
+    assert cli.main(["plugins", "update"]) == 0
+    assert "held until" in capsys.readouterr().out
+
+    assert cli.main(["plugins", "review", "acme/market", "--accept"]) == 0
+    assert "accepted: the next `jarvis plugins update` takes it" in capsys.readouterr().out
+    assert cli.main(["plugins", "update"]) == 0
+    assert f"{A[:12]} → {B[:12]}" in capsys.readouterr().out
+
+
+def test_the_review_agent_format_has_the_changes_in_one_line(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT)))
+    run_sync(cli_git, data, update=False)
+    cli_git.publish(URL, market_files(NEW), B)
+
+    assert cli.main(["plugins", "review", "--agent"]) == 0
+
+    (line,) = capsys.readouterr().out.strip().splitlines()
+    answer = json.loads(line)
+    assert (answer["command"], answer["ok"], answer["exit"]) == ("plugins", True, 0)
+    (row,) = answer["reviews"]
+    assert (row["name"], row["state"], row["waiting"]) == ("acme/market", "held", B)
+    assert row["skill_files"] == ["skills/new/SKILL.md"]
+    assert "marketplaces" not in answer
+
+
+def test_accept_belongs_to_review_and_a_review_needs_an_enabled_plugin(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings()))
+    assert cli.main(["plugins", "update", "--accept"]) == 2
+    assert "--accept belongs to `jarvis plugins review`" in capsys.readouterr().err
+
+    config.save(Config(data_dir=data))
+    assert cli.main(["plugins", "review"]) == 0
+    assert "nothing to review" in capsys.readouterr().out
+    assert cli.main(["plugins", "review", "--agent"]) == 0
+    assert json.loads(capsys.readouterr().out)["reviews"] == []
+    assert cli_git.calls == []
+
+
+@pytest.mark.usefixtures("waiting")
+def test_the_automatic_update_stays_quiet_about_a_held_commit(
+    git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    cfg = Config(data_dir=data, plugins=settings(cooldown_days=WAIT))
+
+    pluginsync.update_all(cfg, git, AuditLog(paths.audit_file()))
+
+    assert capsys.readouterr() == ("", "")
+    assert audit_rows()[-1]["result"] == "held"
+
+
+def test_doctor_says_a_commit_is_held_until_it_is_accepted_or_used(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    cfg = Config(data_dir=data, plugins=settings(cooldown_days=WAIT))
+
+    held = "\n".join(pluginsync.doctor_notes(cfg, git))
+    assert f"plugin acme/market: commit {B[:12]} is held until 2027-01-22 08:00 UTC" in held
+    assert "jarvis plugins review" in held
+
+    accept(git, data, waiting)
+    assert "is held" not in "\n".join(pluginsync.doctor_notes(cfg, git))
