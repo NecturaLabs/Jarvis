@@ -9,6 +9,7 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .coverage
+.hypothesis/
 htmlcov/
 
 # Agent worktrees and scratch

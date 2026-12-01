@@ -20,6 +20,8 @@ known-first-party = ["jarvis"]
 # "tools/legacy.py" = ["C901"]
 # The checks in tools/ are command-line scripts run by path, not a package.
 "tools/*.py" = ["INP001"]
+# The fuzz harnesses are scripts run by path, like the tools.
+"fuzz/*.py" = ["INP001"]
 # Fixtures several test modules import by name (pytest's pythonpath), like the tests themselves.
 "tests/strata_fixture.py" = ["INP001"]
 "tests/scripted_model.py" = ["INP001"]

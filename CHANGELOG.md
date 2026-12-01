@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
+  every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
+  them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
+  half-written reply reads as a start of its words at every cut. Atheris fuzz harnesses for the same three in
+  `fuzz/`, run for a minute on every push and pull request and for ten minutes a week by the Fuzz workflow.
 - CI runs the unit tests under branch coverage, prints the coverage table, and fails when
   the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls
   below the floor recorded in `pyproject.toml` (`tools/check_coverage.py`). Nothing is uploaded.

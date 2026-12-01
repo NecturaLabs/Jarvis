@@ -823,6 +823,8 @@ The SearXNG container (`deploy/searxng/`, AGPL-3.0-or-later) is a separate progr
 its image is pinned by digest.
 
 The development group adds coverage 7.17.5 (Apache-2.0; branch coverage in CI, `tools/check_coverage.py`), with no
-dependencies of its own. Every other
+dependencies of its own; Hypothesis 6.170.17 (MPL-2.0, which the FSF lists as GPL-compatible; the property tests
+in `tests/`), which needs only sortedcontainers 2.4.0 (Apache-2.0, already in the lock through pip-audit); and atheris 3.1.0 (Apache-2.0, its wheel bundles
+libFuzzer; the harnesses in `fuzz/`, Linux x86-64 only, so it is not installed elsewhere). Every other
 installed package, development tools included, is checked by `tools/check_licences.py` in CI: its licence must be
 compatible with GPL-3.0-or-later, and `uv.lock` must resolve and download only from PyPI.

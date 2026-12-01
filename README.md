@@ -351,6 +351,7 @@ src/jarvis/          the package: voice loop, agent, policy, operations, CLI (ma
   spotify/           the Spotify login, Web API client and operations
   prompts/           the system prompt
 tests/               pytest; tests/conftest.py keeps every test off the network, audio and your home folder
+fuzz/                Atheris fuzz harnesses for the code that reads hostile text (the Fuzz workflow runs them)
 tools/               the checks CI runs (tools/README.md lists them)
 docs/                configuration, models, architecture, plan, decisions (map: docs/README.md)
 .github/             CI, issue forms, the pull request template, labels

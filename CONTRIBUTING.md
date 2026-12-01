@@ -109,6 +109,13 @@ the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a chan
 when coverage rises. Rerun `tools/install-hooks.sh` after updating to refresh the installed
 hooks.
 
+Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
+`tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses
+in `fuzz/` (`uv run python fuzz/fuzz_serious.py -max_total_time=60`; also `fuzz_partial_reply.py` and
+`fuzz_validate_args.py`). The Fuzz workflow runs each harness for a minute on every push and pull request and
+for ten minutes a week. A new reader of text the model or a web page wrote gets a property test, and a harness
+when its input is free text.
+
 Tests marked `local` need this project's real hardware or services (Strata, Voxtype, audio, Spotify) and
 never run in CI. You do not need to run them; if your change touches that code, say in the pull request that
 they were not run. CI runs on GitHub-hosted runners.
