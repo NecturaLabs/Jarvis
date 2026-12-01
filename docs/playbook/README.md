@@ -55,7 +55,7 @@ worth depends on the model's speed, so only the owner measures it, with the mode
   has only `no_action`. A request the model failed (an error, the step or time cap, a reply cut at the token
   limit) is shown as failed, left out of the medians, and makes the run exit 3.
 - Read the numbers with these limits, which the script also prints:
-  - The agent offers only `no_action`, so its prompt is far smaller than Jarvis's real one (about 2,900 tokens
+  - The agent offers only `no_action`, so its prompt is far smaller than Jarvis's real one (about 10,000 tokens
     with every tool, [models.md](../models.md)). The absolute `first` and `done` are therefore lower than in
     real use; only `saved` carries over.
   - "Before" is `done` of the same streamed run, not a separate run without streaming.

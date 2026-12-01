@@ -1,0 +1,104 @@
+"""tools/prompt_size.py: the estimate of the fixed prompt and the ceiling that holds it (A-10)."""
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
+
+from jarvis import app
+from jarvis.config import Config
+from jarvis.memory import tokens
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# What the voice's first call may carry: the system prompt and every tool's schema, in estimated
+# tokens (`jarvis.memory.tokens`) with every optional tool on, as `tools/prompt_size.py` prints it.
+# Measured 16,275 on 2026-12-01 and rounded up to the next 50. Every request reads this whole text
+# again whenever the model server's cache misses (5 to 8 s, `docs/models.md`), so a change that
+# pushes past it needs a reason. To raise it on purpose, run `uv run python tools/prompt_size.py
+# --channel voice`, put the new "First call" figure (rounded up) here, and say in the commit why
+# the prompt must grow.
+VOICE_FIRST_CALL_CEILING = 16_300
+
+
+@pytest.fixture(scope="module")
+def found() -> dict[str, Sizes]:
+    return {s.channel: s for s in sizes_for(Config())}
+
+
+def test_the_voice_prompt_with_its_tools_stays_within_the_recorded_ceiling(
+    found: dict[str, Sizes],
+) -> None:
+    assert found["voice"].first_call <= VOICE_FIRST_CALL_CEILING
+
+
+def test_the_parts_of_the_first_call_add_up_and_each_has_a_size(found: dict[str, Sizes]) -> None:
+    for sizes in found.values():
+        assert sizes.core > 0
+        assert sizes.channel_prompt > 0
+        assert sizes.skill_lists > 0
+        assert sizes.other > 0
+        assert sizes.first_call == sizes.system_prompt + sizes.tools
+
+
+def test_the_groups_account_for_every_tool_schema(found: dict[str, Sizes]) -> None:
+    for sizes in found.values():
+        assert sum(g.tools for g in sizes.groups) == sizes.tool_count
+        # Each group is estimated alone, so its message overhead is counted once more.
+        assert sum(g.tokens for g in sizes.groups) == pytest.approx(
+            sizes.tools, abs=tokens("") * len(sizes.groups)
+        )
+        assert {g.name for g in sizes.groups} >= {"core", "music", "files"}
+
+
+def test_the_chat_offers_tools_the_voice_cannot_use_and_the_reverse(
+    found: dict[str, Sizes],
+) -> None:
+    voice = {g.name for g in found["voice"].groups}
+    chat = {g.name for g in found["chat"].groups}
+
+    assert "browser" in chat - voice
+    assert next(g for g in found["voice"].groups if g.name == "screen").tools == 7  # the watches
+    assert next(g for g in found["chat"].groups if g.name == "screen").tools == 4
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+def test_the_skill_lists_it_counts_are_in_the_prompt(channel: app.Channel, tmp_path: Path) -> None:
+    cfg = Config()
+    registry = registry_for(cfg, channel, tmp_path, everything=False)
+
+    section = skill_lists(cfg, channel, registry)
+
+    assert section
+    assert section in app.system_prompt(cfg, channel, registry=registry)
+
+
+def test_the_table_names_every_group_of_every_channel(found: dict[str, Sizes]) -> None:
+    text = table(list(found.values()))
+
+    assert "| voice |" in text
+    assert "| chat |" in text
+    assert "Tool groups, voice:" in text
+    assert "| music | 15 |" in text
+
+
+def test_the_command_prints_json_with_the_derived_sizes(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--channel", "chat", "--json"]) == 0
+
+    (chat,) = json.loads(capsys.readouterr().out)
+    assert chat["channel"] == "chat"
+    assert chat["first_call"] == chat["system_prompt"] + chat["tools"]
+    assert chat["other"] > 0
+    assert next(g["name"] for g in chat["groups"]) == "core"
+
+
+def test_an_unreadable_config_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[agent\n", encoding="utf-8")
+
+    assert main(["--config", str(bad)]) == 2
+    assert "prompt_size:" in capsys.readouterr().err

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/prompt_size.py` prints the estimated tokens of the core prompt, each channel's prompt, the skill
+  lists and each tool group's schemas, without starting anything, and `tests/test_prompt_size.py` fails when
+  the voice's first call passes a recorded ceiling (A-10).
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

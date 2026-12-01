@@ -384,6 +384,26 @@ from it, none measured under load yet:
   picture (a few seconds) and stops after `strata.vision_idle_s`; a picture becomes at most 300 tokens.
   Inkling's engine reads pictures itself. `strata.pictures = false` drops the reader.
 
+### Prompt size
+
+Every request starts with the same text: the system prompt and every offered tool's schema. A model whose cache
+misses reads all of it again, so its size is held to a ceiling: `tests/test_prompt_size.py` fails when the voice's
+first call passes it, and `tools/prompt_size.py` prints the parts. Its figures are estimates (`jarvis.memory.tokens`,
+characters divided by 3, which runs high; the server's own count of the same voice call was 9,813 prompt tokens in
+the [router benchmark](#router-benchmark)), so compare one change with another and read the absolute figure no
+further. Measured 2026-12-01 with the default settings and every optional tool switched on, as the router
+benchmark offers them (`uv run python tools/prompt_size.py`):
+
+| Channel | System prompt | core.md | channel prompt | skill lists | the rest | Tool schemas | Tools | First call |
+|---|---|---|---|---|---|---|---|---|
+| voice | 4,285 | 2,195 | 1,001 | 407 | 682 | 11,990 | 58 | 16,275 |
+| chat | 3,457 | 2,195 | 577 | 407 | 278 | 10,791 | 58 | 14,248 |
+
+The tool schemas are 74% of the voice's first call. By group, the voice's: core 8 tools (1,897), music 15 (2,066),
+sound 5 (1,929), screen 7 (1,658), files 4 (930), everyday 3 (664), apps 3 (688), system 3 (647), web 4 (596),
+schedule 3 (570), jarvis 2 (248), guides 1 (190). To raise the ceiling on purpose, follow the comment above
+`VOICE_FIRST_CALL_CEILING` in the test and say why in the commit.
+
 ### Latency (Qwen3.6-35B-A3B)
 
 | Request | What happens | Cost |
