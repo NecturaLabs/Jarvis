@@ -84,3 +84,65 @@ Chosen option 3.
   (Git does the lookup); a source must be a public host name, never an IP address or a name without a dot.
 - Neutral: Git must be installed, and an update needs the network; with the network down a failed update is
   reported and the last downloaded text stays in use.
+
+## Amendment (2026-12-01): a new commit waits before it is used
+
+The owner approved this change after the practices audit (finding S-08). It amends **Updates, not
+pinned** and the second **Consequences** bullet: an upstream change no longer reaches the model's
+instructions at the next update without a delay or a look.
+
+- **Still the latest, after a wait.** Jarvis still follows each repository's newest commit, but moves to
+  one only after it has waited `plugins.cooldown_days` (default 7, 0 to 90; 0 is the earlier behaviour).
+  The wait counts from when Jarvis **first saw** the commit as the remote's newest, never from the commit's
+  date, which its author sets and can backdate. The sightings are kept in `<data_dir>/plugins/.seen.json`
+  (the owner's alone, written whole under the update lock, at most 20 commits a repository): a file that is
+  unreadable, not the owner's alone or not in the expected shape counts as empty, which only starts the
+  waiting again.
+- **Which commit.** An update moves to the newest commit seen that has waited long enough, which may be older
+  than the remote's newest: a head seen later never restarts an earlier one's wait. With none, the
+  repository is **held**: nothing is downloaded, the installed text stays in use, the update is audited as
+  `held` with the commit and when one will be allowed, and `jarvis doctor` says so. A first download is held
+  too, except a first install: a marketplace downloaded in the same run, or `jarvis plugins install` together
+  with its marketplace (see "A new plugin repository waits too" below).
+- **Review.** `jarvis plugins review [NAME]` clones the waiting commit beside the installed copy, shows the
+  changes to the skill files only (`skills/<name>/SKILL.md`, the files the loader reads) with the names of
+  the other files that changed, and removes the clone. It also shows the marketplace file's changes and the
+  plugin repositories the new file names that the installed one did not. What it shows is cleaned of control
+  and invisible characters, is shown as text whatever the repository's own file attributes say (`git diff
+  --text`), and is never run or given to the model. `jarvis plugins review NAME --accept COMMIT` records
+  that commit as accepted, so the next `jarvis plugins update` or `jarvis update --apply` takes it at once;
+  it is audited as `accepted`. It names one repository and at least the first 32 characters of the commit id
+  the owner read about (12 would let a prepared twin commit match), so it covers that commit only, and it is refused when the changes were too long to be
+  shown in full (the wait still applies).
+- **On the branch.** The commit moved to must be the newest commit of the clone or an ancestor of it. The
+  clone holds the newest 100 commits; a ready commit further back is looked for by deepening the history,
+  300 commits at a time up to 1000, and the same is done to show that the installed commit is still behind
+  the new one (the earlier limit of 100 commits ahead is now 1000). A commit that is in no history of the
+  repository (it was force-pushed away) or is no ancestor of the newest commit is forgotten and audited as
+  `dropped`; every ready commit is tried against the one clone, newest first, and the first on the branch is
+  used. A commit further back than 1000 commits, or a `merge-base` that fails for any other reason, is not
+  dropped and does not block an older ready commit; if none is used the repository's update fails, so a busy
+  repository is never silently skipped. A commit that
+  was seen and then replaced is never installed. Git answers these questions from the clone alone and never
+  fetches the object asked about.
+- **Audit.** Every `updated` event names the files that changed between the two commits (up to 100 names and
+  the total), separately which of them are skill files, and the plugin repositories its marketplace newly
+  names. A held commit is audited when its newest commit or the time it may be used changes, not at every
+  check.
+- **What stays the same.** Only enabled plugins are fetched, every operation still passes the policy in code,
+  and the size limits are as before.
+- **A new plugin repository waits too.** The first download of a plugin repository that Jarvis has never
+  downloaded (its folder is not there) waits for the same wait, from when Jarvis first saw its newest commit,
+  whenever its marketplace was installed before this run: an update that points a plugin at another
+  repository, a new plugin, or one the owner enables later. Nothing is recorded for this: it is worked out
+  from the folders present, so a crash, a failed save or a marketplace that renames itself and back cannot
+  lose the hold. `jarvis plugins review PLUGIN@MARKETPLACE` shows the repository's skill text as a change
+  from nothing, and `--accept` with the commit id takes it at the next update. The update audits the
+  repositories a marketplace newly names (`new_sources`). Only a first install is not held: a repository
+  whose marketplace is downloaded in the same run, or which `jarvis plugins install` finds with its
+  marketplace. `jarvis plugins install` of a plugin whose repository would wait enables the plugin and says
+  that the repository waits and that `jarvis plugins review` takes it, instead of downloading it. A
+  repository whose first download failed in the run that installed its marketplace is held the next time.
+- **A revert is not a removal.** A malicious commit that upstream reverts with a new commit, rather than a
+  force-push, is still taken once its own wait ends, and the revert after it; a revert that should keep a
+  commit out has to be a force-push (which is never installed), or the owner has to review the repository.

@@ -556,9 +556,6 @@ SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "jarvis"
 # nothing here (the days kept still apply to them when Jarvis starts).
 NO_PRIVACY = {
     ("update.py", "_logged"): ("update.py",),
-    ("pluginsync.py", "_update"): ("pluginsync.py",),
-    ("pluginsync.py", "_install"): ("pluginsync.py",),
-    ("pluginsync.py", "_uninstall"): ("pluginsync.py",),
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("cli.py", "_back_when_idle"): ("strataguard.py",),
 }

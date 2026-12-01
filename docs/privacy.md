@@ -111,7 +111,8 @@ one, `jarvis plugins install`, `jarvis plugins update` and `jarvis update --appl
 `plugins.auto_update` is on) run `git clone` and `git fetch` over https against the marketplace repositories
 named in `plugins.marketplaces` (`github.com` for an `owner/repo`) and the repositories their entries name.
 Git sends nothing of your settings, audit log, audio or requests, and reads none of your own Git
-configuration; the host sees your address and the repository asked for.
+configuration; the host sees your address and the repository asked for. A new commit is used only after
+`plugins.cooldown_days`; Jarvis keeps when it first saw each one in `<data_dir>/plugins/.seen.json`.
 
 Spotify, once you have run `jarvis spotify-login` with your own Spotify developer app
 ([ADR 0005](adr/0005-local-only.md)):

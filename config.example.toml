@@ -17,6 +17,9 @@ auto = false
 marketplaces = ["NecturaLabs/jarvis-plugins"]
 enabled = []
 auto_update = true
+# Days a plugin repository's new commit waits, from when Jarvis first saw it, before its skills are
+# used. `jarvis plugins review` shows what changed and `--accept` ends the wait. 0 uses it at once.
+cooldown_days = 7
 # Skills whose whole text is in every request of a channel, named plugin:skill; others are listed
 # and read when needed.
 # [plugins.always_on]

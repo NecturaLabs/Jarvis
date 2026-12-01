@@ -6,12 +6,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
-### Changed
-
-- The conversation the voice and the chat share is condensed only to the larger of their two memory budgets.
-  The voice, with less room, reads and summarizes its own view of it, so a spoken request no longer folds
-  away what the chat still reads.
-
 ### Added
 
 - `tools/affected_replay.py`, for the maintainer: replays the diffs of the last failed CI runs through the
@@ -112,6 +106,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `tools/prompt_size.py` prints the estimated tokens of the core prompt, each channel's prompt, the skill
   lists and each tool group's schemas, without starting anything, and `tests/test_prompt_size.py` fails when
   the voice's first call passes a recorded ceiling (A-10).
+- A plugin repository's new commit now waits `plugins.cooldown_days` (7 by default, 0 to 90) before its skills
+  are used, counted from when Jarvis first saw it, not from the commit's date; the installed text stays in use,
+  the held update is audited and shown by `jarvis doctor`. `jarvis plugins review [NAME]` shows the skill text
+  and the marketplace file changes of the waiting commit, and `review NAME --accept COMMIT` takes that commit (the
+  id review shows, at least its first 32 characters, for one repository, only if every change was shown) at the
+  next update. A commit that was pushed away is never used, and a ready commit on a busy repository is found by
+  fetching up to 1000 commits of history. A plugin repository never downloaded before, of a marketplace
+  installed earlier, waits like an update before its first download (`plugins install` enables it and says so),
+  and review shows its skill text. Every plugin update in the audit log
+  now names the files that changed and which of them are skills. This amends ADR 0027.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -572,6 +576,664 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - If T3 Code is missing, `jarvis doctor` links to it. If announcement pushing is enabled and the
   command is missing, `jarvis doctor` explains how to fix it and `jarvis acp` logs one startup
   warning. Jarvis can also report that status in a reply.
+- Jarvis knows itself: the prompt names its version and the model Strata serves (from Strata's run
+  config), `about_jarvis` gives its model, engine, context, voice, wake word, speech-to-text model,
+  boundaries, limits and where its files are, and `read_jarvis_file` reads one of its own configuration
+  files (the config, Strata's run config and the profile served from it, its own Voxtype settings, the two
+  systemd units), whole or one `[section]`. Both only read. The file is picked from that fixed list,
+  never by a path; `files.deny` and the never-read lists still apply; a value under a name such as
+  `api_key`, `token` or `password` is hidden; and what the file says counts as file text, so an action
+  after it needs a yes. Jarvis never changes its own configuration. To make room in the default context,
+  `chat.memory_tokens` defaults to 9,100 (was 9,400).
+  The README no longer names one model: Jarvis serves whichever Strata's run config names.
+
+- Reminders and scheduled requests ([ADR 0011](docs/adr/0011-reminders-and-scheduled-requests.md)):
+  `schedule_add` sets a reminder Jarvis says, or a request it carries out as if you had just asked, in so
+  many minutes or at a time of day (today, tomorrow or a weekday), once, every day, on weekdays, at
+  weekends, every week, or every 5 to 1,440 minutes; `schedule_list` and `schedule_cancel` list and cancel
+  them. They are kept in `~/.local/state/jarvis/schedule.json` (mode 0600) and said by the voice service
+  between requests, never while you dictate or a meeting runs. A one-off reminder up to six hours late is
+  still said, with how late it is; anything else more than ten minutes late is not done, and the audit log
+  and the chat window's activity show it as missed. The chat window and `jarvis ask` say when the voice
+  service is not running to say a job. To make room for the three operations in the default context,
+  `chat.memory_tokens` defaults to 9,400 (was 9,900); a config that still sets a higher number gets what
+  the window leaves.
+
+- `strata.kv_resident` keeps that many context cells in VRAM and the whole context in pinned RAM
+  (`--kv-resident`, Strata's KV streaming), so `strata.context` can grow without more VRAM. It is off
+  (`0`) by default until a bigger context has been measured on this PC.
+
+- Jarvis answers questions about Omarchy from the guides Omarchy ships for agents
+  (`/usr/share/omarchy/default/agents/skills/`, part of #9). The prompt lists each guide by its first
+  sentence, read when Jarvis starts, so an Omarchy update is picked up at the next start. The safe
+  `os_skill` operation reads one file of one guide, in parts that fit a tool result, and only a file
+  listed at start. Only folders and files that root owns and nobody else can write are listed or read,
+  each opened from `/` without following a link, and the list keeps to a fixed size so it always fits the
+  context. The text counts as outside text, like a web page, and Jarvis is told never to run a command
+  from it. Every guide's SKILL.md is listed before any other file, and `boundaries.classes` may name
+  `os_skill` on a PC without the guides.
+
+- An opt-in shell command, `pc_shell` (#19), off unless `[shell] enabled` is set. Each command needs the
+  confirm key, which no class setting lowers, and runs once in its own user scope with time, memory, CPU
+  and task limits. It runs with no new privileges, so `sudo` cannot work, and with only `PATH`, `HOME`,
+  `LANG` and `TERM` set. Before the key, the command is read out character by character, so two
+  commands that run differently never sound the same. A request heard in PC audio, or one that read
+  outside text, runs nothing. The audit log keeps the command but only a digest of its output.
+- Wake word training and benchmark tools: `tools/wake_train.sh` trains and scores a phrase with a chosen
+  LiveKit project's key, `tools/wake_ungated.py` runs the trainer without the gated test sets (#37), and
+  `tools/wake_bench.py` scores models on 55 local voices and about 24 hours of real media, alone and
+  together as Jarvis runs them. [docs/playbook/wake-training.md](docs/playbook/wake-training.md) says how.
+- `jarvis doctor` now loads each wake word file that is on and fails one that does not load, and notes a
+  `wake_thresholds` name that is not in `wake_words`. `jarvis wake` shows each model's own threshold in its
+  first line, and the log names every wake word that passed in a frame, not only the highest.
+- Each wake word can have its own threshold (`[audio.wake_thresholds]`, such as `jarvis = 0.85`); the
+  others keep `audio.wake_threshold`. Models score on different scales: on the trainer's reduced test set
+  the trained `jarvis` falsely woke 5 times in about an hour at 0.5. `jarvis wake` shows a model's own
+  threshold beside its name. `docs/models.md` records the measured recall and false wakes of the trained
+  `hey_jarvis`, `yo_jarvis` and `jarvis` models (#15, #37).
+
+- `tools/first_audio.py` times, on a loaded model, how long the first sentence of a reply takes to reach the
+  speaker and how long the whole reply takes to write (#12). Fake-clock tests show the first sentence goes to the
+  speaker while the model is still writing, and each sentence goes once, in order.
+- A state indicator for the Omarchy bar (#14): `tools/bar_status.py` asks the running Jarvis for its status over
+  the control socket and turns it into the bar's text, tooltip and class for idle, listening, thinking,
+  speaking, paused, model loading and unavailable, and into a state of its own for a Jarvis that is not
+  running, a timeout, a broken connection and an unreadable answer. The module offers only a left click for
+  `jarvis pause` and a right click for `jarvis resume`, polls every 5 seconds and never loads the model. The
+  script's own cost is 0.015 s of CPU a poll: it does not start `jarvis` (about 0.2 s a poll) and runs without
+  Python's `site` import. Each poll also makes Jarvis ask Strata for its model state (no tokens), about 0.003 s more
+  across both, 0.018 s in all or 0.4 % of one core. With Jarvis not running it shows `not running` without the
+  model's state or the click hint, and `jarvis status` still gives the state. The entry to add to
+  `~/.config/omarchy/shell.json` is in
+  [configuration](docs/configuration.md#the-omarchy-bar-module-14); nothing is installed for you.
+- `audio.wake_words` picks which LiveKit wake word models listen, side by side, each
+  `<data_dir>/wake/<name>.onnx`; `hey_jarvis` and `yo_jarvis` are on by default. `jarvis wake --words
+  hey_jarvis,yo_jarvis` sets the list and `jarvis wake` shows every model in the folder as on or off. A
+  model that is missing or cannot be loaded is left out with a warning and the others still listen.
+  `jarvis doctor` fails only when no model has a file, and lists each missing one. The log names the
+  phrase each wake came from, and they share `wake_threshold` unless
+  `wake_thresholds` names one. The check that stops Jarvis
+  hearing itself during barge-in uses the same models.
+- `open_app` (#36): ask Jarvis, in any words, to open a program from the new `[apps]` list (Spotify by
+  default) on a workspace from 1 to 10 or in the background. Jarvis asks where when you did not say.
+  Hyprland starts it there without taking focus, and Jarvis says where it opened only once it saw the
+  window there, moving it when it landed elsewhere. A request heard in PC audio opens nothing, and a
+  program already open is not opened again ([Opening a program](docs/configuration.md#opening-a-program)).
+- `calculate`: Jarvis works out sums in code, exactly, however you ask (products, percentages, powers,
+  roots, logarithms, factorials), and says the
+  answer; the model never does the arithmetic itself. Numbers in replies and answers come in
+  groups of three (1,488); the new `format.thousands_separator` sets the separator, or none.
+- `audio.vad_neg_threshold`: once speech has started it goes on while the probability stays above this
+  (default: `vad_threshold` less 0.15, Silero's own margin), so a breath inside a sentence no longer ends a
+  request early. A request after the wake word, from the mic or PC audio, needs 0.15 s of speech, so a click
+  after "Hey Jarvis" is dropped untranscribed (#29). With the Azure wake word, which is reported up to 0.6 s
+  after the keyword ends, only the keyword's last quarter second is left out of that count, so a short
+  request said before the report still counts.
+- `audio.kokoro_phoneme_map` (off by default): rewrite espeak's phonemes into the symbols Kokoro was trained
+  on before they are spoken, to compare by ear (#29).
+- `jarvis doctor` checks that `audio.source` names a microphone PipeWire lists, and says so when PipeWire
+  cannot be read rather than blaming the name (#29).
+- Stop a program by voice, asked in any words:
+  `find_processes` lists your own programs that match the name you said (at most 8, by program name,
+  executable, a Wine game's `.exe`, or window title), Jarvis asks which one when several match, and
+  `stop_process` stops only a PID it listed in the same request, after the confirm key. The PID is bound
+  to its program and start time, so a PID reused in between is never signalled. A request heard in PC
+  audio, or one that also read a web page, a file or a picture, stops nothing; a match by one window's
+  title alone says that all the program's windows close. The desktop session, its helpers, the sound
+  server, Voxtype, Strata and Jarvis itself are never listed or stopped
+  ([Stopping a program](docs/configuration.md#stopping-a-program)).
+- `jarvis confirm`, the confirm key: bind it to a key, and a `strong` action runs only after you press it.
+  Jarvis says what it is about to do, then "Press the confirm key to allow it", and waits
+  `audio.confirm_key_s` (30 s). One press allows that one action, once; a spoken yes never does. A press
+  with nothing waiting holds the key off for 30 s, and, as a best effort, a press from a program Jarvis
+  started is refused.
+  Only spoken requests can use it: the chat window and `jarvis ask` still refuse `strong` actions.
+
+- `jarvis pause` lets go of the microphone and, once the request in flight has ended, frees the model;
+  `jarvis resume` listens again and reloads it. `jarvis hush` stops the speech. `jarvis status` says what
+  the running Jarvis is doing (idle, listening, thinking, speaking, paused, model loading, unavailable), and
+  `--json` prints it for a status bar (#14). These reach `jarvis run` through a socket only your user can
+  open, in `$XDG_RUNTIME_DIR/jarvis/`, and each is recorded in the audit log. A pause lasts until `resume`
+  or until the voice service restarts. `jarvis stop` still stops the services; `hush` is the speech
+  interrupt #22 asked `stop` to be.
+- Jarvis carries on across desktop session changes (#22). A microphone whose capture ends (PipeWire
+  restarting, the microphone unplugged) or goes silent for 5 s is opened again: after 1 s, then twice as
+  long after each try that brings no frame, up to 30 s. `jarvis run` used to end with "the microphone
+  stream ended" and wait for systemd to restart it. Meanwhile `jarvis status` says `unavailable`, and a
+  request the lost microphone cuts short ends without an apology. After a suspend, Jarvis starts listening
+  afresh and checks the model server, loading the model again only if its load failed. A model server that is
+  down because its model file is missing (its drive not mounted) is no longer waited for: Jarvis says so at
+  once, and `jarvis status` names the model `missing`. A new `audio.listen_when_locked` (on by default)
+  can make Jarvis take no request while the Omarchy lock screen is up (the wake word still stops its speech);
+  `jarvis doctor` then checks the lock state can be read.
+
+- `boundaries.bypass_consent`, on by default (the owner's choice): Jarvis acts without asking for a yes,
+  including after outside text and for requests heard in PC audio; an operation set to `deny` is still
+  refused, and each bypassed question is audited. `jarvis consent ask` turns asking back on, `jarvis consent
+  bypass` off again.
+- `jarvis chat` shows pictures: ask to see something and Jarvis searches SearXNG's image category
+  (`image_search`) and draws the best result in the window (`show_image`), with kitty's graphics protocol
+  through textual-image 0.14.2 (new dependency, LGPL-3.0-or-later). A read page offers its own picture too.
+  Only a picture a search or page in the same conversation offered is fetched, through the same address
+  checks as pages, then checked and shrunk; the newest 50 are kept 0600 in `chat-pictures`.
+- Pictures in `jarvis chat`, as in Claude Code: Ctrl+V pastes a copied picture as an `[Image #1]` tag (or
+  copied text where the cursor is), a picture file dropped on the terminal or `/image <path>` attaches that
+  file, and `/image` alone the newest screenshot. Pictures are checked and shrunk with Pillow 13.0.0 (new
+  dependency, MIT-CMU) and go only to the local model, which needs `strata.vision_file`. What a picture
+  shows counts as outside text, so an action the model chooses in that request needs your yes.
+- Pictures for the model: `strata.vision_file` names the model's picture reader (`mmproj-F16.gguf`, pinned
+  in `jarvis doctor`), and the Strata profile then reads pictures with Strata's processor reader, started by
+  the first picture and stopped after `strata.vision_idle_s` (120 s), so it costs no VRAM and no RAM while
+  unused.
+- PC operations: `pc_stats` ("how's my PC doing": CPU, graphics card, VRAM, memory, temperatures, disks,
+  uptime), `list_dir` and `read_file` within `files.read_roots` (home by default), and `write_file` within
+  `files.write_roots` (`~/Documents` by default), which always asks first. Keys, tokens, password stores,
+  browser profiles and Jarvis's own state are never read or written; writes never touch hidden files.
+  Jarvis's own `files` and `pc` skills say how to use them.
+- While text read from a file is in the conversation, operations that send words off the PC (web and Reddit
+  searches, a named place for the weather or time) need a yes, so a file's contents cannot leave in a search
+  unseen.
+- Skills: Jarvis's own instructions for web research and game look-ups, listed in its prompt and read
+  through the safe `read_skill` operation before such a task.
+
+- Follow-up requests: the next request within `audio.follow_up_s` (6 s; 0 turns it off) of a spoken reply
+  needs no wake word. It never opens while Voxtype dictation is recording or transcribing; a sound too
+  short for a request (a cough, a click) is ignored, and unclear speech is dropped without a word.
+- Pull requests check every commit's subject against the Conventional Commits types in `CONTRIBUTING.md`,
+  and, from a fork, each commit's DCO sign-off (`tools/check_pr_commits.py`).
+- CI lints the workflow files with actionlint (and shellcheck over their `run:` steps); `tools/check.sh` runs
+  it too when `actionlint` is installed.
+- An Azure custom keyword model can be the wake word instead of LiveKit's: `audio.wake_engine = "azure"`
+  or `jarvis wake azure --model FILE`, and `jarvis wake livekit` to switch back. Microsoft's Speech SDK runs
+  only in a separate MIT-licensed helper with no network; an Azure model that cannot start falls back to
+  LiveKit's, and `jarvis doctor` checks the setup
+  ([ADR 0010](docs/adr/0010-azure-keyword-wake-word.md)). While an Azure model listens, a sentence that
+  says "Jarvis" cannot be spoken over.
+- The service log shows the score of each LiveKit wake, to tune `audio.wake_threshold` against false wakes.
+- Speaking over Jarvis: say the wake word while it talks and it stops and listens to the new request; a
+  question spoken over counts as no. `audio.barge_in = false` turns it off. A sentence that would trigger the
+  wake word itself cannot be spoken over.
+- `config.example.toml`: every setting at its default, with no personal values, to copy to
+  `~/.config/jarvis/config.toml`.
+- The time and date, here or in a named place, and the weather now, today, tomorrow or for the week, at home
+  (`[weather]`) or wherever you name, from Open-Meteo. "What time is it" and "what's the weather" skip the
+  model.
+- Research: web search through a local SearXNG (`deploy/searxng/`), reading the pages a search returned, and
+  Reddit threads found through SearXNG and read from the Arctic Shift archive. Pages are opened only on public
+  addresses, checked at every connection and redirect, and everything they say is kept as outside data
+  ([ADR 0007](docs/adr/0007-outside-services-for-answers.md)).
+- The first public version of Jarvis, a local, always-on voice agent for Omarchy, open source under
+  GPL-3.0-or-later.
+- A "Hey Jarvis" wake word and end-of-speech detection, with speech to text through Voxtype and Jarvis's own
+  settings file.
+- One agent on a local model served by Strata, with plain commands such as "pause" or "volume 40" answered
+  without the model.
+- Spoken replies through Kokoro, or a Piper voice; no desktop notifications.
+- Spotify by voice: play a track, album, artist, playlist or liked songs, pause, resume, skip, volume,
+  shuffle, repeat, queue, like and what is playing, with PKCE login.
+- Boundaries in code: typed operations with default deny, provenance on every message part, confirmation
+  bound to one exact action and an audit log.
+- Optional listening to PC audio, treated as someone else's speech that needs the owner's yes.
+- `jarvis setup`, `doctor`, `start`, `stop`, `restart`, `status`, `unload`, `logs`, `ask`, `chat`,
+  `pc-audio` and `spotify-login`, and a versioned TOML configuration.
+- Community files: contributing guide, code of conduct, support, governance, accessibility, security policy
+  and roadmap.
+- `tools/check.sh`, one command for everything CI runs, and checks of the dependency licences and lock
+  sources (`tools/check_licences.py`), the docs (`tools/check_docs.py`) and the workflow files.
+- Tests that cannot reach the network, audio, the real programs Jarvis drives or your home folder
+  (`tests/conftest.py`), and the product rules checked in code (`tests/test_product_rules.py`, Ruff's
+  banned imports).
+- Opt-in git hooks (`tools/install-hooks.sh`) and a read-only idle check (`tools/idle_check.py`).
+- A docs map, an architecture overview, a statement of what Jarvis keeps and sends (`docs/privacy.md`), and
+  recipes and agents for coding agents (`.claude/`, `.codex/`, `.agents/`).
+
+### Changed
+
+- The conversation the voice and the chat share is condensed only to the larger of their two memory budgets.
+  The voice, with less room, reads and summarizes its own view of it, so a spoken request no longer folds
+  away what the chat still reads.
+- The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
+  the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
+  selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
+  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
+- Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
+  basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
+  installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
+  program (`host_program`).
+- Everything Jarvis keeps in its config folder is now private to you: saving the settings, `jarvis setup` and
+  starting the voice service make `~/.config/jarvis` 0700 and `config.toml`, `strata-profile.json`, `voxtype.toml`
+  and the model log (`strata.log`) 0600, where older versions left them readable by other users.
+  `jarvis doctor` reports any that still are, with the `chmod` command that fixes them.
+- The file tools, `web_search`, `reddit_search` and `pc_stats` add a short note of how to use them to their
+  first result in a conversation (once, after the data and outside the system prompt), since the model
+  rarely reads the skill that says it.
+- A tool call the reply cap cuts off, where the text cannot be sent in parts (a song, a command), is now told
+  to make it shorter, at most about three quarters of an answer, not to send it in parts. By voice at the
+  default `agent.reply_tokens` of 400 a song is about 19 notes (a note costs about 46 characters as JSON).
+- The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a
+  folder rather than guess a path, search then read, write a long file in parts, search with key words, never
+  answer the PC's numbers from memory) are now in the tools' own descriptions, since the model rarely read the
+  skill first; the same words were cut from the main instructions.
+- A queued song's result now says it is in the queue and must not be queued again in the same request,
+  so the model stops asking for the same song twice.
+- `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
+  out, as is a file that is not set up), `about_jarvis` names the same ones, and asking for a section a file
+  lacks answers with the sections it has.
+- `web_read` and `reddit_read` take `result`, the number a search listed a result under (a second search goes on
+  from the first's numbers, so a number names one result), so the model no longer copies an address a search
+  never returned; an address the owner wrote still works, and the checks on
+  what may be opened are unchanged.
+- `sing` takes its song as a list of notes (syllable, pitch from C2 to C6 or a rest, beats) instead of one
+  line of text, so a song written in the wrong form is refused before it is read and the model sees what a
+  note is in the tool's own schema.
+- A new install asks before acting (`boundaries.bypass_consent` defaults to `false`, schema 2), and a
+  first `jarvis setup` on a terminal asks which you want (`--consent ask|bypass`). A config from before
+  that left the key out keeps acting without asking: the migration writes `bypass_consent = true` into it.
+- `jarvis consent ask|bypass` takes effect in the running voice service at once, without a restart: the command
+  saves the setting, then asks the service over its control socket to apply it (only the setting's name is sent;
+  the service reads the saved value). A service that cannot (an older one, an error, no answer) is restarted as
+  before, and a stopped one is left stopped. `docs/configuration.md` now lists which commands restart the
+  service.
+- A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
+  instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
+- When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them
+  again at the next wake word, while you are still talking, so the request does not wait for that read.
+- After 15 minutes without a request by voice or in the chat (`channels.outside_idle_s`), the session drops
+  the turns that came from a page, a search or your files, or were answered while such text was in it, so
+  their mark stops making actions ask first; the rest of the talk stays.
+- The wake word while Jarvis works now stops it to listen, as it does over a reply: ask something else and
+  the work stops; say nothing and the work goes on, where it used to be thrown away.
+- The voice and the chat window are one session now, like dictating into a chat: one conversation that both
+  keep (`~/.local/state/jarvis/conversation.json`), with each request marked as said aloud or typed. It
+  survives a restart, an update or a voice change, has no idle reset, and clearing it by voice or with
+  `/clear` clears it for both. A scheduled request shows in it as one, never as something you said. The chat's
+  saved conversation becomes the session the first time and its own file goes, as does the old turns file
+  (ADR 0035, supersedes how ADR 0030 shared).
+- What `about_jarvis` tells the model is plain words first (the voice by its name, seconds in words, no setting
+  names or commands), with the paths, the port, the setting names, the licence and the link kept in a short block
+  marked to give only if you ask.
+- Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
+  `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
+  replaces the list, so add the folder back to keep it.
+- Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
+  deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
+  examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat
+  or `jarvis acp` really offers, says whether Jarvis can see pictures, tells `jarvis ask` its reply is printed and
+  `jarvis acp` that it is a coding app's thread, and in voice coding mode keeps to small edits and hands building
+  work to the chat. The chat's formats each have their own length, years and model numbers get no thousands
+  separator, a reply language writes numbers its own way, "undo" is no longer refused for things that can be put
+  back, and your own instructions say they come first.
+- A reply no longer opens with a stock word of eagerness ("Sure!", "Of course,", "Great question.") or ends by
+  offering more help ("Let me know if you need anything else.", "Hope that helps!"): when the model writes one
+  anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
+  middle of a reply, a sentence with a figure or a quote, a closing sentence that names something you may want,
+  words you asked to hear a number of times, and a reply that is nothing else are kept as written. Speech still
+  starts at the first clause. With a local Strata, the model is also made less likely to
+  open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
+- Spotify's results are shorter and plainer, for the model and for you. Playing your liked songs no longer counts as outside text (only
+  a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
+  and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
+  is at 40 percent.", "Skipped to the next track."); questions read as sentences ("Should I queue 3 different
+  songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
+  or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
+  in this request.
+- The weather and web answers read as facts in plain words: unit words instead of symbols, wind only when it is
+  strong (or when you ask about it; `weather` takes `details`), rain only when it is likely or asked about, and a
+  one-line summary before the days of a week. Spoken lines read as whole sentences ("Today will bring light
+  showers, with temperatures from 1 to 6 degrees and a 53 percent chance of rain."). A missing forecast day or
+  hour says which one, an unknown place asks which one was meant, a search or weather service that is down says
+  not to retry (no status numbers, no "try again later"), and showing a picture where there is no chat window
+  says so instead of "search first". Questions about a search or a page no longer cut a word in half or say
+  "read None". A browser page's hints on reading on follow the page instead of sitting inside it.
+- Reminders and scheduled requests read plainly. `schedule_add` says that `at` is a 24-hour HH:MM, `day` is today,
+  tomorrow or a weekday name, and what `text` holds for a reminder and for a request. A late reminder says "This
+  reminder was due 3 hours ago", a request run while you may be away is told to act or say why not and never to ask
+  a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
+  Jarvis no longer promises to check with you before a scheduled request acts when questions are off
+  (`bypass_consent`), as it does not then.
+- The model is told only what its tools can do. A tool group's line in the routed toolbox names only the
+  tools this channel offers (the chat is no longer told it can watch windows, nor a channel without
+  `set_voice` that it can change the voice), and no line names a package manager. The toolbox says skills are
+  read with `read_skill`, which is always offered, instead of the guides group. On a Jarvis not set up yet,
+  `switch_model` no longer carries the setup error in every request; it names the coding model by its short
+  name when it has one. `no_action`'s result says the reply was given, so a call beside it does not invite a
+  second answer, and `repeat` is capped at 100 times. The speech-to-text hint is Jarvis's name and your
+  artist names, without tool names such as "list dir".
+- `ask_owner`, `todo_write`, the voice list and `calculate` answer in plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
+  answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
+  talks about you in the third person. `todo_write` tells the model where the list stands and that you already
+  see it, instead of echoing `[x]` and `[>]` marks. Every voice has a plain name ("Heart", "Emma") used in the
+  list, the question and the result, and the descriptions no longer grade voices. `calculate` says that `n%` is a
+  percentage and `mod` the remainder, and its failures say what to do next. `sing`, handing a request to the
+  chat and changing the voice use the shared wording for "only your own request", and `sing` puts "numbers in
+  words" with the lyrics instead of after the beats and says to write every sung word in Latin letters. A
+  request that may not ask you a question is told to ask in its reply instead.
+- Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
+  (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
+  as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to
+  the reply length the chat or voice asks for instead of always keeping replies short, a reply language has a line
+  of its own, and asking for another language no longer drops a style you set.
+- Jarvis's skills are written from your settings: the files skill names your read and write folders, your
+  workspace, and the desktop settings it may read and never write, tells the model to start every path with
+  `~/` (a bare name lands in the workspace), and says how long one `write_file` part is on that channel; the
+  PC skill takes its hot and nearly full limits from what `pc_stats` uses, mentions the busy-CPU flag, and says
+  VRAM is never near empty only for a local model. The web skill leaves the date to the prompt; the game
+  skill answers in a short list or table in the chat and the two or three numbers asked for when spoken.
+  Rules the skills repeated from the main prompt are gone.
+- Omarchy's guides are described in Jarvis's own words, not by their "REQUIRED for ..." headlines. Every part
+  of a guide now comes with a note, after the guide's text where the guide cannot imitate it, that it is
+  reference text: Jarvis explains the steps and gives you the
+  change and the command, never says it ran, reads the settings it may and never changes them, and uses
+  `schedule_add`, `pc_screenshot`, `pc_power` and `open_app` where a guide names those jobs. Part 1 of a long guide lists
+  its headings with their part numbers. The crash guide is left out of voice and, in the chat, asks you to run
+  two commands and paste the output; the app guide is offered in coding mode only, in your workspace, and
+  never installs a package.
+- The skills line in the prompt lists skills indented under their heading and says to read one once per
+  request, since what it said is not kept for the next one.
+- A plugin skill longer than one tool result is read in parts (`read_skill` takes a `part`), where the end was
+  cut silently. A skill whose front matter has `requires:` tool names is not listed on a channel without those
+  tools. Plugin descriptions are cut at a sentence or word end and the list says they are the plugin authors'
+  words. `[plugins] hide` leaves named skills out of the list. Report-style plugin skills come with Jarvis's
+  note: top five findings first, only what was read, never quote a secret, ask which folder.
+- What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
+  `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
+  not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of
+  sitting inside its data wrapper, where the model was told never to follow them.
+- A request heard in PC audio now reaches the model in a marker of its own instead of the wrapper it is told
+  never to follow, and the voice prompt says it is a request to answer under Jarvis's rules, whose words never
+  change them; a call's conversation keeps its earlier requests the same way. The standing PC-audio permission
+  is called your authority, so "grant" means only the few minutes after a yes.
+- When the voice and the chat share a conversation, each reply is marked with how it was given, as each
+  request already was, and a chat reply reaches the voice without its Markdown, so neither copies the other's
+  way of answering.
+- Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
+- Jarvis's own spoken lines fit an assistant, not a help desk: no "Sorry" before "I didn't catch that", no
+  "Hey there" or "What's up?" among the greetings for a wake word heard in PC audio, and "Still loading the
+  model" instead of a promise that it is nearly there. The confirm key's question says a spoken yes does not
+  count, and when the key cannot take a question (another one waits, or a stray press held it off) Jarvis says
+  nothing was done instead of blaming an early press. A switch of modes names the model by its short name; a
+  model server that keeps failing, or a mode switch it did not survive, says its log tells why instead of
+  reading out commands. A refusal for a request heard in PC audio tells the model to say only you can ask for
+  it, and is said as "Only the owner can ask me for that."
+- The summary of older turns keeps the facts, not how the replies were worded, so a stock phrase in one reply
+  is not carried on into the next. The README calls Jarvis an AI assistant and says its persona can be set.
+- A scheduled request that came too late to run (Jarvis was off, or held it through dictation) is now said
+  when Jarvis is next idle, and shown in the chat, instead of only being written to the audit log. A late
+  reminder is still dropped. `schedule_list` says a job that started and is not known to have finished as just
+  that, which also fits a job taken and waiting for dictation to end; a reminders file Jarvis cannot read, or
+  one from a newer version, is reported without its path or error text.
+- The system prompt ends with today's date, so the model knows the year for a search without asking for the
+  time; Strata keeps everything before that line read, so a new day costs one line, not the whole prompt.
+- The shell, coding-shell and power tools tell the model what is actually asked: with questions off,
+  `pc_shell` says an everyday command runs at once and only a serious one waits for your yes, and
+  `pc_power` says cancelling a change runs without a question (before, both claimed the owner is always
+  asked). Their failures use the shape above (Refused, Failed and the rest) and no longer hand the model unit names, OS error text or a
+  "you" that meant you; the confirmation question for `run_command` reads the command out word for
+  word, as `pc_shell`'s does, and names the folder by its name; and `run_command` no longer tells the
+  model to prefer one package manager.
+- A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
+  armed, so the model no longer sets it a second time.
+- The window, app, screenshot, screen-watch and process tools use that shape too, and keep other
+  programs' words out of Jarvis's own text: a window title, a program's class or an installed program's
+  name reaches the model as process data with Jarvis's next step beside it, never inside it, and a
+  refusal after a title changed no longer repeats the title. `pc_window` describes each action and
+  gains `fullscreen_off`, so a fullscreen window can be taken out of fullscreen (before, only focus was
+  allowed and nothing could undo it). `pc_screenshot` no longer claims the model sees the picture
+  (the agent says whether it does), keeps the file path out of what the model repeats, and names no
+  tool or error text. `pc_watch` describes its condition, `say`, `every_s`, `for_min` and `repeat`.
+- A watch alert is said by program name, with times rounded (about a minute, not 64 seconds) and no
+  PID; the written form keeps both. The confirmation questions for a watch, a process stop and a
+  window close read as sentences, with no PID, brackets or cost.
+- `pc_stats` now gives the model the verdict first, with its figures in words (percent, degrees Celsius,
+  gigabytes) and the rest under a "details, only if asked" line; the spoken answer is the verdict and
+  the one figure asked for (a question about the CPU or the graphics card gets that part, with the
+  temperature's scale), not every figure. The PC media tool says it asked a player to pause or skip,
+  not that the player did, and a player's name comes as process data.
+- Files: the tools' own hints (where to read on, what to narrow, the file's full path) sit beside
+  the file text, not inside it; a read shows the file's name, its size in words and a plain date;
+  a write is announced and asked about by the file's name and folder, with no path, count or size; and
+  refusals say what was refused without "I", config keys or the system's own error text.
+- Recording, PC-audio listening and its authority, and the sound and media commands follow the one
+  shape: they say what the request was instead of the owner's own, never offer to be asked again, and
+  keep the sound server's and `playerctl`'s own words in the log.
+- Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
+  Spotify's), and can close a window or stop a program only when one of their requests opened it
+  (#81). Everything else they ask for still runs as your own request would.
+
+- With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
+  or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
+  to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions
+  off, refused when heard in PC audio, and a no when nobody answers. Browser clicks and typing no
+  longer ask, and a `pc_shell` command that is not serious runs without the confirm key.
+- A yes-or-no question in the chat now closes as a no after `chat.ask_timeout_s` (5 minutes),
+  so an unanswered action no longer holds the request; the model goes on without it.
+- The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
+  and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
+  model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).
+- `jarvis` and `jarvis logs` show local timestamps, colour-coded service and severity tags, and
+  indented multiline messages in the live log. Successful model checks are hidden from the view, and
+  every line of a traceback shows at the error's level.
+- With barge-in on, say the wake word while Jarvis is still looking something up or waiting for the
+  model to cancel the old request and start a new one.
+- Spoken replies are shorter: an action you notice at once (music, volume, an app) that went as asked
+  ends in silence, and a reply never opens with a preamble, closes with an offer or apologises for a search.
+- The voice conversation keeps 8,000 tokens for 15 idle minutes (was 3,000 for 5), and `strata.context`
+  defaults to 49,152 tokens (was 24,576), which was as fast beside a game and held the same VRAM.
+- Coding mode's prompt says to change files with `write_file` mode `edit`, check a built page with
+  `browser_preview`, and never call a file written, changed, opened or tested unless a tool result in the
+  request said so.
+- How written replies are laid out (the chat window and T3 Code): the first line is the answer or the
+  verdict, never a heading or an opener such as "Here is"; several readings of one thing (a status,
+  specs) are one bullet each, a bold label and its figures, with any remark in a sentence after the list;
+  a table is for comparing several things on the same columns; no closing summary. `concise` allows one
+  short list or table. Spoken replies round their figures, say units as words and keep to the two or three
+  figures that matter. Replies name no tool.
+- `pc_stats` starts with what is near its limit (a processor or graphics card at 90 °C or more, memory,
+  video memory or a disk 90% full, more work than the processor can run at once), or says that nothing
+  is, so the reply's verdict is measured instead of guessed; the same goes first in the sentence a plain
+  question hears. The raw load averages are gone (too much work is said in words), sizes are in GB and
+  MB like file sizes (the same numbers as the GiB before), and memory says what is free. `find_processes`
+  gives sizes the same way. A plain question about the PC typed in the chat or T3 Code, which Jarvis
+  answers without the model, now shows that verdict and a labelled line for each part instead of the
+  sentence written for the voice (`Result.written`).
+- The weather now leaves out what says nothing: a feels-like temperature less than 2 degrees from the real one,
+  and precipitation when there is none.
+- `/config` in the chat is set as Claude Code's settings screen is: the sections are tabs across the top
+  (Tab and Shift+Tab, or ← → on the tab row), typing anywhere searches every section, and each setting is
+  one line with its value in an aligned column and `❯` on the one the keyboard is on. What it does and when a
+  change applies are said once under the list, a risky setting is marked `⚠` beside its value, and "the
+  voice service restarts when you close settings" shows only while a change waits for it. Enter turns an
+  on-or-off setting over and opens a short list of values for any other (← → still step through them).
+  A space typed into the search is part of it. Times read as 30 s, 10 min or 4 h. The tools are a Tools tab
+  (Enter or → moves one on, ← back). The footer grows to hold the longest text, and in a narrow window the tab
+  row scrolls (`‹ ›`) so the active tab stays in view. The restart note is never cut: the text on
+  what a setting does is shortened first. It works at 80 columns by 24 rows, scrolling
+  the list while the footer stays.
+- The lines under the input are set in the box's columns: hints at the left, the status ending at the box's right
+  edge, and the PC's load and the context on the next line, with fixed-width figures, one quiet `·` between
+  items and whole items dropped, never half a word, in a narrow window. The command menu has a frame of its own
+  in line with the box, and a long description ends in `…`.
+- `config.example.toml` lists `while_working`, `response_format` and `archive_keep`.
+- The chat's remembered conversation takes what the context window leaves (`chat.memory_tokens` unset
+  by default, was 5,700): a longer prompt or more tools take from it instead of failing the defaults.
+  The defaults leave it at least 5,000 tokens. A set number still caps it.
+- Jarvis puts the choice it recommends first, and marks it with its reason, whenever it offers choices.
+- The opt-in pre-commit hook runs only the non-local tests affected by staged files. CI runs the
+  full non-local suite. Rerun `tools/install-hooks.sh` to update an installed hook.
+- A setting changed in the chat's `/config` restarts the voice service only once the voice loop is idle (a note the voice service acts on, even if the window closed), and `jarvis pause`
+  frees the model only once no request anywhere (a chat window's included) is being answered.
+- `jarvis doctor` ends with the names of the checks that failed, not only their count, writes every note
+  the same way (`note …`), and colours its status words on a terminal (never in a pipe or with `NO_COLOR`).
+- Speech keeps a short memory for quick commands: `agent.memory_idle_s` is now `300.0` (was `1800.0`), so the
+  conversation is forgotten after five idle minutes, and `agent.memory_tokens` is now `3000` (was `6000`). A
+  scheduled request shares speech's conversation and limits; `jarvis ask` remembers nothing between runs. The
+  chat's own memory is unchanged.
+- The chat's default `memory_tokens` is now 6200 (was 9100), so the default 24,576-token window keeps room for
+  the thinking the model may raise to and for the new tools' and arguments' schemas, the browser's and
+  `switch_model`'s among them.
+  A larger `strata.context` leaves room for more.
+- Spotify names are matched by sound as well as spelling, whichever is closer, using espeak's phonemes. A
+  name speech-to-text wrote as words that sound like it ("flocks days" for "Phlox Daze", "7" for "seven")
+  now finds your artist or song, and an item of yours of the kind asked for that sounds closer to what was
+  heard beats a search hit only spelled like the mishearing; an exact hit still wins. Measured on a private
+  set of 67 artist names misheard in speech-to-text test runs against a 60-artist library: the right artist
+  scored at least `close_match` (0.8) for 47, against 33 by spelling alone, and at least `loose_match` (0.6)
+  for 58, against 51, with no more of 26 names outside the library matched at either. A name in another
+  script than Latin is compared by spelling only, since the English voice reads all such letters alike.
+  Espeak calls now share Piper's own lock, so a Piper voice, Kokoro and name matching never phonemize at
+  once, and characters espeak cannot take (a NUL, a lone surrogate) are left out of what it reads.
+- The capture keeps 320 ms from before speech is detected, not 160 ms, so a soft first sound the voice
+  detector was not yet sure of reaches speech recognition. The wake word's tail is kept as before: only
+  when the request follows it within 160 ms, and none of it is in the longer lead-in otherwise.
+- The model can be asked to think before each answer: `thinking` (`none`, `low`, `medium` or `high`,
+  Strata's reasoning effort) in `[agent]` and `[chat]`, capped by `thinking_tokens` (192 for speech, 512 in
+  the chat), after which Strata closes the thinking and lets the model answer. It is `none` by default:
+  measured three times on 27 spoken requests, every effort handled all of them, as `none` did, and made the
+  median request 1.1 to 1.3 s slower ([models.md](docs/models.md#thinking)). The thinking is never spoken
+  or shown, and it comes on top of the reply's own cap; the context keeps room for it, out of the
+  remembered conversation when it is turned on. A summary of older turns is written without thinking.
+
+- `jarvis doctor` recognises the picture readers of Qwen3.8-Flash-Next and Inkling 2 Mini by their pinned
+  sha256, and the docs say Qwen3.8-Flash-Next needs `strata.memory_max = "44G"` (at 40G the Strata unit sat
+  at its memory mark).
+
+- Jarvis serves whichever model Strata is set up for, from Strata's own run config
+  (`strata.run_config`, the `strata-<model>.json` that `strata launch` writes): the model, its engine, its
+  flags, tokenizer and picture reader come from that file, and Jarvis adds only its own limits (context,
+  VRAM, one request at a time, lazy load). Nothing model-specific is hardcoded any more. The VRAM limit goes
+  through whichever flag the model's engine takes. `strata.learn_experts` (on) lets an engine that keeps a
+  routing profile learn which experts Jarvis's requests use and start with them on the card. Jarvis no longer
+  has a model default of its own; the model set up and measured here is Qwen3.8-Flash-Next (measured beside a game's budget: 7.95 GiB of VRAM, 35.5 GiB of RAM,
+  under a second for a two-tool request, and the prompt reused between requests); Inkling 2 Mini is set up
+  to compare and is too slow with only 8 GiB of VRAM today ([docs/models.md](docs/models.md)).
+  **Migration:** `strata.model_file`, `tokenizer_dir`, `model_id`, `prefill` and `vision_file` are gone,
+  and a config that still sets one is refused with what to do: run `strata launch` for the model, then
+  `jarvis setup --run-config <its strata-<model>.json>` (it replaces `--model-file` and `--tokenizer-dir`),
+  and delete the old keys. `strata.pictures = false` replaces leaving `vision_file` unset. `jarvis setup`
+  without a run config saves the config and says what comes next.
+
+- The command line reads better. `jarvis help` lists the commands in groups (everyday, running Jarvis,
+  settings, first-time setup, other) with what each does, instead of argparse's list of every name,
+  twice. Every help page is plain text within 80 columns. `jarvis <command> --help` says what the command
+  does and explains every option, including what `consent bypass`, `ask --yes` and `spotify-login
+  --no-browser` do not do, and a mistyped command gets a suggestion when one is close. `jarvis` alone
+  names the services as running or stopped and points at `jarvis help`. `jarvis doctor` lines its checks
+  up and ends with how many failed.
+
+- The chat remembers a little less: `chat.memory_tokens` defaults to 10,000 (was 10,500), to make room in
+  the default context for the list of Omarchy's guides. A config that still sets 10,500 gets what the window
+  leaves, about 10,000.
+
+- From a practices audit (#30): at most 30 actions that change something (playback, a file write) run in
+  any 10 minutes, the voice service and the chat counted together and even with questions bypassed; one
+  more is refused, recorded as `action_limit`, and Jarvis says why (`boundaries.max_actions`,
+  `boundaries.actions_window_s`). Only actions that run count: with the window full Jarvis refuses before
+  asking, and an action you decline takes no place. A damaged count file starts the count again instead of
+  failing every request, a failed write leaves the old count, and a lock held for 2 seconds falls back to
+  the process's own count. Before a write Jarvis names the folders it would make and, for a
+  replace, the old file's size; the chat also shows the first three lines of the new text. A name with a
+  newline or another control character is shown with a mark, on the question's own line. A write is
+  refused if a folder it was not asked about would be needed, or the old file is not the one asked about
+  (its size, inode, modification or change time differ). A replace keeps the old file's read and write
+  permissions instead of 0644. Files are
+  opened one folder at a time without following a link, so a folder swapped for a link after the check is
+  refused, and a file under home with a second hard link is not read or added to. The audit log keeps
+  five older generations instead of one and holds only the length and SHA-256 of what a write puts in a
+  file. While Jarvis asks first, chat pastes over 200 characters in all count as outside data, a request
+  brought back with ↑ keeping what was pasted into it. Starting a new conversation (or one forgotten
+  after the idle time, checked before every request, PC audio included) also forgets the pages and
+  threads earlier searches returned.
+- A wake word said while your Voxtype dictation runs is ignored: no request, no chime, one `wake_ignored`
+  event in the audit log; and a running Voxtype meeting keeps follow-ups off like dictation does. Jarvis
+  follows `voxtype status --follow --format json --extended` in the background, so asking never waits for
+  Voxtype (#29). A status that cannot be read no longer counts as dictation: the wake word is taken, so a
+  broken or older Voxtype does not leave Jarvis deaf, and follow-ups stay off until the status is known.
+- The Azure keyword helper writes 1.5 s of silence into the engine's stream before the first sample and after
+  each detection, which the engine is documented to want before a keyword (#29).
+- Both services are safer and kinder to a game beside them (#33). Both set `NoNewPrivileges`, `LockPersonality`,
+  `RestrictSUIDSGID` and `CPUWeight=50`; Strata also sets `UMask=0077`, and the voice service
+  `SystemCallArchitectures=native`. A service that fails five times in 15 minutes now stays `failed` instead
+  of restarting for ever; `jarvis start`, `jarvis restart`, `jarvis setup --enable` and the commands that
+  restart the voice service after a change (`consent`, `pc-audio`, `wake`) clear that first. Strata's
+  `MemoryHigh` is `strata.memory_max` and its `MemoryMax` is 10% above it (44G for the default 40G).
+  `strata.prefill` also accepts `"auto"`, and the new `strata.vram_reserve_mib` (unset by default) passes
+  `--vram-reserve-mib`. Run `jarvis setup` to rewrite the units. Not measured yet: the effect on time to
+  first word, VRAM and a running game (playbook).
+- `boundaries.bypass_consent` no longer runs `strong` actions unasked: they wait for the confirm key.
+  No operation Jarvis ships is `strong` yet; this matters for one you set to `strong` yourself.
+- `strata.idle_unload_s` defaults to 86400 (24 hours) instead of 300, so a fresh install keeps the model
+  loaded, as the owner decided (#34). Set a lower value to free the RAM sooner. A saved config or a Strata
+  profile already written keeps its value until you change it or run `jarvis setup` again.
+- `jarvis doctor` asks Voxtype which speech models are installed (`voxtype info models`), which also checks
+  each file's size and header, and falls back to looking for the file when Voxtype cannot say.
+  `stop_process` is the one shipped `strong` operation, and `boundaries.classes` may set it only to
+  `strong` or `deny`; any other class stops Jarvis with an error.
+- The chat remembers a little less: `chat.memory_tokens` defaults to 10,500 (was 11,500), to make room in
+  the model's context for `find_processes`, `stop_process`, `calculate` and `open_app`.
+- Jarvis never opens Spotify, or any program, unasked: with no player it says Spotify is closed and asks
+  whether to open it and where (#36). Before, playing or resuming started the Spotify app.
+- From a practices audit: a name in `boundaries.classes` that is no operation (a typo, say) stops Jarvis
+  with an error instead of being ignored; turning questions on or off with `jarvis consent`, and the mode
+  the voice service starts in, are recorded in the audit log and shown in the chat; words heard from the PC
+  reach the model as marked outside data, so someone in a call cannot pose as you; a saved chat
+  conversation is read only if it is your own file, readable by nobody else; only web links in a chat
+  reply open when clicked; a folder with more than 10,000 entries is listed from the first 10,000; an
+  argument shorter than its minimum length is refused; and both units start as `Type=exec`, the voice
+  service after WirePlumber too.
+- Hidden files and folders under your home are no longer read unless `files.hidden_allow` opens them;
+  by default it opens the desktop's own settings (`~/.config/hypr`, `omarchy`, `waybar`, `kitty` and the
+  like). Shell history and cookie stores are never read anywhere. With questions bypassed, this keeps
+  logins and tokens kept in hidden folders from reaching the model, and from leaving in a search.
+- Under each chat reply: "✻ Worked for 4m 41s · done 7:37 PM · 50 TPS" (how long it took, when it was done,
+  and how fast the model wrote, from Strata's own timings), a blank line below the reply and in the column of
+  its dot. Replies are set as Claude Code sets them: headings bold (the first level also italic and
+  underlined) with a blank line above and below, lists marked with a dash and numbers at the text's edge,
+  code with no side bar, quotes in italics behind a dim bar, table headers in plain weight. Typing `/` opens
+  the command menu over the transcript's last lines, right above the input, as in Claude Code, so nothing
+  moves while it is open; the letters typed are in bold and the chosen row is lit whole. `/exit` leaves
+  (`/quit` still works).
+- Jarvis remembers the conversation. Instead of the last 4 turns, forgotten after 5 minutes, it keeps as
+  much as fits a token budget (`agent.memory_tokens` 6,000 for speech, `chat.memory_tokens` 10,500 for the
+  chat) and has the model summarize the oldest turns when it outgrows it. Speech forgets after 30 idle
+  minutes; the chat never does and resumes its conversation when it opens again (`chat.resume`).
+- Replies are no longer cut. The model is told its length and capped in tokens (`agent.reply_tokens` 400,
+  `chat.reply_tokens` 2,048, was `model.max_tokens` 200); a reply that reaches the cap anyway is kept and
+  says so. A request may take more steps (speech 8 model calls and 12 tool calls, the chat 30 and 40 within
+  10 minutes; all in `[agent]` and `[chat]`), and a long one clears its oldest tool results to stay within
+  the context window.
+- The chat gets its own prompt: written replies in Markdown, sources as links. Speech keeps short spoken
+  replies.
+- `jarvis chat` is rebuilt closer to Claude Code: replies are rendered as Markdown (tables, lists, code,
+  links) while they are written, and never cut; by default it shows only requests and replies, with a working
+  line that says what Jarvis is doing ("Searching the web… (8s · esc to interrupt)"); Ctrl+O or
+  `/verbosity` shows each step and its result, then every detail. New commands: `/clear` (a new
+  conversation), `/compact`, `/context`, `/verbosity`, `/config`, `/status`, `/copy` and `/export`; the menu
+  narrows as you type and offers a command's arguments. The input takes several lines (Shift+Enter), ↑ and ↓
+  bring back requests from earlier sessions, Ctrl+C clears the input and twice leaves, and a toolbar shows
+  the PC's CPU, GPU, VRAM, RAM and temperatures and how full the model's context is.
+
+- `jarvis chat` is redesigned after Claude Code's terminal interface: a welcome card, each request grouped
+  with its steps (`●`) and their results (`⎿`), a working line with Esc to stop the request, a yes-or-no
+  choice for questions (1 or y, 2, n or Esc), a `/` command menu, ↑ and ↓ for earlier requests, `?` for the
+  shortcuts, Ctrl+O for every step, and the terminal's own colours, so it follows the Omarchy theme. A typed
+  request shows at once.
+- `jarvis chat` reads well on every terminal theme. Omarchy sets the terminal's black to its background, so
+  the shaded bands behind requests and code were invisible; requests now start with a cyan `❯` and say how
+  and when they came in at the right, code blocks and quotes have a quiet rule at their left, and tables,
+  headings, bullets and numbers use the theme's text and grey instead of four different colours. The
+  command menu, `/config` and the yes-or-no choice point at the highlighted row with `❯`, the working line
+  says "Waiting for your answer" while a question is open, the footer and toolbar shorten themselves to
+  stay on one line in a narrow window, and the input says when typed requests are off.
+- Jarvis says the time on a 12-hour clock ("3:42 PM") by default; `clock.twelve_hour = false` keeps "15:42".
+- Jarvis starts speaking sooner. Each sentence of a reply is spoken as soon as the model has written it and
+  synthesized while the one before plays. The silence before the first word is cut from 0.23 s to 0.03 s. A
+  sentence claiming an action is not spoken before an action succeeded, and a sentence said before a tool
+  call plays to its end instead of being cut off mid-word
+  ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)).
+- The service log's timing line now shows when the first words were ready.
+- The default Strata context window is 24,576 tokens (was 8,192), about 8.1 GiB of VRAM with the default model, and the model sees up to 3,000 characters
+  of each tool result (was 1,500), so a search and two page reads fit in one request. A saved
+  `strata.context` keeps its value; to change it, edit it and run `jarvis setup`.
 
 ### Fixed
 
@@ -1229,667 +1891,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   province of Quebec" are the regions. Since the model passes "the state of Georgia" as "Georgia", the time
   for a plain shared name also gives the region's when its clock differs, and the model answers the one asked
   for. A home set in `[weather]` is always the place it names.
-
-### Changed
-
-- The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
-  the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
-  selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
-  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
-- Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
-  basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
-  installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
-  program (`host_program`).
-- Everything Jarvis keeps in its config folder is now private to you: saving the settings, `jarvis setup` and
-  starting the voice service make `~/.config/jarvis` 0700 and `config.toml`, `strata-profile.json`, `voxtype.toml`
-  and the model log (`strata.log`) 0600, where older versions left them readable by other users.
-  `jarvis doctor` reports any that still are, with the `chmod` command that fixes them.
-- The file tools, `web_search`, `reddit_search` and `pc_stats` add a short note of how to use them to their
-  first result in a conversation (once, after the data and outside the system prompt), since the model
-  rarely reads the skill that says it.
-- A tool call the reply cap cuts off, where the text cannot be sent in parts (a song, a command), is now told
-  to make it shorter, at most about three quarters of an answer, not to send it in parts. By voice at the
-  default `agent.reply_tokens` of 400 a song is about 19 notes (a note costs about 46 characters as JSON).
-- The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a
-  folder rather than guess a path, search then read, write a long file in parts, search with key words, never
-  answer the PC's numbers from memory) are now in the tools' own descriptions, since the model rarely read the
-  skill first; the same words were cut from the main instructions.
-- A queued song's result now says it is in the queue and must not be queued again in the same request,
-  so the model stops asking for the same song twice.
-- `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
-  out, as is a file that is not set up), `about_jarvis` names the same ones, and asking for a section a file
-  lacks answers with the sections it has.
-- `web_read` and `reddit_read` take `result`, the number a search listed a result under (a second search goes on
-  from the first's numbers, so a number names one result), so the model no longer copies an address a search
-  never returned; an address the owner wrote still works, and the checks on
-  what may be opened are unchanged.
-- `sing` takes its song as a list of notes (syllable, pitch from C2 to C6 or a rest, beats) instead of one
-  line of text, so a song written in the wrong form is refused before it is read and the model sees what a
-  note is in the tool's own schema.
-- A new install asks before acting (`boundaries.bypass_consent` defaults to `false`, schema 2), and a
-  first `jarvis setup` on a terminal asks which you want (`--consent ask|bypass`). A config from before
-  that left the key out keeps acting without asking: the migration writes `bypass_consent = true` into it.
-- `jarvis consent ask|bypass` takes effect in the running voice service at once, without a restart: the command
-  saves the setting, then asks the service over its control socket to apply it (only the setting's name is sent;
-  the service reads the saved value). A service that cannot (an older one, an error, no answer) is restarted as
-  before, and a stopped one is left stopped. `docs/configuration.md` now lists which commands restart the
-  service.
-- A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
-  instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
-- When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them
-  again at the next wake word, while you are still talking, so the request does not wait for that read.
-- After 15 minutes without a request by voice or in the chat (`channels.outside_idle_s`), the session drops
-  the turns that came from a page, a search or your files, or were answered while such text was in it, so
-  their mark stops making actions ask first; the rest of the talk stays.
-- The wake word while Jarvis works now stops it to listen, as it does over a reply: ask something else and
-  the work stops; say nothing and the work goes on, where it used to be thrown away.
-- The voice and the chat window are one session now, like dictating into a chat: one conversation that both
-  keep (`~/.local/state/jarvis/conversation.json`), with each request marked as said aloud or typed. It
-  survives a restart, an update or a voice change, has no idle reset, and clearing it by voice or with
-  `/clear` clears it for both. A scheduled request shows in it as one, never as something you said. The chat's
-  saved conversation becomes the session the first time and its own file goes, as does the old turns file
-  (ADR 0035, supersedes how ADR 0030 shared).
-- What `about_jarvis` tells the model is plain words first (the voice by its name, seconds in words, no setting
-  names or commands), with the paths, the port, the setting names, the licence and the link kept in a short block
-  marked to give only if you ask.
-- Jarvis can read Omarchy's own skills and docs by default: `files.read_roots` now starts with `~` and
-  `/usr/share/omarchy`. The folder is read-only, since `files.write_roots` is unchanged. A `read_roots` you set
-  replaces the list, so add the folder back to keep it.
-- Jarvis's prompts are rewritten so it sounds like a capable person instead of a help desk: short by default, as
-  deep as the subject needs when you ask for more, with no stock openers, closing offers or narrated steps. The
-  examples show the register without quoting phrases to avoid. The prompt names only the tools the voice, the chat
-  or `jarvis acp` really offers, says whether Jarvis can see pictures, tells `jarvis ask` its reply is printed and
-  `jarvis acp` that it is a coding app's thread, and in voice coding mode keeps to small edits and hands building
-  work to the chat. The chat's formats each have their own length, years and model numbers get no thousands
-  separator, a reply language writes numbers its own way, "undo" is no longer refused for things that can be put
-  back, and your own instructions say they come first.
-- A reply no longer opens with a stock word of eagerness ("Sure!", "Of course,", "Great question.") or ends by
-  offering more help ("Let me know if you need anything else.", "Hope that helps!"): when the model writes one
-  anyway, it is never said, shown or remembered, and the audit log notes what was dropped (`reply_trimmed`). The
-  middle of a reply, a sentence with a figure or a quote, a closing sentence that names something you may want,
-  words you asked to hear a number of times, and a reply that is nothing else are kept as written. Speech still
-  starts at the first clause. With a local Strata, the model is also made less likely to
-  open with "Sure", "Certainly", "Absolutely" or "Definitely" (a `logit_bias` built from its own tokenizer).
-- Spotify's results are shorter and plainer, for the model and for you. Playing your liked songs no longer counts as outside text (only
-  a name from Spotify does, and a note beside it says what happened); "now playing" gives the title and album
-  and leaves out the device, volume and shuffle unless asked for; spoken lines are whole sentences ("The volume
-  is at 40 percent.", "Skipped to the next track."); questions read as sentences ("Should I queue 3 different
-  songs by X?", "Should I skip ahead 1 minute 30 seconds?"). Errors no longer show a command, a status number
-  or "try again": a lost login says Spotify needs you to log in again, and a request limit says not to retry
-  in this request.
-- The weather and web answers read as facts in plain words: unit words instead of symbols, wind only when it is
-  strong (or when you ask about it; `weather` takes `details`), rain only when it is likely or asked about, and a
-  one-line summary before the days of a week. Spoken lines read as whole sentences ("Today will bring light
-  showers, with temperatures from 1 to 6 degrees and a 53 percent chance of rain."). A missing forecast day or
-  hour says which one, an unknown place asks which one was meant, a search or weather service that is down says
-  not to retry (no status numbers, no "try again later"), and showing a picture where there is no chat window
-  says so instead of "search first". Questions about a search or a page no longer cut a word in half or say
-  "read None". A browser page's hints on reading on follow the page instead of sitting inside it.
-- Reminders and scheduled requests read plainly. `schedule_add` says that `at` is a 24-hour HH:MM, `day` is today,
-  tomorrow or a weekday name, and what `text` holds for a reminder and for a request. A late reminder says "This
-  reminder was due 3 hours ago", a request run while you may be away is told to act or say why not and never to ask
-  a question, the list reads in sentences, and the question before a job is set or cancelled says what and when.
-  Jarvis no longer promises to check with you before a scheduled request acts when questions are off
-  (`bypass_consent`), as it does not then.
-- The model is told only what its tools can do. A tool group's line in the routed toolbox names only the
-  tools this channel offers (the chat is no longer told it can watch windows, nor a channel without
-  `set_voice` that it can change the voice), and no line names a package manager. The toolbox says skills are
-  read with `read_skill`, which is always offered, instead of the guides group. On a Jarvis not set up yet,
-  `switch_model` no longer carries the setup error in every request; it names the coding model by its short
-  name when it has one. `no_action`'s result says the reply was given, so a call beside it does not invite a
-  second answer, and `repeat` is capped at 100 times. The speech-to-text hint is Jarvis's name and your
-  artist names, without tool names such as "list dir".
-- `ask_owner`, `todo_write`, the voice list and `calculate` answer in plain sentences. `ask_owner`: the model's own pick (`recommended`) is optional, the
-  answer comes back as whole sentences with your words in quotes, and what to do when nobody answers no longer
-  talks about you in the third person. `todo_write` tells the model where the list stands and that you already
-  see it, instead of echoing `[x]` and `[>]` marks. Every voice has a plain name ("Heart", "Emma") used in the
-  list, the question and the result, and the descriptions no longer grade voices. `calculate` says that `n%` is a
-  percentage and `mod` the remainder, and its failures say what to do next. `sing`, handing a request to the
-  chat and changing the voice use the shared wording for "only your own request", and `sing` puts "numbers in
-  words" with the lyrics instead of after the beats and says to write every sung word in Latin letters. A
-  request that may not ask you a question is told to ask in its reply instead.
-- Jarvis is an AI assistant by default, not a butler, and who it is can be set: `[persona]` gains `personality`
-  (one line on what it is), `traits` (how it comes across) and `address` (how it addresses you now and then, such
-  as "sir"; empty by default). The old `tone` is still read as one more trait. A style asked for by voice keeps to
-  the reply length the chat or voice asks for instead of always keeping replies short, a reply language has a line
-  of its own, and asking for another language no longer drops a style you set.
-- Jarvis's skills are written from your settings: the files skill names your read and write folders, your
-  workspace, and the desktop settings it may read and never write, tells the model to start every path with
-  `~/` (a bare name lands in the workspace), and says how long one `write_file` part is on that channel; the
-  PC skill takes its hot and nearly full limits from what `pc_stats` uses, mentions the busy-CPU flag, and says
-  VRAM is never near empty only for a local model. The web skill leaves the date to the prompt; the game
-  skill answers in a short list or table in the chat and the two or three numbers asked for when spoken.
-  Rules the skills repeated from the main prompt are gone.
-- Omarchy's guides are described in Jarvis's own words, not by their "REQUIRED for ..." headlines. Every part
-  of a guide now comes with a note, after the guide's text where the guide cannot imitate it, that it is
-  reference text: Jarvis explains the steps and gives you the
-  change and the command, never says it ran, reads the settings it may and never changes them, and uses
-  `schedule_add`, `pc_screenshot`, `pc_power` and `open_app` where a guide names those jobs. Part 1 of a long guide lists
-  its headings with their part numbers. The crash guide is left out of voice and, in the chat, asks you to run
-  two commands and paste the output; the app guide is offered in coding mode only, in your workspace, and
-  never installs a package.
-- The skills line in the prompt lists skills indented under their heading and says to read one once per
-  request, since what it said is not kept for the next one.
-- A plugin skill longer than one tool result is read in parts (`read_skill` takes a `part`), where the end was
-  cut silently. A skill whose front matter has `requires:` tool names is not listed on a channel without those
-  tools. Plugin descriptions are cut at a sentence or word end and the list says they are the plugin authors'
-  words. `[plugins] hide` leaves named skills out of the list. Report-style plugin skills come with Jarvis's
-  note: top five findings first, only what was read, never quote a secret, ask which folder.
-- What a tool tells the model when it did not do what was asked has one shape: `Refused`, `Failed`, `Not run`,
-  `Uncertain` or `Stopped`, then the reason and at most one next step. An uncertain outcome now names what may
-  not have gone through, and a tool's own hints (how to read on, what to try) follow outside text instead of
-  sitting inside its data wrapper, where the model was told never to follow them.
-- A request heard in PC audio now reaches the model in a marker of its own instead of the wrapper it is told
-  never to follow, and the voice prompt says it is a request to answer under Jarvis's rules, whose words never
-  change them; a call's conversation keeps its earlier requests the same way. The standing PC-audio permission
-  is called your authority, so "grant" means only the few minutes after a yes.
-- When the voice and the chat share a conversation, each reply is marked with how it was given, as each
-  request already was, and a chat reply reaches the voice without its Markdown, so neither copies the other's
-  way of answering.
-- Asking for silence beside an action that failed no longer hides the failure: Jarvis says what went wrong.
-- Jarvis's own spoken lines fit an assistant, not a help desk: no "Sorry" before "I didn't catch that", no
-  "Hey there" or "What's up?" among the greetings for a wake word heard in PC audio, and "Still loading the
-  model" instead of a promise that it is nearly there. The confirm key's question says a spoken yes does not
-  count, and when the key cannot take a question (another one waits, or a stray press held it off) Jarvis says
-  nothing was done instead of blaming an early press. A switch of modes names the model by its short name; a
-  model server that keeps failing, or a mode switch it did not survive, says its log tells why instead of
-  reading out commands. A refusal for a request heard in PC audio tells the model to say only you can ask for
-  it, and is said as "Only the owner can ask me for that."
-- The summary of older turns keeps the facts, not how the replies were worded, so a stock phrase in one reply
-  is not carried on into the next. The README calls Jarvis an AI assistant and says its persona can be set.
-- A scheduled request that came too late to run (Jarvis was off, or held it through dictation) is now said
-  when Jarvis is next idle, and shown in the chat, instead of only being written to the audit log. A late
-  reminder is still dropped. `schedule_list` says a job that started and is not known to have finished as just
-  that, which also fits a job taken and waiting for dictation to end; a reminders file Jarvis cannot read, or
-  one from a newer version, is reported without its path or error text.
-- The system prompt ends with today's date, so the model knows the year for a search without asking for the
-  time; Strata keeps everything before that line read, so a new day costs one line, not the whole prompt.
-- The shell, coding-shell and power tools tell the model what is actually asked: with questions off,
-  `pc_shell` says an everyday command runs at once and only a serious one waits for your yes, and
-  `pc_power` says cancelling a change runs without a question (before, both claimed the owner is always
-  asked). Their failures use the shape above (Refused, Failed and the rest) and no longer hand the model unit names, OS error text or a
-  "you" that meant you; the confirmation question for `run_command` reads the command out word for
-  word, as `pc_shell`'s does, and names the folder by its name; and `run_command` no longer tells the
-  model to prefer one package manager.
-- A power change whose launcher timed out is reported as uncertain, not as failed: the change may be
-  armed, so the model no longer sets it a second time.
-- The window, app, screenshot, screen-watch and process tools use that shape too, and keep other
-  programs' words out of Jarvis's own text: a window title, a program's class or an installed program's
-  name reaches the model as process data with Jarvis's next step beside it, never inside it, and a
-  refusal after a title changed no longer repeats the title. `pc_window` describes each action and
-  gains `fullscreen_off`, so a fullscreen window can be taken out of fullscreen (before, only focus was
-  allowed and nothing could undo it). `pc_screenshot` no longer claims the model sees the picture
-  (the agent says whether it does), keeps the file path out of what the model repeats, and names no
-  tool or error text. `pc_watch` describes its condition, `say`, `every_s`, `for_min` and `repeat`.
-- A watch alert is said by program name, with times rounded (about a minute, not 64 seconds) and no
-  PID; the written form keeps both. The confirmation questions for a watch, a process stop and a
-  window close read as sentences, with no PID, brackets or cost.
-- `pc_stats` now gives the model the verdict first, with its figures in words (percent, degrees Celsius,
-  gigabytes) and the rest under a "details, only if asked" line; the spoken answer is the verdict and
-  the one figure asked for (a question about the CPU or the graphics card gets that part, with the
-  temperature's scale), not every figure. The PC media tool says it asked a player to pause or skip,
-  not that the player did, and a player's name comes as process data.
-- Files: the tools' own hints (where to read on, what to narrow, the file's full path) sit beside
-  the file text, not inside it; a read shows the file's name, its size in words and a plain date;
-  a write is announced and asked about by the file's name and folder, with no path, count or size; and
-  refusals say what was refused without "I", config keys or the system's own error text.
-- Recording, PC-audio listening and its authority, and the sound and media commands follow the one
-  shape: they say what the request was instead of the owner's own, never offer to be asked again, and
-  keep the sound server's and `playerctl`'s own words in the log.
-- Under your PC-audio grant, people in the call can no longer change the volume (the PC's or
-  Spotify's), and can close a window or stop a program only when one of their requests opened it
-  (#81). Everything else they ask for still runs as your own request would.
-
-- With questions off (`bypass_consent`), Jarvis now asks only about serious actions: a power change,
-  or a shell command that raises rights, deletes folders, ends programs, pushes or publishes, writes
-  to disks, or pipes a download into a shell (ADR 0033). Those are asked about even with questions
-  off, refused when heard in PC audio, and a no when nobody answers. Browser clicks and typing no
-  longer ask, and a `pc_shell` command that is not serious runs without the confirm key.
-- A yes-or-no question in the chat now closes as a no after `chat.ask_timeout_s` (5 minutes),
-  so an unanswered action no longer holds the request; the model goes on without it.
-- The service log keeps to what happened and why: each request's sound levels and timings moved to DEBUG,
-  and the HTTP request line for every model call and readiness check is gone, along with the repeated wake
-  model loads. `JARVIS_LOG_LEVEL=DEBUG` brings Jarvis's own measurements back (docs/configuration.md).
-- `jarvis` and `jarvis logs` show local timestamps, colour-coded service and severity tags, and
-  indented multiline messages in the live log. Successful model checks are hidden from the view, and
-  every line of a traceback shows at the error's level.
-- With barge-in on, say the wake word while Jarvis is still looking something up or waiting for the
-  model to cancel the old request and start a new one.
-- Spoken replies are shorter: an action you notice at once (music, volume, an app) that went as asked
-  ends in silence, and a reply never opens with a preamble, closes with an offer or apologises for a search.
-- The voice conversation keeps 8,000 tokens for 15 idle minutes (was 3,000 for 5), and `strata.context`
-  defaults to 49,152 tokens (was 24,576), which was as fast beside a game and held the same VRAM.
-- Coding mode's prompt says to change files with `write_file` mode `edit`, check a built page with
-  `browser_preview`, and never call a file written, changed, opened or tested unless a tool result in the
-  request said so.
-- How written replies are laid out (the chat window and T3 Code): the first line is the answer or the
-  verdict, never a heading or an opener such as "Here is"; several readings of one thing (a status,
-  specs) are one bullet each, a bold label and its figures, with any remark in a sentence after the list;
-  a table is for comparing several things on the same columns; no closing summary. `concise` allows one
-  short list or table. Spoken replies round their figures, say units as words and keep to the two or three
-  figures that matter. Replies name no tool.
-- `pc_stats` starts with what is near its limit (a processor or graphics card at 90 °C or more, memory,
-  video memory or a disk 90% full, more work than the processor can run at once), or says that nothing
-  is, so the reply's verdict is measured instead of guessed; the same goes first in the sentence a plain
-  question hears. The raw load averages are gone (too much work is said in words), sizes are in GB and
-  MB like file sizes (the same numbers as the GiB before), and memory says what is free. `find_processes`
-  gives sizes the same way. A plain question about the PC typed in the chat or T3 Code, which Jarvis
-  answers without the model, now shows that verdict and a labelled line for each part instead of the
-  sentence written for the voice (`Result.written`).
-- The weather now leaves out what says nothing: a feels-like temperature less than 2 degrees from the real one,
-  and precipitation when there is none.
-- `/config` in the chat is set as Claude Code's settings screen is: the sections are tabs across the top
-  (Tab and Shift+Tab, or ← → on the tab row), typing anywhere searches every section, and each setting is
-  one line with its value in an aligned column and `❯` on the one the keyboard is on. What it does and when a
-  change applies are said once under the list, a risky setting is marked `⚠` beside its value, and "the
-  voice service restarts when you close settings" shows only while a change waits for it. Enter turns an
-  on-or-off setting over and opens a short list of values for any other (← → still step through them).
-  A space typed into the search is part of it. Times read as 30 s, 10 min or 4 h. The tools are a Tools tab
-  (Enter or → moves one on, ← back). The footer grows to hold the longest text, and in a narrow window the tab
-  row scrolls (`‹ ›`) so the active tab stays in view. The restart note is never cut: the text on
-  what a setting does is shortened first. It works at 80 columns by 24 rows, scrolling
-  the list while the footer stays.
-- The lines under the input are set in the box's columns: hints at the left, the status ending at the box's right
-  edge, and the PC's load and the context on the next line, with fixed-width figures, one quiet `·` between
-  items and whole items dropped, never half a word, in a narrow window. The command menu has a frame of its own
-  in line with the box, and a long description ends in `…`.
-- `config.example.toml` lists `while_working`, `response_format` and `archive_keep`.
-- The chat's remembered conversation takes what the context window leaves (`chat.memory_tokens` unset
-  by default, was 5,700): a longer prompt or more tools take from it instead of failing the defaults.
-  The defaults leave it at least 5,000 tokens. A set number still caps it.
-- Jarvis puts the choice it recommends first, and marks it with its reason, whenever it offers choices.
-- The opt-in pre-commit hook runs only the non-local tests affected by staged files. CI runs the
-  full non-local suite. Rerun `tools/install-hooks.sh` to update an installed hook.
-- A setting changed in the chat's `/config` restarts the voice service only once the voice loop is idle (a note the voice service acts on, even if the window closed), and `jarvis pause`
-  frees the model only once no request anywhere (a chat window's included) is being answered.
-- `jarvis doctor` ends with the names of the checks that failed, not only their count, writes every note
-  the same way (`note …`), and colours its status words on a terminal (never in a pipe or with `NO_COLOR`).
-- Speech keeps a short memory for quick commands: `agent.memory_idle_s` is now `300.0` (was `1800.0`), so the
-  conversation is forgotten after five idle minutes, and `agent.memory_tokens` is now `3000` (was `6000`). A
-  scheduled request shares speech's conversation and limits; `jarvis ask` remembers nothing between runs. The
-  chat's own memory is unchanged.
-- The chat's default `memory_tokens` is now 6200 (was 9100), so the default 24,576-token window keeps room for
-  the thinking the model may raise to and for the new tools' and arguments' schemas, the browser's and
-  `switch_model`'s among them.
-  A larger `strata.context` leaves room for more.
-- Spotify names are matched by sound as well as spelling, whichever is closer, using espeak's phonemes. A
-  name speech-to-text wrote as words that sound like it ("flocks days" for "Phlox Daze", "7" for "seven")
-  now finds your artist or song, and an item of yours of the kind asked for that sounds closer to what was
-  heard beats a search hit only spelled like the mishearing; an exact hit still wins. Measured on a private
-  set of 67 artist names misheard in speech-to-text test runs against a 60-artist library: the right artist
-  scored at least `close_match` (0.8) for 47, against 33 by spelling alone, and at least `loose_match` (0.6)
-  for 58, against 51, with no more of 26 names outside the library matched at either. A name in another
-  script than Latin is compared by spelling only, since the English voice reads all such letters alike.
-  Espeak calls now share Piper's own lock, so a Piper voice, Kokoro and name matching never phonemize at
-  once, and characters espeak cannot take (a NUL, a lone surrogate) are left out of what it reads.
-- The capture keeps 320 ms from before speech is detected, not 160 ms, so a soft first sound the voice
-  detector was not yet sure of reaches speech recognition. The wake word's tail is kept as before: only
-  when the request follows it within 160 ms, and none of it is in the longer lead-in otherwise.
-- The model can be asked to think before each answer: `thinking` (`none`, `low`, `medium` or `high`,
-  Strata's reasoning effort) in `[agent]` and `[chat]`, capped by `thinking_tokens` (192 for speech, 512 in
-  the chat), after which Strata closes the thinking and lets the model answer. It is `none` by default:
-  measured three times on 27 spoken requests, every effort handled all of them, as `none` did, and made the
-  median request 1.1 to 1.3 s slower ([models.md](docs/models.md#thinking)). The thinking is never spoken
-  or shown, and it comes on top of the reply's own cap; the context keeps room for it, out of the
-  remembered conversation when it is turned on. A summary of older turns is written without thinking.
-
-- `jarvis doctor` recognises the picture readers of Qwen3.8-Flash-Next and Inkling 2 Mini by their pinned
-  sha256, and the docs say Qwen3.8-Flash-Next needs `strata.memory_max = "44G"` (at 40G the Strata unit sat
-  at its memory mark).
-
-- Jarvis serves whichever model Strata is set up for, from Strata's own run config
-  (`strata.run_config`, the `strata-<model>.json` that `strata launch` writes): the model, its engine, its
-  flags, tokenizer and picture reader come from that file, and Jarvis adds only its own limits (context,
-  VRAM, one request at a time, lazy load). Nothing model-specific is hardcoded any more. The VRAM limit goes
-  through whichever flag the model's engine takes. `strata.learn_experts` (on) lets an engine that keeps a
-  routing profile learn which experts Jarvis's requests use and start with them on the card. Jarvis no longer
-  has a model default of its own; the model set up and measured here is Qwen3.8-Flash-Next (measured beside a game's budget: 7.95 GiB of VRAM, 35.5 GiB of RAM,
-  under a second for a two-tool request, and the prompt reused between requests); Inkling 2 Mini is set up
-  to compare and is too slow with only 8 GiB of VRAM today ([docs/models.md](docs/models.md)).
-  **Migration:** `strata.model_file`, `tokenizer_dir`, `model_id`, `prefill` and `vision_file` are gone,
-  and a config that still sets one is refused with what to do: run `strata launch` for the model, then
-  `jarvis setup --run-config <its strata-<model>.json>` (it replaces `--model-file` and `--tokenizer-dir`),
-  and delete the old keys. `strata.pictures = false` replaces leaving `vision_file` unset. `jarvis setup`
-  without a run config saves the config and says what comes next.
-
-- The command line reads better. `jarvis help` lists the commands in groups (everyday, running Jarvis,
-  settings, first-time setup, other) with what each does, instead of argparse's list of every name,
-  twice. Every help page is plain text within 80 columns. `jarvis <command> --help` says what the command
-  does and explains every option, including what `consent bypass`, `ask --yes` and `spotify-login
-  --no-browser` do not do, and a mistyped command gets a suggestion when one is close. `jarvis` alone
-  names the services as running or stopped and points at `jarvis help`. `jarvis doctor` lines its checks
-  up and ends with how many failed.
-
-- The chat remembers a little less: `chat.memory_tokens` defaults to 10,000 (was 10,500), to make room in
-  the default context for the list of Omarchy's guides. A config that still sets 10,500 gets what the window
-  leaves, about 10,000.
-
-- From a practices audit (#30): at most 30 actions that change something (playback, a file write) run in
-  any 10 minutes, the voice service and the chat counted together and even with questions bypassed; one
-  more is refused, recorded as `action_limit`, and Jarvis says why (`boundaries.max_actions`,
-  `boundaries.actions_window_s`). Only actions that run count: with the window full Jarvis refuses before
-  asking, and an action you decline takes no place. A damaged count file starts the count again instead of
-  failing every request, a failed write leaves the old count, and a lock held for 2 seconds falls back to
-  the process's own count. Before a write Jarvis names the folders it would make and, for a
-  replace, the old file's size; the chat also shows the first three lines of the new text. A name with a
-  newline or another control character is shown with a mark, on the question's own line. A write is
-  refused if a folder it was not asked about would be needed, or the old file is not the one asked about
-  (its size, inode, modification or change time differ). A replace keeps the old file's read and write
-  permissions instead of 0644. Files are
-  opened one folder at a time without following a link, so a folder swapped for a link after the check is
-  refused, and a file under home with a second hard link is not read or added to. The audit log keeps
-  five older generations instead of one and holds only the length and SHA-256 of what a write puts in a
-  file. While Jarvis asks first, chat pastes over 200 characters in all count as outside data, a request
-  brought back with ↑ keeping what was pasted into it. Starting a new conversation (or one forgotten
-  after the idle time, checked before every request, PC audio included) also forgets the pages and
-  threads earlier searches returned.
-- A wake word said while your Voxtype dictation runs is ignored: no request, no chime, one `wake_ignored`
-  event in the audit log; and a running Voxtype meeting keeps follow-ups off like dictation does. Jarvis
-  follows `voxtype status --follow --format json --extended` in the background, so asking never waits for
-  Voxtype (#29). A status that cannot be read no longer counts as dictation: the wake word is taken, so a
-  broken or older Voxtype does not leave Jarvis deaf, and follow-ups stay off until the status is known.
-- The Azure keyword helper writes 1.5 s of silence into the engine's stream before the first sample and after
-  each detection, which the engine is documented to want before a keyword (#29).
-- Both services are safer and kinder to a game beside them (#33). Both set `NoNewPrivileges`, `LockPersonality`,
-  `RestrictSUIDSGID` and `CPUWeight=50`; Strata also sets `UMask=0077`, and the voice service
-  `SystemCallArchitectures=native`. A service that fails five times in 15 minutes now stays `failed` instead
-  of restarting for ever; `jarvis start`, `jarvis restart`, `jarvis setup --enable` and the commands that
-  restart the voice service after a change (`consent`, `pc-audio`, `wake`) clear that first. Strata's
-  `MemoryHigh` is `strata.memory_max` and its `MemoryMax` is 10% above it (44G for the default 40G).
-  `strata.prefill` also accepts `"auto"`, and the new `strata.vram_reserve_mib` (unset by default) passes
-  `--vram-reserve-mib`. Run `jarvis setup` to rewrite the units. Not measured yet: the effect on time to
-  first word, VRAM and a running game (playbook).
-- `boundaries.bypass_consent` no longer runs `strong` actions unasked: they wait for the confirm key.
-  No operation Jarvis ships is `strong` yet; this matters for one you set to `strong` yourself.
-- `strata.idle_unload_s` defaults to 86400 (24 hours) instead of 300, so a fresh install keeps the model
-  loaded, as the owner decided (#34). Set a lower value to free the RAM sooner. A saved config or a Strata
-  profile already written keeps its value until you change it or run `jarvis setup` again.
-- `jarvis doctor` asks Voxtype which speech models are installed (`voxtype info models`), which also checks
-  each file's size and header, and falls back to looking for the file when Voxtype cannot say.
-  `stop_process` is the one shipped `strong` operation, and `boundaries.classes` may set it only to
-  `strong` or `deny`; any other class stops Jarvis with an error.
-- The chat remembers a little less: `chat.memory_tokens` defaults to 10,500 (was 11,500), to make room in
-  the model's context for `find_processes`, `stop_process`, `calculate` and `open_app`.
-- Jarvis never opens Spotify, or any program, unasked: with no player it says Spotify is closed and asks
-  whether to open it and where (#36). Before, playing or resuming started the Spotify app.
-- From a practices audit: a name in `boundaries.classes` that is no operation (a typo, say) stops Jarvis
-  with an error instead of being ignored; turning questions on or off with `jarvis consent`, and the mode
-  the voice service starts in, are recorded in the audit log and shown in the chat; words heard from the PC
-  reach the model as marked outside data, so someone in a call cannot pose as you; a saved chat
-  conversation is read only if it is your own file, readable by nobody else; only web links in a chat
-  reply open when clicked; a folder with more than 10,000 entries is listed from the first 10,000; an
-  argument shorter than its minimum length is refused; and both units start as `Type=exec`, the voice
-  service after WirePlumber too.
-- Hidden files and folders under your home are no longer read unless `files.hidden_allow` opens them;
-  by default it opens the desktop's own settings (`~/.config/hypr`, `omarchy`, `waybar`, `kitty` and the
-  like). Shell history and cookie stores are never read anywhere. With questions bypassed, this keeps
-  logins and tokens kept in hidden folders from reaching the model, and from leaving in a search.
-- Under each chat reply: "✻ Worked for 4m 41s · done 7:37 PM · 50 TPS" (how long it took, when it was done,
-  and how fast the model wrote, from Strata's own timings), a blank line below the reply and in the column of
-  its dot. Replies are set as Claude Code sets them: headings bold (the first level also italic and
-  underlined) with a blank line above and below, lists marked with a dash and numbers at the text's edge,
-  code with no side bar, quotes in italics behind a dim bar, table headers in plain weight. Typing `/` opens
-  the command menu over the transcript's last lines, right above the input, as in Claude Code, so nothing
-  moves while it is open; the letters typed are in bold and the chosen row is lit whole. `/exit` leaves
-  (`/quit` still works).
-- Jarvis remembers the conversation. Instead of the last 4 turns, forgotten after 5 minutes, it keeps as
-  much as fits a token budget (`agent.memory_tokens` 6,000 for speech, `chat.memory_tokens` 10,500 for the
-  chat) and has the model summarize the oldest turns when it outgrows it. Speech forgets after 30 idle
-  minutes; the chat never does and resumes its conversation when it opens again (`chat.resume`).
-- Replies are no longer cut. The model is told its length and capped in tokens (`agent.reply_tokens` 400,
-  `chat.reply_tokens` 2,048, was `model.max_tokens` 200); a reply that reaches the cap anyway is kept and
-  says so. A request may take more steps (speech 8 model calls and 12 tool calls, the chat 30 and 40 within
-  10 minutes; all in `[agent]` and `[chat]`), and a long one clears its oldest tool results to stay within
-  the context window.
-- The chat gets its own prompt: written replies in Markdown, sources as links. Speech keeps short spoken
-  replies.
-- `jarvis chat` is rebuilt closer to Claude Code: replies are rendered as Markdown (tables, lists, code,
-  links) while they are written, and never cut; by default it shows only requests and replies, with a working
-  line that says what Jarvis is doing ("Searching the web… (8s · esc to interrupt)"); Ctrl+O or
-  `/verbosity` shows each step and its result, then every detail. New commands: `/clear` (a new
-  conversation), `/compact`, `/context`, `/verbosity`, `/config`, `/status`, `/copy` and `/export`; the menu
-  narrows as you type and offers a command's arguments. The input takes several lines (Shift+Enter), ↑ and ↓
-  bring back requests from earlier sessions, Ctrl+C clears the input and twice leaves, and a toolbar shows
-  the PC's CPU, GPU, VRAM, RAM and temperatures and how full the model's context is.
-
-- `jarvis chat` is redesigned after Claude Code's terminal interface: a welcome card, each request grouped
-  with its steps (`●`) and their results (`⎿`), a working line with Esc to stop the request, a yes-or-no
-  choice for questions (1 or y, 2, n or Esc), a `/` command menu, ↑ and ↓ for earlier requests, `?` for the
-  shortcuts, Ctrl+O for every step, and the terminal's own colours, so it follows the Omarchy theme. A typed
-  request shows at once.
-- `jarvis chat` reads well on every terminal theme. Omarchy sets the terminal's black to its background, so
-  the shaded bands behind requests and code were invisible; requests now start with a cyan `❯` and say how
-  and when they came in at the right, code blocks and quotes have a quiet rule at their left, and tables,
-  headings, bullets and numbers use the theme's text and grey instead of four different colours. The
-  command menu, `/config` and the yes-or-no choice point at the highlighted row with `❯`, the working line
-  says "Waiting for your answer" while a question is open, the footer and toolbar shorten themselves to
-  stay on one line in a narrow window, and the input says when typed requests are off.
-- Jarvis says the time on a 12-hour clock ("3:42 PM") by default; `clock.twelve_hour = false` keeps "15:42".
-- Jarvis starts speaking sooner. Each sentence of a reply is spoken as soon as the model has written it and
-  synthesized while the one before plays. The silence before the first word is cut from 0.23 s to 0.03 s. A
-  sentence claiming an action is not spoken before an action succeeded, and a sentence said before a tool
-  call plays to its end instead of being cut off mid-word
-  ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)).
-- The service log's timing line now shows when the first words were ready.
-- The default Strata context window is 24,576 tokens (was 8,192), about 8.1 GiB of VRAM with the default model, and the model sees up to 3,000 characters
-  of each tool result (was 1,500), so a search and two page reads fit in one request. A saved
-  `strata.context` keeps its value; to change it, edit it and run `jarvis setup`.
-
-### Added
-
-- Jarvis knows itself: the prompt names its version and the model Strata serves (from Strata's run
-  config), `about_jarvis` gives its model, engine, context, voice, wake word, speech-to-text model,
-  boundaries, limits and where its files are, and `read_jarvis_file` reads one of its own configuration
-  files (the config, Strata's run config and the profile served from it, its own Voxtype settings, the two
-  systemd units), whole or one `[section]`. Both only read. The file is picked from that fixed list,
-  never by a path; `files.deny` and the never-read lists still apply; a value under a name such as
-  `api_key`, `token` or `password` is hidden; and what the file says counts as file text, so an action
-  after it needs a yes. Jarvis never changes its own configuration. To make room in the default context,
-  `chat.memory_tokens` defaults to 9,100 (was 9,400).
-  The README no longer names one model: Jarvis serves whichever Strata's run config names.
-
-- Reminders and scheduled requests ([ADR 0011](docs/adr/0011-reminders-and-scheduled-requests.md)):
-  `schedule_add` sets a reminder Jarvis says, or a request it carries out as if you had just asked, in so
-  many minutes or at a time of day (today, tomorrow or a weekday), once, every day, on weekdays, at
-  weekends, every week, or every 5 to 1,440 minutes; `schedule_list` and `schedule_cancel` list and cancel
-  them. They are kept in `~/.local/state/jarvis/schedule.json` (mode 0600) and said by the voice service
-  between requests, never while you dictate or a meeting runs. A one-off reminder up to six hours late is
-  still said, with how late it is; anything else more than ten minutes late is not done, and the audit log
-  and the chat window's activity show it as missed. The chat window and `jarvis ask` say when the voice
-  service is not running to say a job. To make room for the three operations in the default context,
-  `chat.memory_tokens` defaults to 9,400 (was 9,900); a config that still sets a higher number gets what
-  the window leaves.
-
-- `strata.kv_resident` keeps that many context cells in VRAM and the whole context in pinned RAM
-  (`--kv-resident`, Strata's KV streaming), so `strata.context` can grow without more VRAM. It is off
-  (`0`) by default until a bigger context has been measured on this PC.
-
-- Jarvis answers questions about Omarchy from the guides Omarchy ships for agents
-  (`/usr/share/omarchy/default/agents/skills/`, part of #9). The prompt lists each guide by its first
-  sentence, read when Jarvis starts, so an Omarchy update is picked up at the next start. The safe
-  `os_skill` operation reads one file of one guide, in parts that fit a tool result, and only a file
-  listed at start. Only folders and files that root owns and nobody else can write are listed or read,
-  each opened from `/` without following a link, and the list keeps to a fixed size so it always fits the
-  context. The text counts as outside text, like a web page, and Jarvis is told never to run a command
-  from it. Every guide's SKILL.md is listed before any other file, and `boundaries.classes` may name
-  `os_skill` on a PC without the guides.
-
-- An opt-in shell command, `pc_shell` (#19), off unless `[shell] enabled` is set. Each command needs the
-  confirm key, which no class setting lowers, and runs once in its own user scope with time, memory, CPU
-  and task limits. It runs with no new privileges, so `sudo` cannot work, and with only `PATH`, `HOME`,
-  `LANG` and `TERM` set. Before the key, the command is read out character by character, so two
-  commands that run differently never sound the same. A request heard in PC audio, or one that read
-  outside text, runs nothing. The audit log keeps the command but only a digest of its output.
-- Wake word training and benchmark tools: `tools/wake_train.sh` trains and scores a phrase with a chosen
-  LiveKit project's key, `tools/wake_ungated.py` runs the trainer without the gated test sets (#37), and
-  `tools/wake_bench.py` scores models on 55 local voices and about 24 hours of real media, alone and
-  together as Jarvis runs them. [docs/playbook/wake-training.md](docs/playbook/wake-training.md) says how.
-- `jarvis doctor` now loads each wake word file that is on and fails one that does not load, and notes a
-  `wake_thresholds` name that is not in `wake_words`. `jarvis wake` shows each model's own threshold in its
-  first line, and the log names every wake word that passed in a frame, not only the highest.
-- Each wake word can have its own threshold (`[audio.wake_thresholds]`, such as `jarvis = 0.85`); the
-  others keep `audio.wake_threshold`. Models score on different scales: on the trainer's reduced test set
-  the trained `jarvis` falsely woke 5 times in about an hour at 0.5. `jarvis wake` shows a model's own
-  threshold beside its name. `docs/models.md` records the measured recall and false wakes of the trained
-  `hey_jarvis`, `yo_jarvis` and `jarvis` models (#15, #37).
-
-- `tools/first_audio.py` times, on a loaded model, how long the first sentence of a reply takes to reach the
-  speaker and how long the whole reply takes to write (#12). Fake-clock tests show the first sentence goes to the
-  speaker while the model is still writing, and each sentence goes once, in order.
-- A state indicator for the Omarchy bar (#14): `tools/bar_status.py` asks the running Jarvis for its status over
-  the control socket and turns it into the bar's text, tooltip and class for idle, listening, thinking,
-  speaking, paused, model loading and unavailable, and into a state of its own for a Jarvis that is not
-  running, a timeout, a broken connection and an unreadable answer. The module offers only a left click for
-  `jarvis pause` and a right click for `jarvis resume`, polls every 5 seconds and never loads the model. The
-  script's own cost is 0.015 s of CPU a poll: it does not start `jarvis` (about 0.2 s a poll) and runs without
-  Python's `site` import. Each poll also makes Jarvis ask Strata for its model state (no tokens), about 0.003 s more
-  across both, 0.018 s in all or 0.4 % of one core. With Jarvis not running it shows `not running` without the
-  model's state or the click hint, and `jarvis status` still gives the state. The entry to add to
-  `~/.config/omarchy/shell.json` is in
-  [configuration](docs/configuration.md#the-omarchy-bar-module-14); nothing is installed for you.
-- `audio.wake_words` picks which LiveKit wake word models listen, side by side, each
-  `<data_dir>/wake/<name>.onnx`; `hey_jarvis` and `yo_jarvis` are on by default. `jarvis wake --words
-  hey_jarvis,yo_jarvis` sets the list and `jarvis wake` shows every model in the folder as on or off. A
-  model that is missing or cannot be loaded is left out with a warning and the others still listen.
-  `jarvis doctor` fails only when no model has a file, and lists each missing one. The log names the
-  phrase each wake came from, and they share `wake_threshold` unless
-  `wake_thresholds` names one. The check that stops Jarvis
-  hearing itself during barge-in uses the same models.
-- `open_app` (#36): ask Jarvis, in any words, to open a program from the new `[apps]` list (Spotify by
-  default) on a workspace from 1 to 10 or in the background. Jarvis asks where when you did not say.
-  Hyprland starts it there without taking focus, and Jarvis says where it opened only once it saw the
-  window there, moving it when it landed elsewhere. A request heard in PC audio opens nothing, and a
-  program already open is not opened again ([Opening a program](docs/configuration.md#opening-a-program)).
-- `calculate`: Jarvis works out sums in code, exactly, however you ask (products, percentages, powers,
-  roots, logarithms, factorials), and says the
-  answer; the model never does the arithmetic itself. Numbers in replies and answers come in
-  groups of three (1,488); the new `format.thousands_separator` sets the separator, or none.
-- `audio.vad_neg_threshold`: once speech has started it goes on while the probability stays above this
-  (default: `vad_threshold` less 0.15, Silero's own margin), so a breath inside a sentence no longer ends a
-  request early. A request after the wake word, from the mic or PC audio, needs 0.15 s of speech, so a click
-  after "Hey Jarvis" is dropped untranscribed (#29). With the Azure wake word, which is reported up to 0.6 s
-  after the keyword ends, only the keyword's last quarter second is left out of that count, so a short
-  request said before the report still counts.
-- `audio.kokoro_phoneme_map` (off by default): rewrite espeak's phonemes into the symbols Kokoro was trained
-  on before they are spoken, to compare by ear (#29).
-- `jarvis doctor` checks that `audio.source` names a microphone PipeWire lists, and says so when PipeWire
-  cannot be read rather than blaming the name (#29).
-- Stop a program by voice, asked in any words:
-  `find_processes` lists your own programs that match the name you said (at most 8, by program name,
-  executable, a Wine game's `.exe`, or window title), Jarvis asks which one when several match, and
-  `stop_process` stops only a PID it listed in the same request, after the confirm key. The PID is bound
-  to its program and start time, so a PID reused in between is never signalled. A request heard in PC
-  audio, or one that also read a web page, a file or a picture, stops nothing; a match by one window's
-  title alone says that all the program's windows close. The desktop session, its helpers, the sound
-  server, Voxtype, Strata and Jarvis itself are never listed or stopped
-  ([Stopping a program](docs/configuration.md#stopping-a-program)).
-- `jarvis confirm`, the confirm key: bind it to a key, and a `strong` action runs only after you press it.
-  Jarvis says what it is about to do, then "Press the confirm key to allow it", and waits
-  `audio.confirm_key_s` (30 s). One press allows that one action, once; a spoken yes never does. A press
-  with nothing waiting holds the key off for 30 s, and, as a best effort, a press from a program Jarvis
-  started is refused.
-  Only spoken requests can use it: the chat window and `jarvis ask` still refuse `strong` actions.
-
-- `jarvis pause` lets go of the microphone and, once the request in flight has ended, frees the model;
-  `jarvis resume` listens again and reloads it. `jarvis hush` stops the speech. `jarvis status` says what
-  the running Jarvis is doing (idle, listening, thinking, speaking, paused, model loading, unavailable), and
-  `--json` prints it for a status bar (#14). These reach `jarvis run` through a socket only your user can
-  open, in `$XDG_RUNTIME_DIR/jarvis/`, and each is recorded in the audit log. A pause lasts until `resume`
-  or until the voice service restarts. `jarvis stop` still stops the services; `hush` is the speech
-  interrupt #22 asked `stop` to be.
-- Jarvis carries on across desktop session changes (#22). A microphone whose capture ends (PipeWire
-  restarting, the microphone unplugged) or goes silent for 5 s is opened again: after 1 s, then twice as
-  long after each try that brings no frame, up to 30 s. `jarvis run` used to end with "the microphone
-  stream ended" and wait for systemd to restart it. Meanwhile `jarvis status` says `unavailable`, and a
-  request the lost microphone cuts short ends without an apology. After a suspend, Jarvis starts listening
-  afresh and checks the model server, loading the model again only if its load failed. A model server that is
-  down because its model file is missing (its drive not mounted) is no longer waited for: Jarvis says so at
-  once, and `jarvis status` names the model `missing`. A new `audio.listen_when_locked` (on by default)
-  can make Jarvis take no request while the Omarchy lock screen is up (the wake word still stops its speech);
-  `jarvis doctor` then checks the lock state can be read.
-
-- `boundaries.bypass_consent`, on by default (the owner's choice): Jarvis acts without asking for a yes,
-  including after outside text and for requests heard in PC audio; an operation set to `deny` is still
-  refused, and each bypassed question is audited. `jarvis consent ask` turns asking back on, `jarvis consent
-  bypass` off again.
-- `jarvis chat` shows pictures: ask to see something and Jarvis searches SearXNG's image category
-  (`image_search`) and draws the best result in the window (`show_image`), with kitty's graphics protocol
-  through textual-image 0.14.2 (new dependency, LGPL-3.0-or-later). A read page offers its own picture too.
-  Only a picture a search or page in the same conversation offered is fetched, through the same address
-  checks as pages, then checked and shrunk; the newest 50 are kept 0600 in `chat-pictures`.
-- Pictures in `jarvis chat`, as in Claude Code: Ctrl+V pastes a copied picture as an `[Image #1]` tag (or
-  copied text where the cursor is), a picture file dropped on the terminal or `/image <path>` attaches that
-  file, and `/image` alone the newest screenshot. Pictures are checked and shrunk with Pillow 13.0.0 (new
-  dependency, MIT-CMU) and go only to the local model, which needs `strata.vision_file`. What a picture
-  shows counts as outside text, so an action the model chooses in that request needs your yes.
-- Pictures for the model: `strata.vision_file` names the model's picture reader (`mmproj-F16.gguf`, pinned
-  in `jarvis doctor`), and the Strata profile then reads pictures with Strata's processor reader, started by
-  the first picture and stopped after `strata.vision_idle_s` (120 s), so it costs no VRAM and no RAM while
-  unused.
-- PC operations: `pc_stats` ("how's my PC doing": CPU, graphics card, VRAM, memory, temperatures, disks,
-  uptime), `list_dir` and `read_file` within `files.read_roots` (home by default), and `write_file` within
-  `files.write_roots` (`~/Documents` by default), which always asks first. Keys, tokens, password stores,
-  browser profiles and Jarvis's own state are never read or written; writes never touch hidden files.
-  Jarvis's own `files` and `pc` skills say how to use them.
-- While text read from a file is in the conversation, operations that send words off the PC (web and Reddit
-  searches, a named place for the weather or time) need a yes, so a file's contents cannot leave in a search
-  unseen.
-- Skills: Jarvis's own instructions for web research and game look-ups, listed in its prompt and read
-  through the safe `read_skill` operation before such a task.
-
-- Follow-up requests: the next request within `audio.follow_up_s` (6 s; 0 turns it off) of a spoken reply
-  needs no wake word. It never opens while Voxtype dictation is recording or transcribing; a sound too
-  short for a request (a cough, a click) is ignored, and unclear speech is dropped without a word.
-- Pull requests check every commit's subject against the Conventional Commits types in `CONTRIBUTING.md`,
-  and, from a fork, each commit's DCO sign-off (`tools/check_pr_commits.py`).
-- CI lints the workflow files with actionlint (and shellcheck over their `run:` steps); `tools/check.sh` runs
-  it too when `actionlint` is installed.
-- An Azure custom keyword model can be the wake word instead of LiveKit's: `audio.wake_engine = "azure"`
-  or `jarvis wake azure --model FILE`, and `jarvis wake livekit` to switch back. Microsoft's Speech SDK runs
-  only in a separate MIT-licensed helper with no network; an Azure model that cannot start falls back to
-  LiveKit's, and `jarvis doctor` checks the setup
-  ([ADR 0010](docs/adr/0010-azure-keyword-wake-word.md)). While an Azure model listens, a sentence that
-  says "Jarvis" cannot be spoken over.
-- The service log shows the score of each LiveKit wake, to tune `audio.wake_threshold` against false wakes.
-- Speaking over Jarvis: say the wake word while it talks and it stops and listens to the new request; a
-  question spoken over counts as no. `audio.barge_in = false` turns it off. A sentence that would trigger the
-  wake word itself cannot be spoken over.
-- `config.example.toml`: every setting at its default, with no personal values, to copy to
-  `~/.config/jarvis/config.toml`.
-- The time and date, here or in a named place, and the weather now, today, tomorrow or for the week, at home
-  (`[weather]`) or wherever you name, from Open-Meteo. "What time is it" and "what's the weather" skip the
-  model.
-- Research: web search through a local SearXNG (`deploy/searxng/`), reading the pages a search returned, and
-  Reddit threads found through SearXNG and read from the Arctic Shift archive. Pages are opened only on public
-  addresses, checked at every connection and redirect, and everything they say is kept as outside data
-  ([ADR 0007](docs/adr/0007-outside-services-for-answers.md)).
-- The first public version of Jarvis, a local, always-on voice agent for Omarchy, open source under
-  GPL-3.0-or-later.
-- A "Hey Jarvis" wake word and end-of-speech detection, with speech to text through Voxtype and Jarvis's own
-  settings file.
-- One agent on a local model served by Strata, with plain commands such as "pause" or "volume 40" answered
-  without the model.
-- Spoken replies through Kokoro, or a Piper voice; no desktop notifications.
-- Spotify by voice: play a track, album, artist, playlist or liked songs, pause, resume, skip, volume,
-  shuffle, repeat, queue, like and what is playing, with PKCE login.
-- Boundaries in code: typed operations with default deny, provenance on every message part, confirmation
-  bound to one exact action and an audit log.
-- Optional listening to PC audio, treated as someone else's speech that needs the owner's yes.
-- `jarvis setup`, `doctor`, `start`, `stop`, `restart`, `status`, `unload`, `logs`, `ask`, `chat`,
-  `pc-audio` and `spotify-login`, and a versioned TOML configuration.
-- Community files: contributing guide, code of conduct, support, governance, accessibility, security policy
-  and roadmap.
-- `tools/check.sh`, one command for everything CI runs, and checks of the dependency licences and lock
-  sources (`tools/check_licences.py`), the docs (`tools/check_docs.py`) and the workflow files.
-- Tests that cannot reach the network, audio, the real programs Jarvis drives or your home folder
-  (`tests/conftest.py`), and the product rules checked in code (`tests/test_product_rules.py`, Ruff's
-  banned imports).
-- Opt-in git hooks (`tools/install-hooks.sh`) and a read-only idle check (`tools/idle_check.py`).
-- A docs map, an architecture overview, a statement of what Jarvis keeps and sends (`docs/privacy.md`), and
-  recipes and agents for coding agents (`.claude/`, `.codex/`, `.agents/`).
-
-### Fixed
-
 - The calculator works out a factorial of a function's answer (`sqrt(9)!`, `abs(-3)!`) instead of
   reporting a function that does not exist, and refuses `5!!` with a reason rather than guessing between a
   double factorial (15) and two factorials (120!); `(5!)!` still works.
