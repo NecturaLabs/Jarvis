@@ -460,6 +460,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A tool call that the reply-length cap cut off right after its name, before any of its arguments came, is
+  no longer run as a call without arguments; like any other cut call, it is not run and the model is told.
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.
