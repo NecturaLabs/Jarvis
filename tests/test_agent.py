@@ -7389,3 +7389,27 @@ def test_an_action_may_run_again_once_another_action_ran_since() -> None:
     assert reply == "The tests pass now."
     assert [run["op"] for run in counter.runs] == ["test", "edit", "test"]
     assert "tool_repeated" not in _events(audit)
+
+
+def test_a_reply_call_with_tasks_open_sends_the_model_back_once() -> None:
+    # Regression (2026-12-02): with tasks open the model answered through no_action ("Say
+    # continue and I'll check it"), and the request ended.
+    counter = Counter()
+    wait = _call("no_action", {"reply": "Say continue and I'll run the tests."}, call_id="c2")
+    model = ScriptedModel(
+        [
+            _todos("completed", "in_progress"),
+            wait,
+            _call("test", call_id="c3"),
+            _call("no_action", {"reply": "Waiting on you."}, call_id="c4"),
+            _call("no_action", {"reply": "Still waiting on you."}, call_id="c5"),
+        ]
+    )
+    agent, audit = _agent(model, [todo_operation(TodoList()), counter.op("test")])
+
+    reply = agent.handle("build it", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["test"]
+    assert model.seen[2][-1]["content"] == OPEN_TASKS_REMINDER.format(count=1, s="")
+    assert reply == "Still waiting on you."  # sent back after the test, then it stands
+    assert _events(audit).count("carried_on") == 2

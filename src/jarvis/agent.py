@@ -3244,12 +3244,14 @@ class Agent:
             text = f"{text} {CUT_SHORT}"
         return self._final(turn, text) if text else self._wordless(turn)
 
-    def _carry_on(self, turn: _Turn, text: str) -> bool:
+    def _carry_on(self, turn: _Turn, text: str, *, written: bool = False) -> bool:
         """Send the model back to its open tasks after words alone; True when it was.
 
         A model that writes what it will do next ("now the files") and calls nothing has ended
-        the request with its todo list still open. It is sent back once per stretch of work: an
-        answer in words right after being sent back stands, as does the last step's.
+        the request with its todo list still open, as has one that answers with `no_action`
+        ("say continue"), whose call is `written` into the conversation already. It is sent back
+        once per stretch of work: an answer right after being sent back stands, as does the last
+        step's.
         """
         if not turn.open_tasks or turn.last or turn.carrying_on or turn.carried_on >= MAX_CARRY_ON:
             return False
@@ -3258,9 +3260,9 @@ class Agent:
         self._audit.record("carried_on", open_tasks=turn.open_tasks)
         count = turn.open_tasks
         reminder = OPEN_TASKS_REMINDER.format(count=count, s="" if count == 1 else "s")
-        turn.messages.extend(
-            ({"role": "assistant", "content": text}, {"role": "user", "content": reminder})
-        )
+        if not written:
+            turn.messages.append({"role": "assistant", "content": text})
+        turn.messages.append({"role": "user", "content": reminder})
         return True
 
     def _act(
@@ -3301,6 +3303,15 @@ class Agent:
             self._show_looks(turn)
             if lone_reply and results[0].ok:
                 return self._unworded(turn, WORDS_REMINDER)
+            return None
+        return self._replied(turn, answer, calls, lone=lone_reply)
+
+    def _replied(
+        self, turn: _Turn, answer: str, calls: list[dict[str, Any]], *, lone: bool
+    ) -> str | None:
+        """Return a reply call's answer, or None after sending the model back to its open tasks."""
+        if lone and not turn.stuck and self._carry_on(turn, answer, written=True):
+            self._cut(turn.stream)  # not the reply: the model goes back to its tasks
             return None
         return self._final(turn, answer, guard=not self._repeated(calls))
 
@@ -3832,9 +3843,7 @@ class Agent:
         refused = op is not None and (id(call) in turn.hidden or self._routed_away(op, turn))
         going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
         turn.refused += refused
-        turn.carrying_on = False  # a call was made: words alone may be sent back again
-        if name == TODO_WRITE and result.ok:
-            turn.open_tasks = self._open_tasks(call)
+        self._note_tasks(turn, name, call, result)
         if going_on:
             # How hard to think, and in which mode, is not an action: the request still needs
             # its own tools.
@@ -4221,6 +4230,13 @@ class Agent:
             return False
         count = args.get("repeat", 1)
         return isinstance(count, int) and count > 1
+
+    def _note_tasks(self, turn: _Turn, name: str, call: dict[str, Any], result: Result) -> None:
+        """Note what a call means for the open tasks (`_carry_on`)."""
+        if name != NO_ACTION:
+            turn.carrying_on = False  # work was done: an answer alone may be sent back again
+        if name == TODO_WRITE and result.ok:
+            turn.open_tasks = self._open_tasks(call)
 
     def _open_tasks(self, call: dict[str, Any]) -> int:
         """Return how many tasks a `todo_write` call that succeeded leaves not completed."""
