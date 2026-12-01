@@ -4979,3 +4979,26 @@ def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_sa
     archive.save(fresh)
 
     assert [a.name for a in archive.listed()] == ["new talk"]
+
+
+def test_the_speech_model_is_pinned_only_when_asked_and_known(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from jarvis import audio as audio_module  # ruff: ignore[import-outside-top-level] - loads numpy
+
+    pinned: list[Path] = []
+
+    def pin_into_memory(path: Path) -> None:
+        pinned.append(path)
+
+    monkeypatch.setattr(audio_module, "pin_into_memory", pin_into_memory)
+    model = tmp_path / "model.bin"
+    pin = cli._pin_speech_model  # pyright: ignore[reportPrivateUsage] - the run's own step
+
+    assert pin(config.AudioConfig(), model) is None
+    with caplog.at_level(logging.WARNING, logger="jarvis.cli"):
+        assert pin(config.AudioConfig(transcribe_pin=True), None) is None
+    assert pin(config.AudioConfig(transcribe_pin=True), model) is None
+
+    assert pinned == [model]
+    assert any("cannot tell" in r.getMessage() for r in caplog.records)

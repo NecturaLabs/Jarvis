@@ -543,6 +543,10 @@ class AudioConfig(_Section):
     # How long a `strong` action waits for the confirm key (`jarvis confirm`) once asked about.
     confirm_key_s: float = Field(default=30.0, ge=5, le=120)
     barge_in: bool = True  # the wake word stops Jarvis mid-sentence and starts a new request
+    # "speech": half a second of speech in the microphone while Jarvis speaks holds it too, wake
+    # word or not. For headphones: on speakers Jarvis's own voice would hold it (nothing cancels
+    # its echo).
+    barge_in_mode: Literal["wake", "speech"] = "wake"
     # While Jarvis speaks, a LiveKit wake word needs at most this score: its voice in the
     # microphone lowers the owner's. Jarvis's own sentences are checked against it too.
     barge_in_threshold: WakeThreshold = 0.5
@@ -576,6 +580,10 @@ class AudioConfig(_Section):
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
     transcribe_short_window: bool = True  # size Whisper's window to the clip: ~5x faster
+    # Transcribe at the first pause in a request, while the end of speech is still waited for.
+    transcribe_early: bool = True
+    # Hold the speech model's file in memory (mlock) so memory pressure cannot evict it.
+    transcribe_pin: bool = False
     vocabulary_hint: bool = True
     hint_names: int = Field(default=40, ge=0, le=200)
     listen_to_pc: bool = False

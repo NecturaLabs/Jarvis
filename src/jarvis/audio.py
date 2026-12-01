@@ -8,10 +8,12 @@ Jarvis never touches Voxtype's daemon, config or the owner's recordings.
 import codecs
 import collections
 import contextlib
+import ctypes
 import functools
 import json
 import logging
 import math
+import mmap
 import os
 import queue
 import re
@@ -1663,6 +1665,96 @@ def _read_ahead(fd: int, clock: Callable[[], float]) -> float | None:
 
 
 WARM_COOL_S = 300.0  # after a whole read the file is in memory still; no new read sooner
+
+
+class _Libc(Protocol):
+    """The C library calls `pin_into_memory` makes (`ctypes.CDLL`); a test passes its own."""
+
+    def mmap(self, *args: object) -> int | None: ...
+    def mlock(self, *args: object) -> int: ...
+    def munlock(self, *args: object) -> int: ...
+    def munmap(self, *args: object) -> int: ...
+
+
+def _c_library() -> _Libc:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_long,
+    ]
+    for name in ("mlock", "munlock", "munmap"):
+        call = getattr(libc, name)
+        call.restype = ctypes.c_int
+        call.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    return cast("_Libc", libc)
+
+
+_MAP_FAILED = ctypes.c_void_p(-1).value
+
+
+@dataclass(slots=True)
+class PinnedFile:
+    """A file's data held in memory (`pin_into_memory`) until `release` or the process ends."""
+
+    path: Path
+    size: int
+    _address: int
+    _libc: _Libc
+
+    def release(self) -> None:
+        """Let the system evict the file's data again."""
+        if self._address:
+            self._libc.munlock(self._address, self.size)
+            self._libc.munmap(self._address, self.size)
+            self._address = 0
+
+
+def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
+    """Map a file and lock its pages in memory (`mlock`); None, with a warning, when it cannot.
+
+    Voxtype loads the speech model anew for each request; while the file's pages are locked,
+    memory pressure cannot evict them, so that load never waits for the disk. The cost is the
+    file's size in memory that nothing else can use. Locking needs the service's locked-memory
+    limit (`LimitMEMLOCK`) to be at least the file's size: the usual 8 MiB is not.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except (OSError, ValueError) as exc:
+        log.warning("audio.transcribe_pin: cannot open %s: %s", path, exc)
+        return None
+    try:
+        info = os.fstat(fd)
+        size = info.st_size
+        if not stat.S_ISREG(info.st_mode) or size <= 0:
+            log.warning("audio.transcribe_pin: %s is not a file with data", path)
+            return None
+        c = libc or _c_library()
+        address = c.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
+        if address is None or address == _MAP_FAILED:
+            log.warning(
+                "audio.transcribe_pin: cannot map %s: %s", path, os.strerror(ctypes.get_errno())
+            )
+            return None
+        if c.mlock(address, size) != 0:
+            why = os.strerror(ctypes.get_errno())
+            c.munmap(address, size)
+            log.warning(
+                "audio.transcribe_pin: cannot lock %s (%d MiB) in memory: %s; the service's "
+                "LimitMEMLOCK must be at least its size",
+                path,
+                size >> 20,
+                why,
+            )
+            return None
+    finally:
+        os.close(fd)
+    log.info("holding the speech model in memory (%d MiB)", size >> 20)
+    return PinnedFile(path, size, address, c)
 
 
 class FileWarmer:

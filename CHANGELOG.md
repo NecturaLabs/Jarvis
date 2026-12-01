@@ -67,6 +67,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis forget --everything` deletes everything Jarvis kept about you (logs, conversations, notes,
   recordings, your Spotify login) after you type `forget everything`, and leaves your config and the model
   files. `docs/privacy.md` has a new column, Kept for, for each thing it lists.
+- `audio.transcribe_early` (on): a request is transcribed at its first pause, while Jarvis still waits for
+  the end of speech, and that transcript is used when nothing more was said, so the answer starts sooner.
+  `voice_timing` says when it was (`stt_early`).
+- `audio.transcribe_pin` (off): holds the speech model's file in memory so it is never loaded from the disk;
+  it costs the file's size in RAM and needs a locked-memory limit that large.
+- `audio.barge_in_mode = "speech"`: with headphones, speaking over Jarvis for half a second holds its speech
+  without the wake word, except while another program plays audio; what you said starts the request, and
+  with nothing more said the reply goes on.
 - Jarvis plays one low note when the wake word ends with no request, so a missed request is not silent;
   the chimes are a little longer and their loudness is a setting (`audio.cue_level`). A web search, a page
   read or the browser is named aloud as it starts ("Reading a page."), and a long wait is told again after
