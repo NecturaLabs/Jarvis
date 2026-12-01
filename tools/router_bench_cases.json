@@ -1634,6 +1634,20 @@
       "expect": [{"tool": "search_transcripts", "args": {"query": {"contains": "kettle"}}}]
     },
     {
+      "id": "index_coast_trip",
+      "group": "core",
+      "set": "typed",
+      "turns": ["What did we settle on for that trip to the coast?"],
+      "expect": [{"tool": "search_transcripts"}]
+    },
+    {
+      "id": "say_index_coast_plan",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["what was the plan for the coast again"],
+      "expect": [{"tool": "search_transcripts"}]
+    },
+    {
       "id": "forget_it_all",
       "group": "core",
       "set": "typed",
