@@ -12,8 +12,12 @@ the conversation it remembers, a call is serious (ADR 0033): it is asked about e
 owner has consent bypassed, so a page cannot plant a standing instruction.
 """
 
+import contextlib
+import errno
+import fcntl
 import json
 import logging
+import os
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -30,11 +34,13 @@ from jarvis.policy import OpClass
 from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 NAME = "remember"
 MAX_NOTE = 200  # characters a note may take
 MAX_NOTES = 40  # notes kept; the oldest goes when a new one would pass it
+LOCK_WAIT_S = 2.0  # how long a change waits for the other process (the voice, the chat) to finish
 log = logging.getLogger(__name__)
 SERIOUS = "outside text came into this request or the conversation it remembers"
 
@@ -105,18 +111,14 @@ class NotesStore:
         remove = int(args.get("remove", 0))
         if not note and not remove:
             return Result(line(NOT_RUN, "nothing was given", "Give a note or a number."), ok=False)
-        notes = self.notes()
-        if remove and not 1 <= remove <= len(notes):
-            reason = f"there is no note {remove}" if notes else "there are no notes"
-            return Result(line(NOT_RUN, reason), ok=False)
-        gone = notes.pop(remove - 1) if remove else ""
-        if note:
-            notes.append(note)
         try:
-            self.save(notes)
+            with self._locked():  # the voice and the chat may change them at once
+                gone = self._change(note, remove)
         except OSError as exc:
             msg = "the notes could not be saved. Tell the owner in a few words."
             raise OperationError(msg) from exc
+        if isinstance(gone, Result):
+            return gone
         done = [f"removed: {gone}"] if gone else []
         done += [f"kept: {note}"] if note else []
         # The numbers in the instructions are from before this call: give the ones that hold now.
@@ -124,6 +126,37 @@ class NotesStore:
             f"Notes {'; '.join(done)}. They are now numbered: {_listed(self.notes())}. "
             "Say so in a few words."
         )
+
+    def _change(self, note: str, remove: int) -> str | Result:
+        """Remove note `remove` and add `note`; return the removed one, or why nothing changed."""
+        notes = self.notes()
+        if remove and not 1 <= remove <= len(notes):
+            reason = f"there is no note {remove}" if notes else "there are no notes"
+            return Result(line(NOT_RUN, reason), ok=False)
+        gone = notes.pop(remove - 1) if remove else ""
+        if note:
+            notes.append(note)
+        self.save(notes)
+        return gone
+
+    @contextlib.contextmanager
+    def _locked(self) -> Generator[None]:
+        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = self._path.with_name(f"{self._path.name}.lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            deadline = time.monotonic() + LOCK_WAIT_S
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise OSError(errno.EWOULDBLOCK, "the notes are busy") from None
+                    time.sleep(0.02)
+            yield
+        finally:
+            os.close(fd)
 
     def operation(self) -> Operation:
         """Return `remember`."""

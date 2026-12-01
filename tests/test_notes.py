@@ -1,5 +1,7 @@
 """`remember`: what the owner asks Jarvis to keep for good, outside any one conversation."""
 
+import fcntl
+import os
 import stat
 from typing import TYPE_CHECKING
 
@@ -246,3 +248,20 @@ def test_a_new_note_does_not_make_a_call_forget_what_it_heard(tmp_path: Path) ->
     agent.handle("hello again", Hooks(confirm=lambda _q: False), Origin.PC_AUDIO)
 
     assert "Hi there." in str(model.seen[-1])  # the call still remembers its first turn
+
+
+def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review: the voice and the chat read, changed and wrote the file with no lock.
+    monkeypatch.setattr("jarvis.notes.LOCK_WAIT_S", 0.05)
+    store = NotesStore(tmp_path / "notes.json")
+    fd = os.open(tmp_path / "notes.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with pytest.raises(OperationError, match="could not be saved"):
+            _run(store, {"note": "The owner's name is Sam."})
+    finally:
+        os.close(fd)
+    assert store.notes() == []
+    assert _run(store, {"note": "The owner's name is Sam."}).ok
