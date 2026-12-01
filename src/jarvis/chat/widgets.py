@@ -7,6 +7,7 @@ structure comes from marks, rules and spacing instead of shaded bands. Cyan is t
 caret, the owner's requests, and the option the keyboard is on.
 """
 
+import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast, override
 from urllib.parse import urlsplit
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 
     from jarvis.activity import Shown
     from jarvis.agent import ContextUse
+    from jarvis.chat.project import Project
     from jarvis.sysinfo import Stats
     from jarvis.todos import Todo
 
@@ -53,7 +55,7 @@ ACCENT = "cyan"
 ELBOW = "\N{DENTISTRY SYMBOL LIGHT VERTICAL AND BOTTOM RIGHT}"  # a result under its step
 STAR = "\N{TEARDROP-SPOKED ASTERISK}"
 BAR_FULL = "\N{BOX DRAWINGS HEAVY HORIZONTAL}"
-BAR_EMPTY = "\N{BOX DRAWINGS HEAVY HORIZONTAL}"
+BAR_EMPTY = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 BAR_CELLS = 10
 PICTURE_CELLS = 64  # the widest a shown picture is drawn, in terminal cells
 PICTURE_ROWS = 24  # and the tallest
@@ -458,7 +460,7 @@ def _level(fraction: float) -> str:
         return "red"
     if fraction >= WARN_AT:
         return "yellow"
-    return "green"
+    return ""  # only trouble is coloured
 
 
 def meter(fraction: float, cells: int = BAR_CELLS) -> Text:
@@ -466,7 +468,8 @@ def meter(fraction: float, cells: int = BAR_CELLS) -> Text:
     fraction = max(0.0, min(1.0, fraction))
     filled = round(fraction * cells)
     return Text.assemble(
-        (BAR_FULL * filled, _level(fraction)), (BAR_EMPTY * (cells - filled), "bright_black")
+        (BAR_FULL * filled, _level(fraction) or "green"),
+        (BAR_EMPTY * (cells - filled), "bright_black"),
     )
 
 
@@ -627,7 +630,7 @@ def _load(stats: Stats, fit: _Fit) -> Text:
         parts.append(
             _item(
                 "CPU",
-                f"{stats.cpu_percent:>3.0f}%",
+                f"{stats.cpu_percent:>2.0f}%",
                 _level(stats.cpu_percent / 100),
                 _degrees(temperature, fit),
             )
@@ -636,7 +639,7 @@ def _load(stats: Stats, fit: _Fit) -> Text:
         parts.append(
             _item(
                 "GPU",
-                f"{gpu.busy_percent:>3}%",
+                f"{gpu.busy_percent:>2}%",
                 _level(gpu.busy_percent / 100),
                 _degrees(gpu.temperature_c, fit),
             )
@@ -649,10 +652,10 @@ def _load(stats: Stats, fit: _Fit) -> Text:
 
 
 def _degrees(temperature: float | None, fit: _Fit) -> str:
-    """Return a temperature in three cells and the sign, or as many blanks when unknown."""
+    """Return a temperature in two cells and the sign, or as many blanks when unknown."""
     if not fit.temperatures:
         return ""
-    return f"{temperature:>3.0f}°" if temperature is not None else "    "
+    return f"{temperature:>2.0f}°" if temperature is not None else "   "
 
 
 def _memory(label: str, used: int, total: int, fit: _Fit) -> Text:
@@ -661,25 +664,143 @@ def _memory(label: str, used: int, total: int, fit: _Fit) -> Text:
     return _item(label, value, _level(used / total))
 
 
-_FOOTER_STEPS = ((0, 0), (0, 1), (1, 1), (1, 2), (2, 2))
+# A menu's or the settings' keys beside the service status: which wording of the keys, and how
+# much of the status (all, its first part, none), from the most said to the least.
+_HINT_STEPS = ((0, 0), (0, 1), (1, 1), (1, 2), (2, 2))
 
 
 def footer_line(hints: Sequence[str], status: str, width: int) -> tuple[str, str]:
     """Return the hint and the status that fit side by side in `width` cells, as most as can.
 
-    `hints` run from the longest wording to the shortest. The status is "voice inactive · model
-    server not running": its first part is kept when the whole does not fit. What goes first is
-    the status's second part, then the longer hint, then the rest of the status; whole items
-    only, so nothing is cut mid-word.
+    For the rows that give a menu's or the settings' keys. `hints` run from the longest wording
+    to the shortest. The status is "voice inactive · model server not running": its first part
+    is kept when the whole does not fit. What goes first is the status's second part, then the
+    longer hint, then the rest of the status; whole items only, so nothing is cut mid-word.
     """
     parts = [part for part in status.split(SEPARATOR) if part]
     statuses = [status, parts[0] if parts else "", ""]
-    for hint_at, status_at in _FOOTER_STEPS:
+    for hint_at, status_at in _HINT_STEPS:
         hint = hints[min(hint_at, len(hints) - 1)]
         said = statuses[status_at]
         if cell_len(hint) + (cell_len(said) + len(GAP) if said else 0) <= width:
             return hint, said
     return hints[-1], ""
+
+
+# How much each thing in the footer matters: the lower the rank, the longer it stays as the
+# window narrows. Anything that is not healthy comes first, what has failed before the rest.
+FAILING, TROUBLE, MODEL, EFFORT, PASSING, PROJECT, HEALTHY, TESTS = range(8)
+_RANK_OF = {"red": FAILING, "yellow": TROUBLE}
+# The parts of the service status that need no attention; every other part does.
+_WELL = frozenset({"voice active", "model loaded"})
+_FAILED_PARTS = frozenset({"voice failed", "model failed", "model server not running"})
+_REMOTE = re.compile(r"remote model server (?:reachable, .*\((?P<state>[\w ]+), \d+ ms\)|.*)")
+_CI_WORDS = {  # the CI state's words, its short form and its colour
+    "pass": ("\N{CHECK MARK} passing", "\N{CHECK MARK}", ""),
+    "fail": ("\N{BALLOT X} failing", "\N{BALLOT X}", "red"),
+    "running": ("running", "running", "yellow"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class FooterItem:
+    """One thing the footer says, in a long and a short wording, and how much it matters."""
+
+    long: Text
+    short: Text
+    rank: int
+    right: bool = False  # part of the service status, at the right
+
+
+def _health(part: str) -> tuple[str, str]:
+    """Return a status part's colour ("" when healthy) and its short wording."""
+    if part in _WELL:
+        return "", part
+    if part in _FAILED_PARTS:
+        return "red", part
+    if remote := _REMOTE.fullmatch(part):
+        state = remote.group("state")
+        if state is None:
+            return "red", "remote model unreachable"
+        colour = "" if state == "loaded" else "red" if state == "failed" else "yellow"
+        return colour, f"remote model {state}"
+    return "yellow", "paused" if part.startswith("paused:") else part
+
+
+def status_text(said: str) -> Text:
+    """Return the service status as the footer draws it: dim, with what is wrong coloured."""
+    return _joined_parts(
+        [
+            Text(part, style=_health(part)[0] or "bright_black")
+            for part in said.split(SEPARATOR)
+            if part
+        ]
+    )
+
+
+def footer_items(model: str, effort: str, project: Project | None, status: str) -> list[FooterItem]:
+    """Return what the footer has to say, in the order it says it.
+
+    The model in the terminal's own colour, labels and healthy states dim, trouble in colour.
+    """
+    items: list[FooterItem] = []
+    if model:
+        items.append(FooterItem(Text(model), Text(model), MODEL))
+    long = Text(f"effort {effort}", style="bright_black")
+    items.append(FooterItem(long, Text(effort, style="bright_black"), EFFORT))
+    if project is not None:
+        if project.name:
+            name = Text(project.name, style="bright_black")
+            items.append(FooterItem(name, name, PROJECT))
+        if project.ci in _CI_WORDS:
+            words, short, colour = _CI_WORDS[project.ci]
+            label = ("CI ", "bright_black")
+            style = colour or "bright_black"
+            items.append(
+                FooterItem(
+                    Text.assemble(label, (words, style)),
+                    Text.assemble(label, (short, style)),
+                    _RANK_OF.get(colour, PASSING),
+                )
+            )
+        if project.tests:
+            count = Text(f"{project.tests:,} tests", style="bright_black")
+            items.append(FooterItem(count, count, TESTS))
+    for part in status.split(SEPARATOR):
+        if part:
+            colour, short = _health(part)
+            style = colour or "bright_black"
+            rank = _RANK_OF.get(colour, HEALTHY)
+            items.append(
+                FooterItem(Text(part, style=style), Text(short, style=style), rank, right=True)
+            )
+    return items
+
+
+def fit_footer(items: Sequence[FooterItem], width: int) -> tuple[Text, Text]:
+    """Return the footer's left and right sides, saying as much as fits `width` cells.
+
+    As many of the items as fit are kept, whole, the most important first: before one is left
+    out, the less important ones take their short wording, the least important first.
+    """
+    ranked = sorted(range(len(items)), key=lambda at: items[at].rank)
+    for kept in range(len(ranked), 0, -1):
+        for short in range(kept + 1):
+            shortened = set(ranked[kept - short : kept])
+            left, right = _sides(items, sorted(ranked[:kept]), shortened)
+            if left.cell_len + (right.cell_len + len(GAP) if right else 0) <= width:
+                return left, right
+    if not ranked:
+        return Text(), Text()
+    return _sides(items, ranked[:1], set(ranked[:1]))  # too narrow even for one: it is clipped
+
+
+def _sides(items: Sequence[FooterItem], kept: list[int], short: set[int]) -> tuple[Text, Text]:
+    said = [(items[at].short if at in short else items[at].long, items[at].right) for at in kept]
+    return (
+        _joined_parts([text for text, right in said if not right]),
+        _joined_parts([text for text, right in said if right]),
+    )
 
 
 class PointerList(OptionList):

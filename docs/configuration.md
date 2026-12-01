@@ -353,12 +353,14 @@ instead. A restart that fails is said in the chat. `max_tool_calls`, `max_second
 `memory_tokens`, `memory_idle_s`, `thinking_tokens`, `thinking_max`, `thinking_raised_tokens`, `history_size` and
 `archive_keep` are set in the file only.
 
-The lines under the input are set in its box's columns: hints at the left, from the text's own column, and the
-services' status at the right, ending at the box's right edge; below them the PC's load at the left and the
-context at the right, ending at the same edge. Every figure has a fixed width, so nothing moves as numbers change.
-In a narrow window whole items go, the least useful first (temperatures, half the context meter, the tenths of a
-gigabyte, the processor, the graphics card's load, the memory figures, then the context to a bare count; the
-status's second part, then the longer hint; `compacts soon` ends as a `!`), never half a word. The command menu has a frame of its own, in line with the box.
+The lines under the input are inset like the transcript's text: the PC's load at the left and the context at the
+right, then the model, its effort and (in coding mode) the project at the left and the services' status at the
+right, both ending where the transcript's text ends. Every figure has a fixed width, so nothing moves as numbers
+change. In a narrow window whole items go, the least useful first (temperatures, half the context meter, the
+tenths of a gigabyte, the processor, the graphics card's load, the memory figures, then the context to a bare
+count; on the identity row anything healthy goes last-first by importance after the less important ones take a
+short form: `medium` for `effort medium`, `CI ✓` for `CI ✓ passing`; `compacts soon` ends as a `!`), never half a
+word. Only trouble is coloured. The command menu opens under the input, without a frame.
 
 `/resume` lists the archived conversations, newest first (when, name, how many requests), and `/resume 2`
 continues the second: the model gets that conversation back as it was, so what came from outside text then

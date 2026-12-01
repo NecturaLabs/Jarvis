@@ -2561,9 +2561,9 @@ def test_the_toolbar_shows_the_pcs_load_and_the_context() -> None:
 
     async def test(pilot: Pilot[None]) -> None:
         bar = app.query_one("#toolbar", Static)
-        await _until(pilot, lambda: "GPU  41%" in _plain(bar.content))
+        await _until(pilot, lambda: "GPU 41% 67\N{DEGREE SIGN}" in _plain(bar.content))
         line = _plain(bar.content)
-        assert "CPU  12%" in line
+        assert "CPU 12% 53\N{DEGREE SIGN}" in line
         assert "VRAM 10.0/20.0G" in line
         assert "9.1k/24.6k" in line
 
@@ -4688,8 +4688,11 @@ def test_the_footer_keeps_the_model_and_effort_while_a_request_runs() -> None:
 
 
 async def _identity_read(pilot: Pilot[None], app: ChatApp) -> None:
-    """Wait until the footer's mode, model and project have been read, and shown."""
-    await _until(pilot, lambda: all(w.is_finished for w in app.workers if w.group == "identity"))
+    """Wait until the footer's mode, model, project and service state have been read, and shown."""
+    await _until(
+        pilot,
+        lambda: all(w.is_finished for w in app.workers if w.group in {"identity", "status"}),
+    )
     await pilot.pause(0.05)
 
 
@@ -4783,6 +4786,143 @@ def test_closing_the_window_does_not_wait_for_the_project_line(
 
     assert time.monotonic() - began < 5
     assert gone(int(child.read_text(encoding="utf-8")))
+
+
+CODER = "Qwen3.8 Flash Next Coder"
+SERVICES_WELL = "voice active \N{MIDDLE DOT} model loaded"
+SERVICES_DOWN = "voice inactive \N{MIDDLE DOT} model server not running"
+
+
+def _footer(width: int, status: str, ci: str = "pass") -> tuple[str, str]:
+    """Return coding mode's footer, left and right, in a window `width` cells wide."""
+    services = Services(
+        status=lambda: status,
+        model_choices=lambda: {"coding": (CODER, "code")},
+        mode=lambda: "coding",
+        project=lambda: Project("jarvis", ci=ci, tests=8407),
+    )
+    app = _app(session=FakeSession(), settings=ChatConfig(thinking="medium"), services=services)
+    said: list[str] = []
+
+    async def body() -> None:
+        async with app.run_test(size=(width, 30)) as pilot:
+            await _identity_read(pilot, app)
+            hints, right = app.query_one("#hints", Static), app.query_one("#status", Static)
+            await _until(pilot, lambda: "CI" in _plain(hints.content))
+            for widget in (hints, right):
+                words = _plain(widget.content).strip()
+                assert len(words) <= widget.content_region.width, words  # nothing is cut
+                said.append(words.replace(" \N{MIDDLE DOT} ", " | "))
+
+    asyncio.run(body())
+    return said[0], said[1]
+
+
+@pytest.mark.parametrize(
+    ("width", "left", "right"),
+    [
+        (
+            120,
+            f"{CODER} | effort medium | jarvis | CI \N{CHECK MARK} passing | 8,407 tests",
+            "voice active | model loaded",
+        ),
+        (
+            100,
+            f"{CODER} | medium | jarvis | CI \N{CHECK MARK} | 8,407 tests",
+            "voice active | model loaded",
+        ),
+        (80, f"{CODER} | effort medium | jarvis | CI \N{CHECK MARK}", "voice active"),
+        (60, f"{CODER} | medium | jarvis | CI \N{CHECK MARK}", ""),
+    ],
+)
+def test_a_narrower_footer_shortens_then_drops_the_least_important(
+    width: int, left: str, right: str
+) -> None:
+    assert _footer(width, SERVICES_WELL) == (left, right)
+
+
+@pytest.mark.parametrize(
+    ("width", "left", "right"),
+    [
+        (
+            120,
+            f"{CODER} | medium | jarvis | CI \N{BALLOT X} failing | 8,407 tests",
+            "voice inactive | model server not running",
+        ),
+        (80, f"{CODER} | CI \N{BALLOT X}", "voice inactive | model server not running"),
+        (60, "CI \N{BALLOT X}", "voice inactive | model server not running"),
+    ],
+)
+def test_what_is_not_healthy_stays_longest(width: int, left: str, right: str) -> None:
+    assert _footer(width, SERVICES_DOWN, ci="fail") == (left, right)
+
+
+def _colour_of(widget: Widget, words: str) -> str:
+    """Return the colour `words` are drawn in on the widget's text, "" for the terminal's own."""
+    assert isinstance(widget, Static)
+    content = widget.content
+    assert isinstance(content, Text)
+    at = content.plain.index(words)
+    styles = [str(s.style) for s in content.spans if s.start <= at < s.end]
+    colours = [w for style in styles for w in style.split() if w not in {"bold", "dim", "default"}]
+    return colours[-1] if colours else ""
+
+
+@pytest.mark.parametrize(
+    ("status", "ci", "colours"),
+    [
+        (
+            SERVICES_WELL,
+            "pass",
+            {
+                CODER: "",
+                "effort": "bright_black",
+                "medium": "bright_black",
+                "jarvis": "bright_black",
+                "passing": "bright_black",
+                "voice active": "bright_black",
+                "model loaded": "bright_black",
+            },
+        ),
+        (
+            SERVICES_DOWN,
+            "fail",
+            {
+                CODER: "",
+                "failing": "red",
+                "model server": "red",
+                "voice inactive": "yellow",
+                "CI": "bright_black",
+            },
+        ),
+        (
+            "voice active \N{MIDDLE DOT} model loading",
+            "running",
+            {"running": "yellow", "model loading": "yellow", "voice active": "bright_black"},
+        ),
+    ],
+    ids=["well", "down", "busy"],
+)
+def test_only_trouble_is_coloured(status: str, ci: str, colours: dict[str, str]) -> None:
+    services = Services(
+        status=lambda: status,
+        model_choices=lambda: {"coding": (CODER, "code")},
+        mode=lambda: "coding",
+        project=lambda: Project("jarvis", ci=ci, tests=8407),
+    )
+    app = _app(session=FakeSession(), settings=ChatConfig(thinking="medium"), services=services)
+
+    async def body() -> None:
+        async with app.run_test(size=(160, 30)) as pilot:
+            await _identity_read(pilot, app)
+            right = app.query_one("#status", Static)
+            await _until(pilot, lambda: "voice" in _plain(right.content))
+            hints = app.query_one("#hints", Static)
+            for words, colour in colours.items():
+                where = hints if words in _plain(hints.content) else right
+                assert _colour_of(where, words) == colour, words
+
+    asyncio.run(body())
 
 
 def test_a_question_mark_is_typed_like_any_other_character() -> None:

@@ -189,8 +189,8 @@ def test_the_toolbar_shows_each_figure_it_has() -> None:
 
     # Figures have a fixed width (a percentage is three cells, a temperature three and its sign).
     for part in (
-        "CPU   8%  53°",
-        "GPU  41%  67°",
+        "CPU  8% 53°",
+        "GPU 41% 67°",
         "VRAM 10.0/20.0G",
         "RAM 33.0/60.0G",
         "9.1k/24.6k",
@@ -226,10 +226,10 @@ def test_the_toolbar_fits_a_narrow_window_on_one_line() -> None:
     assert _plain(wide).endswith("9.1k/24.6k")  # the context ends on the window's last cell
     assert narrow.cell_len == 90
     assert "°" not in _plain(narrow)  # the temperatures go first
-    for part in ("CPU   8%", "GPU  41%", "VRAM 10.0/20.0G", "RAM 33.0/60.0G", "9.1k/24.6k"):
+    for part in ("CPU  8%", "GPU 41%", "VRAM 10.0/20.0G", "RAM 33.0/60.0G", "9.1k/24.6k"):
         assert part in _plain(narrow)
     assert narrower.cell_len == 76  # then half the meter and the tenths of a gigabyte
-    for part in ("CPU   8%", "GPU  41%", "VRAM 10/20G", "RAM 33/60G", "9.1k/24.6k"):
+    for part in ("CPU  8%", "GPU 41%", "VRAM 10/20G", "RAM 33/60G", "9.1k/24.6k"):
         assert part in _plain(narrower)
     assert narrowest.cell_len == 66  # whole items go after that, the processor first
     assert "CPU" not in _plain(narrowest)
@@ -296,10 +296,22 @@ def test_token_counts_read_short(count: int, shown: str) -> None:
 
 
 def test_a_meter_fills_to_its_share_and_never_past_it() -> None:
-    assert _plain(meter(0.5, 10)).count("━") == 10
+    assert _plain(meter(0.5, 10)) == "\N{BOX DRAWINGS HEAVY HORIZONTAL}" * 5 + (
+        "\N{BOX DRAWINGS LIGHT HORIZONTAL}" * 5
+    )  # the share reads without colour
     assert len(meter(1.7, 10)) == 10
     assert meter(0.3, 10).spans[0].style == "green"
+    assert meter(0.75, 10).spans[0].style == "yellow"
     assert meter(0.95, 10).spans[0].style == "red"
+
+
+@pytest.mark.parametrize(("busy", "colour"), [(12.0, ""), (75.0, "yellow"), (95.0, "red")])
+def test_a_load_figure_is_coloured_only_when_it_is_high(busy: float, colour: str) -> None:
+    line = toolbar("", Stats(busy, 53.0, None, None, None), None)
+    at = line.plain.index(f"{busy:.0f}%")
+    found = [str(s.style) for s in line.spans if s.start <= at < s.end and str(s.style)]
+
+    assert found == ([colour] if colour else [])
 
 
 # Entries

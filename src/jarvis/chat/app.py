@@ -73,12 +73,12 @@ from jarvis.chat.settings import (
 )
 from jarvis.chat.widgets import (
     CHEVRON,
-    SEPARATOR,
     STAR,
     AskList,
     Chain,
     ChoiceList,
     Entry,
+    FooterItem,
     Note,
     PictureView,
     PointerList,
@@ -86,8 +86,11 @@ from jarvis.chat.widgets import (
     Reply,
     Request,
     TodoPanel,
+    fit_footer,
+    footer_items,
     footer_line,
     meter,
+    status_text,
     tokens_short,
     toolbar,
     welcome,
@@ -157,7 +160,6 @@ MENU_HINTS = (
     "tab · enter · esc",
 )
 IDENTITY_S = 30.0  # how often the footer reads the mode, the model and coding mode's project
-CI_SHOWN = {"pass": "✓ passing", "fail": "✗ failing", "running": "running"}
 FOOTER_MARGIN = 6  # the rows under the input: from its text column to the content's right edge
 SHORTCUTS = (
     ("enter", "send"),
@@ -610,9 +612,9 @@ class ChatApp(App[None]):
     }
     OptionList > .option-list--option-hover { background: ansi_default; }
     #footer { height: 1; margin: 0 3; }
-    #hints { width: 1fr; color: ansi_bright_black; text-wrap: nowrap; text-overflow: ellipsis; }
+    #hints { width: 1fr; text-wrap: nowrap; text-overflow: ellipsis; }
     #status {
-        width: auto; padding: 0 0 0 2; color: ansi_bright_black;
+        width: auto; padding: 0 0 0 2;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
     #toolbar { height: 1; margin: 0 3; text-wrap: nowrap; text-overflow: ellipsis; }
@@ -1117,19 +1119,11 @@ class ChatApp(App[None]):
         self._project = project
         self._tick()
 
-    def _identity(self) -> tuple[str, ...]:
-        """Return the footer's left side, longest wording first: model, effort, project."""
+    def _identity(self) -> list[FooterItem]:
+        """Return the footer's items: the model, its effort, the project and the services."""
         mode, name = self._who
         model = name or (f"{mode} mode" if mode else "")
-        effort = f"effort {self._settings.thinking}"
-        head = SEPARATOR.join(part for part in (model, effort) if part)
-        project = self._project
-        if project is None:
-            return (head, model) if model else (head,)
-        ci = CI_SHOWN.get(project.ci, "")
-        tests = f"{project.tests:,} tests" if project.tests else ""
-        whole = SEPARATOR.join(p for p in (head, project.name, ci and f"CI {ci}", tests) if p)
-        return (whole, SEPARATOR.join(p for p in (head, project.name) if p), head, model)
+        return footer_items(model, self._settings.thinking, self._project, self._status)
 
     def _read_stats(self) -> None:
         sample = self._services.stats
@@ -1199,25 +1193,33 @@ class ChatApp(App[None]):
         with contextlib.suppress(NoMatches):
             self._draw_tick()
 
-    def _draw_tick(self) -> None:
-        self._bottom()
-        work = self._work
-        working = self.query_one("#working", Static)
+    def _draw_footer(self) -> None:
         hints = self.query_one("#hints", Static)
         status = self.query_one("#status", Static)
         width = max(0, self.size.width - FOOTER_MARGIN)
-        variants = (
-            ()
+        keys = (
+            ("",)  # a question gives its own keys
             if self._question is not None or self._ask_visible()
             else self.query_one("#settings", SettingsPanel).hint
             if self.query_one("#settings").display
             else MENU_HINTS
             if self.query_one("#menu").display
-            else self._identity()
+            else None
         )
-        hint, said = footer_line(variants or ("",), self._status, width)
-        hints.update(hint)
-        status.update(said)
+        if keys is None:
+            left, right = fit_footer(self._identity(), width)
+        else:
+            hint, said = footer_line(keys, self._status, width)
+            left, right = Text(hint, style="bright_black"), status_text(said)
+        hints.update(left)
+        status.update(right)
+        status.display = bool(right)
+
+    def _draw_tick(self) -> None:
+        self._bottom()
+        self._draw_footer()
+        work = self._work
+        working = self.query_one("#working", Static)
         if work is None:
             working.display = False
             return

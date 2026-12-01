@@ -831,7 +831,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   text; the command menu opens under it without a frame and covers nothing.
 - The chat's footer is laid out as Claude Code's status rows: the PC's load and the context right under the input,
   then the model and its thinking effort at the left and the voice service's and model's state at the right, both
-  rows ending at the same edge. In coding mode it adds the project the chat was opened in (a git repository), the
+  rows ending at the same edge. Only trouble is coloured (red or yellow), the context meter reads without
+  colour, and a narrower window shortens and then drops the least important items, never part of one. In coding
+  mode it adds the project the chat was opened in (a git repository), the
   CI state of the branch checked out there on GitHub (its newest commit's runs, with `gh`) and its test count.
   "? for shortcuts" and the `?` panel are gone: `/help` lists the keys with the commands. The model
   and effort stay in place while a request runs. The project's
