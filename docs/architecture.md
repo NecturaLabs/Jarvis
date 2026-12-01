@@ -298,7 +298,8 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      final arguments is computed after `prepare`, before the question, and is the digest the call
      runs and is audited under. `VoiceLoop._ask` speaks the question and listens for an answer
      (the chat shows it, with `Operation.preview` under it);
-     `policy.is_yes` accepts only a clear yes. Anything else, a timeout or a failure is no. A
+     `policy.is_yes` accepts only a clear yes, in English or in the language replies are in (its own
+     closed list). Anything else, a timeout or a failure is no. A
      `strong` call instead goes to `Hooks.confirm_key`: `VoiceLoop._await_key` speaks the question,
      arms `ConfirmKey` with the digest and waits for `jarvis confirm` through the control socket,
      while still reading the mic so the wake word can say no. A channel without the hook (the chat,

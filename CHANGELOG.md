@@ -78,6 +78,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Each spoken request records its timing in the audit log as numbers only (`voice_timing`: capture,
   transcription, first words, first audio, agent and total seconds, wake-to-chime milliseconds). First
   audio counts any line Jarvis spoke, a progress line included; first words count only the answer.
+- With replies in another language, a yes in that language answers a confirmation question ("sí", "oui",
+  "はい" and a few more each, nothing but a yes), and after an action that failed or may not have gone
+  through, the reply ends with Jarvis's own sentence saying so in that language. The English check on a
+  reply that claims an action nothing did still reads every reply, and an accent typed apart from its
+  letter is read as one.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

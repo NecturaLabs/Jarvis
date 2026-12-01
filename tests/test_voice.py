@@ -373,6 +373,7 @@ def _loop(
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
+    language: Callable[[], str] = lambda: "",
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -401,6 +402,7 @@ def _loop(
         begin=begin,
         watching=watching,
         notices=notices,
+        language=language,
     )
 
 
@@ -946,6 +948,26 @@ def test_yes_with_the_assistants_name_is_a_yes() -> None:
     _run(_loop(agent, Mic(*REQUEST, *ANSWER), speaker, answer=lambda _s: "Yes, Jarvis."))
 
     assert speaker.said[-1] == "approved"
+
+
+@pytest.mark.parametrize(("language", "said"), [("es", "approved"), ("", "declined")])
+def test_a_yes_in_the_reply_language_is_a_yes_only_in_that_language(
+    language: str, said: str
+) -> None:
+    agent = Agent(_asking("¿Lo hago?"))
+    speaker = Speaker()
+
+    _run(
+        _loop(
+            agent,
+            Mic(*REQUEST, *ANSWER),
+            speaker,
+            answer=lambda _s: "Sí, claro.",
+            language=lambda: language,
+        )
+    )
+
+    assert speaker.said[-1] == said
 
 
 def test_silence_after_the_question_is_a_no() -> None:

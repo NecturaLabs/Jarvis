@@ -10,6 +10,7 @@ file's contents cannot be carried out of the PC without the owner seeing it.
 
 import hashlib
 import json
+import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
@@ -184,24 +185,71 @@ _YES = frozenset(
     }
 )
 _BESIDE_A_YES = frozenset({"please", "thanks", "thank", "you", "then", "and", "that"})
-_ALLOWED = _BESIDE_A_YES | {word for phrase in _YES for word in phrase.split()}
+# A clear yes in each language Jarvis can reply in (`speechlang.LANGUAGES`), with the words that may
+# stand beside one, heard only while replies are in that language (practices audit A-06). This is a
+# consent boundary, so a closed list is right here, unlike anywhere the owner's request is read
+# (ADR 0013). Words that also mean "no thanks" ("いいです") or "if" ("si") are left out.
+_YES_IN: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "es": (
+        frozenset(
+            {"sí", "claro", "vale", "de acuerdo", "hazlo", "adelante", "por supuesto", "dale"}
+        ),
+        frozenset({"por", "favor", "gracias", "entonces"}),
+    ),
+    "fr": (
+        frozenset({"oui", "ouais", "d accord", "vas y", "allez y", "bien sûr", "fais le"}),
+        frozenset({"s", "il", "te", "vous", "plaît", "merci", "alors"}),
+    ),
+    "hi": (
+        frozenset({"हाँ", "हां", "जी", "जी हाँ", "जी हां", "ठीक है", "बिल्कुल", "कर दो", "haan"}),
+        frozenset({"कृपया", "धन्यवाद", "शुक्रिया"}),
+    ),
+    "it": (
+        frozenset({"sì", "certo", "va bene", "d accordo", "fallo", "vai", "procedi"}),
+        frozenset({"per", "favore", "grazie", "pure"}),
+    ),
+    "ja": (
+        frozenset({"はい", "ええ", "うん", "お願いします", "どうぞ", "了解", "了解です", "やって"}),
+        frozenset({"ありがとう"}),
+    ),
+    "pt-br": (
+        frozenset({"sim", "claro", "pode", "pode sim", "com certeza", "faça", "faz", "beleza"}),
+        frozenset({"por", "favor", "obrigado", "obrigada", "então"}),
+    ),
+    "zh": (
+        frozenset({"是", "是的", "好", "好的", "对", "对的", "可以", "行", "确认", "没问题"}),
+        frozenset({"请", "谢谢"}),
+    ),
+}
 _LONGEST_YES = 6
 
 
 def _spoken_words(text: str) -> list[str]:
-    return "".join(ch for ch in text.casefold() if ch.isalpha() or ch.isspace()).split()
+    """Return the words of `text` in lower case: letters with their marks, split at anything else.
+
+    A vowel sign or accent written as its own mark (Devanagari's) stays in its word, and an
+    accent typed apart from its letter is joined to it first (NFC), as the yes words are written.
+    """
+    text = unicodedata.normalize("NFC", text)
+    kept = (ch if ch.isalpha() or unicodedata.category(ch).startswith("M") else " " for ch in text)
+    return "".join(kept).casefold().split()
 
 
-def is_yes(transcript: str, names: Iterable[str] = ()) -> bool:
+def is_yes(transcript: str, names: Iterable[str] = (), language: str = "") -> bool:
     """Return True only for a clear spoken yes; anything else (or silence) is no.
 
     An answer counts only when it holds a yes and nothing but words that go with one, so "yes"
     followed by any word this does not know ("yes, don't", "yeah, nah", "sure, not now") is a no.
-    `names` are what the assistant is called: "yes, Jarvis" is still a yes.
+    `names` are what the assistant is called: "yes, Jarvis" is still a yes. `language` is the
+    language replies are in (`speechlang.LANGUAGES`, "" for English): its own yes words count
+    too, beside the English ones.
     """
+    yeses, beside = _YES_IN.get(language, (frozenset[str](), frozenset[str]()))
+    yeses = _YES | yeses
+    allowed = _BESIDE_A_YES | beside | {word for phrase in yeses for word in phrase.split()}
     called = {word for name in names for word in _spoken_words(name)}
     words = [word for word in _spoken_words(transcript) if word not in called]
-    if not words or len(words) > _LONGEST_YES or not _ALLOWED.issuperset(words):
+    if not words or len(words) > _LONGEST_YES or not allowed.issuperset(words):
         return False
     phrase = f" {' '.join(words)} "
-    return any(f" {yes} " in phrase for yes in _YES)
+    return any(f" {yes} " in phrase for yes in yeses)

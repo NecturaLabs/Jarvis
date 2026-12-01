@@ -39,6 +39,47 @@ LANGUAGES: dict[str, Language] = {
     "zh": Language("Mandarin Chinese", "cmn"),
 }
 
+# Jarvis's own sentence after a reply in another language when an action did not go through, as
+# the English reply guard says it (`agent.UNDONE`, `MAYBE_DONE`, `NOT_ALL`): that guard reads
+# English only, so these are said whatever the reply claims (practices audit A-05).
+STATUS_LINES: dict[str, dict[str, str]] = {
+    "es": {
+        "undone": "Eso no se hizo.",
+        "maybe": "No estoy seguro de que eso se haya hecho.",
+        "not_all": "No se hizo todo.",
+    },
+    "fr": {
+        "undone": "Cela n'a pas été fait.",
+        "maybe": "Je ne suis pas sûr que cela ait fonctionné.",
+        "not_all": "Tout n'a pas été fait.",
+    },
+    "hi": {
+        "undone": "वह नहीं हुआ।",
+        "maybe": "मुझे पक्का नहीं पता कि वह हुआ या नहीं।",
+        "not_all": "सब कुछ नहीं हुआ।",
+    },
+    "it": {
+        "undone": "Non è stato fatto.",
+        "maybe": "Non sono sicuro che sia andato a buon fine.",
+        "not_all": "Non è stato fatto tutto.",
+    },
+    "ja": {
+        "undone": "それは実行されませんでした。",
+        "maybe": "うまくいったかどうか分かりません。",
+        "not_all": "すべては実行されませんでした。",
+    },
+    "pt-br": {
+        "undone": "Isso não foi feito.",
+        "maybe": "Não tenho certeza se deu certo.",
+        "not_all": "Nem tudo foi feito.",
+    },
+    "zh": {
+        "undone": "那没有完成。",
+        "maybe": "我不确定那是否成功了。",
+        "not_all": "并非全部完成。",
+    },
+}
+
 _HAN = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _KANA = r"\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f"
 _DEVANAGARI = r"\u0900-\u097f"

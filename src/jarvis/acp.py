@@ -330,6 +330,7 @@ class AcpServer:
         out: TextIO,
         *,
         names: Sequence[str] = (),
+        language: Callable[[], str] = lambda: "",
         version: str = "",
         question_s: float = QUESTION_S,
         follow: Callable[[], Feed | None] | None = None,
@@ -357,6 +358,7 @@ class AcpServer:
         self._make_agent = make_agent
         self._out = out
         self._names = tuple(names)
+        self._language = language  # the language replies are in: its yes words count too
         self._version = version
         self._question_s = question_s
         self._write_lock = threading.Lock()
@@ -1014,7 +1016,7 @@ class AcpServer:
                 ):
                     raise _Rpc(BUSY, "a request is still being answered")
                 # Only a fresh prompt can answer the question.
-                answering.answer = is_yes(_words(blocks), self._names)
+                answering.answer = is_yes(_words(blocks), self._names, self._language())
                 run.attached = True
         if answering is None:
             self._spawn(self._begin, request_id, session, run, blocks, name="acp-prompt")
@@ -1453,6 +1455,7 @@ def serve(  # ruff: ignore[too-many-arguments] - what one connection is given
     make_agent: Callable[[str, str], AgentSession],
     *,
     names: Sequence[str] = (),
+    language: Callable[[], str] = lambda: "",
     version: str = "",
     follow: Callable[[], Feed | None] | None = None,
     pusher: Pusher | None = None,
@@ -1470,6 +1473,7 @@ def serve(  # ruff: ignore[too-many-arguments] - what one connection is given
         make_agent,
         out,
         names=names,
+        language=language,
         version=version,
         follow=follow,
         pusher=pusher,

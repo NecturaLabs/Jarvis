@@ -69,6 +69,7 @@ class Client:
         models: Sequence[acp.ModelChoice] = (),
         agents: dict[str, FakeAgent] | None = None,
         store: Path | None = None,
+        language: str = "",
     ) -> None:
         super().__init__()
         self.agent = agent or FakeAgent(lambda _t, _h, _p: "ok")
@@ -96,6 +97,7 @@ class Client:
             record=record,
             models=models,
             store=store,
+            language=lambda: language,
         )
         self._serving = threading.Thread(
             target=self.server.serve, args=(self._source,), daemon=True
@@ -538,6 +540,19 @@ def test_a_question_is_asked_in_the_reply_and_the_next_prompts_yes_runs_the_acti
         assert ran == ["closed"]
         assert client.said().endswith("Closed it.")
         assert len(client.agent.calls) == 1  # the yes was an answer, not a request
+
+
+@pytest.mark.parametrize(("language", "ran_it"), [("es", True), ("", False)])
+def test_a_yes_in_the_reply_language_answers_the_question_only_in_that_language(
+    language: str, ran_it: bool
+) -> None:
+    ran: list[str] = []
+    with Client(FakeAgent(closing_script(ran)), language=language) as client:
+        session = client.start()
+        client.response(client.prompt(session, text("close notes")))
+        client.response(client.prompt(session, text("Sí, claro")))
+
+        assert (ran == ["closed"]) is ran_it
 
 
 @pytest.mark.parametrize("answer", ["no", "nope, leave it", "yes, but don't", "later", ""])
