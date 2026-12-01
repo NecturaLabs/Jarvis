@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/release.py` prepares a release: the version in `pyproject.toml` and `uv.lock`, the Unreleased changelog
+  section cut into a dated one with one heading per type, and the release notes; it prints the tag commands and
+  never tags or pushes.
 - `jarvis update` names the old and new version (`version 0.1.0 → 0.2.0`) in its preview, beside the commits.
 - The pull request template asks for the benchmark table when prompts or tool descriptions change, and
   GOVERNANCE.md records that review by an agent that did not write the change is the practice while there is one
