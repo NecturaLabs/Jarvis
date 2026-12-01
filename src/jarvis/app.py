@@ -1126,7 +1126,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         NotesStore(paths.notes_file()).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [(transcripts or TranscriptSearch(transcripts_dir())).operation()]
+            [
+                (transcripts or TranscriptSearch(transcripts_dir())).operation(
+                    room=limits.tool_text_chars - PAGE_HEADROOM
+                )
+            ]
             if config.privacy.transcripts
             else []
         ),

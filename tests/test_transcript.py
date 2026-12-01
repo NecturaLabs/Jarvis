@@ -14,6 +14,8 @@ from jarvis import transcript
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
+    Result,
+    inert_chars,
     request_scope,
     validate_args,
 )
@@ -346,12 +348,21 @@ def _exchange(kept: Transcript, session: str, asked: str, answer: str) -> None:
     kept.reply(session, answer, seconds=1)
 
 
-def _search(folder: Path, args: dict[str, Any], current: str = SESSION) -> str:
+def _found(
+    folder: Path,
+    args: dict[str, Any],
+    current: str = SESSION,
+    room: int = transcript.EXCHANGE_CHARS,
+) -> Result:
     finder = TranscriptSearch(folder)
     finder.attach(lambda: current)
-    op = finder.operation()
+    op = finder.operation(room=room)
     with request_scope(foreign=False, words="what did we say"):
-        result = op.run(validate_args(op, args))
+        return op.run(validate_args(op, args))
+
+
+def _search(folder: Path, args: dict[str, Any], current: str = SESSION, room: int = 8000) -> str:
+    result = _found(folder, args, current, room)
     assert result.origin is Origin.TRANSCRIPT
     return result.text
 
@@ -400,8 +411,10 @@ def test_a_session_selector_reads_no_other_session_and_never_the_current_one(
     kept = _transcript(tmp_path)
     _exchange(kept, SESSION, "what is happening now", "Now.")
 
-    assert "No earlier session" in _search(tmp_path, {"session": "b4766b"})
-    assert "No earlier session" in _search(tmp_path, {"session": "dddddd"})
+    for short in ("b4766b", "dddddd"):
+        result = _found(tmp_path, {"session": short})
+        assert "No earlier session" in result.text
+        assert result.origin is not Origin.TRANSCRIPT  # nothing was read back
 
 
 def test_a_session_tag_must_be_six_hex_digits() -> None:
@@ -427,11 +440,51 @@ def test_the_exchanges_a_session_gives_are_capped_newest_kept(tmp_path: Path) ->
 
     text = _search(tmp_path, {"session": "aaaaaa"})
 
-    assert len(text) <= transcript.EXCHANGE_CHARS + 400
+    assert len(text) <= transcript.EXCHANGE_CHARS
+    assert "question 39" in text
     assert "question 00" not in text
-    voice = text[:3000]  # what the voice's tool-result cap leaves: the newest and the note
-    assert "question 39" in voice
-    assert "left out" in voice
+    assert "left out" in text
+
+
+def test_a_session_read_fits_the_channels_room_and_counts_what_it_left_out(
+    tmp_path: Path,
+) -> None:
+    kept = _transcript(tmp_path)
+    for n in range(8):
+        _exchange(kept, EARLIER, f"question {n}", f"answer {n} " + "<x> " * 150)
+
+    text = _search(tmp_path, {"session": "aaaaaa"}, room=2800)
+
+    assert inert_chars(text) <= 2800
+    assert "question 7" in text
+    shown = sum(f"question {n}" in text for n in range(8))
+    assert f"{8 - shown} older exchanges left out" in text
+
+
+def test_a_cut_off_note_comes_before_a_long_reply(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    reply = "word " * 900
+    _exchange(kept, EARLIER, "tell me everything", reply)
+    kept.heard(EARLIER, reply[:200])
+
+    text = _search(tmp_path, {"session": "aaaaaa"}, room=2800)
+
+    assert "the reply was cut off" in text
+    assert text.index("cut off") < text.index("Answered:")
+
+
+def test_words_added_to_a_long_request_are_kept(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.user(EARLIER, "x" * 2500, origin="owner_speech", words="x" * 2500)
+    kept.user(EARLIER, "and the hotel", origin="owner_speech", words="and", steering=True)
+
+    assert "(added while it ran) and the hotel" in _search(tmp_path, {"session": "aaaaaa"})
+
+
+def test_an_unreadable_session_says_so(tmp_path: Path) -> None:
+    (tmp_path / f"{EARLIER}.jsonl").mkdir()  # there, but not a file that can be read
+
+    assert "could not be read" in _search(tmp_path, {"session": "aaaaaa"})
 
 
 def test_a_session_selector_is_the_owners_own_like_the_search(tmp_path: Path) -> None:
@@ -476,8 +529,20 @@ def test_an_exchange_says_who_began_it(tmp_path: Path) -> None:
 
     text = _search(tmp_path, {"session": "aaaaaa"})
 
-    assert "A scheduled job: job words" in text
-    assert "Asked, with 6 pasted characters: pasted ask (added while it ran: From web)" in text
+    assert "Begun by a scheduled job: job words" in text
+    assert "Begun by the owner, with 6 pasted characters: pasted ask" in text
+    assert "(added while it ran, by web text) The owner picked: send it" in text
+
+
+def test_a_note_joining_a_request_does_not_read_as_beginning_it(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.user(EARLIER, "hello", origin="owner_speech", words="hello")
+    kept.user(EARLIER, "[note]", origin="owner_speech", steering=True, how={"noted": "closed"})
+
+    text = _search(tmp_path, {"session": "aaaaaa"})
+
+    assert "Asked: hello" in text
+    assert "(added while it ran, by a note (closed)) [note]" in text
 
 
 def test_overlapping_voice_and_chat_requests_keep_their_own_replies(tmp_path: Path) -> None:

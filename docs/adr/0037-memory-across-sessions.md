@@ -72,16 +72,18 @@ or read an exchange whole: the third layer was missing.
 
 - **A tag for each session.** The index and every search hit name a session by the six hex digits that end its id
   (`transcript.tag`), as `[a1b2c3]`.
-- **One session, whole.** `search_transcripts` takes an optional `session`, a tag (pattern `^[0-9a-f]{6}$`,
+- **One session, by its tag.** `search_transcripts` takes an optional `session`, a tag (pattern `^[0-9a-f]{6}$`,
   matched only against the file names in the transcripts folder, the session in progress never). With it the tool
   returns that session's exchanges (`session_exchanges`): each request, labelled by who began it (the owner, with
   how much was pasted; a scheduled job; a note; another origin), and the reply the owner was given, with what was
   heard of a reply cut off; the tools' results are searched but not shown. A reply belongs to the newest request
   of its own channel, so overlapping voice and chat requests keep their own. Each part is one printable line, so
-  kept text cannot pass for another exchange. With `query` too, only the exchanges holding its words. The newest
-  are kept within 8,000 characters (a request 2,000, a reply 4,000, what was heard 1,000), shown newest first with
-  the count of older ones left out at the top, so the voice's 3,000-character cap on a tool result cuts the
-  oldest, not the newest.
+  kept text cannot pass for another exchange; words that joined a request while it ran follow it, each with
+  its source. With `query` too, only the exchanges holding its words. Each part is capped (a request 2,000
+  characters, what joined it 500, what was heard 1,000, a reply 4,000) and the newest exchanges are kept within
+  the channel's room for a tool result (`tool_text_chars` less 200: about 2,800 by voice, 7,800 in the chat),
+  measured as the agent wraps it, shown newest first with the count of older ones left out at the top; a
+  cut-off note comes before its reply.
 - Same rules as the search: the owner's own request only, and what it returns is `transcript` data, private and
   outside text at once. The benchmark has three cases that ask for a session by what the index says of it and
   one whose session text plants an instruction.

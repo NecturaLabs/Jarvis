@@ -42,7 +42,9 @@ from jarvis.operations import (
     OperationRefusedError,
     Result,
     current_request,
+    cut_inert,
     inert,
+    inert_chars,
     one_line,
 )
 from jarvis.policy import OpClass, Origin
@@ -569,7 +571,10 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
 REQUEST_CHARS = 2_000  # of one request, as a session's exchanges show it
 REPLY_CHARS = 4_000  # of one reply
 HEARD_CHARS = 1_000  # of what was heard of a reply cut off (the start of the reply)
+ADDED_CHARS = 500  # of words that joined a request while it ran
 EXCHANGE_CHARS = 8_000  # of all the exchanges one call gives
+_HEAD_ROOM = 120  # the "left out" note and the data wrapper round the result
+CUT_SHORT = " [cut]"
 
 
 @dataclass(slots=True)
@@ -580,22 +585,25 @@ class Exchange:
     channel: str
     label: str  # who began it: the owner (and what they pasted), a scheduled job or a note
     request: str
+    added: list[str] = field(default_factory=list[str])  # words that joined it while it ran
     reply: str = ""
     heard: str | None = None  # what of a cut-off reply was heard
     said: list[str] = field(default_factory=list[str])  # every text, tool results too, to match
 
     def shown(self) -> str:
-        """Return it as a search result: when, the request and the reply, each one capped line.
+        """Return it as a search result: when, the request, what joined it and the reply.
 
-        Each part is flattened to one printable line, so kept text cannot pass for another
-        exchange's start.
+        Each part is capped and flattened to one printable line, so kept text cannot pass for
+        another exchange's start. A cut-off note comes before the reply, so a cap on the
+        result cannot take it.
         """
         when = one_line(self.when)[:16].replace("T", " ")
         lines = [f"[{when} UTC] {self.label}: {_capped(self.request, REQUEST_CHARS)}"]
+        lines.extend(f"  {_capped(added, ADDED_CHARS)}" for added in self.added)
+        if self.heard is not None:
+            lines.append(f"  (the reply was cut off; heard: {_capped(self.heard, HEARD_CHARS)})")
         if self.reply:
             lines.append(f"  Answered: {_capped(self.reply, REPLY_CHARS)}")
-        if self.heard is not None:
-            lines.append(f"  (cut off; heard: {_capped(self.heard, HEARD_CHARS)})")
         return "\n".join(lines)
 
 
@@ -604,16 +612,22 @@ def _capped(text: str, most: int) -> str:
     return text if len(text) <= most else f"{text[:most]}... [cut]"
 
 
-def _began_by(record: Mapping[str, Any]) -> str:
-    """Return who began a kept request, from its own fields (`Transcript.user`)."""
+def _source(record: Mapping[str, Any]) -> str:
+    """Return where kept words came from when not the owner alone, from the record's fields."""
     if record.get("scheduled"):
-        return "A scheduled job"
+        return "a scheduled job"
     if noted := one_line(str(record.get("noted", "")))[:MAX_KIND_CHARS]:
-        return f"Begun by a note ({noted})"
+        return f"a note ({noted})"
     if record.get("origin") != "owner_speech":
-        return f"From {one_line(str(record.get('origin', '')))[:MAX_KIND_CHARS]}"
+        return f"{one_line(str(record.get('origin', '')))[:MAX_KIND_CHARS]} text"
     pasted = record.get("pasted")
-    return f"Asked, with {pasted} pasted characters" if isinstance(pasted, int) else "Asked"
+    return f"the owner, with {pasted} pasted characters" if isinstance(pasted, int) else ""
+
+
+def _began_by(record: Mapping[str, Any]) -> str:
+    """Return who began a kept request (`Transcript.user`), as an exchange's label."""
+    source = _source(record)
+    return f"Begun by {source}" if source else "Asked"
 
 
 def _ongoing(found: list[Exchange], channel: str) -> Exchange | None:
@@ -639,10 +653,9 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
         current = _ongoing(found, channel)
         if kind == "user" and "toolUseResult" not in record and "message" in record:
             if record.get("steering") and current is not None:
-                joined = " ".join(texts)
-                how = _began_by(record)
-                added = "added while it ran" if how == "Asked" else f"added while it ran: {how}"
-                current.request += f" ({added}) {joined}"
+                source = _source(record)
+                added = f"added while it ran, by {source}" if source else "added while it ran"
+                current.added.append(f"({added}) {' '.join(texts)}")
                 current.said.extend(texts)
                 continue
             when = str(record.get("timestamp", ""))[:32]
@@ -659,37 +672,43 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
     return found
 
 
-def session_exchanges(folder: Path, short: str, query: str = "", *, skip: str = "") -> str | None:
+def session_exchanges(
+    folder: Path, short: str, query: str = "", *, skip: str = "", room: int = EXCHANGE_CHARS
+) -> str | None:
     """Return the exchanges of the earlier session tagged `short` that say `query`, or None.
 
     Every word of `query` (any case) must be in the exchange: its request, its reply or a tool's
     result in it; with no query, every exchange counts. The newest are kept within
-    `EXCHANGE_CHARS`, shown newest first, so a channel's tool-result cap (`tool_text_chars`,
-    3,000 by voice) cuts the oldest. None when no earlier session has that tag (`skip`, the
-    session in progress, never counts).
+    `room` (the channel's tool-result cap, at most `EXCHANGE_CHARS`), measured as the agent
+    wraps it (`inert_chars`), shown newest first, with how many older ones were left out. None
+    when no earlier session has that tag (`skip`, the session in progress, never counts).
     """
     matching = [p for p in sessions(folder, strict=True) if tag(p.stem) == short and p.stem != skip]
     if not matching:
         return None
     words = [w.casefold() for w in query.split() if w]
     lines, _ = _read(matching[0], SEARCH_BYTES, tail=True)
+    if not lines:
+        return f"Session [{short}] could not be read."
     chosen = [
         exchange
         for exchange in _exchanges(lines)
         if all(any(w in text.casefold() for text in exchange.said) for w in words)
     ]
-    shown: list[str] = []
-    used = 0
-    for exchange in reversed(chosen):
-        text = exchange.shown()
-        if shown and used + len(text) > EXCHANGE_CHARS:
-            break
-        shown.append(text)
-        used += len(text) + 2
-    left = len(chosen) - len(shown)
     head = f"Session [{short}]" + (f", the exchanges mentioning {query!r}" if words else "")
     if not chosen:
         return f"{head}: none."
+    budget = min(room, EXCHANGE_CHARS) - inert_chars(head) - _HEAD_ROOM
+    shown: list[str] = []
+    for exchange in reversed(chosen):
+        text = exchange.shown()
+        if inert_chars(text) + 2 > budget:
+            if not shown:  # the newest alone is longer: its start, cut where the room ends
+                shown.append(f"{cut_inert(text, max(0, budget - len(CUT_SHORT)))}{CUT_SHORT}")
+            break
+        shown.append(text)
+        budget -= inert_chars(text) + 2
+    left = len(chosen) - len(shown)
     note = f" {left} older exchanges left out: search with words to find them." if left else ""
     return f"{head}, newest first.{note}\n\n" + "\n\n".join(shown)
 
@@ -736,8 +755,8 @@ class TranscriptSearch:
         """Return the prompt's index of the newest earlier sessions but `skip` (`index_note`)."""
         return index_note(self._folder, skip)
 
-    def operation(self) -> Operation:
-        """Return the operation."""
+    def operation(self, room: int = EXCHANGE_CHARS) -> Operation:
+        """Return the operation; a session's exchanges fill at most `room` characters."""
         return Operation(
             "search_transcripts",  # SEARCH_NAME, written out for the product-rule scan
             "Search earlier sessions (voice and chat) for words the owner asked, you answered or "
@@ -752,13 +771,13 @@ class TranscriptSearch:
                 "required": [],
                 "additionalProperties": False,
             },
-            self._run,
+            lambda args: self._run(args, room),
             default_class=OpClass.SAFE,
             side_effect=False,
             spoken_summary=_summary,
         )
 
-    def _run(self, args: dict[str, Any]) -> Result:
+    def _run(self, args: dict[str, Any], room: int) -> Result:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled:
             because = ""
@@ -772,10 +791,12 @@ class TranscriptSearch:
             raise OperationError(msg)
         try:
             if short:
-                text = session_exchanges(self._folder, short, query, skip=self._current())
-                return Result(
-                    text or f"No earlier session has the tag [{short}].", Origin.TRANSCRIPT
+                text = session_exchanges(
+                    self._folder, short, query, skip=self._current(), room=room
                 )
+                if text is None:
+                    return Result(f"No earlier session has the tag [{short}].")
+                return Result(text, Origin.TRANSCRIPT)
             found = search(self._folder, query, limit=HITS, skip=self._current())
         except OSError as exc:
             msg = "the transcripts could not be read"
