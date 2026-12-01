@@ -212,6 +212,9 @@ class ChatConfig(AgentConfig):
     resume: bool = True  # open the chat on the conversation it had last time
     verbosity: Literal["replies", "steps", "everything"] = "replies"
     toolbar: bool = True  # the line of PC load, model and context under the input
+    # Coding mode's footer names the repository the chat was opened in, its test count and
+    # its branch's CI state, read with `git` and `gh` (GitHub is asked once a minute).
+    project_line: bool = True
     # What Enter does while a request runs: steer it (the words join it before the model's next
     # call) or queue them as the next request.
     while_working: Literal["steer", "queue"] = "steer"

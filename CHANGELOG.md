@@ -812,7 +812,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   "? for shortcuts" and the `?` panel are gone: `/help` lists the keys with the commands. The model
   and effort stay in place while a request runs. The project's
   commands get no input and no prompts, share one 10 s deadline, and end with the window, which does not wait
-  for them; one that fails leaves only its own part out.
+  for them; one that fails leaves only its own part out. `chat.project_line = false` turns the
+  project part and its `git` and GitHub calls off.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

@@ -4597,6 +4597,31 @@ async def _identity_read(pilot: Pilot[None], app: ChatApp) -> None:
     await pilot.pause(0.05)
 
 
+def test_the_project_line_can_be_turned_off() -> None:
+    asked: list[str] = []
+
+    def project() -> Project:
+        asked.append("project")
+        return Project("jarvis")
+
+    services = Services(mode=lambda: "coding", project=project)
+    app = _app(session=FakeSession(), settings=ChatConfig(project_line=False), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _identity_read(pilot, app)
+        hints = _plain(app.query_one("#hints", Static).content)
+        assert "coding mode" in hints
+        assert "jarvis" not in hints
+        assert asked == []
+
+    _run(test, app)
+
+
+def test_the_project_line_is_on_unless_turned_off() -> None:
+    assert ChatConfig().project_line
+    assert not ChatConfig.model_validate({"project_line": False}).project_line
+
+
 def test_a_project_that_cannot_be_read_never_blanks_the_model() -> None:
     def project() -> Project:
         raise OSError

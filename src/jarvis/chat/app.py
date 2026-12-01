@@ -1076,7 +1076,8 @@ class ChatApp(App[None]):
             name = named if mode == known else ""
         self._from_worker(self._set_who, (mode, name))
         project = None
-        if mode == "coding" and self._services.project is not None:
+        wanted = mode == "coding" and self._settings.project_line
+        if wanted and self._services.project is not None:
             try:
                 project = self._services.project()
             except Exception:

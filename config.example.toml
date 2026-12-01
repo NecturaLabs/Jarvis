@@ -84,6 +84,9 @@ tools = "all"
 resume = true
 verbosity = "replies"
 toolbar = true
+# Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
+# state (git, and gh asking GitHub once a minute); false runs neither.
+project_line = true
 # What Enter does while a request runs: "steer" (the words join it) or "queue" (they run next).
 while_working = "steer"
 # How replies are written: "concise", "normal" or "verbose".
