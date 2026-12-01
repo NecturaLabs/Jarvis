@@ -192,6 +192,20 @@ def test_the_command_prints_the_notes_and_the_tag_command_and_never_tags(
     assert "nothing is committed, tagged or pushed" in done.err
 
 
+def test_a_dry_run_says_what_it_would_do_not_that_it_prepared_a_release(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert release.main(["0.2.0", "--root", str(tree), "--date", "2026-12-02", "--dry-run"]) == 0
+    done = capsys.readouterr()
+
+    assert done.out.startswith("### Added")
+    assert "Dry run: nothing was written." in done.err
+    assert "would set the version to 0.2.0" in done.err
+    assert "## [0.2.0] - 2026-12-02" in done.err
+    assert "is prepared" not in done.err
+    assert "git tag" not in done.err
+
+
 def test_the_command_refuses_with_a_reason_and_exit_1(
     tree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

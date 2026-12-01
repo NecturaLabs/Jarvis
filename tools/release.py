@@ -182,6 +182,15 @@ def _update_links(changelog: str, version: str, previous: str | None) -> str:
     return "\n".join(lines)
 
 
+def would_do(version: str, day: str) -> str:
+    """What a run without `--dry-run` would write, for a dry run to say."""
+    return (
+        "Dry run: nothing was written. Without --dry-run it would set the version to "
+        f"{version} in pyproject.toml and uv.lock and cut the Unreleased section of CHANGELOG.md "
+        f"into `## [{version}] - {day}`."
+    )
+
+
 def commands(version: str) -> str:
     """The commands that finish a release, for the owner to run on `main`."""
     return (
@@ -238,7 +247,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"release: {exc}", file=sys.stderr)
         return 1
     print(notes, end="")
-    print(f"\n{commands(args.version)}", file=sys.stderr)
+    summary = would_do(args.version, day) if args.dry_run else commands(args.version)
+    print(f"\n{summary}", file=sys.stderr)
     return 0
 
 
