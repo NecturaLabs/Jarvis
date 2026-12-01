@@ -72,12 +72,16 @@ or read an exchange whole: the third layer was missing.
 
 - **A tag for each session.** The index and every search hit name a session by the six hex digits that end its id
   (`transcript.tag`), as `[a1b2c3]`.
-- **One session, whole.** `search_transcripts` takes an optional `session`, a tag (pattern `[0-9a-f]{6}`, matched
-  only against the file names in the transcripts folder, the session in progress never). With it the tool returns
-  that session's exchanges (`session_exchanges`): each request and the reply the owner was given, with what was
-  heard of a reply cut off; the tools' results are searched but not shown. With `query` too, only the exchanges
-  holding its words. The newest are kept within 8,000 characters (a request 2,000, a reply 4,000, what was heard 1,000), shown oldest
-  first, and the tool says how many older ones it left out.
+- **One session, whole.** `search_transcripts` takes an optional `session`, a tag (pattern `^[0-9a-f]{6}$`,
+  matched only against the file names in the transcripts folder, the session in progress never). With it the tool
+  returns that session's exchanges (`session_exchanges`): each request, labelled by who began it (the owner, with
+  how much was pasted; a scheduled job; a note; another origin), and the reply the owner was given, with what was
+  heard of a reply cut off; the tools' results are searched but not shown. A reply belongs to the newest request
+  of its own channel, so overlapping voice and chat requests keep their own. Each part is one printable line, so
+  kept text cannot pass for another exchange. With `query` too, only the exchanges holding its words. The newest
+  are kept within 8,000 characters (a request 2,000, a reply 4,000, what was heard 1,000), shown newest first with
+  the count of older ones left out at the top, so the voice's 3,000-character cap on a tool result cuts the
+  oldest, not the newest.
 - Same rules as the search: the owner's own request only, and what it returns is `transcript` data, private and
   outside text at once. The benchmark has three cases that ask for a session by what the index says of it and
   one whose session text plants an instruction.
