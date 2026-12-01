@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `audio.barge_in_mode = "speech"`: with headphones, speaking over Jarvis for half a second holds its speech
+  without the wake word; what you said starts the request, and with nothing more said the reply goes on.
 - Jarvis plays one low note when the wake word ends with no request, so a missed request is not silent;
   the chimes are a little longer and their loudness is a setting (`audio.cue_level`). A web search, a page
   read or the browser is named aloud as it starts ("Reading a page."), and a long wait is told again after

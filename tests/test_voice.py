@@ -1881,6 +1881,90 @@ def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_o
     assert speaker.said == ["Once upon a time.", "Okay."]
 
 
+# Practices audit V-03 step 1: with `audio.barge_in_mode = "speech"`, speaking over Jarvis holds it
+# as the wake word does; the words heard are the start of the request, and the model decides.
+SPOKEN_OVER = [SPEECH] * (round(voice.BARGE_SPEECH_S / FRAME_S) + 2)
+
+
+def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None:
+    requests = iter(("tell me a story", "wait, a shorter one"))
+    speaker = Playing()
+    speaker.on_hush = speaker.release.set
+    heard: list[int] = []
+
+    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
+        if text != "tell me a story":
+            return "Okay."
+        assert hooks.speak is not None
+        hooks.speak("Once upon a time.")
+        until(lambda: speaker.held == 1)()
+        assert hooks.cancelled()  # the request said over it is answered instead
+        return ""
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        heard.append(len(samples))
+        return next(requests)
+
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech"})
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), *SPOKEN_OVER, *[SILENCE] * 6)
+
+    _run(_loop(Agent(reply), mic, speaker, cfg=cfg, transcribe=transcribe))
+
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
+    assert speaker.said == ["Once upon a time.", "Okay."]
+    assert heard[1] >= len(SPOKEN_OVER) * voice.FRAME  # what held it is the start of the request
+
+
+def test_a_short_sound_over_jarvis_does_not_hold_it_in_speech_mode() -> None:
+    speaker = Playing(play_s=0.3)
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech"})
+    short = [SPEECH] * (round(voice.BARGE_SPEECH_S / FRAME_S) - 2)
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), *short, *[SILENCE] * 6)
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Here is the answer."), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+def test_speech_over_jarvis_does_nothing_in_wake_mode() -> None:
+    speaker = Playing(play_s=0.3)
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), *SPOKEN_OVER, *[SILENCE] * 6)
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Here is the answer."), mic, speaker))
+
+    assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+def test_speech_over_jarvis_with_no_request_after_it_resumes_the_reply_in_speech_mode() -> None:
+    went_on: list[bool] = []
+    speaker = Playing()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Here is a long answer.")
+        until(lambda: speaker.held == 1)()
+        went_on.append(not hooks.cancelled())
+        return ""
+
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech", "no_speech_timeout_s": 4.0})
+    quiet = [SILENCE] * (round(RESUME_AFTER_S / FRAME_S) + 1)
+    just_over = [SPEECH] * round(voice.BARGE_SPEECH_S / FRAME_S)
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        *just_over,
+        *quiet,
+        until(lambda: speaker.resumed == 1),
+        speaker.release.set,
+        SILENCE,
+    )
+
+    _run(_loop(Agent(reply), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+    assert went_on == [True]
+
+
 def _shared_turns(path: Path) -> list[Turn]:
     """Return the turns of the one conversation as the chat window would read them."""
     conversation = Conversation(100_000)

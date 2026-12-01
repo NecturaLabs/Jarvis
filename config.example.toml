@@ -191,6 +191,8 @@ max_utterance_s = 20.0
 confirm_window_s = 8.0
 confirm_key_s = 30.0
 barge_in = true
+# "wake" or "speech": speech also holds Jarvis while it speaks, wake word or not (for headphones).
+barge_in_mode = "wake"
 listen_when_locked = true
 follow_up_s = 6.0
 follow_up_over_audio = false

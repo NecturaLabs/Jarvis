@@ -542,6 +542,10 @@ class AudioConfig(_Section):
     # How long a `strong` action waits for the confirm key (`jarvis confirm`) once asked about.
     confirm_key_s: float = Field(default=30.0, ge=5, le=120)
     barge_in: bool = True  # the wake word stops Jarvis mid-sentence and starts a new request
+    # "speech": half a second of speech in the microphone while Jarvis speaks holds it too, wake
+    # word or not. For headphones: on speakers Jarvis's own voice would hold it (nothing cancels
+    # its echo).
+    barge_in_mode: Literal["wake", "speech"] = "wake"
     # While Jarvis speaks, a LiveKit wake word needs at most this score: its voice in the
     # microphone lowers the owner's. Jarvis's own sentences are checked against it too.
     barge_in_threshold: WakeThreshold = 0.5

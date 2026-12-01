@@ -222,7 +222,9 @@ changes as one request moves through.
 | `FOLLOW_UP` | `IDLE` | No speech in the window, Jarvis is stopping or paused (nothing heard in the window is taken once paused), or Voxtype started dictating meanwhile. Speech shorter than 0.3 s is dropped untranscribed and the window listens on for the rest of its time. |
 
 Notes. There is no separate wake state: wake detection runs on the mic frames in `IDLE`. With
-`audio.barge_in`, the `jarvis-barge-in` thread reads the mic while Jarvis works or speaks.
+`audio.barge_in`, the `jarvis-barge-in` thread reads the mic while Jarvis works or speaks; with
+`audio.barge_in_mode = "speech"` half a second of speech over Jarvis's voice holds it as the wake word
+does (`_held_on_speech`), and that speech starts the request.
 It uses the ordinary wake score during work and `audio.barge_in_threshold` during playback.
 While Jarvis works or speaks (not over a confirmation question), the watcher holds the speaker
 (`Speaker.hold`) and hears the request itself, holding `_hearing` so the agent waits at its next step
