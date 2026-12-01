@@ -6276,10 +6276,11 @@ def test_todays_date_follows_what_the_server_pins_and_comes_before_the_notes() -
     # The web skill tells the model the date is there; the date changes daily, so it comes after
     # everything the server keeps pinned (`jarvis.model`), with the notes that change after it.
     model = ScriptedModel([_say("Hi."), _say("Hi again.")])
-    days = iter([date(2026, 11, 30), date(2026, 12, 1)])
-    agent, _ = _agent(model, [], today=lambda: next(days))
+    day = [date(2026, 11, 30)]
+    agent, _ = _agent(model, [], today=lambda: day[0])
 
     agent.handle("hello", NO_CONFIRM)
+    day[0] = date(2026, 12, 1)
     agent.handle("hello", NO_CONFIRM)
 
     first, second = model.seen[0][0]["content"], model.seen[1][0]["content"]
@@ -6722,3 +6723,29 @@ def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:
 
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
+
+
+# Practices audit V-04: a request after a change to what its first call starts with read the whole
+# prompt again; the wake word reads it ahead when anything of it changed, and only then.
+def test_the_prompt_is_read_ahead_only_when_what_a_request_starts_with_changed() -> None:
+    model = ScriptedModel([_say("Hi."), _say(""), _say(""), _say("")])
+    agent, _ = _agent(model, [])
+    agent.handle("hello", NO_CONFIRM)
+
+    assert agent.prime_if_changed() is False  # the request read it as it is
+    agent.set_system("You are Jarvis, briefer.")
+    assert agent.prime_if_changed() is True
+    assert agent.prime_if_changed() is False  # read once
+    agent.set_thinking(AgentConfig(thinking="low"))
+    assert agent.prime_if_changed() is True
+
+
+def test_a_new_day_reads_the_prompt_ahead_of_the_request() -> None:
+    days = [date(2026, 12, 1)]
+    model = ScriptedModel([_say("Hi."), _say("")])
+    agent, _ = _agent(model, [], today=lambda: days[0])
+    agent.handle("hello", NO_CONFIRM)
+
+    days[0] = date(2026, 12, 2)
+
+    assert agent.prime_if_changed() is True
