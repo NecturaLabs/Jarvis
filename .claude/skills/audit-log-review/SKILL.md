@@ -13,8 +13,10 @@ holds transcripts too: the same rule applies.
 
 ## Reading it
 
-- Load it with a short Python script in the scratchpad (`json.loads` per line); keep only the fields you need
-  (`ts`, `event`, `via`, `origin`, `op`, `seconds`, `prompt_tokens`, `reused_tokens`, `verdict`, `reason`).
+- Load it with a short Python script in the scratchpad (`json.loads` per line) that keeps only numeric and
+  name fields (`ts`, `event`, `via`, `origin`, `op`, `seconds`, `prompt_tokens`, `reused_tokens`, `verdict`)
+  and prints only counts and timings. Never print, `head` or `grep` raw lines, or the `text`, `reply`,
+  `request`, `result`, `note`, `args` or `reason` fields: whatever is printed enters a hosted model's context.
 - Group by request: a `request` event starts one; the `model_call`, `tool_call` and `tool_result` events after
   it with the same `via` belong to it, and `reply` ends it (`seconds` is the whole request).
 - `via` tells the channel (`voice`, `chat`, `acp`, `ask`); `origin` tells who spoke (`owner_speech`,

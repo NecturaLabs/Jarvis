@@ -25,8 +25,8 @@ to it only when the owner asks.
    CI run.
 6. **After:** the main checkout stays on `dev` and the owner's Jarvis runs from it, so bring it up to date with
    `git -C <main checkout> merge --ff-only origin/dev` and restart the service only if it was running
-   (`systemctl --user try-restart jarvis`). Remove the topic's worktree and branch once they hold nothing that is
-   not on `dev`.
+   (`systemctl --user try-restart jarvis`). Remove a topic's worktree and branch only when you created them, or
+   the owner asked, and only once they hold nothing that is not on `dev`.
 
 Never force-push, rewrite pushed history or skip hooks (`--no-verify`), and never push a commit to `dev` that its
 CI run did not test.
