@@ -1598,7 +1598,7 @@ def test_an_oversized_hyprland_answer_is_not_read(monkeypatch: pytest.MonkeyPatc
 def test_the_real_stopper_stops_a_child_this_test_started(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
     stopper = PidfdStopper()
     handle = stopper.open(child.pid)
 

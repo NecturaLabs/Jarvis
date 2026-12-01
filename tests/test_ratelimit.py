@@ -12,6 +12,7 @@ import types
 from typing import TYPE_CHECKING
 
 import pytest
+from waiting import settle
 
 from jarvis import ratelimit as ratelimit_module
 from jarvis.ratelimit import ActionRate
@@ -255,7 +256,7 @@ def test_a_place_is_taken_at_the_time_the_lock_is_won_not_when_the_wait_began(
     fcntl.flock(holder, fcntl.LOCK_EX)
 
     def let_go() -> None:
-        time.sleep(0.1)
+        settle(0.1)  # `take` is waiting for the lock by then; an earlier release would prove less
         clock.now += 100  # the wait took 100 s of wall-clock time
         fcntl.flock(holder, fcntl.LOCK_UN)
 
@@ -282,7 +283,7 @@ def test_a_place_counted_only_by_the_process_is_dated_after_the_wait_too(tmp_pat
     fcntl.flock(holder, fcntl.LOCK_EX)
 
     def wait_passes() -> None:
-        time.sleep(0.05)
+        settle(0.05)  # `take` is waiting for the lock by then
         clock.now += 100  # the wait took 100 s of wall-clock time
 
     thread = threading.Thread(target=wait_passes)

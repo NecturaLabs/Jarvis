@@ -658,7 +658,9 @@ class _HeaderTrickle(httpcore.NetworkStream):
 
     @override
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        time.sleep(self._pause)
+        time.sleep(
+            self._pause
+        )  # the deadline under test reads the real clock: the trickle takes real time
         return self._bytes.pop(0) if self._bytes else b""
 
     @override

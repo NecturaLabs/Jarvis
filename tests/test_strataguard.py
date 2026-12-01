@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import threading
-import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+
+from waiting import wait_until
 
 from jarvis import cli
 from jarvis.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
@@ -287,9 +288,7 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
     thread.start()
     stop.wait(0.2)
     paused.clear()
-    end = time.monotonic() + 5
-    while not checks and time.monotonic() < end:
-        time.sleep(0.01)
+    wait_until(lambda: checks)
     stop.set()
     thread.join(5)
 
