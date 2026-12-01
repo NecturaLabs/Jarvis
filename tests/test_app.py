@@ -1544,6 +1544,29 @@ def test_no_tool_mark_or_fill_key_is_left_in_a_prompt(channel: Channel, *, codin
     assert not re.findall(r"\{[a-z_]+\}", prompt)
 
 
+@pytest.mark.parametrize("channel", ["voice", "chat"])
+def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a_result(
+    channel: Channel,
+) -> None:
+    config = Config()
+    registry = channel_registry(config, [], channel_limits(config, channel), channel)
+    ops = [op for name in registry.names() if (op := registry.get(name)) and op.first_note]
+
+    assert {op.name for op in ops} == {
+        "list_dir",
+        "search_files",
+        "read_file",
+        "write_file",
+        "web_search",
+        "reddit_search",
+        "pc_stats",
+    }
+    prompt = system_prompt(config, channel, registry=registry)
+    for op in ops:
+        assert len(op.first_note) <= 200, op.name  # two lines at most
+        assert op.first_note not in prompt  # it rides in the result, not the stable prompt start
+
+
 @pytest.mark.parametrize(("channel", "prompt_chars"), [("voice", 12_000), ("chat", 11_000)])
 def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int

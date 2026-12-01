@@ -382,6 +382,9 @@ class Operation:
     own class for the operation, and outside text in the conversation, still win over it.
     A call that runs on that reason gets it back in its arguments (`UNASKED_ARG`) for `prepare`
     and `run`, which must then do only what the reason said (a "new file" fails if one appeared).
+    `first_note` is Jarvis's own word on how to use the tool (the two lines of its skill that decide
+    a call): the agent adds it after the data wrapper of the tool's first successful result in a
+    conversation, once, and again after the conversation is forgotten.
     """
 
     name: str
@@ -404,6 +407,7 @@ class Operation:
     serious: Callable[[dict[str, Any]], str] | None = None
     offered: Callable[[], bool] | None = None
     unasked: Callable[[dict[str, Any]], str] | None = None
+    first_note: str = ""
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.
@@ -459,6 +463,8 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
         raise ArgumentError(f"{name} is too long: at most {most} characters")
     if "enum" in spec and text not in spec["enum"]:
         raise ArgumentError(f"{name} must be one of {spec['enum']}")
+    if "pattern" in spec and not re.fullmatch(spec["pattern"], text):
+        raise ArgumentError(f"{name} must match the pattern {spec['pattern']}")
     return text
 
 
@@ -468,6 +474,21 @@ def _check_integer(name: str, spec: dict[str, Any], value: object) -> int:
     if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
         raise ArgumentError(f"{name} must be an integer")
     number = int(value)
+    low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
+    if not low <= number <= high:
+        raise ArgumentError(f"{name} must be between {low} and {high}")
+    return number
+
+
+def _check_number(name: str, spec: dict[str, Any], value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ArgumentError(f"{name} must be a number")
+    try:
+        number = float(value)
+    except OverflowError:  # an integer too large for a float
+        raise ArgumentError(f"{name} must be a number") from None
+    if not math.isfinite(number):
+        raise ArgumentError(f"{name} must be a number")
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
     if not low <= number <= high:
         raise ArgumentError(f"{name} must be between {low} and {high}")
@@ -486,7 +507,7 @@ def _check_array(name: str, spec: dict[str, Any], value: object) -> list[object]
     item_spec: dict[str, Any] = spec.get("items", {})
     if item_spec.get("type") not in {"string", "integer", "boolean", "object"}:
         raise ArgumentError(f"{name} has an unsupported type")
-    return [_check_value(name, item_spec, item) for item in items]
+    return [_check_value(f"{name}[{n}]", item_spec, item) for n, item in enumerate(items, 1)]
 
 
 def _check_object(name: str, spec: dict[str, Any], value: object) -> dict[str, object]:
@@ -511,6 +532,8 @@ def _check_value(name: str, spec: dict[str, Any], value: object) -> object:
         return _check_string(name, spec, value)
     if kind == "integer":
         return _check_integer(name, spec, value)
+    if kind == "number":
+        return _check_number(name, spec, value)
     if kind == "boolean":
         if not isinstance(value, bool):
             raise ArgumentError(f"{name} must be true or false")

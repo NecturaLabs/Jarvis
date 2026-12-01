@@ -49,6 +49,7 @@ SONG_S = 5 * 60.0
 QUEUE_LAG_S = 60.0
 ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
 QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
+IN_QUEUE = "That is in the queue now. Don't queue it again in this request."
 SAY_WHAT_TO_PLAY = "nothing was named to play. Ask the owner what to play."
 NOTHING_PLAYING = "Nothing is playing."
 _NOT_PLAYING = "nothing is playing"
@@ -883,7 +884,7 @@ class SpotifyOps:
         if not tracks:
             if skipped:
                 live = any(taken.is_live(item) for item in skipped)
-                return Result(ALREADY_QUEUED if live else QUEUED_LATELY)
+                return Result(ALREADY_QUEUED if live else QUEUED_LATELY, note=IN_QUEUE)
             if self._clock() >= deadline:
                 reason = "the search ran out of time, so nothing was queued"
                 return Result(wording.line(wording.FAILED, reason, wording.TELL_OWNER), ok=False)
@@ -917,7 +918,11 @@ class SpotifyOps:
         new = " new" if skipped else ""
         fewer = f" (only {len(queued)}{new} found, {count} asked)" if len(queued) < count else ""
         plural = "" if len(queued) == 1 else "s"
-        return Result(f"Queued {len(queued)} song{plural}{fewer}: {named}{tail}.", Origin.SPOTIFY)
+        return Result(
+            f"Queued {len(queued)} song{plural}{fewer}: {named}{tail}.",
+            Origin.SPOTIFY,
+            note=IN_QUEUE,
+        )
 
     def _remember(self, item: dict[str, Any]) -> None:
         """Note that Jarvis sent `item` to the queue, so a quick repeat of the ask is not sent."""

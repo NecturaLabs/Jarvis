@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING, cast, override
 import numpy as np
 import pytest
 from test_sing_psola import Voice
+from test_sing_score import tune
 
 from jarvis import models
 from jarvis.audio import AudioError, AudioProgramStoppedError
 from jarvis.sing import arpabet, soulx
 from jarvis.sing.budget import Budget, SongStoppedError
 from jarvis.sing.psola import PsolaSinger
-from jarvis.sing.score import parse
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,7 +37,7 @@ LINE = "Ri- C4 1, ver E4 1, ~ G4 1, _ 0.5, flow D4 2"
 
 
 def test_the_metadata_has_each_note_with_its_whole_word_and_edges_of_silence() -> None:
-    (segment,) = soulx.metadata(parse(LINE, 120))
+    (segment,) = soulx.metadata(tune(LINE, 120))
 
     assert segment["language"] == "English"
     river = "en_" + "-".join(arpabet.word("River"))
@@ -152,7 +152,7 @@ def test_soulx_sings_in_the_voice_of_the_same_song_sung_by_the_speaking_voice(
 ) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     runner = Runner()
-    score = parse(LINE, 120)
+    score = tune(LINE, 120)
 
     pcm, rate = _singer(tmp_path, runner).render(score, Budget())
 
@@ -205,7 +205,7 @@ def test_a_failed_or_stuck_soulx_sings_with_the_speaking_voice_instead(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: Runner
 ) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    score = parse(LINE, 120)
+    score = tune(LINE, 120)
 
     pcm, rate = _singer(tmp_path, runner).render(score, Budget())
 
@@ -221,7 +221,7 @@ def test_a_song_stopped_while_soulx_is_launched_is_stopped_and_leaves_nothing(
     runner = Runner(stop=True)
 
     with pytest.raises(SongStoppedError):
-        _singer(tmp_path, runner).render(parse(LINE, 120), Budget())
+        _singer(tmp_path, runner).render(tune(LINE, 120), Budget())
 
     assert not list((tmp_path / "run" / "jarvis").iterdir())
     assert not caplog.records  # a stop is no failure to log
@@ -252,7 +252,7 @@ def test_a_song_stopped_before_soulx_starts_never_launches_it(
     )
 
     with pytest.raises(SongStoppedError):
-        singer.render(parse(LINE, 120), Budget(stopped=lambda: stopped[0]))
+        singer.render(tune(LINE, 120), Budget(stopped=lambda: stopped[0]))
 
     assert not runner.commands
 
@@ -271,7 +271,7 @@ def test_a_song_stopped_while_soulx_runs_ends_the_program_and_leaves_nothing(
     started = time.monotonic()
     try:
         with pytest.raises(SongStoppedError):
-            singer.render(parse(LINE, 120), Budget(stopped=stop.is_set))
+            singer.render(tune(LINE, 120), Budget(stopped=stop.is_set))
 
         assert time.monotonic() - started < 5.0
         with pytest.raises(ProcessLookupError):
@@ -295,7 +295,7 @@ def test_without_time_left_for_soulx_the_speaking_voice_sings(
 ) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     runner = Runner()
-    score = parse(LINE, 120)
+    score = tune(LINE, 120)
 
     pcm, _ = _singer(tmp_path, runner).render(score, Budget(time_left=lambda: 2.0))
 
@@ -309,7 +309,7 @@ def test_soulx_is_given_no_more_than_the_requests_time_left(
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     runner = Runner()
 
-    _singer(tmp_path, runner).render(parse(LINE, 120), Budget(time_left=lambda: 8.0))
+    _singer(tmp_path, runner).render(tune(LINE, 120), Budget(time_left=lambda: 8.0))
 
     assert runner.timeouts == [8.0]
 
@@ -321,7 +321,7 @@ def test_the_runner_is_given_the_stop_signal_of_the_render(
     runner = Runner()
     stopped = [False]
 
-    _singer(tmp_path, runner).render(parse(LINE, 120), Budget(stopped=lambda: stopped[0]))
+    _singer(tmp_path, runner).render(tune(LINE, 120), Budget(stopped=lambda: stopped[0]))
     stopped[0] = True
 
     assert runner.cancels[0]()
@@ -332,7 +332,7 @@ def test_a_runner_that_fails_its_check_is_not_started_and_the_speaking_voice_sin
 ) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     runner = Runner()
-    score = parse(LINE, 120)
+    score = tune(LINE, 120)
     singer = soulx.SoulxSinger(
         _files(tmp_path), PsolaSinger(Voice()), run=runner, check=lambda _f: "a library is missing"
     )

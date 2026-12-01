@@ -714,7 +714,9 @@ STUBS: dict[str, Stub] = {
         "A short article: the main point is that the new schedule starts in spring.", Origin.WEB
     ),
     "reddit_search": _say(
-        "1. post abc123 r/SteamDeck 'OLED one year later' (2.1k points)", Origin.WEB
+        "Reddit threads for 'steam deck oled':\n"
+        "1. r/SteamDeck: OLED one year later (score 2100, 340 comments) [post_id abc123]",
+        Origin.WEB,
     ),
     "reddit_read": _say(
         "Top comments: 'the screen is a huge upgrade', 'battery life is much better'.", Origin.WEB

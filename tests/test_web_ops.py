@@ -2,7 +2,9 @@
 
 import io
 import json
+import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, override
@@ -36,6 +38,7 @@ from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, 
 from jarvis.web.ops import (
     NO_HOME,
     PAGE_KEPT_S,
+    REMEMBERED,
     Clients,
     WebOps,
     spoken_date,
@@ -167,6 +170,7 @@ class Net:
         self.picture: bytes = _png()
         self.page: bytes = PAGE
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
+        self.nothing = False  # SearXNG finds nothing and says nothing is wrong
 
     def handle(self, request: httpx.Request) -> httpx.Response:  # ruff: ignore[too-many-return-statements] - one service per host
         self.seen.append(request)
@@ -175,6 +179,8 @@ class Net:
             raise httpx.ConnectError("down", request=request)
         if host == "127.0.0.1":
             images = request.url.params.get("categories") == "images"
+            if self.nothing:
+                return httpx.Response(200, json={"results": []})
             if self.engines:
                 return httpx.Response(
                     200, json={"results": [], "unresponsive_engines": self.engines}
@@ -261,6 +267,9 @@ def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
         ("time_now", {"what": "year"}),
         ("reddit_read", {"post_id": "x" * 13}),
         ("web_read", {"url": "u" * 2001}),
+        ("web_read", {"result": 0}),
+        ("web_read", {"result": "1"}),
+        ("reddit_read", {"result": 0}),
     ],
 )
 def test_bad_arguments_are_refused_before_running(name: str, args: dict[str, Any]) -> None:
@@ -662,6 +671,137 @@ def test_a_page_from_the_search_is_read() -> None:
     assert net.hosts()[-1] == "kettles.example"
 
 
+def test_a_page_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", result=1)
+
+    assert "citric acid" in result.text
+    assert net.hosts()[-1] == "kettles.example"
+
+
+def test_a_later_search_does_not_renumber_an_earlier_one() -> None:
+    # Regression: every search was numbered from 1, so the second search's numbers replaced the
+    # first's and "result 2" quietly named another page than the one the model had seen.
+    net = Net()
+    ops = _ops(net)
+    first = _run(ops, "web_search", query="kettle", count=2)
+    second = _run(ops, "web_search", query="kettle again", count=1)
+
+    assert first.text.splitlines()[1].startswith("1. ")
+    assert second.text.splitlines()[1].startswith("3. ")  # it goes on after the first's 1 and 2
+    assert "- (score 9) Citric acid, every month." in _run(ops, "web_read", result=2).text
+    assert net.hosts().count("kettles.example") == 0  # result 2 was the thread, not result 3's page
+    assert "citric acid" in _run(ops, "web_read", result=3).text
+    assert net.hosts()[-1] == "kettles.example"
+
+
+def test_searches_at_the_same_time_get_numbers_of_their_own() -> None:
+    net = Net()
+    ops = _ops(net)
+
+    def search(query: str) -> str:
+        return _run(ops, "web_search", query=query, count=2).text
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        texts = list(pool.map(search, ["kettle", "kettle again"]))
+
+    numbers = [int(m) for text in texts for m in re.findall(r"^(\d+)\. ", text, re.MULTILINE)]
+    assert sorted(numbers) == [1, 2, 3, 4]
+    for text in texts:  # each number is followed by the address it stands for
+        for number, address in re.findall(r"^(\d+)\. .*\n\s+(\S+)", text, re.MULTILINE):
+            assert ops._found.listed.items[int(number)] == address  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_search_that_finds_nothing_leaves_the_numbers_of_the_one_before() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle", count=1)
+    net.nothing = True
+
+    assert _run(ops, "web_search", query="nothing at all").text == "The search found nothing."
+
+    net.nothing = False
+    assert "citric acid" in _run(ops, "web_read", result=1).text
+    with pytest.raises(OperationError, match=r"no result 2: the results kept are 1 to 1"):
+        _run(ops, "web_read", result=2)
+
+
+def test_numbers_are_not_reused_after_the_conversation_is_forgotten_or_resumed() -> None:
+    # A resumed conversation still shows the earlier "1. ..." listings in its remembered work.
+    ops = _ops(Net())
+    _run(ops, "web_search", query="kettle", count=2)
+
+    ops.reset()
+    second = _run(ops, "web_search", query="kettle", count=2)
+
+    assert second.text.splitlines()[1].startswith("3. ")
+    with pytest.raises(OperationError, match="no result 1: the results kept are 3 to 4"):
+        _run(ops, "web_read", result=1)
+
+
+def test_a_result_forgotten_to_make_room_is_said_so() -> None:
+    ops = _ops(Net())
+    for _ in range(REMEMBERED):  # 60 searches of one result each, then one more
+        _run(ops, "web_search", query="kettle", count=1)
+    _run(ops, "web_search", query="kettle", count=1)
+
+    with pytest.raises(OperationError, match="no result 1: the results kept are 2 to 61"):
+        _run(ops, "web_read", result=1)
+    assert _run(ops, "web_read", result=61).ok
+
+
+@pytest.mark.parametrize("args", [{}, {"result": 1, "url": "https://kettles.example/descale"}])
+def test_a_read_names_a_result_or_an_address_not_neither_or_both(args: dict[str, Any]) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="give either result"):
+        _run(ops, "web_read", **args)
+
+
+def test_the_question_before_a_read_by_number_names_the_site() -> None:
+    ops = _ops(Net())
+    summary = _op(ops, "web_read").spoken_summary
+    assert summary({"result": 1}) == "read a page"  # nothing searched yet
+
+    _run(ops, "web_search", query="kettle")
+
+    assert summary({"result": 1}) == "read kettles.example"
+
+
+def test_a_result_number_before_any_search_says_to_search_first() -> None:
+    net = Net()
+
+    with pytest.raises(OperationError, match="run web_search first"):
+        _run(_ops(net), "web_read", result=1)
+    assert net.seen == []
+
+
+def test_a_forgotten_search_leaves_no_numbers() -> None:
+    ops = _ops(Net())
+    _run(ops, "web_search", query="kettle")
+
+    ops.reset()
+
+    with pytest.raises(OperationError, match="run web_search first"):
+        _run(ops, "web_read", result=1)
+
+
+def test_a_result_number_opens_nothing_an_address_could_not() -> None:
+    # The number stands for an address the search returned; the checks on it are the same.
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    ops._found.listed.items[1] = "http://127.0.0.1:8080/admin"  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(OperationError):
+        _run(ops, "web_read", result=1)
+
+
 def test_a_page_read_again_in_the_conversation_comes_from_what_was_read() -> None:
     net = Net()
     ops = _ops(net)
@@ -876,6 +1016,38 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
     assert result.origin is Origin.WEB
     assert "Post: White crust inside." in result.text
     assert "- (score 9) Citric acid, every month." in result.text
+
+
+def test_a_thread_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:
+    ops = _ops(Net())
+    _run(ops, "reddit_search", query="kettle")
+
+    assert "- (score 9) Citric acid, every month." in _run(ops, "reddit_read", result=1).text
+    with pytest.raises(OperationError, match="no result 3: the results kept are 1 to 2"):
+        _run(ops, "reddit_read", result=3)
+
+
+def test_a_later_reddit_search_does_not_renumber_an_earlier_one() -> None:
+    net = Net()
+    ops = _ops(net)
+    first = _run(ops, "reddit_search", query="kettle")
+    second = _run(ops, "reddit_search", query="kettle again", count=1)
+
+    assert "\n1. r/Coffee" in first.text
+    assert "\n3. r/Coffee" in second.text
+    assert "Post: White crust inside." in _run(ops, "reddit_read", result=1).text
+    assert "Post: White crust inside." in _run(ops, "reddit_read", result=3).text
+    with pytest.raises(OperationError, match="no result 9: the results kept are 1 to 3"):
+        _run(ops, "reddit_read", result=9)
+
+
+def test_a_thread_read_names_a_result_or_a_post_id_not_neither_or_both() -> None:
+    ops = _ops(Net())
+    _run(ops, "reddit_search", query="kettle")
+
+    for args in ({}, {"result": 1, "post_id": "abc123"}):
+        with pytest.raises(OperationError, match="give either result"):
+            _run(ops, "reddit_read", **args)
 
 
 def test_a_thread_no_search_returned_is_never_fetched() -> None:

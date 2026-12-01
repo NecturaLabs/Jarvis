@@ -140,6 +140,43 @@ def test_an_omitted_argument_takes_the_schema_default() -> None:
     assert validate_args(op, {"query": "a", "count": 3})["count"] == 3
 
 
+def test_a_string_must_match_its_pattern() -> None:
+    op = _op({"pitch": {"type": "string", "pattern": "^(?:rest|[A-G][#b]?[0-8])$"}}, [])
+
+    assert validate_args(op, {"pitch": "F#4"}) == {"pitch": "F#4"}
+    assert validate_args(op, {"pitch": " rest "}) == {"pitch": "rest"}
+    for bad in ("H4", "C", "4", "rest now"):
+        with pytest.raises(ArgumentError, match="pitch"):
+            validate_args(op, {"pitch": bad})
+
+
+def test_a_pattern_must_match_the_whole_value_even_when_written_without_anchors() -> None:
+    op = _op({"pitch": {"type": "string", "pattern": "[A-G][0-8]"}}, [])
+
+    assert validate_args(op, {"pitch": "C4"}) == {"pitch": "C4"}
+    for partial in ("C4 and more", "xC4", "C44"):
+        with pytest.raises(ArgumentError, match="pitch"):
+            validate_args(op, {"pitch": partial})
+
+
+def test_a_number_is_checked_against_its_bounds() -> None:
+    op = _op({"beats": {"type": "number", "minimum": 0.125, "maximum": 8}}, ["beats"])
+
+    assert validate_args(op, {"beats": 0.5}) == {"beats": 0.5}
+    assert validate_args(op, {"beats": 2}) == {"beats": 2.0}
+    for bad in (0.1, 8.5, "1", True, None, float("nan"), float("inf"), 10**5000):
+        with pytest.raises(ArgumentError, match="beats"):
+            validate_args(op, {"beats": bad})
+
+
+def test_a_number_without_a_stated_range_still_has_one() -> None:
+    op = _op({"level": {"type": "number"}}, [])
+
+    assert validate_args(op, {"level": 1.5}) == {"level": 1.5}
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"level": 1e300})
+
+
 def test_unsupported_schema_type_is_rejected() -> None:
     op = _op({"items": {"type": "array"}}, [])
     with pytest.raises(ArgumentError):
@@ -251,6 +288,13 @@ def test_an_array_of_objects_is_checked_item_by_item() -> None:
     ):
         with pytest.raises(ArgumentError):
             validate_args(ROWS, bad)
+
+
+def test_an_item_that_fails_is_named_by_its_place_in_the_list() -> None:
+    with pytest.raises(ArgumentError, match=r"rows\[2\]\.state must be one of"):
+        validate_args(
+            ROWS, {"rows": [{"name": "one", "state": "a"}, {"name": "two", "state": "c"}]}
+        )
 
 
 def test_time_a_call_waited_for_the_owner_is_taken_once() -> None:

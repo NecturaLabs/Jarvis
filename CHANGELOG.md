@@ -1193,6 +1193,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   starting the voice service make `~/.config/jarvis` 0700 and `config.toml`, `strata-profile.json`, `voxtype.toml`
   and the model log (`strata.log`) 0600, where older versions left them readable by other users.
   `jarvis doctor` reports any that still are, with the `chmod` command that fixes them.
+- The file tools, `web_search`, `reddit_search` and `pc_stats` add a short note of how to use them to their
+  first result in a conversation (once, after the data and outside the system prompt), since the model
+  rarely reads the skill that says it.
+- A tool call the reply cap cuts off, where the text cannot be sent in parts (a song, a command), is now told
+  to make it shorter, at most about three quarters of an answer, not to send it in parts. By voice at the
+  default `agent.reply_tokens` of 400 a song is about 19 notes (a note costs about 46 characters as JSON).
+- The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a
+  folder rather than guess a path, search then read, write a long file in parts, search with key words, never
+  answer the PC's numbers from memory) are now in the tools' own descriptions, since the model rarely read the
+  skill first; the same words were cut from the main instructions.
+- A queued song's result now says it is in the queue and must not be queued again in the same request,
+  so the model stops asking for the same song twice.
+- `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
+  out, as is a file that is not set up), `about_jarvis` names the same ones, and asking for a section a file
+  lacks answers with the sections it has.
+- `web_read` and `reddit_read` take `result`, the number a search listed a result under (a second search goes on
+  from the first's numbers, so a number names one result), so the model no longer copies an address a search
+  never returned; an address the owner wrote still works, and the checks on
+  what may be opened are unchanged.
+- `sing` takes its song as a list of notes (syllable, pitch from C2 to C6 or a rest, beats) instead of one
+  line of text, so a song written in the wrong form is refused before it is read and the model sees what a
+  note is in the tool's own schema.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

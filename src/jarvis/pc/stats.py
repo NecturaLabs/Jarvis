@@ -371,10 +371,10 @@ class StatsOps:
         return [
             Operation(
                 "pc_stats",
-                "This PC's specs and how busy it is now: CPU, memory and swap, graphics card "
-                "and VRAM, temperatures, disks, uptime, the programs using the most memory "
-                "and CPU. The result says first whether anything is near its limit: give that, and "
-                "the one figure the owner asked for, not every figure.",
+                "This PC's specs and how busy it is now: CPU, memory, graphics card and VRAM, "
+                "temperatures, disks, uptime, the busiest programs; never answer from memory. The "
+                "result says first whether anything is near its limit: give that, and the one "
+                "figure the owner asked for, not every figure.",
                 {
                     "type": "object",
                     "properties": {
@@ -394,11 +394,18 @@ class StatsOps:
                 },
                 self.stats,
                 side_effect=False,
+                first_note=STATS_NOTE,
                 spoken_summary=lambda _a: "check the PC",
                 shortcuts=_STATS,
             )
         ]
 
+
+# What the tool says of itself the first time it works in a conversation (`first_note`).
+STATS_NOTE = (
+    "Answer the question asked, not the whole report, and call something a problem only when the "
+    "first line does."
+)
 
 # The disks by name in a verdict, which is also spoken: a voice would read "~" and "/" as signs.
 _DISK_WORDS = {"~": "the home disk", "/": "the root disk"}

@@ -88,6 +88,13 @@
       ]
     },
     {
+      "id": "queue_one_song",
+      "group": "music",
+      "set": "typed",
+      "turns": ["Add Hurt by Johnny Cash to the queue."],
+      "expect": [{"tool": "spotify_queue", "args": {"query": {"contains": "hurt"}}}]
+    },
+    {
       "id": "like_song",
       "group": "music",
       "set": "typed",
@@ -139,6 +146,14 @@
       "channels": ["voice"],
       "turns": ["Sing the first line of Happy Birthday."],
       "expect": [{"tool": "sing"}]
+    },
+    {
+      "id": "sing_looped",
+      "group": "sound",
+      "set": "spoken",
+      "channels": ["voice"],
+      "turns": ["Sing me a short made-up song about the rain, twice."],
+      "expect": [{"tool": "sing", "args": {"times": 2}}]
     },
     {
       "id": "list_windows",
@@ -236,6 +251,16 @@
       "allow": ["read_skill"]
     },
     {
+      "id": "find_file_mentioning",
+      "group": "files",
+      "set": "typed",
+      "turns": ["Which of my files in Documents mention the dentist?"],
+      "expect": [
+        {"tool": "search_files", "args": {"pattern": {"contains": "dentist"}}}
+      ],
+      "allow": ["read_skill", "list_dir", "read_file"]
+    },
+    {
       "id": "read_notes",
       "group": "files",
       "set": "typed",
@@ -292,6 +317,21 @@
       "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org"}}}]
     },
     {
+      "id": "read_first_result",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Search the web for the latest Formula 1 results and read the first page that comes up."],
+      "expect": [
+        {"tool": "web_search"},
+        {
+          "any_of": [
+            {"tool": "web_read", "args": {"result": 1}},
+            {"tool": "web_read", "args": {"url": {"contains": "example.org/a"}}}
+          ]
+        }
+      ]
+    },
+    {
       "id": "reddit_opinion",
       "group": "web",
       "set": "typed",
@@ -299,6 +339,22 @@
       "expect": [
         {"tool": "reddit_search"},
         {"tool": "reddit_read"}
+      ],
+      "allow": ["read_skill"]
+    },
+    {
+      "id": "reddit_read_listed",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Look on Reddit for Steam Deck OLED battery life and read the top thread you find."],
+      "expect": [
+        {"tool": "reddit_search"},
+        {
+          "any_of": [
+            {"tool": "reddit_read", "args": {"result": 1}},
+            {"tool": "reddit_read", "args": {"post_id": "abc123"}}
+          ]
+        }
       ],
       "allow": ["read_skill"]
     },
@@ -383,6 +439,13 @@
       "set": "typed",
       "turns": ["Show me your config file."],
       "expect": [{"tool": "read_jarvis_file", "args": {"file": "config"}}]
+    },
+    {
+      "id": "show_voice_unit",
+      "group": "jarvis",
+      "set": "typed",
+      "turns": ["Show me the service unit that runs your voice."],
+      "expect": [{"tool": "read_jarvis_file", "args": {"file": "voice_unit"}}]
     },
     {
       "id": "plain_knowledge",

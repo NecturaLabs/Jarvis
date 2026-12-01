@@ -1608,12 +1608,13 @@ class FileOps:
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_PATH,
-            "description": "Such as ~/Documents/notes.md",
+            "description": "Starts with ~/",
         }
         return [
             Operation(
                 "list_dir",
-                "List a folder on the owner's PC, with sizes and dates.",
+                "List a folder on the owner's PC, with sizes and dates. Never guess a path: list "
+                "the likely folder first.",
                 {
                     "type": "object",
                     "properties": {
@@ -1634,6 +1635,7 @@ class FileOps:
                 },
                 self.list_dir,
                 side_effect=False,
+                first_note=LIST_NOTE,
                 spoken_summary=lambda a: f"list {a.get('path', 'that folder')}",
             ),
             Operation(
@@ -1651,12 +1653,13 @@ class FileOps:
                 },
                 self.read_file,
                 side_effect=False,
+                first_note=READ_NOTE,
                 spoken_summary=lambda a: f"read {a.get('path', 'that file')}",
             ),
             Operation(
                 "search_files",
-                "Search the owner's files for text or file names, in a folder and below it. "
-                "Use it, not a shell command, to find something in files.",
+                "Find which file mentions something, or a file by name, in a folder and below it, "
+                "then read_file the one it names. Use it, not a shell command.",
                 {
                     "type": "object",
                     "properties": {
@@ -1702,13 +1705,15 @@ class FileOps:
                 },
                 self.search_files,
                 side_effect=False,
+                first_note=SEARCH_NOTE,
                 verbatim=frozenset({"pattern"}),
                 spoken_summary=lambda a: f"search {a.get('path', 'those files')}",
             ),
             Operation(
                 "write_file",
-                "Create, replace, add to or edit a file (mode; edit: find, found exactly once, "
-                "becomes content).",
+                "Write a text file: create (the default) makes a new one; to change one, read it "
+                "first, then edit (find, exactly as read, becomes content), replace or append. "
+                "Past content's limit, write in parts: create, then append.",
                 {
                     "type": "object",
                     "properties": {
@@ -1725,6 +1730,7 @@ class FileOps:
                 },
                 self.write_file,
                 default_class=OpClass.CONFIRM,
+                first_note=WRITE_NOTE,
                 spoken_summary=self.write_summary,
                 prepare=self.bind_write,
                 preview=self.write_preview,
@@ -1733,6 +1739,24 @@ class FileOps:
                 unasked=self.unasked,
             ),
         ]
+
+
+# What the tool says of itself the first time it works in a conversation (`first_note`).
+LIST_NOTE = (
+    "Paths start with ~/. Narrow a big folder with pattern, and list a subfolder rather than guess "
+    "a path."
+)
+SEARCH_NOTE = (
+    "This finds which file mentions the words: read_file the one it names, not file after file."
+)
+READ_NOTE = (
+    "Keys, tokens, password stores and browser profiles are never read, whatever the path: when "
+    "one is refused, say why in a few words and don't try another way."
+)
+WRITE_NOTE = (
+    "To change a file, read it first, then use edit (find exactly as read) or replace; content is "
+    "the complete text, never 'rest unchanged'. Text files only."
+)
 
 
 @dataclass(frozen=True, slots=True)
