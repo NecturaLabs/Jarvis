@@ -2488,6 +2488,54 @@ def test_each_call_and_its_result_are_shown_as_thoughts_beside_the_reply() -> No
     ]
 
 
+def _thoughts(client: Client) -> list[str]:
+    return [
+        obj(obj(m["params"])["update"])["content"]["text"]
+        for m in client.seen
+        if m.get("method") == "session/update"
+        and obj(obj(m["params"])["update"]).get("sessionUpdate") == "agent_thought_chunk"
+    ]
+
+
+def test_the_reply_call_is_not_shown_as_a_step_inside_the_reply() -> None:
+    """Regression: T3 Code showed "No action: <the reply> -> Your reply was given to the owner"
+    as a thought, splitting the streamed reply in two; the reply call does nothing to show."""
+
+    def script(_words: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "tool_call", "op": "no_action", "args": {"reply": "I'm Jarvis."}})
+        hooks.recorded(
+            {"event": "tool_result", "op": "no_action", "ok": True, "text": "Your reply was given."}
+        )
+        return "I'm Jarvis."
+
+    with Client(FakeAgent(script)) as client:
+        session = client.start()
+        request = client.prompt(session, text("who are you"))
+        assert client.response(request)["result"] == {"stopReason": "end_turn"}
+
+    assert _thoughts(client) == []
+
+
+def test_writing_the_reply_is_not_a_thought_line() -> None:
+    """Regression: T3 Code kept "Writing the reply · about 3 tokens" as the reply's header; the
+    reply's own words already show it being written."""
+
+    def script(_words: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 40, 20.0))
+        hooks.progress(Progress("no_action", 3, 20.0))
+        hooks.progress(Progress("reply", 3, 20.0))
+        return "Done."
+
+    with Client(FakeAgent(script)) as client:
+        session = client.start()
+        request = client.prompt(session, text("hi"))
+        assert client.response(request)["result"] == {"stopReason": "end_turn"}
+
+    assert _thoughts(client) == ["Thinking · about 40 tokens · 2 tok/s\n"]
+
+
 def test_a_long_think_is_shown_as_thought_lines_while_it_goes_on() -> None:
     """Regression: T3 Code showed nothing while the model thought; a long think looked stalled."""
 

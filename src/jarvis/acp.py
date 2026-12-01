@@ -92,6 +92,9 @@ MAX_STEP = 200  # characters of one call or result line shown as a thought
 STEP_EVENTS = frozenset(
     {"tool_call", "tool_result", "tool_failed", "tool_denied", "tool_rejected", "tool_uncertain"}
 )
+# The work of writing the reply: the reply call carries the words the client already shows,
+# so it is neither a step done (`_step`) nor a working line (`Pace`).
+REPLY_WORK = frozenset({"reply", "no_action"})
 MAX_PUSHES = 8  # announcements waiting to be pushed; a hung `t3` loses the oldest
 MAX_PENDING = 50  # announcements a session keeps for its next prompt
 FEED_RETRY_S = 10.0  # how long to wait before looking again for the running Jarvis
@@ -266,7 +269,7 @@ class Pace:
     """Turn the answer's progress into a few thought lines for the client.
 
     One line when what is written changes, and one every PACE_EVERY_S while it goes on, so a
-    long think never looks stalled.
+    long think never looks stalled. Writing the reply says no line: its words show it.
     """
 
     def __init__(
@@ -287,6 +290,8 @@ class Pace:
             return
         self._doing = progress.doing
         self._said = now
+        if progress.doing in REPLY_WORK:
+            return  # the reply's own words show it being written
         self._say(progress_label(progress.doing, progress.tokens, progress.rate))
 
 
@@ -1258,7 +1263,7 @@ class AcpServer:
         lines come from the audit log, so the owner sees each call and its result beside it.
         """
         shown = describe(entry)
-        if shown is None or entry.get("event") not in STEP_EVENTS:
+        if shown is None or entry.get("event") not in STEP_EVENTS or entry.get("op") in REPLY_WORK:
             return
         if shown.kind == "step":
             target = call_target(entry.get("args"))

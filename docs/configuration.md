@@ -1351,7 +1351,7 @@ coding mode works as the chat does in coding mode: the coding prompt, `[coding.c
 model's instructions, so "the project" or "this repo" means that folder; whether Jarvis may read or write
 there is still `[files]`'s and `coding.write_roots`' to decide, so add the projects you code in to
 `coding.write_roots`. Each tool call Jarvis makes, and how it ended, shows as a thought line beside the reply
-(T3 Code's own tool display is not used), so what was really done can be read next to what the reply says.
+(T3 Code's own tool display is not used; the call that carries the reply is not shown), so what was really done can be read next to what the reply says.
 `jarvis acp --coding` makes coding mode the first choice. On the first request, the provider reloads the configuration and compares the resolved
 `strata.run_config` and `strata.coding_run_config` paths. On a local Strata setup with a separate coding
 run config, the first request uses the same switch as `/model coding` and reports the result; every later
