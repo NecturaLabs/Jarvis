@@ -568,6 +568,7 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
 
 REQUEST_CHARS = 2_000  # of one request, as a session's exchanges show it
 REPLY_CHARS = 4_000  # of one reply
+HEARD_CHARS = 1_000  # of what was heard of a reply cut off (the start of the reply)
 EXCHANGE_CHARS = 8_000  # of all the exchanges one call gives
 
 
@@ -588,7 +589,7 @@ class Exchange:
         if self.reply:
             lines.append(f"Answered: {_capped(self.reply, REPLY_CHARS)}")
         if self.heard is not None:
-            lines.append(f"(cut off; heard: {_capped(self.heard, REPLY_CHARS)})")
+            lines.append(f"(cut off; heard: {_capped(self.heard, HEARD_CHARS)})")
         return "\n".join(lines)
 
 

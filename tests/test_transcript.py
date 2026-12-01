@@ -442,3 +442,12 @@ def test_a_session_selector_is_the_owners_own_like_the_search(tmp_path: Path) ->
         op.run(validate_args(op, {"session": "aaaaaa"}))
     with request_scope(foreign=False, scheduled=True), pytest.raises(OperationRefusedError):
         op.run(validate_args(op, {"session": "aaaaaa"}))
+
+
+def test_one_exchange_cut_off_late_stays_within_the_cap(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    reply = "y" * 10_000
+    _exchange(kept, EARLIER, "x" * 5_000, reply)
+    kept.heard(EARLIER, reply[:9_000])
+
+    assert len(_search(tmp_path, {"session": "aaaaaa"})) <= transcript.EXCHANGE_CHARS

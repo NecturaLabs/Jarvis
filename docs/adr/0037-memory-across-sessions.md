@@ -76,7 +76,7 @@ or read an exchange whole: the third layer was missing.
   only against the file names in the transcripts folder, the session in progress never). With it the tool returns
   that session's exchanges (`session_exchanges`): each request and the reply the owner was given, with what was
   heard of a reply cut off; the tools' results are searched but not shown. With `query` too, only the exchanges
-  holding its words. The newest are kept within 8,000 characters (a request 2,000, a reply 4,000), shown oldest
+  holding its words. The newest are kept within 8,000 characters (a request 2,000, a reply 4,000, what was heard 1,000), shown oldest
   first, and the tool says how many older ones it left out.
 - Same rules as the search: the owner's own request only, and what it returns is `transcript` data, private and
   outside text at once. The benchmark has three cases that ask for a session by what the index says of it and
