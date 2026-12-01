@@ -1668,6 +1668,10 @@ class _Turn:
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
     reads: set[str] = field(default_factory=set[str])
+    acted: int = 0  # how many actions ran so far in the request
+    # Each action call by its hash: how many actions will have run once it has. A repeat of it is
+    # an action like any other once another one ran since (run the tests, edit, run them again).
+    acted_by: dict[str, int] = field(default_factory=dict[str, int])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
@@ -3796,6 +3800,7 @@ class Agent:
         """
         turn.tried = True
         if ran:
+            turn.acted += 1
             turn.seen -= turn.reads
             turn.reads.clear()
         if turn.request is not None:
@@ -4365,13 +4370,17 @@ class Agent:
             turn.hidden.add(id(call))
             return hint
         asked_for = action_hash(op.name, args)
-        # A reply call changes nothing, so saying it again is an answer, not a loop.
-        if asked_for in turn.seen and op.name != NO_ACTION:
+        # A reply call changes nothing, so saying it again is an answer, not a loop; an action
+        # may be made again once another action ran since, as what it acts on may have changed.
+        again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
+        if asked_for in turn.seen and op.name != NO_ACTION and not again:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
         if not op.side_effect:
             turn.reads.add(asked_for)
+        else:
+            turn.acted_by[asked_for] = turn.acted + 1
         if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD

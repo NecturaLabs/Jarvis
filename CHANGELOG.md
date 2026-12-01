@@ -1339,6 +1339,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request no longer stalls when the model makes the same action again after another one ran, such as running
+  the tests, changing a file and running them again, or clicking a page's button after reloading it: only an action
+  repeated with nothing done in between is refused.
 - The chat shows nothing for the reply of a request Jarvis answered in silence ("be quiet"), instead of a bullet
   with nothing after it, in the remembered conversation and for a spoken request.
 - `reddit_search` no longer refuses a subreddit the model guessed from the topic: one that is not a subreddit's

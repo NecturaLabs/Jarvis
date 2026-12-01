@@ -7368,3 +7368,24 @@ def test_a_page_read_after_a_file_marks_the_remembered_turn_as_from_off_the_pc()
     agent.handle("look later", NO_CONFIRM)
 
     assert seen == [{"memory", REMEMBERED_PRIVATE}]
+
+
+def test_an_action_may_run_again_once_another_action_ran_since() -> None:
+    # Regression (2026-12-02): run the tests, change a file, run the tests again was refused as a
+    # repeat, so the model answered mid-work and the coding request stalled.
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("test"),
+            _call("edit", call_id="c2"),
+            _call("test", call_id="c3"),
+            _say("The tests pass now."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("test"), counter.op("edit")])
+
+    reply = agent.handle("fix the tests", NO_CONFIRM)
+
+    assert reply == "The tests pass now."
+    assert [run["op"] for run in counter.runs] == ["test", "edit", "test"]
+    assert "tool_repeated" not in _events(audit)
