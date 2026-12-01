@@ -2049,6 +2049,10 @@ def test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any(
     assert agent.handle("turn it all off", NO_CONFIRM) == "I'll leave it."
     assert counter.runs == []
     assert "call_cut" in _events(audit)
+    # Review: "send long text in parts" does not fit a call cut before any of its text came.
+    told = str(model.seen[-1][-1]["content"])
+    assert "before its arguments came" in told
+    assert "in parts" not in told
 
 
 def test_a_call_the_cap_cut_off_is_no_action_tried() -> None:

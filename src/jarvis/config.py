@@ -4,6 +4,7 @@ import fcntl
 import os
 import re
 import socket
+import time
 import tomllib
 from collections.abc import Callable, Iterable, MutableMapping
 from ipaddress import ip_address, ip_network
@@ -1426,6 +1427,9 @@ def _plain(item: object) -> object:
     return unwrap() if callable(unwrap) else item
 
 
+SAVE_LOCK_WAIT_S = 5.0  # how long a save waits for another one to finish
+
+
 def lock_file(path: Path | None = None) -> Path:
     """Return the file whose lock makes saves of the config file one at a time."""
     target = path or paths.config_file()
@@ -1475,6 +1479,26 @@ def _changed_entries(
     return merged
 
 
+def _lock(fd: int, target: Path) -> None:
+    """Lock the config's lock file, waiting `SAVE_LOCK_WAIT_S` at most.
+
+    Raises:
+        TimeoutError: another process held it all that time (a save stuck on a hung mount);
+            the save fails rather than hang its caller, the chat's settings screen included.
+    """
+    deadline = time.monotonic() + SAVE_LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                msg = f"{target} stayed locked for {SAVE_LOCK_WAIT_S} s"
+                raise TimeoutError(msg) from None
+            time.sleep(0.02)
+        else:
+            return
+
+
 def save(config: Config, path: Path | None = None, *, base: Config | None = None) -> None:
     """Write the config file (not secret) in one step, so a reader never sees half of it.
 
@@ -1488,7 +1512,7 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
     target.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_file(target), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _lock(fd, target)
         try:
             text = target.read_text(encoding="utf-8")
         except FileNotFoundError:

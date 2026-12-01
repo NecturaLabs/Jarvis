@@ -171,6 +171,10 @@ LAST_STEP_REMINDER = (
     "owner now from what you found, and say plainly what you could not find."
 )
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
+CUT_BEFORE_ARGUMENTS = (
+    "Not run: the answer reached its length limit before its arguments came, so it was not run. "
+    "Make the call again with less written before it."
+)
 LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
 UNDONE = "That was not done."
@@ -3074,8 +3078,10 @@ class Agent:
             {"role": "assistant", "content": _text(message), "tool_calls": [*whole, cut]}
         )
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
+        raw = obj(calls[-1].get("function")).get("arguments")
+        note = CUT_BEFORE_ARGUMENTS if not str(raw or "").strip() else self._cut_note(name)
         # It never ran, so it is no action tried: it blocks no `switch_model` or hand-off.
-        self._record(cut, Result(self._cut_note(name), ok=False), turn, tried=False)
+        self._record(cut, Result(note, ok=False), turn, tried=False)
         if self._silent(turn, results, after=1):
             hooks.quiet()
             hooks.hush()
@@ -3362,7 +3368,10 @@ class Agent:
         if tried and not going_on and (op is None or op.side_effect):
             self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
             turn.uncertain = turn.uncertain or result.uncertain
-            # A call refused as a repeat ran nothing: what the first one did stands.
+            # A call refused as a repeat ran nothing: what the first one did stands. A failure
+            # stands for the rest of the request (decided 2026-12-01): the exact call cannot run
+            # again (`_REPEATED`), and one with other arguments that worked does not show that
+            # what failed got done, so a wordless answer is not called "Done." over it.
             turn.spoiled = turn.spoiled or (
                 op is not None and not result.ok and result is not _REPEATED
             )

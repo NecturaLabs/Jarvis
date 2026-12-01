@@ -629,3 +629,22 @@ def test_a_save_holds_the_lock_from_the_read_to_the_write(
     config.save(_with(start, "audio", speech_speed=1.2), path, base=start)
 
     assert held == [True]
+
+
+def test_a_save_gives_up_when_the_lock_stays_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review: a holder stuck on a hung mount hung every save, the chat's settings screen too.
+    monkeypatch.setattr(config, "SAVE_LOCK_WAIT_S", 0.05)
+    target = tmp_path / "config.toml"
+    config.save(config.Config(), target)
+    before = target.read_text(encoding="utf-8")
+    fd = os.open(config.lock_file(target), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        changed = config.Config.model_validate({"audio": {"follow_up_s": 3.0}})
+        with pytest.raises(TimeoutError):
+            config.save(changed, target)
+    finally:
+        os.close(fd)
+    assert target.read_text(encoding="utf-8") == before

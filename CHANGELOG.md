@@ -469,6 +469,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Saving the settings waits 5 s at most for another save to finish, then fails with a message, instead of
+  hanging the chat's settings screen when the other one never ends.
+- When the model's answer reached its length limit before a call's arguments came, it is told to make the call
+  again with less before it, not to send long text in parts.
 - A caller's plain command heard in PC audio that needs the model after all is now answered from the call's
   own conversation, never from yours, and a caller's request too long for the window trims the call's
   conversation, not yours.
