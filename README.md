@@ -24,7 +24,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   edited.
 - **Reasoning:** one agent on a local model served by Strata, whichever Strata's run config names
   (Qwen3.8-Flash-Next on the reference PC; [docs/models.md](docs/models.md) compares the models measured).
-  Plain commands such as "pause", "next song" or "volume 40" skip the model and answer in about 0.3 s.
+  Plain commands such as "pause", "next song" or "volume 40", when spoken to Jarvis, skip the model and answer in about 0.3 s; typed words always reach the model.
   The model answers without thinking first, and thinks harder, up to a ceiling you set, only for a request
   that needs it ([thinking](docs/configuration.md)).
 - **Persona:** an AI assistant named Jarvis by default, composed and to the point. Its name, a line on what it

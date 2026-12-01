@@ -240,7 +240,7 @@ def test_the_wake_command_turns_wake_words_on_and_lists_every_model(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
     _models(config.load().data_dir, "hey_jarvis", "jarvis", "yo_jarvis")
 
     assert main(["wake", "--words", "jarvis, hey_jarvis.onnx"]) == 0

@@ -820,20 +820,32 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"jarvis: setup value refused: {exc}", file=sys.stderr)
         return 2
     if updated.strata.mode != "local":
-        return _setup_split(args, updated)
-    return _setup_local(args, updated)
+        return _setup_split(args, updated, current)
+    return _setup_local(args, updated, current)
 
 
-def _setup_local(args: argparse.Namespace, updated: config.Config) -> int:
-    if args.coding_run_config is not None and updated.strata.run_config != Path():
-        coding = modes.effective(updated, "coding")
-        try:  # a coding run config that cannot be served is refused before anything is saved
-            services.strata_profile(coding)
-            services.due_expert_seed(coding)
+def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
+    """Render what a local setup writes, so nothing is saved that it cannot write.
+
+    A `ConfigError` from any of them says why `updated` cannot be served.
+    """
+    for mode in modes.MODES:  # the other mode's profile too: the switch writes it later
+        services.strata_profile(modes.effective(updated, mode))
+    services.due_expert_seed(modes.effective(updated, modes.current()))
+    if args.coding_run_config is not None:
+        services.due_expert_seed(modes.effective(updated, "coding"))
+    services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
+    services.jarvis_unit()
+
+
+def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
+    if updated.strata.run_config != Path():
+        try:  # a run config that cannot be served is refused before anything is saved
+            _check_setup_files(args, updated)
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
-    config.save(updated)
+    config.save(updated, base=current)
     ensure_api_key(strata_key_file())
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
@@ -844,9 +856,6 @@ def _setup_local(args: argparse.Namespace, updated: config.Config) -> int:
         )
         return 2 if args.enable else 0
     try:
-        services.strata_profile(
-            modes.effective(updated, "coding")
-        )  # a change of the usual one can break it too
         with modes.locked():  # not in the middle of a switch of modes, which writes them too
             served, profile = _write_mode_profiles(updated)
             units = services.write_units(served, strata_key_file())
@@ -997,11 +1006,11 @@ def _client_command(cfg: config.Config, target: str | None) -> str:
     )
 
 
-def _setup_split(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     try:
         if cfg.strata.mode == "backend":
-            return _setup_backend(args, cfg)
-        return _setup_remote(args, cfg)
+            return _setup_backend(args, cfg, current)
+        return _setup_remote(args, cfg, current)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
@@ -1012,7 +1021,7 @@ def _setup_split(args: argparse.Namespace, cfg: config.Config) -> int:
         return 2
 
 
-def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     if cfg.strata.tls_ca != Path():
         tls_context(cfg.strata.tls_ca)
     if not config.private_endpoint(cfg.strata.host()):
@@ -1027,7 +1036,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
         unit = services.write_voice_unit()
         if args.remote is not None:
             services.write_remote_key(cfg, key)
-        config.save(cfg)
+        config.save(cfg, base=current)
     _setup_workspace(cfg)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
     active = args.enable and _unit_state(JARVIS_UNIT) == "active"
@@ -1038,7 +1047,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config) -> int:
     return code
 
 
-def _setup_backend(args: argparse.Namespace, cfg: config.Config) -> int:
+def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     command = _client_command(cfg, args.ssh_target)
     key_file = services.key_file(cfg)
     with modes.locked():
@@ -1050,7 +1059,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config) -> int:
         ensure_api_key(key_file)
         profile = services.write_strata_profile(cfg)
         unit = services.write_strata_unit(cfg, key_file)
-        config.save(cfg)
+        config.save(cfg, base=current)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
         print(_PLAIN_BACKEND)
@@ -1423,7 +1432,7 @@ def _set_shared(key: str, value: object) -> None:
         valid = config.Config.model_validate(changed.model_dump())
     except ValidationError as exc:
         raise config.ConfigError(_plain_refusal(exc)) from exc
-    config.save(valid)
+    config.save(valid, base=cfg)
     value = _text_of(value)
     audit = AuditLog(paths.audit_file())
     if key == "boundaries.bypass_consent":  # recorded as `jarvis consent` records it
@@ -1524,21 +1533,48 @@ def _chat_archive(keep: int) -> ChatArchive | None:
     return None
 
 
-def _save_chat_settings(chat: config.ChatConfig, followed: AgentModes | None = None) -> None:
-    """Write the chat's settings into the config file as it is now on disk, and audit them.
+def _save_chat_settings(
+    chat: config.ChatConfig,
+    followed: AgentModes | None = None,
+    known: config.ChatConfig | None = None,
+) -> None:
+    """Write what the owner changed in the chat's settings into the config file, and audit it.
 
-    `followed`, the running chat's modes, takes them too, so a change of mode keeps them.
+    `known` is the settings the window held before this change; only what `chat` changes from it
+    is written, on top of the file as it is now, so another command's change to another setting
+    stays. Without it, every setting that differs from the file is written.
+    `followed`, the running chat's modes, takes the settings too, so a change of mode keeps them.
     """
     if followed is not None:
         followed.restyle(chat)
     current = config.load()
-    config.save(current.model_copy(update={"chat": chat}))
-    was, now = current.chat.model_dump(), chat.model_dump()
+    held = current.chat if known is None else known
+    changes = {
+        key: getattr(chat, key)
+        for key in config.ChatConfig.model_fields
+        if getattr(chat, key) != getattr(held, key)
+    }
+    saved = current.chat.model_copy(update=changes)
+    config.save(current.model_copy(update={"chat": saved}), base=current)
+    was, now = current.chat.model_dump(), saved.model_dump()
     audit = AuditLog(paths.audit_file())
     for key in sorted(k for k in now if now[k] != was.get(k)):
         audit.record(
             "setting_changed", setting=f"chat.{key}", was=was.get(key), to=now[key], source="chat"
         )
+
+
+def _chat_settings_saver(
+    opened: config.ChatConfig, followed: AgentModes | None
+) -> Callable[[config.ChatConfig], None]:
+    """Return the chat window's save hook: each save writes what changed since the one before."""
+    known = [opened]
+
+    def save(chat: config.ChatConfig) -> None:
+        _save_chat_settings(chat, followed, known[0])
+        known[0] = chat  # only once it is saved, so a failed save is tried again with the next
+
+    return save
 
 
 def _screenshot_folders(home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
@@ -1895,7 +1931,7 @@ def _run_chat_window() -> int:
         status=lambda: _chat_status(cfg),
         details=lambda: _chat_details(cfg),
         stats=Sampler().sample,
-        save_settings=lambda chat: _save_chat_settings(chat, followed),
+        save_settings=_chat_settings_saver(cfg.chat, followed),
         system_prompt=_chat_prompt,
         tools=lambda: _tool_settings(config.load()),
         next_tool_setting=_next_tool_setting,
@@ -2085,7 +2121,8 @@ def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice
     failure: Exception | None = None
     if not cancelled():
         try:
-            config.save(voices.with_voice(config.load(), chosen.setting))
+            current = config.load()
+            config.save(voices.with_voice(current, chosen.setting), base=current)
         except (OSError, ValueError, config.ConfigError) as exc:
             log.warning("could not save voice %s: %s", chosen.choice, exc)
             failure = exc
@@ -2187,8 +2224,51 @@ def _pc_audio(cfg: config.Config) -> AppAudio | None:
     return AppAudio(cfg.audio.pc_audio_apps, graph=graph)
 
 
-def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
-    """Run the voice loop until stopped."""
+def voice_service_lock() -> int | None:
+    """Take the voice-service lock, or return None if another voice service holds it.
+
+    Two voice services would both listen and both act on a request. The caller closes the
+    descriptor when the service stops.
+
+    Raises:
+        OSError: the state directory or lock could not be opened or locked.
+    """
+    folder = paths.state_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder / "voice-service.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def cmd_run(_args: argparse.Namespace) -> int:
+    """Run the voice loop until stopped; a second voice service refuses to start."""
+    setup_logging()
+    try:
+        lock = voice_service_lock()
+    except OSError as exc:
+        print(f"jarvis: cannot take the voice-service lock: {exc}", file=sys.stderr)
+        return 1
+    if lock is None:
+        print(
+            "jarvis: the voice service is already running; stop it first "
+            f"(`systemctl --user stop {JARVIS_UNIT}`).",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        return _run_voice_service()
+    finally:
+        os.close(lock)
+
+
+def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         MIC_STALL_S,
         FileWarmer,
@@ -2201,7 +2281,6 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,t
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
-    setup_logging()
     cfg = _load_for_run()
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.
@@ -4040,12 +4119,15 @@ def cmd_consent(args: argparse.Namespace) -> int:
     cfg = _load()
     if args.mode is not None:
         bypass = args.mode == "bypass"
+        before = cfg
         cfg = cfg.model_copy(
             update={"boundaries": cfg.boundaries.model_copy(update={"bypass_consent": bypass})}
         )
-        config.save(cfg)
+        config.save(cfg, base=before)
         AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
-        _restart_if_running()
+        restarted = _restart_if_running()  # it says why on its own when it could not
+        print(CONSENT_SAID[cfg.boundaries.bypass_consent])
+        return 0 if restarted else 1
     print(CONSENT_SAID[cfg.boundaries.bypass_consent])
     return 0
 
@@ -4076,9 +4158,11 @@ def cmd_speed(args: argparse.Namespace) -> int:
     cfg = _load()
     if args.value is not None:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
-        cfg = cfg.model_copy(update={"audio": audio})
-        config.save(cfg)
-        _restart_if_running()
+        before, cfg = cfg, cfg.model_copy(update={"audio": audio})
+        config.save(cfg, base=before)
+        restarted = _restart_if_running()  # it says why on its own when it could not
+        print(f"speech speed: {cfg.audio.speech_speed:g}")
+        return 0 if restarted else 1
     print(f"speech speed: {cfg.audio.speech_speed:g}")
     return 0
 
@@ -4094,10 +4178,10 @@ def cmd_voice(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        config.save(voices.with_voice(cfg, chosen.setting))
-        _restart_if_running()
+        config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
+        restarted = _restart_if_running()
         print(f"voice: {chosen.choice} ({chosen.summary})")
-        return 0
+        return 0 if restarted else 1
     current = cfg.audio.voice
     print(f"voice: {current.removeprefix(voices.KOKORO)}")
     for v in voices.VOICES:
@@ -4118,13 +4202,11 @@ def _tool_settings(cfg: config.Config) -> list[ToolSetting]:
     return tool_settings(cfg, spotify_operations(cfg))
 
 
-def set_tool(
-    name: str, cls: OpClass | None, *, source: str = "cli", restart: bool = True
-) -> ToolSetting:
-    """Set one tool's class in the config on disk (None: as shipped), audit it, restart voice.
+def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSetting:
+    """Set one tool's class in the config on disk (None: as shipped) and audit it.
 
-    `source` says where the change came from in the audit log; the chat passes `restart=False`
-    and restarts the voice service once, when its settings close.
+    `source` says where the change came from in the audit log. The caller restarts the voice
+    service: `jarvis tools` at once, the chat once, when its settings close.
 
     Returns the tool's new setting.
 
@@ -4138,12 +4220,10 @@ def set_tool(
         raise config.ConfigError(msg)
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
     now = next(s for s in _tool_settings(changed) if s.name == name)
-    config.save(changed)
+    config.save(changed, base=cfg)
     AuditLog(paths.audit_file()).record(
         "tool_class_changed", op=name, was=found.state.value, to=now.state.value, source=source
     )
-    if restart:
-        _restart_if_running()
     return now
 
 
@@ -4160,7 +4240,7 @@ def _next_tool_setting(name: str, by: int = 1) -> ToolSetting:
         msg = f"no tool is called {name!r}"
         raise config.ConfigError(msg)
     moved = found.following() if by > 0 else found.preceding()
-    return set_tool(name, moved, source="chat", restart=False)
+    return set_tool(name, moved, source="chat")
 
 
 def cmd_tools(args: argparse.Namespace) -> int:
@@ -4177,8 +4257,9 @@ def cmd_tools(args: argparse.Namespace) -> int:
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
+        restarted = _restart_if_running()
         print(f"{now.name}: {now.label}")
-        return 0
+        return 0 if restarted else 1
     rows = _tool_settings(cfg)
     width = max(len(s.name) for s in rows)
     label = max(len(s.label) for s in rows)
@@ -4204,7 +4285,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
         update["pc_audio_apps"] = []
     new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
     if update:
-        config.save(config.Config.model_validate(new.model_dump()))
+        config.save(config.Config.model_validate(new.model_dump()), base=cfg)
     if args.authority is not None:
         granted = args.authority == "on"
         try:
@@ -4216,8 +4297,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
             "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
         )
     print(f"pc audio: {_pc_audio_summary(new.audio)}")
-    _restart_if_running()
-    return 0
+    return 0 if _restart_if_running() else 1
 
 
 def cmd_wake(args: argparse.Namespace) -> int:
@@ -4240,7 +4320,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"jarvis: wake value refused: {exc}", file=sys.stderr)
         return 2
-    config.save(new)
+    config.save(new, base=cfg)
     print(f"wake word: {_wake_summary(new.audio)}")
     _print_wake_models(new)
     if new.audio.wake_engine == "azure" and not Path(new.audio.azure_keyword_model).is_file():
@@ -4248,8 +4328,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
             "no Azure keyword model file found: Jarvis listens with LiveKit's until "
             "`jarvis wake azure --model FILE` names one"
         )
-    _restart_if_running()
-    return 0
+    return 0 if _restart_if_running() else 1
 
 
 def _wake_summary(audio: config.AudioConfig) -> str:
