@@ -756,13 +756,31 @@ def test_a_request_added_beside_outside_text_promises_a_check_only_when_question
     tmp_path: Path, *, bypass: bool, promised: bool
 ) -> None:
     store, clock = _store(tmp_path)
-    ops = ScheduleOps(store, clock=clock, bypass_consent=bypass)
+    ops = ScheduleOps(store, clock=clock, bypass_consent=lambda: bypass)
 
     with request_scope(foreign=False) as request:
         request.saw("web")
         done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
 
     assert ("I'll check with you before it acts" in done.spoken) is promised
+
+
+def test_a_request_added_after_a_live_consent_switch_promises_what_is_true_now(
+    tmp_path: Path,
+) -> None:
+    store, clock = _store(tmp_path)
+    bypass = [True]
+    ops = ScheduleOps(store, clock=clock, bypass_consent=lambda: bypass[0])
+
+    def promised() -> bool:
+        with request_scope(foreign=False) as request:
+            request.saw("web")
+            done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
+        return "I'll check with you before it acts" in done.spoken
+
+    assert not promised()
+    bypass[0] = False  # `jarvis consent ask`, applied in the running service
+    assert promised()
 
 
 def test_the_schedule_parameters_say_what_they_take() -> None:

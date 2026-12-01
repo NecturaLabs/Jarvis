@@ -181,7 +181,7 @@ class Controls:
         audit: _Audit | None = None,
         *,
         keys: _Key | None = None,
-        live: Mapping[str, Callable[[], None]] | None = None,
+        live: Mapping[str, Callable[[], Mapping[str, object]]] | None = None,
         prime: Callable[[], object] = lambda: None,
         prime_if_changed: Callable[[], object] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
@@ -194,13 +194,15 @@ class Controls:
 
         `keys` is the confirm key `confirm` presses; it audits each press itself. `live` maps the
         name of each setting the running service can take (`apply`) to what takes it: that reads
-        the saved value and puts it to work. `prime` has
+        the saved value, puts it to work and returns it as the fields to audit
+        (`{"bypass_consent": True}`). `prime` has
         the model read its prompt once it is loaded at start or on resume (`Agent.prime`), so the
         first request does not wait for that.
         """
         super().__init__()
         self._keys = keys
         self._live = dict(live or {})
+        self._applying = threading.Lock()  # a setting is read and put to work in one step
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._remote_status = remote_status
         self._loop = loop
@@ -239,14 +241,28 @@ class Controls:
         """Take the saved `setting` now if the service can, and say whether it did.
 
         Only the name comes from the request; what takes the setting reads its value from the
-        saved config.
+        saved config. Applies take turns, so of two at once the later reads the newer file and
+        its value is the one left in force. The audit names the setting only when it is one of
+        `live`, never a string from the request.
         """
         take = self._live.get(setting)
-        applied = take is not None
-        if take is not None:
-            take()
-        self._audit.record("control", command=APPLY, setting=setting, applied=applied)
-        return {"applied": applied}
+        if take is None:
+            self._audit.record("control", command=APPLY, applied=False)
+            return {"applied": False}
+        with self._applying:
+            try:
+                fields = take()
+            except Exception as exc:
+                self._audit.record(
+                    "control",
+                    command=APPLY,
+                    setting=setting,
+                    applied=False,
+                    error=type(exc).__name__,
+                )
+                raise
+            self._audit.record("control", command=APPLY, setting=setting, applied=True, **fields)
+        return {"applied": True}
 
     def _status(self) -> dict[str, Any]:
         if self._remote_status is not None:

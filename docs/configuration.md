@@ -49,9 +49,9 @@ current file. The running voice service reads it once, when it starts.
     asks the service to apply it (over the control socket, which answers only your own programs, and not one
     Jarvis started). The service reads the setting from the saved file; only its name is sent. Each
     later decision to ask or not follows it, one inside a request already under way included. The
-    instructions and a few tool descriptions that say whether Jarvis asks (the shell and scheduling tools, what
-    it may do for someone heard in PC audio) keep their old wording until the next restart; what is asked is
-    decided in code, so only that wording lags. When no service is running, nothing more happens. When it does
+    instructions and a tool description or two that say whether Jarvis asks (the shell tool, what it may do
+    for someone heard in PC audio) keep their old wording until the next restart; what is asked is decided in
+    code, so only that wording lags. What the scheduling tools promise follows the new mode at once. When no service is running, nothing more happens. When it does
     not answer (an older one, an error, no answer in 3 s) or is not yet serving its socket, the command
     restarts it as below.
   - `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake` restart the voice service when it is running: they

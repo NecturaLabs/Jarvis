@@ -330,7 +330,7 @@ def test_pause_hushes_lets_go_of_the_mic_and_then_frees_the_model() -> None:
 
 
 def _live_server(
-    live: dict[str, Callable[[], None]],
+    live: dict[str, Callable[[], dict[str, object]]],
     audit: AuditLog | None = None,
     *,
     started_by_jarvis: Callable[[int], bool] = lambda _pid: False,
@@ -344,10 +344,19 @@ def _live_server(
     return server
 
 
+def _never() -> dict[str, object]:
+    pytest.fail("ran")
+
+
 def test_apply_has_the_service_take_the_named_setting_and_audits_it() -> None:
     taken: list[str] = []
     audit = AuditLog(None)
-    server = _live_server({"boundaries.bypass_consent": lambda: taken.append("consent")}, audit)
+
+    def consent() -> dict[str, object]:
+        taken.append("consent")
+        return {"bypass_consent": False}
+
+    server = _live_server({"boundaries.bypass_consent": consent}, audit)
     try:
         reply = control.apply("boundaries.bypass_consent", server.path)
     finally:
@@ -356,28 +365,33 @@ def test_apply_has_the_service_take_the_named_setting_and_audits_it() -> None:
     assert reply == {"ok": True, "applied": True}
     assert taken == ["consent"]
     (event,) = audit.events
-    assert (event["event"], event["command"], event["setting"], event["applied"]) == (
-        "control",
-        "apply",
-        "boundaries.bypass_consent",
-        True,
-    )
+    assert {k: v for k, v in event.items() if k != "ts"} == {
+        "event": "control",
+        "command": "apply",
+        "setting": "boundaries.bypass_consent",
+        "applied": True,
+        "bypass_consent": False,  # the value it took, as the service read it
+    }
 
 
 def test_apply_of_a_setting_the_service_cannot_take_live_runs_nothing_and_says_so() -> None:
-    taken: list[str] = []
-    server = _live_server({"boundaries.bypass_consent": lambda: taken.append("consent")})
+    audit = AuditLog(None)
+    server = _live_server({"boundaries.bypass_consent": _never}, audit)
     try:
         reply = control.apply("audio.speech_speed", server.path)
+        control.apply("x" * 900, server.path)  # a name it does not know
     finally:
         server.close()
 
     assert reply == {"ok": True, "applied": False}
-    assert taken == []
+    # Neither name is copied into the audit log.
+    assert [(e["command"], e["applied"], "setting" in e) for e in audit.events] == [
+        ("apply", False, False)
+    ] * 2
 
 
 def test_apply_without_a_setting_name_is_refused() -> None:
-    server = _live_server({"x": lambda: pytest.fail("ran")})
+    server = _live_server({"x": _never})
     try:
         reply = _raw(server.path, b'{"command": "apply"}\n')
         reply_for_a_number = _raw(server.path, b'{"command": "apply", "setting": 3}\n')
@@ -387,11 +401,12 @@ def test_apply_without_a_setting_name_is_refused() -> None:
     assert reply == reply_for_a_number == {"ok": False, "error": "name the setting to apply"}
 
 
-def test_a_setting_that_fails_to_apply_answers_an_error_and_the_socket_keeps_serving() -> None:
-    def broken() -> None:
+def test_a_setting_that_fails_to_apply_is_audited_and_the_socket_keeps_serving() -> None:
+    def broken() -> dict[str, object]:
         raise ValueError
 
-    server = _live_server({"x": broken})
+    audit = AuditLog(None)
+    server = _live_server({"x": broken}, audit)
     try:
         reply = control.apply("x", server.path)
         status = control.send("status", server.path)
@@ -401,13 +416,40 @@ def test_a_setting_that_fails_to_apply_answers_an_error_and_the_socket_keeps_ser
     assert reply == {"ok": False, "error": "apply failed; see the log"}
     assert status is not None
     assert status["ok"] is True
+    assert [(e["command"], e["setting"], e["applied"], e["error"]) for e in audit.events] == [
+        ("apply", "x", False, "ValueError")
+    ]
+
+
+def test_two_applies_at_once_take_turns_so_the_later_one_reads_the_newer_setting() -> None:
+    entered, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def slow() -> dict[str, object]:
+        calls.append(1)
+        entered.set()
+        release.wait(WAIT_S)
+        return {}
+
+    handler = control.Controls(Loop(), Mic(), Model(), live={"x": slow})
+    first = threading.Thread(target=handler.apply, args=("x",))
+    second = threading.Thread(target=handler.apply, args=("x",))
+    first.start()
+    assert entered.wait(WAIT_S)
+    second.start()
+    second.join(0.2)  # a second apply that ignored the first would be inside by now
+
+    assert second.is_alive()
+    assert calls == [1]
+    release.set()
+    first.join(WAIT_S)
+    second.join(WAIT_S)
+    assert calls == [1, 1]
 
 
 def test_apply_from_a_program_jarvis_started_applies_nothing() -> None:
     audit = AuditLog(None)
-    server = _live_server(
-        {"x": lambda: pytest.fail("ran")}, audit, started_by_jarvis=lambda _pid: True
-    )
+    server = _live_server({"x": _never}, audit, started_by_jarvis=lambda _pid: True)
     try:
         reply = control.apply("x", server.path)
     finally:

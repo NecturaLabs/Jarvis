@@ -729,12 +729,14 @@ class ScheduleOps:
         twelve_hour: bool = True,
         clock: Callable[[], float] = time.time,
         voice_running: Callable[[], bool] = lambda: True,
-        bypass_consent: bool = False,
+        bypass_consent: Callable[[], bool] = lambda: False,
     ) -> None:
         """Keep jobs in `store`; `voice_running` says whether a voice service will say them.
 
-        `bypass_consent` is the owner's setting that turns questions off: a scheduled request
-        that outside text could steer then runs without one, so it is not said to be checked.
+        `bypass_consent` says whether the owner's setting turns questions off now: a scheduled
+        request that outside text could steer then runs without one, so it is not said to be
+        checked. It is asked at each use, as `jarvis consent` can change the setting while the
+        service runs.
         """
         super().__init__()
         self._bypass_consent = bypass_consent
@@ -764,7 +766,7 @@ class ScheduleOps:
             raise OperationError(f"{exc}. Call it again with that corrected.") from exc
         what = "remind you" if job.action == "remind" else "do that"
         sentence = f"I'll {what} {self._when(job)}."
-        if job.action == "do" and (job.foreign or job.outside) and not self._bypass_consent:
+        if job.action == "do" and (job.foreign or job.outside) and not self._bypass_consent():
             # It runs as it was asked for: with questions on, its actions will need a yes
             # (ADR 0011); with them off (`bypass_consent`) it runs unasked, so nothing is promised.
             sentence += " I'll check with you before it acts."

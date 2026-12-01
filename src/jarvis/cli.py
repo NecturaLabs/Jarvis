@@ -2296,16 +2296,19 @@ class _StartClock:
         }
 
 
-def _live_settings(agent: Agent) -> dict[str, Callable[[], None]]:
+def _live_settings(agent: Agent) -> dict[str, Callable[[], dict[str, object]]]:
     """Return what the running voice service does to take each setting a command saves.
 
     A command names the setting (`control.apply`); each entry reads the saved config itself, so
-    nothing but the name travels over the socket. A setting not listed here needs a restart, and
+    nothing but the name travels over the socket, and each returns the value it took for the audit
+    log. A setting not listed here needs a restart, and
     to take one more live, add its entry here and have its command use `_apply_or_restart`.
     """
 
-    def consent() -> None:
-        agent.set_bypass_consent(on=config.load().boundaries.bypass_consent)
+    def consent() -> dict[str, object]:
+        bypass = config.load().boundaries.bypass_consent
+        agent.set_bypass_consent(on=bypass)
+        return {"bypass_consent": bypass}
 
     return {"boundaries.bypass_consent": consent}
 
@@ -4203,9 +4206,8 @@ def cmd_consent(args: argparse.Namespace) -> int:
         )
         config.save(cfg, base=before)
         AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
-        restarted = _apply_or_restart(
-            "boundaries.bypass_consent"
-        )  # says why when it could not restart
+        # Applied in place when the service can; it says why on its own when a restart fails.
+        restarted = _apply_or_restart("boundaries.bypass_consent")
         print(CONSENT_SAID[cfg.boundaries.bypass_consent])
         return 0 if restarted else 1
     print(CONSENT_SAID[cfg.boundaries.bypass_consent])

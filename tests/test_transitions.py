@@ -7,6 +7,7 @@ holds the rest that need no hardware. Nothing here touches a real microphone, dr
 or Strata.
 """
 
+import functools
 import logging
 import threading
 from collections.abc import Callable
@@ -439,6 +440,36 @@ def test_a_run_that_fails_leaves_no_control_socket_either() -> None:
         _run_ending(loop)
 
     assert control.send("status") is None
+
+
+def test_the_socket_a_run_serves_takes_an_apply_for_a_live_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The test plays `jarvis consent`, which is no program the service started.
+    monkeypatch.setattr(
+        control,
+        "ControlServer",
+        functools.partial(control.ControlServer, started_by_jarvis=lambda _pid: False),
+    )
+    taken: list[str] = []
+
+    def consent() -> dict[str, object]:
+        taken.append("consent")
+        return {"bypass_consent": True}
+
+    handler = control.Controls(
+        Loop(), Mic(), Model(), live={"boundaries.bypass_consent": consent}, background=Later()
+    )
+    served = cli._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
+    try:
+        reply = control.apply("boundaries.bypass_consent")
+        other = control.apply("audio.speech_speed")
+    finally:
+        served.close()
+
+    assert reply == {"ok": True, "applied": True}
+    assert other == {"ok": True, "applied": False}
+    assert taken == ["consent"]
 
 
 def test_a_run_that_cannot_serve_the_control_socket_still_listens(
