@@ -262,6 +262,7 @@ class Services:
     mode: Callable[[], str] = lambda: ""  # the mode Jarvis is in, for the footer
     # coding mode's project, CI state and tests, read off the window's thread (`chat.project`)
     project: Callable[[], Project | None] | None = None
+    close_project: Callable[[], None] = lambda: None  # ends that reading: the window is closing
     stats: Callable[[], Stats] | None = None  # the PC's load
     save_settings: Callable[[ChatConfig], None] | None = None
     system_prompt: Callable[[ChatConfig], str] | None = None  # the model's instructions for them
@@ -783,6 +784,7 @@ class ChatApp(App[None]):
         agent is done with it (`_ran`), so the stopped request is in the archive too.
         """
         self._announce_stop.set()
+        self._services.close_project()
         asks = self._services.questions
         if asks is not None:
             asks.reset()
@@ -1053,22 +1055,38 @@ class ChatApp(App[None]):
         self.run_worker(self._read_identity, thread=True, group="identity", exclusive=True)
 
     def _read_identity(self) -> None:
-        """Read the mode, its model's name and, in coding mode, the project (slow: off-thread)."""
+        """Read the mode, its model's name and, in coding mode, the project (slow: off-thread).
+
+        The model is shown before the project is read, and what cannot be read stays as it was.
+        """
+        known, named = self._who
         try:
             mode = self._services.mode()
+        except Exception:
+            log.info("the mode could not be read for the footer", exc_info=True)
+            mode = known
+        try:
             choices = self._services.model_choices() if self._services.model_choices else {}
-            project = (
-                self._services.project()
-                if mode == "coding" and self._services.project is not None
-                else None
-            )
-        except Exception:  # ruff: ignore[blind-except] - the footer leaves the figures out
-            mode, choices, project = "", {}, None
-        name = choices.get(mode, ("", ""))[0] if mode else ""
-        self._from_worker(self._set_identity, (mode, name), project)
+            name = choices.get(mode, ("", ""))[0]
+        except Exception:
+            log.info("the models could not be read for the footer", exc_info=True)
+            name = named if mode == known else ""
+        self._from_worker(self._set_who, (mode, name))
+        project = None
+        if mode == "coding" and self._services.project is not None:
+            try:
+                project = self._services.project()
+            except Exception:
+                log.info("the project could not be read for the footer", exc_info=True)
+                return
+        self._from_worker(self._set_project, project)
 
-    def _set_identity(self, who: tuple[str, str], project: Project | None) -> None:
-        self._who, self._project = who, project
+    def _set_who(self, who: tuple[str, str]) -> None:
+        self._who = who
+        self._tick()
+
+    def _set_project(self, project: Project | None) -> None:
+        self._project = project
         self._tick()
 
     def _identity(self) -> tuple[str, ...]:

@@ -48,8 +48,8 @@ SUBPROCESS_FILES = {
     "`pc_media`, and the "
     "Azure keyword helper, only inside `unshare --net` (ADR 0010)",
     "chat/project.py": "`git rev-parse --show-toplevel`, `git remote get-url origin`, `git branch "
-    "--show-current`, `git grep -c` and `gh run list -R <repository> -b <branch> -L 10 --json`, "
-    "fixed arguments, for coding mode's project line in the chat's footer",
+    "--show-current`, `git -c core.fsmonitor=false grep -I -c` and `gh run list -R <repository> "
+    "-b <branch> -L 10 --json`, fixed arguments, for coding mode's project line in the chat",
     "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "
     "owner's request, 2026-11-21)",
     "pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its Hyprland id, "

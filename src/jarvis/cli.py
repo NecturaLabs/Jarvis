@@ -1988,6 +1988,7 @@ def _run_chat_window() -> int:
             pictures = built.pictures
     except SetupError as exc:
         unavailable = str(exc)
+    project_line = chat_project.ProjectLine(Path.cwd())
     services = Services(
         status=lambda: _chat_status(cfg),
         details=lambda: _chat_details(cfg),
@@ -2003,7 +2004,8 @@ def _run_chat_window() -> int:
         ),
         model_choices=_model_choices,
         mode=lambda: str(modes.current()),
-        project=lambda: chat_project.project(Path.cwd()),
+        project=project_line.read,
+        close_project=project_line.close,
         shared=_shared_settings,
         set_shared=_set_shared,
         apply=_apply_from_chat,

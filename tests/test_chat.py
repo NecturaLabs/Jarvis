@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 from rich.console import Console
 from rich.text import Text
+from test_chat_project import GH_HANGS, checkout, gone
 from test_pictures import claimed_png
 from textual import events
 from textual.containers import VerticalScroll
@@ -33,7 +34,7 @@ from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.clipboard import Clip, ClipboardError
 from jarvis.chat.history import InputHistory
-from jarvis.chat.project import Project
+from jarvis.chat.project import Project, ProjectLine
 from jarvis.chat.settings import SettingsPanel
 from jarvis.chat.widgets import (
     ACCENT,
@@ -4540,6 +4541,79 @@ def test_the_footer_keeps_the_model_and_effort_while_a_request_runs() -> None:
         await _until(pilot, lambda: not app.query_one("#working").display)
 
     _run(test, app)
+
+
+async def _identity_read(pilot: Pilot[None], app: ChatApp) -> None:
+    """Wait until the footer's mode, model and project have been read, and shown."""
+    await _until(pilot, lambda: all(w.is_finished for w in app.workers if w.group == "identity"))
+    await pilot.pause(0.05)
+
+
+def test_a_project_that_cannot_be_read_never_blanks_the_model() -> None:
+    def project() -> Project:
+        raise OSError
+
+    services = Services(
+        model_choices=lambda: {"coding": ("Coder", "code")},
+        mode=lambda: "coding",
+        project=project,
+    )
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _identity_read(pilot, app)
+        assert "Coder" in _plain(app.query_one("#hints", Static).content)
+
+    _run(test, app)
+
+
+def test_a_model_name_that_cannot_be_read_again_stays() -> None:
+    reads: list[int] = []
+
+    def choices() -> dict[str, tuple[str, str]]:
+        reads.append(1)
+        if len(reads) > 1:
+            raise ConfigError("the config is being written")
+        return {"normal": ("Flash", "everyday")}
+
+    app = _app(
+        session=FakeSession(), services=Services(model_choices=choices, mode=lambda: "normal")
+    )
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: "Flash" in _plain(hints.content))
+        app._refresh_identity()  # pyright: ignore[reportPrivateUsage] - the timer's call, by hand
+        await _identity_read(pilot, app)
+        assert len(reads) == 2
+        assert "Flash" in _plain(hints.content)
+
+    _run(test, app)
+
+
+@pytest.mark.usefixtures("git")  # a real repository is read
+def test_closing_the_window_does_not_wait_for_the_project_line(
+    tmp_path: Path, stub_program: Callable[..., Path]
+) -> None:
+    gh = stub_program("gh", script=GH_HANGS)
+    checkout(tmp_path, "https://github.com/owner/repo.git")
+    line = ProjectLine(tmp_path)
+    services = Services(mode=lambda: "coding", project=line.read, close_project=line.close)
+    app = _app(session=FakeSession(), services=services)
+    child = gh.with_name("gh.child")  # the file the stub notes its own child's number in
+
+    def asked() -> bool:
+        return child.exists() and bool(child.read_text(encoding="utf-8").strip())
+
+    async def body() -> float:
+        async with app.run_test() as pilot:
+            await _until(pilot, asked)
+            return time.monotonic()
+
+    began = asyncio.run(body())  # it waits for its worker threads before it returns
+
+    assert time.monotonic() - began < 5
+    assert gone(int(child.read_text(encoding="utf-8")))
 
 
 def test_a_question_mark_is_typed_like_any_other_character() -> None:
