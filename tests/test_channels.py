@@ -50,6 +50,7 @@ from jarvis.secretfile import ensure_api_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
+    from pathlib import Path
 
     from textual.pilot import Pilot
 
@@ -560,28 +561,39 @@ def test_with_sharing_on_a_voice_request_and_its_spoken_reply_show_in_the_open_c
     _run(test, app)
 
 
-def test_with_sharing_on_a_request_heard_in_pc_audio_and_its_reply_stay_out_of_the_chat() -> None:
-    # Overheard words are other people's (a call, a video): the shared talk leaves them out, so
-    # the window does too, while the spoken request after them shows.
+def test_with_sharing_on_a_request_heard_in_pc_audio_shows_with_its_work_and_reply(
+    tmp_path: Path,
+) -> None:
+    # The window shows everything the voice did, PC audio included, marked as heard there.
     tail = FakeTail()
     voice = {"via": "voice"}
     tail.entries = [
         {"event": "request", "text": "the meeting moved", "origin": "pc_audio", **voice},
-        {"event": "tool_call", "op": "spotify_pause", "args": {}, **voice},
+        {"event": "tool_call", "op": "spotify_pause", "verdict": "run", **voice},
+        {"event": "tool_result", "op": "spotify_pause", "ok": True, "text": "Paused.", **voice},
         {"event": "reply", "text": "Paused for the call.", "seconds": 0.4, **voice},
         {"event": "request", "text": "play some jazz", **voice},
         {"event": "reply", "text": "Playing jazz.", "seconds": 0.4, **voice},
     ]
-    app = _app(tail, FakeSession(), services=test_chat.Services(show_voice=True))
+    services = test_chat.Services(show_voice=True, export_dir=tmp_path)
+    app = _app(tail, FakeSession(), services=services)
 
     async def test(pilot: Pilot[None]) -> None:
         await _until(pilot, lambda: _has(app, "Playing jazz."))
+        assert _has(app, "PC audio")
+        assert _has(app, "the meeting moved")
+        assert _has(app, "Paused for the call.")
         assert _has(app, "play some jazz")
-        assert not _has(app, "the meeting moved")
-        assert not _has(app, "Paused for the call.")
-        assert not _has(app, "PC audio")
+        await _type(pilot, "/verbosity steps")
+        await _until(pilot, lambda: _has(app, "Pause\n"))
+        await _type(pilot, "/export")
+        await _until(pilot, lambda: any(tmp_path.iterdir()))
 
     _run(test, app)
+    (saved,) = tmp_path.iterdir()
+    text = saved.read_text(encoding="utf-8")
+    assert "**PC audio:** the meeting moved" in text
+    assert "**You:** play some jazz" in text
 
 
 # Neither channel cuts the other

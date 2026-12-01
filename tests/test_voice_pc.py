@@ -2,7 +2,7 @@
 
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import numpy as np
 import pytest
@@ -220,3 +220,66 @@ class WakeOnce:
 
     def reset(self) -> None:
         pass
+
+
+@dataclass
+class GatedFrames(Frames):
+    """Frames that set `past` once the script has played out."""
+
+    past: threading.Event = field(default_factory=threading.Event)
+
+    @override
+    def frames(self) -> Generator[NDArray[np.int16]]:
+        for number, frame in enumerate(super().frames()):
+            if number > len(self.script):
+                self.past.set()
+            yield frame
+
+
+@dataclass
+class SlowGreeting(Speaker):
+    """A greeting that plays until PC audio has gone on past a second wake word."""
+
+    played: threading.Event = field(default_factory=threading.Event)
+
+    @override
+    def wait(self) -> None:
+        self.played.wait(5)
+
+
+def test_a_wake_word_pc_audio_holds_while_its_greeting_waits_is_noted() -> None:
+    # A second wake in PC audio while a lone one waits for its greeting is PC audio's too: a
+    # microphone wake at that moment is its echo, not the owner. With no apps named, what the
+    # wait reads is not kept for the request, so it was never checked for the wake word.
+    speaker = SlowGreeting()
+    wait = [SILENCE] * (int(0.3 / FRAME_S) + 1)  # just past the no-speech timeout below
+    script = [SILENCE, SPEECH, *wait, *[SILENCE] * 5, SPEECH, SILENCE]
+    feed = GatedFrames(script, forever=True, past=speaker.played)
+
+    noted: list[float] = []
+    clock = iter(range(1000))
+    loop = VoiceLoop(
+        Agent(),
+        Frames([], forever=True),
+        NeverWake(),
+        Vad(),
+        speaker,
+        AudioConfig(end_silence_s=0.3, no_speech_timeout_s=0.3),
+        lambda _samples: "",
+        pc=PcListener(feed, WakeOnFirstSpeech(), Vad()),
+        clock=lambda: float(next(clock)),
+    )
+
+    def note(wake_at: float) -> None:
+        noted.append(wake_at)
+
+    loop.note_pc_wake = note  # what a microphone wake is checked against
+    stop = threading.Event()
+    runner = threading.Thread(target=loop.run, args=(stop.is_set,), daemon=True)
+    runner.start()
+
+    assert speaker.played.wait(5)
+    stop.set()
+    runner.join(5)
+
+    assert len(noted) == 2  # the lone wake word, then the one heard while its greeting waited

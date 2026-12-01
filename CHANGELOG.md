@@ -832,6 +832,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A spoken answer may be up to 1024 tokens (`agent.reply_tokens`, was 400), and a long song is sung in
   verses, one `sing` call each, played in order. A `sing` call the cap cuts off is told to send the song in
   verses, so Jarvis no longer gives up with "too long for one answer".
+- The chat window shows requests heard in PC audio, with their work and reply, marked "PC audio", so a request
+  run through the audio grant shows up there. They still stay out of the shared conversation and the transcripts.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as
@@ -1288,6 +1290,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
+  refusal is the reason given even when nothing plays.
+- A state file that changed on disk after Jarvis loaded it, and is now damaged or from a newer Jarvis, is set
+  aside before a write replaces it, instead of being overwritten (the saved PC audio grant among them).
+- `/forget` of kept ACP sessions counts a session whose settings file was set aside.
+- A wake word in PC audio while a lone wake word there waits for its greeting is noted, so a microphone wake
+  at that moment counts as its echo.
 - Pastes whose texts overlap in a request (the shared part edited down to one copy) no longer leave the rest
   of one paste in what counts as the owner's own words, which the index of earlier sessions lists.
 - Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by

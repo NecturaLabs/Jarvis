@@ -798,7 +798,6 @@ class Feed:
         super().__init__()
         self._conn = conn
         self._buffer = pending
-        self._lock = threading.Lock()
         self.dropped = 0  # announcements the service dropped for being read too slowly
 
     def __iter__(self) -> Feed:
