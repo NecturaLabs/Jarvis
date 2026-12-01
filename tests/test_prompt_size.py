@@ -17,12 +17,13 @@ if TYPE_CHECKING:
 # tokens (`jarvis.memory.tokens`) with every optional tool on, as `tools/prompt_size.py` prints it.
 # Measured 16,275 on 2026-12-01 and rounded up to the next 50; raised the same day to 16,321 rounded
 # up, when the practices-audit work landed together: the singing tool's note schema and the file and
-# web tools' argument descriptions grew it by 129 while the core prompt shrank by 87. Every
+# web tools' argument descriptions grew it by 129 while the core prompt shrank by 87. Raised again
+# to 16,500 for `search_transcripts` (ADR 0036), a core tool the owner asked for: 106 tokens. Every
 # request reads this whole text again whenever the model server's cache misses (5 to 8 s,
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded
 # up) here, and say in the commit why the prompt must grow.
-VOICE_FIRST_CALL_CEILING = 16_350
+VOICE_FIRST_CALL_CEILING = 16_500
 
 
 @pytest.fixture(scope="module")

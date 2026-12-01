@@ -1184,10 +1184,12 @@ class PrivacyConfig(_Section):
     deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for ever.
     Notes, reminders and your settings are kept until you remove them. `audit_text` "full" logs
     what was said and done in words; "digest" logs only the length and SHA-256 of those words.
+    `transcripts` keeps each session's transcript whole (ADR 0036), for `keep_days` too.
     """
 
     keep_days: int = Field(default=30, ge=0, le=3650)
     audit_text: Literal["full", "digest"] = "full"
+    transcripts: bool = True
 
 
 class UpdateConfig(_Section):

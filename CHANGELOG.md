@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Session transcripts, kept the way Claude Code keeps its sessions ([ADR 0036](docs/adr/0036-session-transcripts.md)):
+  one JSON Lines file per session in `~/.local/state/jarvis/transcripts/`, written as it happens, by voice and in
+  the chat, with every request and its pictures, the model's thinking, words and tool calls, each tool's whole
+  result and the reply. Jarvis searches earlier sessions with the new `search_transcripts` tool. On by default
+  (`privacy.transcripts`), kept for `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
+- The chat dates each request the way Discord dates a message ("Today at 16:16", "Yesterday at 21:56", "Nov 28 at
+  09:05"), remembered ones too, instead of "earlier" or a bare clock time. Turns now keep when they were made.
 - `tools/affected_replay.py`, for the maintainer: replays the diffs of the last failed CI runs through the
   affected-test selector and reports how many of the failing test files it would have chosen.
 - A committed CodeQL workflow for the Python code and the workflows, so OpenSSF Scorecard's SAST check finds

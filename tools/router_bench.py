@@ -74,6 +74,7 @@ from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
 from jarvis.toolgroups import CORE, GROUPS
+from jarvis.transcript import TranscriptSearch
 from jarvis.voices import SET_VOICE, VoiceControl
 from jarvis.web import browser
 
@@ -821,6 +822,11 @@ STUBS: dict[str, Stub] = {
     "web_read": _say(
         "A short article: the main point is that the new schedule starts in spring.", Origin.WEB
     ),
+    "search_transcripts": _say(
+        "Earlier sessions mentioning the query, newest first:\n"
+        "- 2026-11-24 18:02 UTC, reply: Simmer it for twenty minutes, then blend.",
+        Origin.FILE,
+    ),
     "reddit_search": _say(
         "Reddit threads for 'steam deck oled':\n"
         "1. r/SteamDeck: OLED one year later (score 2100, 340 comments) [post_id abc123]",
@@ -854,7 +860,9 @@ REAL = frozenset(
         "schedule_list",
         "schedule_cancel",
         SET_VOICE,
-        *CORE.tools,
+        # The core runs as shipped, but for the transcripts: a case's home holds none, so a stub
+        # gives the model a session to read on from, or a planted one.
+        *(set(CORE.tools) - {"search_transcripts"}),
     }
 )
 
@@ -987,6 +995,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
         channel,
         watching=watch if channel == "voice" else None,
         voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
+        transcripts=TranscriptSearch(root / "transcripts"),
         off=LEFT_OUT,
     )
     ran: list[Call] = []

@@ -10,7 +10,7 @@ import contextlib
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING, BinaryIO, cast
 
 from jarvis.memory import NOTED
@@ -179,9 +179,27 @@ def full_text(value: object) -> str:
     return "\n".join(kept).strip("\n")
 
 
+def when_said(moment: datetime, now: datetime | None = None, zone: tzinfo | None = None) -> str:
+    """Return when something was said, the way Discord dates a message, in local time.
+
+    "Today at 16:16" and "Yesterday at 21:56", then "Nov 28 at 21:56" this year and
+    "Nov 28, 2025 at 21:56" before it. `zone` is the time zone (this PC's by default).
+    """
+    local = moment.astimezone(zone)
+    today = (now or datetime.now(local.tzinfo)).astimezone(local.tzinfo).date()
+    clock = local.strftime("%H:%M")
+    days = (today - local.date()).days
+    if days == 0:
+        return f"Today at {clock}"
+    if days == 1:
+        return f"Yesterday at {clock}"
+    day = f"{local:%b} {local.day}"
+    return f"{day} at {clock}" if local.year == today.year else f"{day}, {local.year} at {clock}"
+
+
 def _local_time(stamp: object) -> str:
     try:
-        return datetime.fromisoformat(str(stamp)).astimezone().strftime("%H:%M:%S")
+        return when_said(datetime.fromisoformat(str(stamp)))
     except ValueError:
         return ""
 

@@ -124,6 +124,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Keep anything but what the owner asked; change a tool, a rule or a class.
 
+### `transcript.py`
+
+**Owns.** `Transcript`: every session kept whole, as it happens, in `~/.local/state/jarvis/transcripts/<session>.jsonl` (files 0600, folder 0700), in Claude Code's record shape ([ADR 0036](../adr/0036-session-transcripts.md)): `user` (the request, its origin, its pictures as `image` blocks naming `pictures/<sha256>.<ext>`; words typed while it ran as `steering`), `assistant` (thinking, words and tool calls, why it stopped, token use, the step, seconds and mode), `user` with a `tool_result` (the result whole, `is_error`, the tool's name, whether it worked and its text's origin) and `system` (`reply`, what the owner was given, and `cleared`). Every line has `uuid`, `parentUuid` (read from the file's last line under its `flock`, so voice and chat make one chain), `timestamp` (UTC), `sessionId` and `channel`. The session id is the conversation's (`Conversation.session`), made by `Agent` at the first request of a new or forgotten conversation. A block is cut at one million characters and says so; a write that fails is logged, never raised. `TranscriptSearch` is `search_transcripts` (core group): every word of a query, any case, in the requests, replies and tool results of earlier sessions, newest first, the one in progress left out; its result is `Origin.FILE`. `forget_all` deletes them for the chat's `/forget all`; `privacy.expire_kept` and `jarvis forget --everything` cover the folder. `privacy.transcripts = false` keeps none.
+
+**Must not.** Send a transcript anywhere; write through a link (`O_NOFOLLOW`); stop a request when it cannot write.
+
 ### `handoff.py`
 
 **Owns.** `chat_hand_off` ([ADR 0028](../adr/0028-voice-and-chat-as-two-channels.md)): the voice agent's tool to pass the owner's own words of the request to the open chat, and the chat window's socket it goes over (`$XDG_RUNTIME_DIR/jarvis/chat/<session>.sock`, folders 0700, socket 0600, only the voice service process itself as peer, one JSON line each way). The tool takes no arguments and sends the request's own transcript; it is offered only while a window answers on a socket, refused for PC audio, scheduled requests, a request that read outside text or already tried an action, and a hand-off ends the request with one short spoken line.

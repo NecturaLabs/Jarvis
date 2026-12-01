@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -71,6 +72,8 @@ from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.speechlang import STATUS_LINES
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
+from jarvis.transcript import Picture as KeptPicture
+from jarvis.transcript import Transcript, new_session_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -1760,6 +1763,8 @@ class Agent:
         modes: Modes | None = None,
         shared: Session | None = None,
         today: Callable[[], date] = date.today,
+        transcript: Transcript | None = None,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1780,6 +1785,8 @@ class Agent:
         and limits given here are the normal mode's), and the model may ask to switch it. With
         `shared` (`[channels] shared`), the other channel's turns join this conversation before
         each request, and this one's go to it. `today` gives the date the prompt's date line says.
+        With `transcript`, every request, model answer, tool result and reply is kept in the
+        session's transcript as it happens (ADR 0036). `wall` is the wall clock turns are dated by.
         """
         super().__init__()
         self._model = model
@@ -1795,7 +1802,7 @@ class Agent:
         # language replies are in ("" for English).
         self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
-        self._today = today
+        self._today, self._transcript, self._wall = today, transcript, wall
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
@@ -1989,11 +1996,29 @@ class Agent:
             summarized=bool(self._memory.summary),
         )
 
+    def _keep_request(self, text: str, origin: Origin, pictures: Sequence[Picture]) -> None:
+        """Start the request's record in the session's transcript, with its pictures."""
+        if self._transcript is not None:
+            self._transcript.user(
+                self._session_id(),
+                text,
+                origin=origin.value,
+                pictures=[KeptPicture(p.name, p.mime, p.data) for p in pictures],
+            )
+
+    def _session_id(self) -> str:
+        """Return the session's transcript id, giving a conversation that has none a new one."""
+        if not self._memory.session:
+            self._memory.session = new_session_id()
+        return self._memory.session
+
     def forget(self) -> None:
         """Start a new conversation: forget everything remembered, here and in the memory file.
 
         The operations forget what they kept from it too, such as the addresses searches found.
         """
+        if self._transcript is not None and self._memory.session:
+            self._transcript.cleared(self._memory.session)
         self._memory.clear()
         self._call.clear()
         self._reset_operations()
@@ -2354,6 +2379,7 @@ class Agent:
                 work=work,
                 said=self._said(),
                 answered=self._shared.channel if self._shared is not None else "",
+                when=self._wall(),
             )
         )
         self._save_memory()
@@ -2563,6 +2589,7 @@ class Agent:
             **({"source": "spoken"} if self._spoken else {}),
             **({"source": "note", "note": self._noted} if self._noted else {}),
         )
+        self._keep_request(text, origin, pictures)
         if pictures and not self._pictures:
             self._audit.record("reply", text=PICTURES_OFF, seconds=0.0)
             return PICTURES_OFF
@@ -2710,6 +2737,10 @@ class Agent:
             self._call_groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
+        if self._transcript is not None:
+            self._transcript.reply(
+                self._memory.session, reply, seconds=seconds, stopped=turn.stopped
+            )
         return _Closed(reply, kept)
 
     def _settle(self, closed: _Closed, turn: _Turn, hooks: Hooks) -> str:
@@ -2896,6 +2927,9 @@ class Agent:
             if not words:
                 continue
             self._audit.record("steered", text=words[:MAX_AUDIT_TEXT])
+            if self._transcript is not None:
+                origin = (Origin.PC_AUDIO if turn.foreign else Origin.OWNER_SPEECH).value
+                self._transcript.user(self._memory.session, words, origin=origin, steering=True)
             turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
             turn.steered.append(words)
             if turn.request is not None and not turn.foreign:
@@ -2981,6 +3015,14 @@ class Agent:
         self._audit.record(
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )
+        if self._transcript is not None:
+            self._transcript.assistant(
+                self._memory.session,
+                message,
+                step=step,
+                seconds=self._clock() - began,
+                mode=str(self._mode),
+            )
         calls = self._unique(objs(message.get("tool_calls")))
         if only_answer:
             calls = [c for c in calls if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
@@ -3624,6 +3666,15 @@ class Agent:
                 "content": _handed(result, body),
             }
         )
+        if self._transcript is not None:
+            self._transcript.tool_result(
+                self._memory.session,
+                str(call.get("id", "")),
+                name,
+                f"{result.text}{note}",
+                ok=result.ok,
+                origin=result.origin.value,
+            )
         return result
 
     def _side_by_side(self, calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:

@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
     from jarvis.config import PrivacyConfig
 
+from jarvis.transcript import PICTURES
+
 log = logging.getLogger(__name__)
 
 GROUP_AND_OTHERS = 0o077
@@ -111,8 +113,9 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
 
     That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
     kept sessions, the shared and the chat's own conversation file, the typed history, the shown
-    pictures and the output recordings, each by when it was last written. Notes, reminders,
-    the persona and the settings are kept until the owner removes them. It runs when Jarvis
+    pictures, the output recordings and the session transcripts, each by when it was last
+    written. Notes, reminders, the persona and the settings are kept until the owner removes
+    them. It runs when Jarvis
     starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
     raised: what cannot be deleted is logged and left. `now` is the time to count from.
     """
@@ -137,6 +140,8 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
         lambda: _expire_files([paths.chat_conversation_file(), paths.chat_history_file()], cutoff),
         lambda: _expire_files(_folder(paths.chat_pictures_dir()), cutoff),
         lambda: _expire_files(_folder(paths.recordings_dir()), cutoff),
+        lambda: _expire_files(_folder(paths.transcripts_dir()), cutoff),
+        lambda: _expire_files(_folder(paths.transcripts_dir() / PICTURES), cutoff),
     )
     for step in steps:
         try:
@@ -182,6 +187,7 @@ def kept() -> list[Kept]:
             ),
         ),
         Kept("the chat archive", (paths.chat_archive_dir(),)),
+        Kept("the session transcripts", (paths.transcripts_dir(),)),
         Kept("T3 Code sessions", (paths.acp_sessions_dir(),)),
         Kept(
             "what you typed in the chat, and the pictures it showed",
