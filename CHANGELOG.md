@@ -831,6 +831,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Asked to sing a real song, Jarvis first looks its melody up online as piano letter notes and sings those
+  pitches, since the model cannot recall one; with none found it says the tune is its own. It sings the whole
+  song, a verse a call, unless asked for part.
 - The chat's input sits between two rules, its words on the transcript's columns, with a dim, shorter example
   text; the command menu opens under it without a frame and covers nothing.
 - The chat's footer is laid out as Claude Code's status rows: the PC's load and the context right under the input,
