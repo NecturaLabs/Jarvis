@@ -463,8 +463,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A reply without words after a step that worked and one that failed, ran badly or may not have gone
   through is no longer "Done."; and a look-up is freed to be repeated only by a step that actually ran, not
   by an unknown tool or a refused call.
-- When the model stops answering, or the request runs out of room, after Jarvis already did something, the
-  reply says what was done first, so you do not repeat a message already sent.
+- When the model stops answering, or the request runs out of room or steps, after Jarvis already did
+  something, the reply says what was done first, so you do not repeat a message already sent.
+- A wordless answer after an action that worked is "Done." again when the model only tried the same call a
+  second time (which is refused as a repeat and runs nothing).
 - A step that may or may not have gone through (a timeout after sending) is remembered as "uncertain", not
   as "not done", and Jarvis no longer tells itself that nothing changed or answers that it was not done: it
   says it is not sure. A spoken reply saying it was done is no longer heard while it is being written, even
@@ -479,7 +481,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model; only words spoken to Jarvis can pause, skip or change the volume without it. A request that
   began as you spoke over Jarvis ("Jarvis, stop" to stop the talking) no longer also pauses the music, and a
   lone word heard without the wake word ("stop", "next") is left to the model. "Volume -10" and "would you
-  like this song" now reach the model too, instead of setting volume 10 and saving the song.
+  like this song" now reach the model too, instead of setting volume 10 and saving the song; so does
+  "volume –10" written with a dash. A scheduled request takes no plain command: its words are the model's.
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.

@@ -2243,7 +2243,7 @@ def test_the_step_and_call_limits_come_from_the_limits() -> None:
 
     reply = agent.handle("queue", NO_CONFIRM)
 
-    assert reply == TOO_MANY_STEPS
+    assert reply == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"  # it says it acted first
     assert len(model.seen) == 3
 
 
@@ -2497,7 +2497,9 @@ def test_a_request_stops_after_the_step_limit() -> None:
     model = ScriptedModel(replies)
     agent, _ = _agent(model, [counter.op("queue")])
 
-    assert agent.handle("queue forever", NO_CONFIRM) == TOO_MANY_STEPS
+    assert (
+        agent.handle("queue forever", NO_CONFIRM) == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"
+    )
     assert len(model.seen) == MAX_STEPS
 
 
@@ -2597,7 +2599,8 @@ def test_the_last_step_runs_no_other_tool_even_when_the_server_returns_one() -> 
         _call("search", {"q": "c"}, "c3"),
     ]
     model = ScriptedModel(replies)
-    agent, _ = _agent(model, [counter.op("search")], limits=Limits(max_steps=3))
+    search = counter.op("search", side_effect=False)
+    agent, _ = _agent(model, [search], limits=Limits(max_steps=3))
 
     assert agent.handle("which wand", NO_CONFIRM) == TOO_MANY_STEPS
     assert [run["q"] for run in counter.runs] == ["a", "b"]
@@ -6448,6 +6451,47 @@ def test_a_claim_after_an_ok_action_then_an_uncertain_one_is_still_challenged() 
 
     assert model.seen[3][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
     assert reply == "The pause worked; the send may not have."
+
+
+def test_a_call_refused_as_a_repeat_does_not_take_done_from_the_one_that_worked() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause", {}, "c1"), _call("pause", {}, "c2"), _say("")])
+    agent, audit = _agent(model, [counter.op("pause")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Done."
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)
+
+
+def test_running_out_of_steps_after_an_action_says_first_what_it_did() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause", {}, "c1"), _say(""), _say("")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.")], limits=Limits(max_steps=2))
+
+    assert agent.handle("pause and more", NO_CONFIRM) == f"Paused. {agent_module.TOO_MANY_STEPS}"
+
+
+def test_an_action_that_ran_badly_frees_a_look_up_to_read_what_it_changed() -> None:
+    counter = Counter()
+
+    def wrote_half(_args: dict[str, Any]) -> Result:
+        return Result("wrote half", Origin.TOOL_STATUS, ok=False, acted=True)
+
+    write = replace(counter.op("write"), run=wrote_half)
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a"}, "c1"),
+            _call("write", {"q": "x"}, "c2"),
+            _call("read_file", {"q": "a"}, "c3"),
+            _say("It says x now."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False), write])
+
+    agent.handle("write x into a and check", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["read_file", "read_file"]
+    assert "tool_repeated" not in _events(audit)
 
 
 def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:

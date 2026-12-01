@@ -615,6 +615,13 @@ def _nothing_said(turn: _Turn) -> str:
     return NOT_CLEAN if turn.succeeded else NO_ANSWER
 
 
+def _too_many_steps(turn: _Turn) -> str:
+    """Say that the request took too many steps, and what it did first if it acted."""
+    return (
+        _after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
+    )
+
+
 def _after_acting(turn: _Turn, said: str) -> str:
     """Put what an action already did, or may have done, before `said`: it is not asked twice."""
     first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
@@ -2570,7 +2577,7 @@ class Agent:
                 done = self._step(turn, hooks, step)
                 if done is not None:
                     return done
-            return TOO_MANY_STEPS
+            return _too_many_steps(turn)
         finally:
             turn.cues.settle()
 
@@ -2750,7 +2757,7 @@ class Agent:
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
-            return TOO_MANY_STEPS if turn.last else _nothing_said(turn)
+            return _too_many_steps(turn) if turn.last else _nothing_said(turn)
         turn.wordless = True
         turn.messages.append({"role": "user", "content": reminder})
         return None
@@ -3054,7 +3061,7 @@ class Agent:
         finish is never "Done.").
         """
         if turn.last:
-            return TOO_MANY_STEPS
+            return _too_many_steps(turn)
         if turn.clean and not turn.uncertain:
             return "Done."
         if turn.wordless:
@@ -3237,7 +3244,10 @@ class Agent:
         if tried and not going_on and (op is None or op.side_effect):
             self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
             turn.uncertain = turn.uncertain or result.uncertain
-            turn.spoiled = turn.spoiled or (op is not None and not result.ok)
+            # A call refused as a repeat ran nothing: what the first one did stands.
+            turn.spoiled = turn.spoiled or (
+                op is not None and not result.ok and result is not _REPEATED
+            )
             _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)
