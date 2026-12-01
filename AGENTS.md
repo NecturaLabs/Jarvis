@@ -114,7 +114,7 @@ contributions follow `CONTRIBUTING.md` (DCO sign-off).
 - **Never** edit managed lint files by hand. Sync them with `lint.py sync` from lint-standards. Put overrides in
   `ruff.toml` and `pyrightconfig.json`.
 - **Security-sensitive**: the policy engine, confirmation flow, the Spotify OAuth flow, the PC-operation
-  tools and the web tools; `.github/CODEOWNERS` lists their files. Changes there get a security pass and a review
-  before merging into `dev`.
+  tools and the web tools; `.github/CODEOWNERS` lists their files. Changes there get a security pass by the
+  `jarvis-security-reviewer` agent and a review before merging into `dev`.
 - **Never** weaken `tests/test_product_rules.py`, `tests/conftest.py` or the `banned-api` table in `ruff.toml`
   to get green: they enforce the product rules above.

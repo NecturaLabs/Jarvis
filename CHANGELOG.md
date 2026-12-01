@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A read-only `jarvis-security-reviewer` agent, with its Codex copy, for changes to the files `.github/CODEOWNERS`
+  lists as security-sensitive: an injection matrix by origin, consent mode and class, the rule for private data,
+  outside text and sending off the PC, path and address checks, and a yes bound to the exact action.
 - A committed Claude Code hook (`.claude/settings.json`, `tools/hooks/agent-guard.sh`) turns the agent rules that
   were only prose into checks on every Bash call: no process stopped by name, no sweeping git commands, no
   `--no-verify`, no `jarvis` command that acts on the owner's services, and the silent audio environment added to
