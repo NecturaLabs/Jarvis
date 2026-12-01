@@ -1611,7 +1611,7 @@ def test_doctor_checks_the_kokoro_files_only_for_a_kokoro_voice(
 
     out = _doctor_lines(capsys)
     assert any("Example kokoro-model 9.9" in line for line in out)
-    assert any("ok   singing voice kokoro:bm_george" in line for line in out)
+    assert any("ok   singing voice kokoro:af_heart" in line for line in out)
 
 
 def test_doctor_fails_a_model_file_it_cannot_read(
@@ -2611,7 +2611,7 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     assert isinstance(options, dict)
     kwargs = cast("dict[str, object]", options)
     language = kwargs.pop("language")
-    assert (voice, speed, kwargs) == ("kokoro:bm_george", 1.0, {"phoneme_map": phoneme_map})
+    assert (voice, speed, kwargs) == ("kokoro:af_heart", 1.0, {"phoneme_map": phoneme_map})
     assert callable(language)
     assert not language()  # English until set_persona chooses another language
 

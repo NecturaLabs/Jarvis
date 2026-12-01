@@ -96,10 +96,10 @@ def test_voice_lists_the_voices_and_marks_the_current_one(
     assert main(["voice"]) == 0
 
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "voice: bm_george"
+    assert out[0] == "voice: af_heart"
     marked = [line for line in out if line.startswith("*")]
     assert len(marked) == 1
-    assert "bm_george" in marked[0]
+    assert "af_heart" in marked[0]
     assert any("af_heart" in line and "American" in line for line in out)
 
 
@@ -126,7 +126,7 @@ def test_voice_refuses_a_name_it_does_not_list(
     assert main(["voice", "nobody"]) == 2
 
     assert "`jarvis voice` lists them" in capsys.readouterr().err
-    assert config.load().audio.voice == "kokoro:bm_george"
+    assert config.load().audio.voice == "kokoro:af_heart"
 
 
 def test_voice_answers_an_agent_with_the_catalogue(capsys: pytest.CaptureFixture[str]) -> None:
@@ -135,9 +135,9 @@ def test_voice_answers_an_agent_with_the_catalogue(capsys: pytest.CaptureFixture
     assert main(["voice", "--agent"]) == 0
 
     answer = json.loads(capsys.readouterr().out)
-    assert answer["voice"] == "kokoro:bm_george"
+    assert answer["voice"] == "kokoro:af_heart"
     assert len(answer["voices"]) == 28
-    assert [v["id"] for v in answer["voices"] if v["current"]] == ["bm_george"]
+    assert [v["id"] for v in answer["voices"] if v["current"]] == ["af_heart"]
 
 
 def test_each_voice_has_a_level_correction_within_a_few_decibels() -> None:
@@ -165,7 +165,8 @@ def test_voice_switches_to_the_male_default_and_marks_the_defaults(
     assert main(["voice", "male"]) == 0
 
     assert config.load().audio.voice == "kokoro:am_michael"
-    heart = next(line for line in listing.splitlines() if "af_heart" in line)
+    rows = listing.splitlines()[1:]  # the first line names the current voice, now the default
+    heart = next(line for line in rows if "af_heart" in line)
     assert "female default" in heart
 
 

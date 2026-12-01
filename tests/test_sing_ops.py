@@ -390,7 +390,7 @@ def test_sing_is_offered_by_voice_and_not_in_the_chat_and_deny_switches_it_off()
 
 
 def test_the_singing_voice_is_the_speaking_kokoro_voice_or_the_default() -> None:
-    assert kokoro_voice(Config()) == "bm_george"
+    assert kokoro_voice(Config()) == "af_heart"
     kokoro = Config.model_validate({"audio": {"voice": "kokoro:af_heart"}})
     assert kokoro_voice(kokoro) == "af_heart"
     piper = Config.model_validate({"audio": {"voice": "en_US-lessac-medium"}})

@@ -574,7 +574,7 @@ class AudioConfig(_Section):
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv
-    voice: str = "kokoro:bm_george"
+    voice: str = "kokoro:af_heart"
     speech_speed: float = Field(default=1.0, ge=MIN_SPEECH_SPEED, le=MAX_SPEECH_SPEED)
     # Rewrite espeak's phonemes into the symbols Kokoro was trained on; off until heard to help.
     kokoro_phoneme_map: bool = False
