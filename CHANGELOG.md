@@ -1126,6 +1126,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `sing` takes its song as a list of notes (syllable, pitch from C2 to C6 or a rest, beats) instead of one
+  line of text, so a song written in the wrong form is refused before it is read and the model sees what a
+  note is in the tool's own schema.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

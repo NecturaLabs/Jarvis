@@ -11,12 +11,13 @@ import math
 import numpy as np
 import parselmouth
 import pytest
+from test_sing_score import tune
 
 from jarvis.kokoro import FRAME_SAMPLES, Timed
 from jarvis.sing import psola
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.psola import RATE, PsolaSinger, octave_shift, syllables
-from jarvis.sing.score import Kind, Score, parse
+from jarvis.sing.score import Kind, Score
 
 VOICE_HZ = 120.0
 LEAD_FRAMES = 4
@@ -110,7 +111,7 @@ def _render(voice: Voice, score: Score) -> np.ndarray:
 
 
 def test_each_note_is_sung_on_its_pitch_for_its_length() -> None:
-    score = parse(TUNE, 120)
+    score = tune(TUNE, 120)
     audio = _render(Voice(), score)
 
     assert audio.size == round(score.seconds * RATE)
@@ -123,7 +124,7 @@ def test_each_note_is_sung_on_its_pitch_for_its_length() -> None:
 
 
 def test_the_last_note_is_held_in_voice_not_in_the_silence_after_the_words() -> None:
-    score = parse("la C4 1, lo C4 4", 120)
+    score = tune("la C4 1, lo C4 4", 120)
     audio = _render(Voice(), score)
 
     _, voiced = _sung(audio, score)[-1]
@@ -132,7 +133,7 @@ def test_the_last_note_is_held_in_voice_not_in_the_silence_after_the_words() -> 
 
 def test_a_rest_is_silent_and_the_words_are_said_with_one_more_after_them() -> None:
     voice = Voice()
-    score = parse(TUNE, 120)
+    score = tune(TUNE, 120)
     audio = _render(voice, score)
 
     rest = audio[round(1.5 * RATE) : round(1.75 * RATE)]  # beats 3 to 3.5 at 120 a minute
@@ -142,7 +143,7 @@ def test_a_rest_is_silent_and_the_words_are_said_with_one_more_after_them() -> N
 
 def test_words_that_do_not_line_up_with_the_speech_are_said_one_by_one() -> None:
     voice = Voice(merge=True)
-    score = parse("pa C4 1, ta E4 1", 120)
+    score = tune("pa C4 1, ta E4 1", 120)
     audio = _render(voice, score)
 
     assert audio.size == round(score.seconds * RATE)
@@ -151,13 +152,13 @@ def test_words_that_do_not_line_up_with_the_speech_are_said_one_by_one() -> None
 
 
 def test_the_song_is_moved_by_whole_octaves_towards_the_voice() -> None:
-    score = parse("la C5 1, la E5 1, la G5 1")
+    score = tune("la C5 1, la E5 1, la G5 1")
 
     assert octave_shift(score, 55.0) == -12  # 13 semitones above where this voice sings
     assert octave_shift(score, 47.0) == -24
     assert octave_shift(score, 66.0) == 0
     assert octave_shift(score, None) == 0
-    wide = parse("la C2 1, la C5 1, la C6 1")  # three octaves: there is no room to move it down
+    wide = tune("la C2 1, la C5 1, la C6 1")  # three octaves: there is no room to move it down
     assert octave_shift(wide, 40.0) == 0
 
 
@@ -183,7 +184,7 @@ def test_a_song_stopped_while_it_is_made_stops_before_its_next_phrase() -> None:
     voice = Voice()
 
     with pytest.raises(SongStoppedError):
-        PsolaSinger(voice).render(parse(TUNE, 120), Budget(stopped=lambda: bool(voice.said)))
+        PsolaSinger(voice).render(tune(TUNE, 120), Budget(stopped=lambda: bool(voice.said)))
 
     assert voice.said == [f"pa ta {psola.TRAILER}"]  # the second phrase was never said
 
@@ -192,7 +193,7 @@ def test_a_song_stopped_before_it_starts_says_nothing() -> None:
     voice = Voice()
 
     with pytest.raises(SongStoppedError):
-        PsolaSinger(voice).render(parse(TUNE, 120), Budget(stopped=lambda: True))
+        PsolaSinger(voice).render(tune(TUNE, 120), Budget(stopped=lambda: True))
 
     assert not voice.said
 
@@ -202,6 +203,6 @@ def test_a_song_whose_request_runs_out_of_time_stops_too() -> None:
     left = iter([5.0, 0.0])
 
     with pytest.raises(OutOfTimeError):
-        PsolaSinger(voice).render(parse(TUNE, 120), Budget(time_left=lambda: next(left, 0.0)))
+        PsolaSinger(voice).render(tune(TUNE, 120), Budget(time_left=lambda: next(left, 0.0)))
 
     assert len(voice.said) == 1

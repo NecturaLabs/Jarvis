@@ -27,13 +27,15 @@ Chosen option: 3. The CPU singer ships ready and always works. The GPU singer so
 is 1.3 GB, needs Vulkan, and can fail, so it is an extra the owner installs and a failure falls back to the
 CPU singer instead of leaving the owner without a song.
 
-- **The tool contract.** One operation, `sing` (`src/jarvis/sing/ops.py`), with a flat string `notes` and an
-  integer `tempo_bpm` (40 to 220). The score is a string because `operations.validate_args` takes only flat
-  arguments, and a list of objects was not worth changing that shared validator. Each note is `TEXT PITCH
-  BEATS` separated by commas (`hap- G4 1, py E4 1, ~ C5 1, _ 0.5`): a trailing `-` joins syllables into one
-  word, `~` holds the sound before it on to a new pitch, `_` is a rest. The score is checked in code before any
-  sound is made (`src/jarvis/sing/score.py`): at most 64 notes, 30 seconds and 2000 characters, pitches C2 to
-  C6, 0.125 to 8 beats a note, letters only. Every refusal says what to change, so the model can try again.
+- **The tool contract.** One operation, `sing` (`src/jarvis/sing/ops.py`), with a list of notes `notes` and an
+  integer `tempo_bpm` (40 to 220). Each note is an object with a `syllable`, a `pitch` and `beats`, so the
+  schema itself says what a note is and the argument check refuses a wrong shape before the score is read
+  (`hap-`, `py`, `~`: a trailing `-` joins syllables into one word, `~` holds the sound before it on to a new
+  pitch; the pitch `rest` is a rest and a note without a syllable is sung on "la"). The score started as one
+  string of `TEXT PITCH BEATS` notes; the audit log then showed most of `sing`'s failed calls were that free text
+  written wrongly, so it became a list. The score is checked in code before any sound is made
+  (`src/jarvis/sing/score.py`): at most 64 notes and 30 seconds, pitches C2 to C6, 0.125 to 8 beats a note,
+  letters only. Every refusal says what to change, so the model can try again.
   The model writes the song; the tool description names no song.
 - **The policy class.** `sing` is class `safe` with `side_effect=True`. It changes nothing on the PC, like
   speaking, so it needs no yes of its own. It is still an action: outside text in the request (a web page) raises

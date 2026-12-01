@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pytest
+from test_sing_score import rows
 
 from jarvis import agent as agent_module
 from jarvis.agent import (
@@ -5670,7 +5671,7 @@ class _Renders:
         return np.ones(2400, dtype=np.int16), 24000
 
 
-SUNG = "Morn- E4 1, ing G4 1, light C5 2"  # an original line, written for these tests
+SUNG = rows("Morn- E4 1, ing G4 1, light C5 2")  # an original line, written for these tests
 
 
 def _sing_after_web_text(

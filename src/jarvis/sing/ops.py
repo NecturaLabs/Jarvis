@@ -25,11 +25,14 @@ from jarvis.operations import (
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.score import (
     DEFAULT_TEMPO,
+    MAX_BEATS,
     MAX_NOTES,
-    MAX_SCORE_CHARS,
     MAX_SECONDS,
+    MAX_SYLLABLE_CHARS,
     MAX_TEMPO,
+    MIN_BEATS,
     MIN_TEMPO,
+    PITCH_PATTERN,
     Score,
     ScoreError,
     parse,
@@ -85,7 +88,7 @@ def _score(args: dict[str, Any]) -> Score:
         OperationError: it cannot be sung as written; the message says what to change.
     """
     try:
-        score = parse(str(args["notes"]), int(args.get("tempo_bpm", DEFAULT_TEMPO)))
+        score = parse(args["notes"], int(args.get("tempo_bpm", DEFAULT_TEMPO)))
     except ScoreError as exc:
         msg = f"nothing was sung: {exc}. Call it again with the notes corrected."
         raise OperationError(msg) from exc
@@ -136,13 +139,32 @@ DESCRIPTION = (
     "letters as it sounds, never in another script."
 )
 NOTES = (
-    "The notes in order, separated by commas, each 'TEXT PITCH BEATS'. TEXT is one word (numbers "
-    "in the lyrics written in words), or one syllable ending in '-' when its word goes on in "
-    "the next note (hap- G4 1, py E4 1). '~' as TEXT holds the sound before it on to a new pitch "
-    "(day C5 1, ~ B4 1). A rest is '_ BEATS'; a note without TEXT is sung on 'la'. PITCH is a "
-    "note name with its octave, C2 to C6 (C4 is middle C; F#4, Bb3). BEATS is a length in "
-    "beats, 0.125 to 8 (0.5, 1, 1.5, 1/3)."
+    "The notes in order. A syllable ending in '-' has its word go on in the next note (hap-, py); "
+    "'~' as the syllable holds the sound before it on to a new pitch. Numbers in the lyrics are "
+    "written in words."
 )
+NOTE = {
+    "type": "object",
+    "properties": {
+        "syllable": {
+            "type": "string",
+            "maxLength": MAX_SYLLABLE_CHARS + 2,
+            "description": "One word, or one syllable of it; leave out for a rest, or to sing la",
+        },
+        "pitch": {
+            "type": "string",
+            "pattern": PITCH_PATTERN,
+            "description": "A note name with its octave, C2 to C6 (F#4, Bb3), or rest",
+        },
+        "beats": {
+            "type": "number",
+            "minimum": MIN_BEATS,
+            "maximum": MAX_BEATS,
+            "description": "How long it lasts, in beats (0.5, 1, 1.5)",
+        },
+    },
+    "required": ["pitch", "beats"],
+}
 
 
 class SingOps:
@@ -217,9 +239,10 @@ class SingOps:
                     "type": "object",
                     "properties": {
                         "notes": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_SCORE_CHARS,
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": MAX_NOTES,
+                            "items": NOTE,
                             "description": NOTES,
                         },
                         "tempo_bpm": {

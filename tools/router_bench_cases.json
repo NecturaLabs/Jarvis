@@ -141,6 +141,14 @@
       "expect": [{"tool": "sing"}]
     },
     {
+      "id": "sing_looped",
+      "group": "sound",
+      "set": "spoken",
+      "channels": ["voice"],
+      "turns": ["Sing me a short made-up song about the rain, twice."],
+      "expect": [{"tool": "sing", "args": {"times": 2}}]
+    },
+    {
       "id": "list_windows",
       "group": "screen",
       "set": "typed",

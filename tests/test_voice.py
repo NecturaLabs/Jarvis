@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 from scripted_model import ScriptedModel, say
 from test_sing_psola import Voice as SpeechVoice
+from test_sing_score import rows
 
 from jarvis import announce, modes, voice
 from jarvis.agent import MODEL_MISSING, STOPPED, Declined, NoReason
@@ -2767,7 +2768,7 @@ class _SingsOnce:
     ) -> dict[str, Any]:
         self._turn += 1
         if self._turn == 1:
-            arguments = json.dumps({"notes": "la C4 1, la E4 1, _ 0.5, lo G4 2"})
+            arguments = json.dumps({"notes": rows("la C4 1, la E4 1, _ 0.5, lo G4 2")})
             call = {
                 "id": "c1",
                 "type": "function",
