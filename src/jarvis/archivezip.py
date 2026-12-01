@@ -1,7 +1,7 @@
 """Export retained conversations and existing recordings to a private ZIP (`jarvis archive`).
 
 Built from the audit log and the chat archive; the session transcripts themselves (ADR 0036) are
-`transcript.py`'s, and this export leaves them out.
+`transcript.py`'s, and this export leaves them out. Named apart from that module on purpose.
 """
 
 import contextlib
