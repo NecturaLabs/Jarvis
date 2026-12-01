@@ -9,6 +9,10 @@ from pathlib import Path
 import check_pr_commits as cpc
 import pytest
 
+# The tests build and read real repositories, so they need a real git.
+pytestmark = pytest.mark.usefixtures("git")
+
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tools" / "check_pr_commits.py"
 AUTHOR = ("Test Author", "author@example.invalid")

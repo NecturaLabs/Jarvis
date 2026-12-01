@@ -94,8 +94,9 @@ tools/install-hooks.sh   # optional: install lint, affected-test and commit-mess
 `.lint/check.sh` lints tracked files only, so `git add` new files first. CI runs [actionlint](https://github.com/rhysd/actionlint)
 at the version pinned in `.github/workflows/ci.yml`; install it from your distribution (`pacman -S actionlint`
 on Arch) or from its releases. Without it `tools/check.sh` reports the workflow check as not run and exits 3. `tests/conftest.py` gives every test a
-temporary home folder and refuses the network, audio and the real programs Jarvis drives, so a test cannot reach
-your own setup. [tools/README.md](tools/README.md) lists every script. Every check must pass before a
+temporary home folder, a `PATH` that holds no program of your PC, and refuses the network, audio and the real
+programs Jarvis drives, so a test cannot reach your own setup. A test that needs a program places a stub with the
+`stub_program` fixture. [tools/README.md](tools/README.md) lists every script. Every check must pass before a
 pull request can merge; fix findings rather than silencing them. Where a suppression is deliberate, put it on
 the narrowest line and give the reason beside it, as the existing `# ruff: ignore[...] - reason` comments do.
 Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig.json`.

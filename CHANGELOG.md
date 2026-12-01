@@ -1126,6 +1126,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
+  basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
+  installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
+  program (`host_program`).
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

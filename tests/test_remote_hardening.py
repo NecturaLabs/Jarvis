@@ -19,7 +19,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -31,6 +31,9 @@ from jarvis.about import facts
 from jarvis.agent import Limits
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _listing(_request: httpx.Request) -> httpx.Response:
@@ -443,8 +446,9 @@ def _https_server(certificate: Path, key: Path, connections: int) -> tuple[int, 
 
 
 def test_the_ca_file_is_the_clients_tls_trust_and_a_foreign_certificate_is_refused(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch, host_program: Callable[..., Path]
 ) -> None:
+    host_program("openssl")  # makes the certificates of the test's TLS server
     served, key = _certificate(home, "served")
     other, _other_key = _certificate(home, "other")
     _resolving(monkeypatch, "127.0.0.1")
@@ -471,8 +475,9 @@ def test_the_ca_file_is_the_clients_tls_trust_and_a_foreign_certificate_is_refus
 
 
 def test_a_client_without_a_ca_does_not_trust_a_self_signed_server(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch, host_program: Callable[..., Path]
 ) -> None:
+    host_program("openssl")  # makes the certificate of the test's TLS server
     served, key = _certificate(home, "served")
     _resolving(monkeypatch, "127.0.0.1")
     port, thread = _https_server(served, key, connections=1)

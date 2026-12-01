@@ -15,6 +15,15 @@ TICKS = 100  # clock ticks per second on the fake system
 LIMITS = Limits()
 
 
+@pytest.fixture
+def systemctl(stub_program: Callable[..., Path]) -> Path:
+    """Put a `systemctl` on the path: `main_pid` looks for it before it runs the injected `run`."""
+    return stub_program("systemctl")
+
+
+pytestmark = pytest.mark.usefixtures("systemctl")
+
+
 class FakeProc:
     """A /proc tree in a temporary folder, with the files idle_check reads."""
 

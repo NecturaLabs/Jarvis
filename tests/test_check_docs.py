@@ -6,6 +6,10 @@ from pathlib import Path
 import check_docs as cd
 import pytest
 
+# The tests build and read real repositories, so they need a real git.
+pytestmark = pytest.mark.usefixtures("git")
+
+
 GOOD: dict[str, str] = {
     "AGENTS.md": "# Agents\n",
     "docs/README.md": "[Plan](plan.md) [Architecture](architecture.md) [ADRs](adr/README.md)\n",

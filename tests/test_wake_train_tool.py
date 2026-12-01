@@ -17,6 +17,10 @@ from typing import Any
 
 import pytest
 
+# The tool under test is a bash script that uses the system's tools.
+pytestmark = pytest.mark.usefixtures("shell_userland")
+
+
 TOOLS = Path(__file__).resolve().parent.parent / "tools"
 SCRIPT = TOOLS / "wake_train.sh"
 UNGATED = TOOLS / "wake_ungated.py"

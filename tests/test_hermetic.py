@@ -1,6 +1,7 @@
 """The hermetic guards in tests/conftest.py: each trips, and what must stay allowed stays."""
 
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from conftest import POSIX_UTILITIES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,6 +65,56 @@ def test_the_environment_points_at_fresh_directories(
         seen.add(directory)
     assert len(seen) == 6
     assert Path.home() == Path(os.environ["HOME"])
+
+
+def test_the_search_path_holds_only_the_utilities_and_what_the_test_places(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    folder = Path(os.environ["PATH"])  # one folder: no `:` and so no host directory
+    assert folder.is_dir()
+    assert folder.resolve().is_relative_to(tmp_path_factory.getbasetemp().resolve())
+    assert {path.name for path in folder.iterdir()} <= set(POSIX_UTILITIES)
+
+
+@pytest.mark.parametrize(
+    "name", ["git", "uv", "python3", "ls", "uwsm", "chromium", "agent-browser"]
+)
+def test_which_finds_no_program_of_the_host(name: str) -> None:
+    assert shutil.which(name) is None
+    assert shutil.which(name, path=os.environ["PATH"]) is None
+
+
+def test_a_stub_is_found_and_runs(stub_program: Callable[..., Path]) -> None:
+    stub = stub_program("uwsm", script='echo "$@" > "$HOME/args"', code=3)
+
+    assert shutil.which("uwsm") == str(stub)
+    done = subprocess.run(["uwsm", "stop"], check=False)
+    assert done.returncode == 3
+    assert (Path(os.environ["HOME"]) / "args").read_text(encoding="utf-8") == "stop\n"
+
+
+def test_a_stub_named_like_a_utility_replaces_the_link_not_the_hosts_program(
+    stub_program: Callable[..., Path],
+) -> None:
+    host = Path(os.path.realpath(shutil.which("sleep") or ""))
+    before = host.read_bytes()
+
+    stub = stub_program("sleep", code=7)
+
+    assert not stub.is_symlink()
+    assert subprocess.run(["sleep", "1"], check=False).returncode == 7
+    assert host.read_bytes() == before
+
+
+def test_a_host_program_is_found_only_once_a_test_links_it(
+    host_program: Callable[[str], Path],
+) -> None:
+    assert shutil.which("git") is None
+
+    linked = host_program("git")
+
+    assert shutil.which("git") == str(linked)
+    assert subprocess.run(["git", "--version"], check=False, capture_output=True).returncode == 0
 
 
 def test_audio_is_silent() -> None:

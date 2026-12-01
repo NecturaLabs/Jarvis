@@ -42,6 +42,25 @@ FORBIDDEN_PROGRAMS = frozenset(
         "agent-browser",
     }
 )
+# The search path the process started with, before a test replaced it: `host_program` links from it.
+_HOST_PATH = os.environ.get("PATH", "")
+# The utilities tests run as stand-in children (a player that ends at once, a microphone that
+# prints frames, a command that waits). Every host has them (`setsid` is util-linux, the rest
+# POSIX), so a test that runs one does not depend on this PC. They are the only programs a test's
+# `PATH` holds before the test places its own.
+POSIX_UTILITIES = (
+    "sh",
+    "true",
+    "false",
+    "cat",
+    "head",
+    "sleep",
+    "touch",
+    "echo",
+    "env",
+    "tr",
+    "setsid",
+)
 _LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost"})
 # Variables a test must not inherit from the owner's shell: the audio debug dump directory (every
 # `GIT_*` setting is cleared too: it would point git at the owner's repository or identity).
@@ -156,6 +175,15 @@ def _isolate_environment(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(variable, str(root / name))
     monkeypatch.setenv("PIPEWIRE_REMOTE", "/nonexistent")
     monkeypatch.setenv("PULSE_SERVER", "unix:/nonexistent")
+    # The search path is the test's own folder, with the POSIX utilities and nothing else, so
+    # `shutil.which` finds no program of the host: a test that needs one places a stub there with
+    # `stub_program`. Otherwise it passes where the program is installed and fails where it is not.
+    programs = root / "bin"
+    programs.mkdir(mode=0o700)
+    for name in POSIX_UTILITIES:
+        if (found := shutil.which(name, path=_HOST_PATH)) is not None:
+            (programs / name).symlink_to(found)
+    monkeypatch.setenv("PATH", str(programs))
     for variable in (*_DEBUG_VARIABLES, *(name for name in os.environ if name.startswith("GIT_"))):
         monkeypatch.delenv(variable, raising=False)
     # Outside `home`, which tests expect to be empty: an empty global git config and no system one.
@@ -246,6 +274,97 @@ def _guard_programs(monkeypatch: pytest.MonkeyPatch, refuse: Callable[[str | Non
         real_init(self, args, *rest, **kwargs)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", guarded_init)
+
+
+@pytest.fixture
+def stub_program(request: pytest.FixtureRequest, hermetic: list[str]) -> Callable[..., Path]:
+    """Return a function that puts a stub program on the test's `PATH`; it returns the stub's path.
+
+    `stub_program("uv")` makes `shutil.which("uv")` find a program that exits 0. `script` is the
+    stub's `sh` body, run with an empty `PATH` (so it may use only shell built-ins), and `code`
+    sets the exit status when no script is given.
+    """
+    del hermetic  # only to run after the isolation has pointed `PATH` at the test's own folder
+    if request.node.get_closest_marker("local") is not None:
+        pytest.fail("a `local` test runs on the real PC with its real programs: no stub needed")
+
+    def place(name: str, *, script: str = "", code: int = 0) -> Path:
+        folder = Path(os.environ["PATH"].split(os.pathsep)[0])
+        program = folder / name
+        program.unlink(missing_ok=True)  # a utility's link: never write through it to the host's
+        program.write_text(f"#!/bin/sh\n{script}\nexit {code}\n", encoding="utf-8")
+        program.chmod(0o700)
+        return program
+
+    return place
+
+
+@pytest.fixture
+def host_program(stub_program: Callable[..., Path]) -> Callable[..., Path]:
+    """Return a function that links a real program of the host onto the test's `PATH`.
+
+    Only for a tool a test cannot do without, such as `git` to build a repository for a test of
+    code that reads one; each such use says why. `host_program("python3", sys.executable)` links
+    the given program under that name. A program Jarvis drives is never linked (the guards would
+    refuse to start it), and a test of Jarvis's own behaviour uses `stub_program`.
+    """
+
+    def link(name: str, target: str | None = None) -> Path:
+        found = target or shutil.which(name, path=_HOST_PATH)
+        if found is None:
+            pytest.fail(f"the host has no {name!r}, which this test needs")
+        program = stub_program(name)
+        program.unlink()
+        program.symlink_to(found)
+        return program
+
+    return link
+
+
+# What the repository's own shell scripts (the git hooks, the training script) run besides `git`.
+SHELL_USERLAND = (
+    "bash",
+    "basename",
+    "chmod",
+    "cmp",
+    "cp",
+    "cut",
+    "date",
+    "dirname",
+    "grep",
+    "install",
+    "ln",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "readlink",
+    "realpath",
+    "rm",
+    "sed",
+    "sort",
+    "stat",
+    "tail",
+    "tee",
+    "uname",
+    "wc",
+)
+
+
+@pytest.fixture
+def shell_userland(host_program: Callable[..., Path]) -> None:
+    """Link `git`, `bash` and the userland the repository's own shell scripts use onto `PATH`.
+
+    For a test that runs one of those scripts: the script is the code under test, so it gets the
+    system's tools, and nothing else a test does can find them.
+    """
+    for name in ("git", *SHELL_USERLAND):
+        host_program(name)
+
+
+@pytest.fixture
+def git(host_program: Callable[..., Path]) -> Path:
+    """Put the host's `git` on the test's `PATH`, for a test that builds a real repository."""
+    return host_program("git")
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test is isolated

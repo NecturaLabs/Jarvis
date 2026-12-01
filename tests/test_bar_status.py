@@ -46,6 +46,15 @@ SCRIPT = ROOT / "tools" / "bar_status.py"
 DOC = ROOT / "docs" / "configuration.md"
 
 
+@pytest.fixture
+def python3(host_program: Callable[..., Path]) -> Path:
+    """Put an interpreter on the path: the script's `#!/usr/bin/env python3` line needs one."""
+    return host_program("python3", sys.executable)
+
+
+pytestmark = pytest.mark.usefixtures("python3")
+
+
 def reading(state: str, **fields: object) -> str:
     """Return a status reading the way the control socket sends it."""
     return json.dumps({"state": state, "paused": state == "paused", "model": "loaded", **fields})

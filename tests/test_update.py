@@ -38,7 +38,9 @@ def _commit(folder: Path, value: str) -> str:
 
 
 @pytest.fixture
-def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, str]:
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: Path) -> tuple[Path, Path, str]:
+    # A real git: the update under test fetches and resets a real clone.
+    del git
     remote = tmp_path / "remote"
     remote.mkdir()
     _git(remote, "init", "--initial-branch=main")
