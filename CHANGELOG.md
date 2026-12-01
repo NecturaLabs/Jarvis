@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `audio.transcribe_early` (on): a request is transcribed at its first pause, while Jarvis still waits for
+  the end of speech, and that transcript is used when nothing more was said, so the answer starts sooner.
+  `voice_timing` says when it was (`stt_early`).
+- `audio.transcribe_pin` (off): holds the speech model's file in memory so it is never loaded from the disk;
+  it costs the file's size in RAM and needs a locked-memory limit that large.
 - `audio.barge_in_mode = "speech"`: with headphones, speaking over Jarvis for half a second holds its speech
   without the wake word, except while another program plays audio; what you said starts the request, and
   with nothing more said the reply goes on.

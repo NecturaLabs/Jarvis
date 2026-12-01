@@ -103,7 +103,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from jarvis.app import AgentModes
-    from jarvis.audio import AppAudio, FallbackWake, Speaker, VoxtypeWatch, WakeWord
+    from jarvis.audio import AppAudio, FallbackWake, PinnedFile, Speaker, VoxtypeWatch, WakeWord
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
@@ -2335,7 +2335,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     # warm, so the first request does not wait for them.
     if jarvis.ops is not None:
         jarvis.ops.start_refresh(refresh_stop)
-    speech_model = FileWarmer(_speech_model_file(cfg.audio))
+    model_file = _speech_model_file(cfg.audio)
+    speech_model = FileWarmer(model_file)
+    pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
     mic.start()
     wakes = [wake_word(cfg), *([wake_word(cfg)] if pc_audio is not None else [])]
 
@@ -2419,6 +2421,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     finally:
         stop_requested.set()
         stopping.join()
+        if pinned is not None:
+            pinned.release()
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -2743,6 +2747,18 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         ),
         *usable,
     ]
+
+
+def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> PinnedFile | None:
+    """Hold the speech model's file in memory with `audio.transcribe_pin`; None when not held."""
+    from jarvis.audio import pin_into_memory  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    if not audio.transcribe_pin:
+        return None
+    if model_file is None:
+        log.warning("audio.transcribe_pin: Jarvis cannot tell which file this speech model is")
+        return None
+    return pin_into_memory(model_file)
 
 
 def _speech_model_file(audio: config.AudioConfig) -> Path | None:

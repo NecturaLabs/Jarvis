@@ -579,6 +579,10 @@ class AudioConfig(_Section):
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
     transcribe_short_window: bool = True  # size Whisper's window to the clip: ~5x faster
+    # Transcribe at the first pause in a request, while the end of speech is still waited for.
+    transcribe_early: bool = True
+    # Hold the speech model's file in memory (mlock) so memory pressure cannot evict it.
+    transcribe_pin: bool = False
     vocabulary_hint: bool = True
     hint_names: int = Field(default=40, ge=0, le=200)
     listen_to_pc: bool = False

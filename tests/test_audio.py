@@ -2603,3 +2603,78 @@ def test_a_cue_says_when_its_player_started() -> None:
 
     assert started == [True]
     assert speaker.take_first_audio() is None  # a cue is not the answer's first sound
+
+
+# Practices audit V-05 (b): `audio.transcribe_pin` holds the speech model's pages in memory.
+def _locked_kib() -> int:
+    for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+        if line.startswith("VmLck:"):
+            return int(line.split()[1])
+    return 0
+
+
+def test_a_pinned_file_is_locked_in_memory_until_released(tmp_path: Path) -> None:
+    model = tmp_path / "model.bin"
+    model.write_bytes(b"\x01" * 8192)
+    before = _locked_kib()
+
+    pinned = audio_module.pin_into_memory(model)
+
+    assert pinned is not None
+    assert pinned.size == 8192
+    assert _locked_kib() - before >= 8
+    pinned.release()
+    pinned.release()  # a second release does nothing
+    assert _locked_kib() == before
+
+
+class _RefusingLibc:
+    """A C library whose `mlock` fails, as it does above the locked-memory limit."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+        self.unmapped: list[tuple[int, int]] = []
+
+    def mmap(self, *_args: object) -> int:
+        self.calls.append("mmap")
+        return 4096
+
+    def mlock(self, *_args: object) -> int:
+        self.calls.append("mlock")
+        return -1
+
+    def munlock(self, *_args: object) -> int:
+        self.calls.append("munlock")
+        return 0
+
+    def munmap(self, *args: object) -> int:
+        self.unmapped.append((int(str(args[0])), int(str(args[1]))))
+        return 0
+
+
+def test_a_file_that_cannot_be_locked_is_unmapped_and_named_with_the_limit(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = tmp_path / "model.bin"
+    model.write_bytes(b"\x01" * 100)
+    libc = _RefusingLibc()
+
+    with caplog.at_level(logging.WARNING, logger="jarvis.audio"):
+        pinned = audio_module.pin_into_memory(model, libc)
+
+    assert pinned is None
+    assert libc.calls == ["mmap", "mlock"]
+    assert libc.unmapped == [(4096, 100)]
+    assert any("LimitMEMLOCK" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("kind", ["missing", "folder", "empty"])
+def test_only_a_file_with_data_is_pinned(tmp_path: Path, kind: str) -> None:
+    target = tmp_path / "model.bin"
+    if kind == "folder":
+        target.mkdir()
+    elif kind == "empty":
+        target.write_bytes(b"")
+
+    assert audio_module.pin_into_memory(target) is None

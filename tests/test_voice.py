@@ -5917,3 +5917,197 @@ def test_a_request_heard_over_held_speech_records_no_earlier_chime() -> None:
 
     (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
     assert "wake_to_cue_ms" not in timing
+
+
+# Practices audit V-05: a request is transcribed at its pause, while the end of speech is still
+# waited for, and that transcript is used only when nothing more was said.
+EARLY = CFG.model_copy(update={"end_silence_s": 0.7})
+PAUSE = [SILENCE] * 5  # past `EARLY_AFTER_S`, short of the end of speech
+END = [SILENCE] * 10  # past the end of speech
+
+
+def test_a_capture_tells_each_pause_once_and_never_the_end_itself() -> None:
+    told: list[tuple[int, float]] = []
+    frames = iter([SPEECH] * 3 + PAUSE + [SPEECH] * 2 + END)
+
+    heard = voice.capture_utterance(
+        frames,
+        Vad(),
+        EARLY,
+        on_pause=lambda samples, speech_s: told.append((len(samples), speech_s)),
+    )
+
+    first = round(voice.EARLY_AFTER_S / FRAME_S + 0.5)  # the frame the silence reaches it on
+    assert heard.reason == voice.END_OF_SPEECH
+    assert [n // FRAME for n, _ in told] == [3 + first, 3 + 5 + 2 + first]
+    assert [round(s, 2) for _, s in told] == [round(3 * FRAME_S, 2), round(5 * FRAME_S, 2)]
+
+
+def test_a_capture_tells_no_pause_when_the_silence_ends_the_request_first() -> None:
+    told: list[int] = []
+    short = CFG.model_copy(update={"end_silence_s": voice.EARLY_AFTER_S})
+
+    voice.capture_utterance(
+        iter([SPEECH] * 3 + END), Vad(), short, on_pause=lambda s, _sp: told.append(len(s))
+    )
+
+    assert told == []
+
+
+def test_a_request_transcribed_at_its_pause_is_not_transcribed_again() -> None:
+    lengths: list[int] = []
+    audit = AuditLog(None)
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        return "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *END)
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe, audit=audit))
+
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(lengths) == 1  # the early transcript was the request's own
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    assert timing["stt_early"] is True
+
+
+def test_an_early_transcript_is_dropped_when_speech_goes_on_after_its_pause() -> None:
+    lengths: list[int] = []
+    resumed = threading.Event()
+    running = [0, 0]  # now, most at once
+    lock = threading.Lock()
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        with lock:
+            lengths.append(len(samples))
+            running[0] += 1
+            running[1] = max(running)
+            first = len(lengths) == 1
+        if first:
+            resumed.wait(WAIT_S)  # still running when the owner speaks on and pauses again
+        with lock:
+            running[0] -= 1
+        return "pause" if first else "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *PAUSE, *[SPEECH] * 3, *PAUSE, resumed.set, *END)
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe))
+
+    # One transcript for the request: its own, made after the first early run was waited out.
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(lengths) == 2
+    assert lengths[1] > lengths[0]
+    assert running[1] == 1  # never two transcriptions at once
+
+
+def test_a_request_waits_for_its_early_transcript_still_running_at_the_end() -> None:
+    lengths: list[int] = []
+    ending = threading.Event()
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        ending.wait(WAIT_S)  # still running as the request ends
+        return "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *END[:-2], ending.set, *END[-2:])
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe))
+
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(lengths) == 1
+
+
+def test_an_early_transcript_after_speech_went_on_is_used_when_nothing_follows_it() -> None:
+    lengths: list[int] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        return "pause" if len(lengths) == 1 else "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *PAUSE, *[SPEECH] * 3, *END)
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe))
+
+    # The first pause's run finished before the second pause, which got its own: that one is used.
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(lengths) == 2
+
+
+def test_a_failed_early_transcript_lets_the_request_be_transcribed_on_its_own() -> None:
+    calls: list[int] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        calls.append(len(samples))
+        if len(calls) == 1:
+            msg = "voxtype failed"
+            raise AudioError(msg)
+        return "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *END)
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe))
+
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(calls) == 2
+
+
+def test_no_early_transcript_when_transcribe_early_is_off() -> None:
+    lengths: list[int] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        return "pause the music"
+
+    cfg = EARLY.model_copy(update={"transcribe_early": False})
+    mic = Mic(WAKE, *[SPEECH] * 3, *END)
+
+    _run(_loop(Agent(), mic, Speaker(), cfg=cfg, transcribe=transcribe))
+
+    ended_on = int(-(-cfg.end_silence_s // FRAME_S))  # the silent frame that ends it
+    assert lengths == [(3 + ended_on) * FRAME]  # transcribed once, at its end
+
+
+def test_an_early_transcript_is_never_used_for_a_pc_audio_request() -> None:
+    early = voice.EarlyTranscript(lambda _samples: "from the microphone")
+    mic_request = np.concatenate([SPEECH] * 3)
+    early.begin(0.0)
+    early.pause(mic_request, 0.3)
+    early.settle(voice.Utterance(mic_request, voice.END_OF_SPEECH, 0.3))
+
+    assert early.take(np.concatenate([SPEECH] * 3)) is None  # other samples, though equal
+    assert early.take(mic_request) is None  # and taken at most once
+
+
+def test_taking_an_early_transcript_waits_for_it_to_finish() -> None:
+    release = threading.Event()
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        release.wait(WAIT_S)
+        return "pause the music"
+
+    early = voice.EarlyTranscript(transcribe)
+    request = np.concatenate([SPEECH] * 3)
+    early.begin(0.0)
+    early.pause(request, 0.3)
+    early.settle(voice.Utterance(request, voice.END_OF_SPEECH, 0.3))
+    threading.Timer(0.05, release.set).start()  # still running when it is taken
+
+    assert early.take(request) == "pause the music"
+
+
+def test_a_pause_after_too_little_speech_for_the_request_is_not_transcribed_early() -> None:
+    calls: list[int] = []
+    early = voice.EarlyTranscript(lambda samples: str(calls.append(len(samples))))
+    request = np.concatenate([SPEECH] * 3)
+    early.begin(voice.MIN_FOLLOW_UP_SPEECH_S)
+    early.pause(request, voice.MIN_FOLLOW_UP_SPEECH_S - FRAME_S)
+    early.settle(voice.Utterance(request, voice.END_OF_SPEECH, 0.2))
+
+    assert early.take(request) is None
+    assert calls == []

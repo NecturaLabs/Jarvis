@@ -296,6 +296,9 @@ RESUME_AFTER_S = 2.0
 # With `audio.barge_in_mode = "speech"`, this much unbroken speech in the microphone while Jarvis
 # speaks holds the speech as the wake word does; the frames heard stay the start of the request.
 BARGE_SPEECH_S = 0.5
+# Trailing silence after which a request is transcribed early, while the end of speech is still
+# waited for (`audio.end_silence_s`); the result is used only when nothing more was said.
+EARLY_AFTER_S = 0.3
 PC_ECHO_WAIT_S = 2 * FRAME_S  # give the PC wake detector two frames to catch up to the mic
 SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speech or a line
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
@@ -303,6 +306,7 @@ PAUSED_POLL_S = 1.0  # how often a paused PC-audio watcher looks whether Jarvis 
 SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
 SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
+END_OF_SPEECH = "end of speech"  # why a capture that ended on trailing silence ended
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still loading the model."
 # After the first working line (`audio.working_line_s`), the seconds from one line to the next
@@ -541,17 +545,106 @@ class _MicWake:
     echoed: bool = False
 
 
+class EarlyTranscript:
+    """Transcribes a request at its last pause, while the end of speech is still waited for.
+
+    `pause` is `capture_utterance`'s `on_pause`: it starts a transcription unless one is still
+    running (at most one at a time) or the speech so far is too short for a request (`begin`).
+    `settle` keeps the result for the capture only when the request ended on the silence of the
+    pause it was made at; `take` hands it over once. Whatever is not taken is never used, so a
+    request gets one transcript: this one or its own.
+    """
+
+    def __init__(self, transcribe: Callable[[NDArray[np.int16]], str]) -> None:
+        """Transcribe with `transcribe`, which may raise `AudioError`."""
+        super().__init__()
+        self._transcribe = transcribe
+        self._min_speech_s = 0.0
+        self._lock = threading.Lock()
+        self._last = 0  # the frames heard at the capture's last pause
+        self._run: tuple[int, threading.Thread, list[str | AudioError]] | None = None
+        self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
+
+    def begin(self, min_speech_s: float) -> None:
+        """Start a capture whose request needs at least `min_speech_s` of speech."""
+        with self._lock:
+            self._min_speech_s, self._last = min_speech_s, 0
+
+    def pause(self, samples: NDArray[np.int16], speech_s: float) -> None:
+        """Start transcribing `samples`, the speech so far, unless one runs or it is too short."""
+        with self._lock:
+            self._last = len(samples)
+            running = self._run is not None and self._run[1].is_alive()
+            if running or speech_s < self._min_speech_s:
+                return
+            out: list[str | AudioError] = []
+            thread = threading.Thread(
+                target=self._work, args=(samples, out), name="jarvis-stt-early", daemon=True
+            )
+            self._run = (len(samples), thread, out)
+            thread.start()
+
+    def _work(self, samples: NDArray[np.int16], out: list[str | AudioError]) -> None:
+        try:
+            out.append(self._transcribe(samples))
+        except AudioError as exc:
+            out.append(exc)
+
+    def settle(self, heard: Utterance) -> None:
+        """Keep the early result for `heard` when nothing was said after the pause it is from."""
+        with self._lock:
+            run = self._run
+            ended = heard.reason == END_OF_SPEECH and heard.samples is not None
+            self._ready = (
+                heard.samples if ended and run is not None and run[0] == self._last else None
+            )
+            self._last = 0
+
+    def take(self, samples: NDArray[np.int16]) -> str | None:
+        """Return the early transcript of `samples`, waiting for it; None when there is none.
+
+        A transcription made for other speech is waited out and dropped, so two never run at
+        once.
+        """
+        with self._lock:
+            run, ready = self._run, self._ready
+            self._run = self._ready = None
+        if run is None:
+            return None
+        run[1].join()
+        if ready is not samples or not run[2] or isinstance(run[2][0], AudioError):
+            return None  # a failed early run: the request is transcribed again on its own
+        return run[2][0]
+
+
 def _same_wake(first: float | None, second: float) -> bool:
     return first is not None and abs(first - second) <= WAKE_DEDUPE_S
 
 
-def capture_utterance(
+@dataclass(slots=True)
+class _Pause:
+    """Tells `capture_utterance`'s `on_pause` once in each run of trailing silence."""
+
+    call: Callable[[NDArray[np.int16], float], None] | None
+    end_s: float  # the silence that ends the request: no pause is told then
+    told: bool = False
+
+    def after(self, silent_s: float, kept: list[NDArray[np.int16]], speech_s: float) -> None:
+        if not silent_s:
+            self.told = False
+        elif self.call is not None and not self.told and EARLY_AFTER_S <= silent_s < self.end_s:
+            self.told = True
+            self.call(np.concatenate(kept), speech_s)
+
+
+def capture_utterance(  # ruff: ignore[too-many-arguments] - the capture's settings and its pause hook
     frames: Iterator[NDArray[np.int16]],
     vad: _Vad,
     cfg: AudioConfig,
     *,
     lead_frames: int = 0,
     wake_window_s: float = 0.0,
+    on_pause: Callable[[NDArray[np.int16], float], None] | None = None,
 ) -> Utterance:
     """Collect speech until trailing silence, a no-speech timeout or the length cap.
 
@@ -564,6 +657,11 @@ def capture_utterance(
     `PRE_ROLL_FRAMES` from before speech are kept, none of them the tail's. When speech
     starts immediately, keep listening through `wake_window_s` before ending on silence,
     since that first speech may still be the wake phrase.
+
+    `on_pause` is told the speech so far, and its `speech_s`, each time trailing silence first
+    reaches `EARLY_AFTER_S` (and before it ends the request), so the request can be transcribed
+    while the end is still being waited for. When the request then ends on that silence, nothing
+    was said after the last pause it was told of.
     """
     vad.reset()
     kept: list[NDArray[np.int16]] = []
@@ -573,6 +671,7 @@ def capture_utterance(
     waited_s = 0.0
     speech_s = 0.0
     earliest_end_s = 0.0
+    pause = _Pause(on_pause, cfg.end_silence_s)
     exit_threshold = cfg.vad_exit_threshold
     for number, frame in enumerate(frames):
         probability = vad.speech_probability(frame)
@@ -596,8 +695,9 @@ def capture_utterance(
             continue
         kept.append(frame)
         silent_s = 0.0 if probability >= exit_threshold else silent_s + FRAME_S
+        pause.after(silent_s, kept, speech_s)
         if silent_s >= cfg.end_silence_s and (number + 1) * FRAME_S >= earliest_end_s:
-            return Utterance(np.concatenate(kept), "end of speech", speech_s)
+            return Utterance(np.concatenate(kept), END_OF_SPEECH, speech_s)
         if len(kept) * FRAME_S >= cfg.max_utterance_s:
             return Utterance(np.concatenate(kept), "length cap", speech_s)
     return Utterance(np.concatenate(kept) if kept else None, "stream ended", speech_s)
@@ -717,6 +817,7 @@ class VoiceLoop:
         self._cfg = cfg
         self._transcribe = transcribe
         self._transcribe_answer = transcribe_answer or transcribe
+        self._early = EarlyTranscript(transcribe)
         self._prewarm = prewarm
         self._pc = pc
         self._names = tuple(names)
@@ -1026,7 +1127,9 @@ class VoiceLoop:
 
         timeout_s = min(self._cfg.no_speech_timeout_s, RESUME_AFTER_S)
         cfg = self._cfg.model_copy(update={"no_speech_timeout_s": timeout_s})
-        heard = capture_utterance(until_dictation(), self._vad, cfg, lead_frames=lead)
+        heard = self._capture_request(
+            until_dictation(), cfg, lead=lead, min_speech_s=MIN_REQUEST_SPEECH_S
+        )
         chiming.join()
         if dictated[0]:
             self._note_dictation_ignored(
@@ -1516,7 +1619,9 @@ class VoiceLoop:
         self._wake.reset()
         while (left_s := window_s - window.read * FRAME_S) > 0:
             cfg = self._cfg.model_copy(update={"no_speech_timeout_s": left_s})
-            heard = capture_utterance(self._window_frames(window), self._vad, cfg)
+            heard = self._capture_request(
+                self._window_frames(window), cfg, min_speech_s=MIN_FOLLOW_UP_SPEECH_S
+            )
             if window.slept:
                 log.info("the PC slept in the follow-up window; it is over")
                 return None, None
@@ -1528,6 +1633,29 @@ class VoiceLoop:
                 return None, heard.samples
             log.info("dropped %.2f s of speech in the follow-up window: too short", heard.speech_s)
         return None, None
+
+    def _capture_request(
+        self,
+        frames: Iterator[NDArray[np.int16]],
+        cfg: AudioConfig,
+        *,
+        lead: int = 0,
+        min_speech_s: float,
+    ) -> Utterance:
+        """Capture a request at the microphone, transcribing it early when it may."""
+        early = self._early if self._cfg.transcribe_early else None
+        if early is not None:
+            early.begin(min_speech_s)
+        heard = capture_utterance(
+            frames,
+            self._vad,
+            cfg,
+            lead_frames=lead,
+            on_pause=None if early is None else early.pause,
+        )
+        if early is not None:
+            early.settle(heard)
+        return heard
 
     def _window_frames(self, window: _Window) -> Iterator[NDArray[np.int16]]:
         """The mic's frames until the window is stopped, paused, slept through or woken."""
@@ -1669,7 +1797,9 @@ class VoiceLoop:
                     return
                 yield frame
 
-        heard = capture_utterance(until_dictation(), self._vad, cfg, lead_frames=lead)
+        heard = self._capture_request(
+            until_dictation(), cfg, lead=lead, min_speech_s=MIN_REQUEST_SPEECH_S
+        )
         if dictated[0] or self._dictating() is True:
             # The owner's own dictation started meanwhile: what was said is going into it.
             self._note_dictation_ignored(
@@ -1754,7 +1884,8 @@ class VoiceLoop:
         heard_mono = time.monotonic()
         self._speaker.take_first_audio()  # a greeting before the request is not its answer
         try:
-            text = self._transcribe(samples)
+            early = self._early.take(samples)
+            text = self._transcribe(samples) if early is None else early
         except AudioError as exc:
             log.warning("transcription failed: %s", exc)
             if origin is Origin.OWNER_SPEECH and not follow_up:
@@ -1807,9 +1938,10 @@ class VoiceLoop:
                 first=(first, first_audio),
                 wake_at=wake_at,
                 follow_up=follow_up,
+                early=early is not None,
             )
 
-    def _record_timing(
+    def _record_timing(  # ruff: ignore[too-many-arguments] - the request's timings, each its own
         self,
         seconds: tuple[float, float, float],
         *,
@@ -1817,12 +1949,14 @@ class VoiceLoop:
         first: tuple[float | None, float | None],
         wake_at: float | None,
         follow_up: bool,
+        early: bool = False,
     ) -> None:
         """Audit a spoken request's timing as numbers only (`voice_timing`).
 
         `seconds` are the capture, transcription and agent seconds; `heard_at` is when the
         capture ended, on `time.perf_counter` and on `time.monotonic` (the speaker's clock);
-        `first` is when the first words were queued and when the first sound played, on each.
+        `first` is when the first words were queued and when the first sound played, on each;
+        `early` says the transcript was made at a pause before the end of speech.
         """
         if self._audit is None:
             return
@@ -1834,6 +1968,7 @@ class VoiceLoop:
             "agent_s": round(agent_s, 3),
             "spoken_s": round(time.perf_counter() - heard_at[0], 3),
             "follow_up": follow_up,
+            "stt_early": early,  # the transcript was made at a pause, before the end of speech
         }
         if wake_at is not None and self._cue_at is not None:
             timing["wake_to_cue_ms"] = round((self._cue_at - wake_at) * 1000)
