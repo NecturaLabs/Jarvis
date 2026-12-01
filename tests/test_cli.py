@@ -4778,6 +4778,89 @@ def test_forget_is_refused_while_jarvis_runs_and_deletes_nothing(
     assert conversation.exists()
 
 
+def test_forget_is_refused_while_the_model_server_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+
+    def unit_state(unit: str) -> str:
+        return "active" if unit == cli.STRATA_UNIT else "inactive"
+
+    monkeypatch.setattr(cli, "_unit_state", unit_state)
+    asked = _typed(monkeypatch, "forget everything")
+
+    assert main(["forget", "--everything"]) == 2
+
+    assert "the model server is writing its log" in capsys.readouterr().err
+    assert asked == []
+    assert conversation.exists()
+
+
+def test_forget_is_refused_while_a_foreground_jarvis_run_holds_the_voice_lock(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)  # no unit: the voice loop runs in a terminal
+    asked = _typed(monkeypatch, "forget everything")
+    lock = cli.voice_service_lock()
+    assert lock is not None
+
+    try:
+        assert main(["forget", "--everything"]) == 2
+    finally:
+        os.close(lock)
+
+    assert "the voice service would write it all again" in capsys.readouterr().err
+    assert asked == []
+    assert conversation.exists()
+
+
+def test_forget_is_refused_while_a_request_is_being_answered(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A `jarvis ask`, a `jarvis acp` request, a chat or a voice one holds this mark.
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+    asked = _typed(monkeypatch, "forget everything")
+
+    with modes.Answering():
+        assert main(["forget", "--everything"]) == 2
+
+    assert "a request is being answered" in capsys.readouterr().err
+    assert asked == []
+    assert conversation.exists()
+
+
+def _locks_are_free() -> bool:
+    chat, voice = cli.chat_window_lock(), cli.voice_service_lock()
+    for fd in (chat, voice):
+        if fd is not None:
+            os.close(fd)
+    return chat is not None and voice is not None
+
+
+@pytest.mark.parametrize(("typed", "code"), [("no", 1), ("forget everything", 0)])
+def test_forget_lets_go_of_its_locks_once_it_is_done_or_declined(
+    typed: str, code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch, typed)
+
+    assert main(["forget", "--everything"]) == code
+
+    assert _locks_are_free()
+
+
+def test_forget_lets_go_of_its_locks_when_it_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _keep_something()
+    _stopped(monkeypatch, "active")
+
+    assert main(["forget", "--everything"]) == 2
+
+    assert _locks_are_free()
+
+
 def test_forget_is_refused_while_a_chat_window_is_open(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

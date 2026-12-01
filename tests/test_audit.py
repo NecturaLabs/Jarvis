@@ -1,5 +1,6 @@
 """The audit log: private, one ASCII JSON line per event, bounded, never why a turn fails."""
 
+import ast
 import contextlib
 import fcntl
 import hashlib
@@ -545,3 +546,62 @@ def test_a_secret_is_masked_before_it_is_digested() -> None:
         log.events[0]["text_sha256"]
         != hashlib.sha256(("key sk-proj-" + "a1" * 20).encode()).hexdigest()
     )
+
+
+# --- digest mode cannot silently leak ---------------------------------------------------------
+
+SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "jarvis"
+# The writers that build an `AuditLog` without `privacy`, by (file, function), and the files whose
+# events they write: none of those events carries words, so digest mode and the days kept lose
+# nothing here (the days kept still apply to them when Jarvis starts).
+NO_PRIVACY = {
+    ("update.py", "_logged"): ("update.py",),
+    ("pluginsync.py", "_update"): ("pluginsync.py",),
+    ("pluginsync.py", "_install"): ("pluginsync.py",),
+    ("pluginsync.py", "_uninstall"): ("pluginsync.py",),
+    ("ramguard.py", "refusal"): ("ramguard.py",),
+    ("cli.py", "_back_when_idle"): ("strataguard.py",),
+}
+
+
+def _enclosing_calls(path: pathlib.Path, name: str) -> list[tuple[ast.Call, str]]:
+    """Return the calls of `name` in a source file, each with the function it is in."""
+    found: list[tuple[ast.Call, str]] = []
+
+    def walk(node: ast.AST, function: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            inside = child.name if isinstance(child, ast.FunctionDef) else function
+            if isinstance(child, ast.Call):
+                called = child.func
+                if (isinstance(called, ast.Name) and called.id == name) or (
+                    isinstance(called, ast.Attribute) and called.attr == name
+                ):
+                    found.append((child, function))
+            walk(child, inside)
+
+    walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    return found
+
+
+def test_every_audit_log_writer_either_gets_the_privacy_setting_or_writes_no_words() -> None:
+    bare: set[tuple[str, str]] = set()
+    for path in sorted(SOURCE.rglob("*.py")):
+        if path.name in {"audit.py", "privacy.py"}:
+            continue
+        for call, function in _enclosing_calls(path, "AuditLog"):
+            if "privacy" not in {keyword.arg for keyword in call.keywords}:
+                bare.add((path.name, function))
+
+    assert bare == set(NO_PRIVACY), (
+        "an AuditLog without `privacy` must be listed, and listed ones must still be bare"
+    )
+
+
+def test_the_writers_without_the_privacy_setting_record_no_words() -> None:
+    words = {*audit.TEXT_FIELDS, audit.ARGS_FIELD}
+    for files in set(NO_PRIVACY.values()):
+        for name in files:
+            for call, function in _enclosing_calls(SOURCE / name, "record"):
+                keywords = {keyword.arg for keyword in call.keywords}
+                assert None not in keywords, (name, function, "record(**fields) could hide words")
+                assert not keywords & words, (name, function, keywords & words)

@@ -7,6 +7,7 @@ per-request timings (no request text) go to the journal.
 
 import contextlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -231,6 +232,8 @@ def strata_ready_file() -> Path:
     """Return where the Strata service writes its instance record."""
     return paths.state_dir() / "strata-ready.json"
 
+
+log = logging.getLogger(__name__)
 
 READER = "strata-vision"  # Strata's picture reader on the processor, in each engine folder
 READER_THREADS_CAP = 16
@@ -839,9 +842,21 @@ def write_strata_profile(config: Config) -> Path:
     seed_expert_profile(config)
     private_folder(path.parent)
     _write_if_changed(path, json.dumps(profile, indent=1) + "\n", 0o600)
-    private_folder(paths.strata_log_file().parent)
-    ensure_private_file(paths.strata_log_file())  # a log made before this was 0644
+    _private_log(paths.strata_log_file())
     return path
+
+
+def _private_log(log_file: Path) -> None:
+    """Make the model's log private, one made before this was 0644; a log that cannot be is said.
+
+    A log that is a link, or a file that cannot be opened, was served before it was made private:
+    setup goes on and says so.
+    """
+    try:
+        private_folder(log_file.parent)
+        ensure_private_file(log_file)
+    except OSError as exc:
+        log.warning("the model log %s could not be made private: %s", log_file, exc)
 
 
 def strata_bin(config: Config) -> str:

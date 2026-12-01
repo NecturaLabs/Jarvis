@@ -1,6 +1,7 @@
 """The Strata profile and systemd units: their text, their quoting and how they are written."""
 
 import json
+import logging
 import stat
 import sys
 from pathlib import Path
@@ -1054,3 +1055,22 @@ def test_the_model_log_is_made_private_before_the_server_writes_it(tmp_path: Pat
 def test_unit_files_keep_the_usual_mode(tmp_path: Path) -> None:
     for unit in services.write_units(_config(tmp_path), tmp_path / "strata.env"):
         assert stat.S_IMODE(unit.stat().st_mode) == 0o644
+
+
+def test_a_model_log_that_is_a_link_does_not_stop_setup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A log the owner linked elsewhere worked before the log was made private: it still does.
+    cfg = _config(tmp_path)
+    elsewhere = tmp_path / "elsewhere.log"
+    elsewhere.write_text("kept\n", encoding="utf-8")
+    elsewhere.chmod(0o644)
+    paths.strata_log_file().parent.mkdir(parents=True)
+    paths.strata_log_file().symlink_to(elsewhere)
+
+    with caplog.at_level(logging.WARNING):
+        path = services.write_strata_profile(cfg)
+
+    assert path.is_file()
+    assert "could not be made private" in caplog.text
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o644

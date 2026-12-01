@@ -2,7 +2,6 @@
 
 import contextlib
 import logging
-import os
 import shlex
 import shutil
 import stat
@@ -153,7 +152,6 @@ class Kept:
 
     what: str
     places: tuple[Path, ...]
-    truncate: bool = False  # a log a running program has open: emptied, not removed
 
 
 def _with_lock(path: Path) -> tuple[Path, Path]:
@@ -206,16 +204,14 @@ def kept() -> list[Kept]:
             ),
         ),
         Kept("your Spotify login", _with_lock(paths.spotify_token_file())),
-        Kept("the model server's log", (paths.strata_log_file(),), truncate=True),
+        Kept("the model server's log", (paths.strata_log_file(),)),
     ]
 
 
 def present(items: Iterable[Kept] | None = None) -> list[Kept]:
     """Return `kept()` with the places that are not there left out, and the kinds with none."""
     found = [
-        Kept(
-            item.what, tuple(p for p in item.places if p.exists() or p.is_symlink()), item.truncate
-        )
+        Kept(item.what, tuple(p for p in item.places if p.exists() or p.is_symlink()))
         for item in (kept() if items is None else items)
     ]
     return [item for item in found if item.places]
@@ -224,15 +220,16 @@ def present(items: Iterable[Kept] | None = None) -> list[Kept]:
 def forget_everything() -> tuple[list[str], list[str]]:
     """Delete everything `kept` lists; return what was deleted and what could not be.
 
-    A folder goes with what is in it, a link is removed and never followed. A log a running
-    program may have open is emptied in place. Every kind is tried even when one fails.
+    A folder goes with what is in it, a link is removed and never followed. Every kind is tried
+    even when one fails. Nothing may be writing: `jarvis forget` refuses while Jarvis or the
+    model server runs, so the model's log has no writer to lose it to.
     """
     deleted: list[str] = []
     failed: list[str] = []
     for item in present():
         try:
             for place in item.places:
-                _delete(place, truncate=item.truncate)
+                _delete(place)
         except OSError as exc:
             failed.append(f"{item.what}: {exc}")
         else:
@@ -240,11 +237,8 @@ def forget_everything() -> tuple[list[str], list[str]]:
     return deleted, failed
 
 
-def _delete(path: Path, *, truncate: bool) -> None:
+def _delete(path: Path) -> None:
     if path.is_symlink() or path.is_file():
-        if truncate and not path.is_symlink():
-            os.truncate(path, 0)
-        else:
-            path.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
     elif path.is_dir():
         shutil.rmtree(path)

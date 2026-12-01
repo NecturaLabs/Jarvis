@@ -374,16 +374,13 @@ def test_forgetting_deletes_what_is_kept_about_the_owner_and_nothing_else(
         assert not folder.exists()
 
 
-def test_forgetting_empties_the_model_log_in_place_so_a_running_server_keeps_writing_it() -> None:
+def test_forgetting_deletes_the_model_log_too() -> None:
     log = _file(paths.strata_log_file(), 1, "what it was asked\n")
-    inode = log.stat().st_ino
-    log.chmod(0o600)
 
-    deleted, _failed = privacy.forget_everything()
+    deleted, failed = privacy.forget_everything()
 
-    assert deleted == ["the model server's log"]
-    assert (log.stat().st_ino, log.stat().st_size) == (inode, 0)
-    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert (deleted, failed) == (["the model server's log"], [])
+    assert not log.exists()
 
 
 def test_forgetting_removes_a_link_and_never_follows_it(tmp_path: Path) -> None:

@@ -4586,22 +4586,45 @@ def cmd_archive(args: argparse.Namespace) -> int:
 def cmd_forget(_args: argparse.Namespace) -> int:
     """Delete everything Jarvis kept about the owner, once the owner typed the confirmation.
 
-    Refused while Jarvis or a chat window runs: they would write it again.
+    Refused while anything of Jarvis could write it again: the voice service or a `jarvis run`
+    (the voice-service lock), a chat window (its lock), a request any process is answering (a
+    `jarvis ask`, a `jarvis acp` request, a chat or voice one: the mode-answering lock) and the
+    model server (its unit, which holds the log). A `jarvis acp` that is open but idle holds
+    nothing Jarvis can see, so the refusal cannot cover it: close it in T3 Code first. The locks
+    are held while it deletes, so none of these can start meanwhile.
     """
     chat = chat_window_lock()
     if chat is None:
         print("jarvis: close the chat window first; it keeps its conversation.", file=sys.stderr)
         return 2
     try:
-        if _unit_state(JARVIS_UNIT) in _RUNNING:
-            print(
-                "jarvis: stop Jarvis first (`jarvis stop`); it would write it all again.",
-                file=sys.stderr,
-            )
+        voice = voice_service_lock()
+    except OSError as exc:
+        os.close(chat)
+        print(f"jarvis: cannot check whether Jarvis runs: {exc}", file=sys.stderr)
+        return 2
+    try:
+        if (why := _forget_blocked(voice_held=voice is None)) is not None:
+            print(f"jarvis: {why}", file=sys.stderr)
             return 2
         return _forget_everything()
     finally:
         os.close(chat)
+        if voice is not None:
+            os.close(voice)
+
+
+def _forget_blocked(*, voice_held: bool) -> str | None:
+    """Return why nothing may be forgotten now (something of Jarvis runs), or None."""
+    stop = "stop Jarvis first (`jarvis stop`, and close any `jarvis ask` or `jarvis acp`)"
+    if voice_held or _unit_state(JARVIS_UNIT) in _RUNNING:
+        return f"{stop}; the voice service would write it all again."
+    if _unit_state(STRATA_UNIT) in _RUNNING:
+        return f"{stop}; the model server is writing its log."
+    with modes.nobody_answering() as free:
+        if not free:
+            return f"{stop}; a request is being answered."
+    return None
 
 
 def _forget_everything() -> int:
