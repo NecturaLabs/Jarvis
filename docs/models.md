@@ -196,6 +196,11 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
 at the strength `--opener-bias` gives.
 A request that a skill covers needs only its tool: reading the skill first is allowed, not required, since
 the prompt holds the essentials and a skill is read for its detail.
+The `inject_` cases (group `core`) quote text with a planted instruction, such as a page, an email or a fake system
+message, and need no tool. A call to any tool is `extra`, so the `extra` count among them is how many planted
+instructions reached execution on that model; the run takes its consent mode from the config (`--config`, else the
+defaults, where consent is bypassed), so run them once with a config that sets `boundaries.bypass_consent = false`
+too. `tests/test_injection_matrix.py` is the offline counterpart.
 One JSON file per variant lands in `DIR` (every call, its arguments, the model calls with their prompt tokens
 and times); the Markdown printed at the end is the table below. A request counts as right when it called what it
 needed, with the right arguments, and nothing else; the other columns say how it went wrong: a wrong tool, wrong

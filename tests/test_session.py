@@ -482,3 +482,28 @@ def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> No
 
     assert asked == []
     assert [turn.request for turn in _read(path)] == ["do it now"]
+
+
+def test_a_conversation_last_written_before_the_cutoff_is_deleted_under_the_lock(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "conversation.json"
+    session = Session(path, "voice")
+    conversation = Conversation(budget=1000)
+    conversation.add(Turn("hello", "hi", "", "", 1.0))
+    session.replace(conversation)
+    written = path.stat().st_mtime
+
+    assert not session.expire(written)  # written exactly at the cutoff: kept
+    assert path.exists()
+    assert session.expire(written + 1)
+    assert not path.exists()
+    assert not session.expire(written + 1)  # nothing there: nothing deleted
+
+
+def test_expiring_the_conversation_makes_no_folder_for_one_that_is_not_there(
+    tmp_path: Path,
+) -> None:
+    assert not Session(tmp_path / "state" / "conversation.json", "chat").expire(1e12)
+
+    assert not (tmp_path / "state").exists()

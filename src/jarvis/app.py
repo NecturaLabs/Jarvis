@@ -19,6 +19,7 @@ from jarvis import (
     osskills,
     paths,
     plugins,
+    privacy,
     ramguard,
     replyguard,
     services,
@@ -89,7 +90,7 @@ from jarvis.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, PersonaConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, PersonaConfig, PrivacyConfig
     from jarvis.model import ModelStatus
     from jarvis.voices import VoiceControl
 
@@ -1304,12 +1305,12 @@ def overrides_below_floor(config: Config, spotify: list[Operation]) -> dict[str,
 
 def chat_pictures() -> PictureCache:
     """Return where the chat keeps the pictures it shows (0600, the newest 50)."""
-    return PictureCache(paths.state_dir() / "chat-pictures")
+    return PictureCache(paths.chat_pictures_dir())
 
 
 def chat_memory_file() -> Path:
     """Return where the chat keeps its conversation between sessions."""
-    return paths.state_dir() / "chat-conversation.json"
+    return paths.chat_conversation_file()
 
 
 def action_rate(config: Config) -> ActionRate:
@@ -1481,12 +1482,15 @@ def _check_overrides(config: Config, operations: list[Operation]) -> None:
         raise SetupError(msg)
 
 
-def _tagged_audit(via: str | None, session: str) -> AuditLog:
-    """Return the audit log whose events say where requests come from and which window."""
+def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> AuditLog:
+    """Return the audit log whose events say where requests come from and which window.
+
+    It keeps events as `[privacy]` says: for how long, and as words or as digests.
+    """
     tags = {"via": via} if via else {}
     if session:
         tags["session"] = session
-    return AuditLog(audit_file(), tags=tags or None)
+    return AuditLog(audit_file(), tags=tags or None, privacy=privacy)
 
 
 def _screen_watch(audit: AuditLog) -> ScreenWatch:
@@ -1533,9 +1537,10 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     if mode is not None:
         units = None
     config, key, model = _agent_model(config)
+    privacy.expire_kept(config.privacy)
     ops = _spotify_ops(config)
     available = ops.operations()
-    audit = _tagged_audit(via, session)
+    audit = _tagged_audit(via, session, config.privacy)
     _check_overrides(config, available)
     channel: Channel = "chat" if via in WRITTEN else "voice"
     from jarvis.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module

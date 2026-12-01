@@ -14,16 +14,48 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def _make_folders(folder: Path) -> None:
+    """Make `folder` and any missing folders above it, each 0700."""
+    missing: list[Path] = []
+    for candidate in (folder, *folder.parents):
+        if candidate.is_dir():
+            break
+        missing.append(candidate)
+    # `parents=True` would give the folders above the last one the default mode.
+    for candidate in reversed(missing):
+        candidate.mkdir(mode=0o700, exist_ok=True)
+
+
+def private_folder(folder: Path) -> None:
+    """Make `folder` exist and be private: made 0700, and narrowed to 0700 when it is wider.
+
+    A folder that belongs to someone else is left as it is.
+    """
+    _make_folders(folder)
+    status = folder.stat()
+    if status.st_uid == os.geteuid() and stat.S_IMODE(status.st_mode) & 0o077:
+        folder.chmod(0o700)
+
+
+def ensure_private_file(path: Path) -> None:
+    """Make sure the file at `path` exists and only its owner can use it (0600).
+
+    A missing file is created empty, so whoever writes it later (a server logging there) finds
+    it private; a wider one of your own is narrowed. A link is never followed: it is an `OSError`,
+    as is a file that cannot be made or opened.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        status = os.fstat(fd)
+        if status.st_uid == os.geteuid() and stat.S_IMODE(status.st_mode) & 0o077:
+            os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+
+
 def write_private(path: Path, data: str) -> None:
     """Write `data` to `path` atomically with mode 0600, making any missing folders 0700."""
-    missing: list[Path] = []
-    for folder in (path.parent, *path.parent.parents):
-        if folder.is_dir():
-            break
-        missing.append(folder)
-    # `parents=True` would give the folders above the last one the default mode.
-    for folder in reversed(missing):
-        folder.mkdir(mode=0o700, exist_ok=True)
+    _make_folders(path.parent)
     write_atomic(path, data, 0o600)
 
 

@@ -7,7 +7,7 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 
 | What | Where (default) | Set by |
 |---|---|---|
-| Config file | `~/.config/jarvis/config.toml` (`$XDG_CONFIG_HOME/jarvis/`) | `jarvis setup`, `jarvis pc-audio`, or by hand |
+| Config file | `~/.config/jarvis/config.toml` (`$XDG_CONFIG_HOME/jarvis/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvis setup`, `jarvis pc-audio`, or by hand |
 | Strata profile (generated) | `~/.config/jarvis/strata-profile.json` | `jarvis setup` |
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
 | Your own skills | `~/.config/jarvis/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvis restart` or chat window |
@@ -22,6 +22,12 @@ means all defaults. An unknown key, an out-of-range value, a malformed file or a
 `schema_version` other than `1` is an error that names the file and key; `jarvis` exits with status 2.
 Paths and names may not contain control characters, because they are written into systemd units.
 
+The config file names your apps, folders and accounts, so Jarvis keeps it private: every save, `jarvis setup`
+and each start of the voice service make `~/.config/jarvis` 0700 and the files Jarvis keeps in it
+(`config.toml`, `strata-profile.json`, `voxtype.toml`) 0600, and `strata.log` 0600, whatever an older version
+left. `jarvis doctor` fails with the `chmod` command to run when other users can still read any of them. Your
+own skills in `skills/` are yours: Jarvis never changes their modes.
+
 The service log (`jarvis logs`) is at INFO: what Jarvis heard, each wake word's score, what it decided
 and why, and any warnings. The environment variable `JARVIS_LOG_LEVEL` sets another level. `DEBUG`
 adds each request's sound levels and timings. Set it for the service with
@@ -34,7 +40,7 @@ Jarvis uses are left out at every level; their warnings and errors still show.
 Jarvis reads the file when a command starts, so `jarvis ask`, `status`, `unload` and `doctor` always see the
 current file. The running voice service reads it once, when it starts.
 
-- `audio`, `persona`, `boundaries`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
+- `audio`, `persona`, `boundaries`, `privacy`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
   run `jarvis restart`.
 - `strata` keys: run `jarvis restart`. It writes Strata's profile and unit from the config, restarts
   Strata when either changed since Strata started, and otherwise leaves a running Strata, and its loaded
@@ -486,7 +492,8 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
   watches `app.slice` on Omarchy, killed the app reclaiming hardest beside it, such as a terminal or a game.
   `MemoryHigh`, `MemoryMax` and the memory check still limit the server.
 - The voice service keeps your session's umask, so a file the file tools write at your request gets the
-  mode it asks for (0644, a folder 0755).
+  mode it asks for (0644, a folder 0755). It needs no `UMask` for its own files: Jarvis writes each of them
+  private on purpose (0600, folders 0700), and the model server, which writes nothing for you, has `UMask=0077`.
 - A program you ask Jarvis to open (`open_app`) is started by Hyprland, not by the voice service, so
   it does not inherit these settings.
 - Not set, each for a reason: `ProtectKernelModules=` and `ProtectKernelLogs=` on the voice service (in a user
@@ -1136,6 +1143,15 @@ and so do the operations that send words off the PC (`web_search`, `reddit_searc
 `time_now` for a named place), so a file's contents cannot leave in a search without you seeing it.
 With `boundaries.bypass_consent` on (the default) none of these questions is asked, which is why the
 hidden files under home stay shut unless you open them.
+
+## `[privacy]`: what is kept, and for how long
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the typed history, the shown pictures and the output recordings. Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
+| `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
+
+`jarvis forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
 ## `[boundaries]`: whether Jarvis asks first
 

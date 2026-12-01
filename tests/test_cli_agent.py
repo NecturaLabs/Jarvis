@@ -112,11 +112,15 @@ def test_a_failed_command_says_so_and_carries_its_errors(
     assert any("no_such_tool" in line for line in answer["errors"])
 
 
-@pytest.mark.parametrize("command", ["acp", "chat", "logs", "run", "spotify-login"])
+@pytest.mark.parametrize(
+    "argv",
+    [["acp"], ["chat"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
+    ids=["acp", "chat", "logs", "run", "spotify-login", "forget"],
+)
 def test_an_interactive_command_refuses_the_agent_format(
-    command: str, capsys: pytest.CaptureFixture[str]
+    argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main([command, "--agent"]) == 2
+    assert main([*argv, "--agent"]) == 2
 
     answer = _answer(capsys)
     assert answer["ok"] is False

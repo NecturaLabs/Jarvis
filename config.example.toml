@@ -297,6 +297,14 @@ push_to_t3 = false
 t3_command = "t3"
 t3_provider = ""
 
+# How long Jarvis keeps what it recorded: the audit log, conversations, the chat archive, T3 Code's
+# sessions, shown pictures, typed history and output recordings. Older ones are deleted when Jarvis
+# starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove them.
+# audit_text "full" logs what was said and done in words; "digest" logs only the length and SHA-256.
+[privacy]
+keep_days = 30
+audit_text = "full"
+
 [boundaries]
 # true: act without asking (deny still refuses); false: ask for a yes first. `jarvis consent ask|bypass`.
 bypass_consent = true

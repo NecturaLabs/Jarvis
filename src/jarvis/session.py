@@ -125,6 +125,27 @@ class Session:
         with self._locked():
             self._write(mine)
 
+    def expire(self, cutoff: float) -> bool:
+        """Delete the shared conversation when its file was last written before `cutoff`.
+
+        Return whether it was deleted. The file's own time says when either side last wrote it, so
+        a conversation either side still uses is never deleted. Done under the lock, and a file
+        that is not there, or cannot be deleted, is no error.
+        """
+        if not self._path.exists():
+            return False
+        with self._locked():
+            try:
+                if self._path.stat().st_mtime >= cutoff:
+                    return False
+                self._path.unlink()
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                log.warning("the old shared conversation could not be deleted: %s", exc)
+                return False
+            return True
+
     def adopt(self, earlier: Path) -> None:
         """Make the conversation saved in `earlier` the session, once, and remove `earlier`.
 

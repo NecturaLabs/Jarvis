@@ -1,5 +1,6 @@
 import fcntl
 import os
+import stat
 import threading
 import tomllib
 from pathlib import Path
@@ -648,3 +649,57 @@ def test_a_save_gives_up_when_the_lock_stays_held(
     finally:
         os.close(fd)
     assert target.read_text(encoding="utf-8") == before
+
+
+def test_a_saved_config_is_private_in_a_private_folder(tmp_path: Path) -> None:
+    path = tmp_path / "jarvis" / "config.toml"
+
+    config.save(config.Config(), path)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_a_save_makes_a_config_and_folder_left_open_by_an_older_version_private(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "jarvis"
+    folder.mkdir()
+    folder.chmod(0o755)
+    path = folder / "config.toml"
+    path.write_text("schema_version = 1\n", encoding="utf-8")
+    path.chmod(0o644)
+
+    config.save(config.load(path), path)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE(config.lock_file(path).stat().st_mode) == 0o600
+
+
+def test_privacy_keeps_a_month_of_what_is_recorded_in_full_by_default() -> None:
+    privacy = config.Config().privacy
+
+    assert privacy.keep_days == 30
+    assert privacy.audit_text == "full"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("keep_days", -1), ("keep_days", 3651), ("audit_text", "none")]
+)
+def test_a_privacy_setting_out_of_range_is_refused(key: str, value: object) -> None:
+    with pytest.raises(ValueError, match=key):
+        config.Config.model_validate({"privacy": {key: value}})
+
+
+def test_privacy_settings_survive_a_save_and_a_load(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    chosen = config.Config(privacy=config.PrivacyConfig(keep_days=0, audit_text="digest"))
+
+    config.save(chosen, path)
+
+    assert config.load(path).privacy == chosen.privacy
+    assert tomllib.loads(path.read_text(encoding="utf-8"))["privacy"] == {
+        "keep_days": 0,
+        "audit_text": "digest",
+    }

@@ -52,6 +52,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   0032, 0033 and 0034 take the common format, their text unchanged.
 - `tests/test_docs_facts.py` fails when a default the docs quote (every key table in
   `docs/configuration.md`, and the figures other documents say in a sentence) differs from the shipped one.
+- `privacy.keep_days` (30 days by default; 0 keeps everything) limits how long Jarvis keeps what it recorded: the
+  audit log, the conversations, the chat archive, T3 Code's sessions, the typed history, the shown pictures and
+  the output recordings. Older ones are deleted when Jarvis starts, and the audit log and the chat archive drop
+  them again as they rotate and save. Notes, reminders and settings stay until you remove them.
+- `privacy.audit_text = "digest"` makes the audit log keep only the length and SHA-256 of the words in it, the
+  way what `write_file` writes already is (`"full"`, the default, logs them as before).
+- `jarvis forget --everything` deletes everything Jarvis kept about you (logs, conversations, notes,
+  recordings, your Spotify login) after you type `forget everything`, and leaves your config and the model
+  files. `docs/privacy.md` has a new column, Kept for, for each thing it lists.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -1180,6 +1189,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
   installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
   program (`host_program`).
+- Everything Jarvis keeps in its config folder is now private to you: saving the settings, `jarvis setup` and
+  starting the voice service make `~/.config/jarvis` 0700 and `config.toml`, `strata-profile.json`, `voxtype.toml`
+  and the model log (`strata.log`) 0600, where older versions left them readable by other users.
+  `jarvis doctor` reports any that still are, with the `chmod` command that fixes them.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

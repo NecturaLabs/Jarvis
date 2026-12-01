@@ -42,6 +42,7 @@ from jarvis import (
     modes,
     paths,
     pluginsync,
+    privacy,
     ramguard,
     services,
     skills,
@@ -84,6 +85,7 @@ from jarvis.schedule import JobStore
 from jarvis.secretfile import (
     MAX_KEY_INPUT,
     ensure_api_key,
+    private_folder,
     read_api_key,
     read_private,
     remote_key_input,
@@ -235,6 +237,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("restart", "restart Jarvis after a config change"),
             ("logs", "follow the live service log"),
             ("archive", "export saved transcripts and recordings to a private ZIP"),
+            ("forget", "delete all Jarvis kept about you: logs, chats, notes"),
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
             ("update", "check for updates, apply them, or manage automatic updates"),
@@ -495,7 +498,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--enable", action="store_true", help="enable and start the user units")
 
     _setup_options(made)
-    _archive_options(made["archive"])
+    _data_options(made)
 
     made["model"].add_argument(
         "mode", nargs="?", choices=modes.MODES, metavar="MODE", help="normal or coding"
@@ -639,10 +642,18 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     )
 
 
-def _archive_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("destination", type=Path, metavar="ZIP", help="new ZIP file to write")
-    parser.add_argument(
+def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
+    """Add the options of `archive` and `forget`, the two commands that copy or delete the data."""
+    archive = made["archive"]
+    archive.add_argument("destination", type=Path, metavar="ZIP", help="new ZIP file to write")
+    archive.add_argument(
         "--input-recordings", type=Path, metavar="DIR", help="include existing microphone WAVs"
+    )
+    made["forget"].add_argument(
+        "--everything",
+        action="store_true",
+        required=True,
+        help="delete what Jarvis kept about you, leaving the config and the model files",
     )
 
 
@@ -1434,7 +1445,7 @@ def _set_shared(key: str, value: object) -> None:
         raise config.ConfigError(_plain_refusal(exc)) from exc
     config.save(valid, base=cfg)
     value = _text_of(value)
-    audit = AuditLog(paths.audit_file())
+    audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
     if key == "boundaries.bypass_consent":  # recorded as `jarvis consent` records it
         audit.record("consent_changed", bypass_consent=value, source="chat")
     else:
@@ -1511,16 +1522,18 @@ def _restart_now(note: Path, stop: threading.Event) -> None:
 
 def chat_archive_dir() -> Path:
     """Return where the chat keeps every conversation for /resume and reading back."""
-    return paths.state_dir() / "chat-archive"
+    return paths.chat_archive_dir()
 
 
-def _chat_archive(keep: int) -> ChatArchive | None:
-    """Return the chat's archive, keeping `keep` conversations; None when it keeps none.
+def _chat_archive(keep: int, keep_days: int) -> ChatArchive | None:
+    """Return the chat's archive, keeping `keep` conversations of at most `keep_days` days old.
+
+    None when it keeps none (`keep` is 0); `keep_days` 0 keeps a conversation of any age.
 
     With 0, the conversations an earlier setting kept are deleted, as a lower cap deletes the
     oldest past it.
     """
-    archive = ChatArchive(chat_archive_dir(), keep)
+    archive = ChatArchive(chat_archive_dir(), keep, keep_days=keep_days)
     if keep:
         return archive
     try:
@@ -1557,7 +1570,7 @@ def _save_chat_settings(
     saved = current.chat.model_copy(update=changes)
     config.save(current.model_copy(update={"chat": saved}), base=current)
     was, now = current.chat.model_dump(), saved.model_dump()
-    audit = AuditLog(paths.audit_file())
+    audit = AuditLog(paths.audit_file(), privacy=current.privacy)
     for key in sorted(k for k in now if now[k] != was.get(k)):
         audit.record(
             "setting_changed", setting=f"chat.{key}", was=was.get(key), to=now[key], source="chat"
@@ -1840,7 +1853,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
         version=__version__,
         follow=control.subscribe,
         pusher=pusher,
-        record=AuditLog(paths.audit_file(), tags={"via": "acp"}).record,
+        record=AuditLog(paths.audit_file(), tags={"via": "acp"}, privacy=cfg.privacy).record,
         models=_acp_models(cfg, coding_first=args.coding),
         store=_acp_store(cfg.chat.archive_keep),
     )
@@ -1944,8 +1957,8 @@ def _run_chat_window() -> int:
         shared=_shared_settings,
         set_shared=_set_shared,
         apply=_apply_from_chat,
-        history=InputHistory(paths.state_dir() / "chat-history", cfg.chat.history_size),
-        archive=_chat_archive(cfg.chat.archive_keep),
+        history=InputHistory(paths.chat_history_file(), cfg.chat.history_size),
+        archive=_chat_archive(cfg.chat.archive_keep, cfg.privacy.keep_days),
         export_dir=_export_folder(cfg),
         paste=clipboard.read,
         pictures=pictures,
@@ -1966,7 +1979,9 @@ def _run_chat_window() -> int:
         services=services,
         session_id=session_id,
     )
-    audit = AuditLog(paths.audit_file(), tags={"via": "chat", "session": session_id})
+    audit = AuditLog(
+        paths.audit_file(), tags={"via": "chat", "session": session_id}, privacy=cfg.privacy
+    )
 
     def take(words: str) -> handoff.State:
         # Written first: the request it starts follows it in the log, marked as spoken.
@@ -2032,6 +2047,7 @@ def _transcribers(
     audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
     settings = paths.config_dir() / settings_file
+    private_folder(settings.parent)
     write_atomic(
         settings,
         voxtype_settings(
@@ -2041,6 +2057,7 @@ def _transcribers(
             model=model,
             backend=audio.transcribe_backend,
         ),
+        0o600,
     )
     # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
     hinted = audio.vocabulary_hint and engine in {"", "whisper"}
@@ -2205,6 +2222,8 @@ def _load_for_run() -> config.Config:
     for the watcher.
     """
     paths.restart_pending_file().unlink(missing_ok=True)
+    for place in privacy.narrow():
+        log.info("made %s private: it was open to other users", place)
     return _load_client()
 
 
@@ -2288,7 +2307,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     mic = PausableMic(Microphone(cfg.audio.source, stall_s=MIC_STALL_S))
     listening = _pc_listening(cfg, answer, paused=lambda: mic.paused)
     recording = OutputRecorder(
-        paths.state_dir() / "recordings",
+        paths.recordings_dir(),
         on_saved=lambda path: jarvis.audit.record(
             "recording_saved", speaker="jarvis", filename=path.name
         ),
@@ -2556,7 +2575,7 @@ def _strata_journal() -> Generator[Iterator[str]]:
     """
     commands = (
         ["journalctl", "--user", "-u", STRATA_UNIT, "-o", "cat", "-f", "-n", "0"],
-        ["tail", "-F", "-n", "0", str(paths.state_dir() / "strata.log")],
+        ["tail", "-F", "-n", "0", str(paths.strata_log_file())],
     )
     readers = [
         subprocess.Popen(
@@ -3170,6 +3189,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvis doctor` runs; print nothing."""
     cfg = _load()
     checks, notes = essential_checks(cfg)
+    checks.append(privacy.doctor_check())
     if cfg.strata.mode == "backend":
         return _backend_report(cfg, checks, wait=args.wait, no_service=args.no_service)
     if cfg.spotify.client_id:
@@ -3528,7 +3548,7 @@ class StrataUnits:
 
 def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
     """Return the switch of modes for a command or a window, audited as coming from `source`."""
-    audit = AuditLog(paths.audit_file(), tags={"via": source})
+    audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
     return modes.Switcher(
         cfg, StrataUnits(), _strata, audit, busy=voice_busy, ram_reason=ramguard.switch_reason
     )
@@ -4125,7 +4145,9 @@ def cmd_consent(args: argparse.Namespace) -> int:
             update={"boundaries": cfg.boundaries.model_copy(update={"bypass_consent": bypass})}
         )
         config.save(cfg, base=before)
-        AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
+        AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
+            "consent_changed", bypass_consent=bypass
+        )
         restarted = _restart_if_running()  # it says why on its own when it could not
         print(CONSENT_SAID[cfg.boundaries.bypass_consent])
         return 0 if restarted else 1
@@ -4222,7 +4244,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
     now = next(s for s in _tool_settings(changed) if s.name == name)
     config.save(changed, base=cfg)
-    AuditLog(paths.audit_file()).record(
+    AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
         "tool_class_changed", op=name, was=found.state.value, to=now.state.value, source=source
     )
     return now
@@ -4294,7 +4316,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
             return 1
-        AuditLog(paths.audit_file()).record(
+        AuditLog(paths.audit_file(), privacy=new.privacy).record(
             "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
         )
     print(f"pc audio: {_pc_audio_summary(new.audio)}")
@@ -4561,6 +4583,78 @@ def cmd_archive(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_forget(_args: argparse.Namespace) -> int:
+    """Delete everything Jarvis kept about the owner, once the owner typed the confirmation.
+
+    Refused while anything of Jarvis could write it again: the voice service or a `jarvis run`
+    (the voice-service lock), a chat window (its lock), a request any process is answering (a
+    `jarvis ask`, a `jarvis acp` request, a chat or voice one: the mode-answering lock) and the
+    model server (its unit, which holds the log). A `jarvis acp` that is open but idle holds
+    nothing Jarvis can see, so the refusal cannot cover it: close it in T3 Code first. The locks
+    are held while it deletes, so none of these can start meanwhile.
+    """
+    chat = chat_window_lock()
+    if chat is None:
+        print("jarvis: close the chat window first; it keeps its conversation.", file=sys.stderr)
+        return 2
+    try:
+        voice = voice_service_lock()
+    except OSError as exc:
+        os.close(chat)
+        print(f"jarvis: cannot check whether Jarvis runs: {exc}", file=sys.stderr)
+        return 2
+    try:
+        if (why := _forget_blocked(voice_held=voice is None)) is not None:
+            print(f"jarvis: {why}", file=sys.stderr)
+            return 2
+        return _forget_everything()
+    finally:
+        os.close(chat)
+        if voice is not None:
+            os.close(voice)
+
+
+def _forget_blocked(*, voice_held: bool) -> str | None:
+    """Return why nothing may be forgotten now (something of Jarvis runs), or None."""
+    stop = "stop Jarvis first (`jarvis stop`, and close any `jarvis ask` or `jarvis acp`)"
+    if voice_held or _unit_state(JARVIS_UNIT) in _RUNNING:
+        return f"{stop}; the voice service would write it all again."
+    if _unit_state(STRATA_UNIT) in _RUNNING:
+        return f"{stop}; the model server is writing its log."
+    with modes.nobody_answering() as free:
+        if not free:
+            return f"{stop}; a request is being answered."
+    return None
+
+
+def _forget_everything() -> int:
+    """Say what `jarvis forget --everything` deletes, ask for the confirmation and delete it."""
+    found = privacy.present()
+    if not found:
+        print("Nothing is kept: there is nothing to forget.")
+        return 0
+    print("This deletes, for good:")
+    for item in found:
+        print(f"  - {item.what}")
+    print(
+        "Your config, the model and voice files and Strata's key stay, as do the files Jarvis made "
+        "for you and any copy you exported."
+    )
+    try:
+        typed = input(f'Type "{privacy.FORGET_PHRASE}" to go on: ')
+    except EOFError:
+        typed = ""
+    if typed.strip().lower() != privacy.FORGET_PHRASE:
+        print("Nothing was deleted.")
+        return 1
+    deleted, failed = privacy.forget_everything()
+    for what in deleted:
+        print(cliout.check(f"deleted {what}", ok=True))
+    for what in failed:
+        print(cliout.check(f"could not delete {what}", "delete it by hand", ok=False))
+    return 1 if failed else 0
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "help": cmd_help,
     "start": cmd_start,
@@ -4568,6 +4662,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "restart": cmd_restart,
     "logs": cmd_logs,
     "archive": cmd_archive,
+    "forget": cmd_forget,
     "setup": cmd_setup,
     "spotify-login": cmd_spotify_login,
     "ask": cmd_ask,
@@ -4638,7 +4733,9 @@ def _agent_main(words: list[str]) -> int:
 
 
 # Commands that wait on a person or follow a live stream: they have no one-line answer.
-INTERACTIVE = frozenset({"acp", "chat", "logs", "run", "ask", "speech-test", "spotify-login"})
+INTERACTIVE = frozenset(
+    {"acp", "chat", "forget", "logs", "run", "ask", "speech-test", "spotify-login"}
+)
 
 
 def _lines(text: str) -> list[str]:

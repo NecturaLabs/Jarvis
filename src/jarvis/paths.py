@@ -61,6 +61,11 @@ def remote_strata_key_file() -> Path:
     return state_dir() / "strata-remote.json"
 
 
+def strata_log_file() -> Path:
+    """Return the file the model server logs to."""
+    return state_dir() / "strata.log"
+
+
 def spotify_token_file() -> Path:
     """Return the Spotify token file."""
     return state_dir() / "spotify-token.json"
@@ -94,6 +99,36 @@ def actions_file() -> Path:
 def acp_sessions_dir() -> Path:
     """Return the folder that keeps T3 Code's sessions for `session/load` (ADR 0023)."""
     return state_dir() / "acp-sessions"
+
+
+def chat_archive_dir() -> Path:
+    """Return the folder that keeps every chat conversation for `/resume` and reading back."""
+    return state_dir() / "chat-archive"
+
+
+def chat_conversation_file() -> Path:
+    """Return the file the chat keeps its own conversation in when the channels are not shared."""
+    return state_dir() / "chat-conversation.json"
+
+
+def chat_history_file() -> Path:
+    """Return the file of what was typed in the chat, which ↑ brings back."""
+    return state_dir() / "chat-history"
+
+
+def chat_pictures_dir() -> Path:
+    """Return the folder of the pictures the chat showed."""
+    return state_dir() / "chat-pictures"
+
+
+def recordings_dir() -> Path:
+    """Return the folder of the recordings of Jarvis's own speech and singing."""
+    return state_dir() / "recordings"
+
+
+def t3_pushed_file() -> Path:
+    """Return the file that lists the lines Jarvis pushed into T3 Code threads."""
+    return state_dir() / "t3-pushed.json"
 
 
 def conversation_file() -> Path:
