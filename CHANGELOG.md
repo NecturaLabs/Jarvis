@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
+  says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
   your request without another wake word (`audio.wake_greeting_s`, 1.5 s; 0 turns it off).
 - Notes: tell Jarvis something to keep for good, in any words (your name, a preference, "never take song

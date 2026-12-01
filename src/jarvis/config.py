@@ -550,7 +550,9 @@ class AudioConfig(_Section):
     wake_greeting_s: float = Field(default=1.5, ge=0, le=30)
     # Seconds into a request with nothing said yet after which Jarvis says what it is doing, once;
     # 0 turns it off.
-    working_line_s: float = Field(default=6.0, ge=0, le=60)
+    working_line_s: float = Field(default=3.0, ge=0, le=60)
+    # A soft falling chime once a request said at the microphone is taken, before it is answered.
+    heard_cue: bool = True
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv

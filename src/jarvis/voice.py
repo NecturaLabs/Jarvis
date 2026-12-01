@@ -36,6 +36,7 @@ from jarvis.audio import (
     FRAME,
     RATE,
     AudioError,
+    Cue,
     MicPausedError,
     OverSpeech,
     is_phantom,
@@ -453,7 +454,7 @@ class _Speaker(Protocol):
     def hold(self) -> None: ...
     def resume(self) -> None: ...
     def take_heard(self) -> list[str]: ...
-    def chime(self) -> None: ...
+    def chime(self, kind: Cue = "listening") -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -733,9 +734,9 @@ class VoiceLoop:
         self._told = False
         self.state = State.IDLE
 
-    def _chime(self) -> None:
+    def _chime(self, kind: Cue = "listening") -> None:
         try:
-            self._speaker.chime()
+            self._speaker.chime(kind)
         except Exception:
             log.exception("could not play the chime")
 
@@ -1564,6 +1565,13 @@ class VoiceLoop:
         commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
+        if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue:
+            # Taken: a soft falling chime while the request is made out and answered, so the
+            # owner is not left wondering whether it was heard. Speech waits for it to end.
+            self._chiming = threading.Thread(
+                target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
+            )
+            self._chiming.start()
         log.debug("levels: %s", levels(samples).summary())
         started = time.perf_counter()
         try:
