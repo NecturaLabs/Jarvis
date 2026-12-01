@@ -63,11 +63,24 @@ class _Clip:
 class TappedMic:
     """A microphone whose frames the wake clips see too: what follows a wake is part of it."""
 
-    def __init__(self, mic: _Mic, clips: WakeClips) -> None:
-        """Read `mic`, showing each frame to `clips`."""
+    def __init__(
+        self,
+        mic: _Mic,
+        clips: WakeClips,
+        forget: Callable[[], None],
+        dictating: Callable[[], bool | None],
+    ) -> None:
+        """Read `mic`, showing each frame to `clips`.
+
+        `forget` drops the audio the detector kept: it is called where the audio so far must not
+        lead a later wake's clip, at a drain, a failed capture and while and after `dictating`.
+        """
         super().__init__()
         self._mic = mic
         self._clips = clips
+        self._forget = forget
+        self._dictating = dictating
+        self._dictated = False  # the last frame was read while the owner dictated
 
     def frames(self) -> Iterator[NDArray[np.int16]]:
         """Yield the microphone's frames; a capture that fails ends what a clip is given.
@@ -77,14 +90,23 @@ class TappedMic:
         """
         try:
             for frame in self._mic.frames():  # a plain loop: closing this closes nothing else
-                self._clips.feed(frame)
+                self._show(frame)
                 yield frame
         except AudioError:
+            self._forget()
             self._clips.cut()
             raise
 
+    def _show(self, frame: NDArray[np.int16]) -> None:
+        dictated = self._dictating() is True
+        if dictated or self._dictated:
+            self._forget()
+        self._dictated = dictated
+        self._clips.feed(frame)
+
     def drain(self) -> None:
         """Drop the frames captured so far, which no clip is given."""
+        self._forget()
         self._clips.cut()
         self._mic.drain()
 
@@ -102,9 +124,14 @@ class WakeClips:
         self._closing = threading.Event()
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-wake-clips")
 
-    def tap(self, mic: _Mic) -> TappedMic:
-        """Return `mic` with its frames shown to these clips too."""
-        return TappedMic(mic, self)
+    def tap(
+        self,
+        mic: _Mic,
+        forget: Callable[[], None] = lambda: None,
+        dictating: Callable[[], bool | None] = lambda: False,
+    ) -> TappedMic:
+        """Return `mic` with its frames shown to these clips too (`TappedMic`)."""
+        return TappedMic(mic, self, forget, dictating)
 
     def heard(self, wake_at: float, detection: Detection) -> None:
         """Hold the wake at `wake_at` until `end` says how it ended."""

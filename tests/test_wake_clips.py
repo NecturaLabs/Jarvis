@@ -598,6 +598,67 @@ def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
     assert _outcomes() == ["answered"]  # the first wake only
 
 
+# --- audio from before: only what led to the wake ----------------------------------------------
+
+ECHO = np.full(FRAME, 7, dtype=np.int16)  # sound that must not reach a later wake's clip
+
+
+def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
+    detector: Callable[[], WakeWord], clips: WakeClips
+) -> None:
+    holder: list[VoiceLoop] = []
+    pc_spoke = threading.Event()
+    pc_audio = PcAudio(
+        until(lambda: bool(holder) and holder[0].state is State.FOLLOW_UP),
+        SPEECH,
+        SPEECH,
+        pc_spoke.set,
+    )
+    mic = Mic(
+        *ASKED,
+        until(pc_spoke.is_set),
+        *[ECHO] * 8,  # inside the window, which refuses what PC audio may have said
+        Idle(lambda: holder[0].state is State.IDLE),
+        *ASKED,
+    )
+    pc = PcListener(pc_audio, detector(), Vad())
+    loop = _loop(detector(), mic, clips, cfg=FOLLOW, pc=pc)
+    holder.append(loop)
+
+    _run(loop, clips)
+
+    kept = _kept()
+    assert len(kept) == 2
+    assert 7 not in _frames(kept[-1][0])
+
+
+def test_audio_scored_before_the_microphone_was_drained_is_not_kept(
+    detector: Callable[[], WakeWord], clips: WakeClips
+) -> None:
+    wake = detector()
+    loop = _loop(wake, Mic(), clips)
+    wake.heard(ECHO)
+
+    loop._mic.drain()  # pyright: ignore[reportPrivateUsage] - the loop's own drain
+    wake.heard(WAKE)
+
+    detection = wake.take_detection()
+    assert detection is not None
+    assert [int(frame[0]) for frame in detection.frames] == [2]
+
+
+def test_dictated_audio_is_not_kept_with_a_later_wake(
+    detector: Callable[[], WakeWord], clips: WakeClips
+) -> None:
+    dictating = threading.Event()
+    mic = Mic(SILENCE, dictating.set, ECHO, ECHO, dictating.clear, *ASKED)
+
+    _run(_loop(detector(), mic, clips, dictating=dictating.is_set), clips)
+
+    ((wav, _about),) = _kept()
+    assert 7 not in _frames(wav)
+
+
 # --- the Azure wake word ------------------------------------------------------------------------
 
 

@@ -844,7 +844,7 @@ class VoiceLoop:
             wake.keep_audio()
         self._clips = clips
         self._agent = agent
-        self._mic = mic if clips is None else clips.tap(mic)
+        self._mic = mic if clips is None else clips.tap(mic, self._forget_wake_audio, dictating)
         self._wake = wake
         self._vad = vad
         self._speaker = speaker
@@ -1636,6 +1636,8 @@ class VoiceLoop:
         try:
             woke_at, samples = self._listen_for_follow_up(window_s)
         finally:
+            # What the window heard (it may be PC audio) leads no later wake's clip.
+            self._forget_wake_audio()
             self.state = State.IDLE
         if woke_at is not None:
             log.info("wake word in the follow-up window")
@@ -1913,6 +1915,11 @@ class VoiceLoop:
         # Asked once it is held: a PC wake noted after this drops it itself (`_note_pc_wake`).
         if self._heard_on_pc(wake_at):
             clips.drop(lambda at: at == wake_at)
+
+    def _forget_wake_audio(self) -> None:
+        """Drop the audio the detector kept, so that it leads no later wake's clip."""
+        if isinstance(self._wake, KeepsDetections):
+            self._wake.forget_audio()
 
     def _note_wake_end(self, outcome: WakeEnd) -> None:
         """Note how the microphone wake whose request is being handled ends, for its clip."""

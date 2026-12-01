@@ -1032,6 +1032,10 @@ class KeepsDetections(Protocol):
         """Return, once, the last detection; None when its audio was not kept."""
         ...
 
+    def forget_audio(self) -> None:
+        """Drop the audio kept so far, and a detection not taken: it leads to no later wake."""
+        ...
+
 
 class WakeWord:
     """LiveKit streaming wake word models, one per phrase, heard side by side."""
@@ -1106,6 +1110,12 @@ class WakeWord:
         detection, self._detection = self._detection, None
         return detection
 
+    def forget_audio(self) -> None:
+        """Drop the audio kept so far, and a detection not taken; the model's state stays."""
+        self._detection = None
+        if self._scored is not None:
+            self._scored.clear()
+
     def _heard(self, frame: NDArray[np.int16], *, speaking: bool) -> bool:
         if self._scored is not None:
             self._scored.append(frame)
@@ -1145,9 +1155,7 @@ class WakeWord:
     def reset(self) -> None:
         """Forget audio heard so far."""
         self._model.reset()
-        self._detection = None
-        if self._scored is not None:
-            self._scored.clear()
+        self.forget_audio()
 
 
 AZURE_HELPER = Path(__file__).with_name("azure_wake_helper.py")
@@ -1387,6 +1395,11 @@ class FallbackWake:
         if self._primary is None and isinstance(self._backup, KeepsDetections):
             return self._backup.take_detection()
         return None
+
+    def forget_audio(self) -> None:
+        """Drop the audio LiveKit's detector kept so far."""
+        if isinstance(self._backup, KeepsDetections):
+            self._backup.forget_audio()
 
     def heard_over_speech(self, frame: NDArray[np.int16]) -> bool:
         """Like `heard`, for a frame heard while Jarvis speaks (LiveKit's model needs less)."""
