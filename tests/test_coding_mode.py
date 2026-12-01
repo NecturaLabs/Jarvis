@@ -1043,11 +1043,10 @@ def test_a_switch_in_a_reply_the_length_limit_cut_is_not_made() -> None:
     agent.handle("build me a site", HOOKS)
 
     assert _tool_results(model.seen[1])[0].startswith("Not run:")  # not made beside a cut call
-    # The cut call counts as an action that was tried, so the request finishes in its mode.
-    assert "already tried" in _tool_results(model.seen[2])[-1]
-    assert kept.switched == []
-    assert ran == ["write"]  # once: the request is never begun anew
-    assert set(model.systems) == {"normal prompt"}
+    # The cut call never ran, so it is no action tried: the switch asked for again is made.
+    assert kept.switched == ["coding"]
+    assert ran == ["write"]  # once, in coding mode: the cut call never ran
+    assert model.systems == ["normal prompt", "normal prompt", "coding prompt", "coding prompt"]
 
 
 def test_outside_text_read_before_a_switch_still_puts_later_actions_behind_a_yes() -> None:

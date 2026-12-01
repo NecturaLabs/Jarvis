@@ -88,7 +88,7 @@ from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture
 from jarvis.policy import OpClass, Origin, action_hash
 from jarvis.ratelimit import ActionRate
-from jarvis.shortcuts import Shortcut
+from jarvis.shortcuts import Reach, Shortcut
 from jarvis.sing.ops import SingOps
 
 if TYPE_CHECKING:
@@ -279,6 +279,7 @@ def _events(audit: AuditLog) -> list[object]:
 
 
 NO_CONFIRM = Hooks(confirm=lambda _q: False)
+SPOKEN = Hooks(confirm=lambda _q: False, commands=Reach.ANY)  # words said to Jarvis
 DAY = date(2026, 11, 30)  # the date a test's prompt ends with, when it reads the whole prompt
 
 
@@ -1887,6 +1888,30 @@ def test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write
     assert "call_cut" in _events(audit)
 
 
+def test_a_call_the_cap_cut_off_is_no_action_tried() -> None:
+    """AG-9: it never ran, so it must not block switch_model or relax stay_quiet."""
+    counter = Counter()
+    acted: list[bool] = []
+
+    def peek(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        acted.append(request is not None and request.acted)
+        return Result("peeked")
+
+    peeker = Operation(
+        "peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False
+    )
+    model = ScriptedModel([_cut_write(), _call("peek", call_id="c2"), _say("Too long, sorry.")])
+    agent, audit = _agent(model, [_writer(counter), peeker], limits=Limits(reply_tokens=2048))
+
+    agent.handle("build a game", NO_CONFIRM)
+
+    assert counter.runs == []
+    assert acted == [False]
+    assert "call_cut" in _events(audit)
+    assert agent.memory.turns[-1].actions == "write -> not done; peek -> ok"
+
+
 def test_a_cut_file_write_names_the_part_limit_from_its_schema() -> None:
     write = _writer(Counter())
     props = {
@@ -2145,7 +2170,7 @@ def test_a_plain_command_runs_without_a_yes_despite_remembered_outside_data() ->
     )
 
     agent.handle("search", NO_CONFIRM)
-    reply = agent.handle("pause", NO_CONFIRM)
+    reply = agent.handle("pause", SPOKEN)
 
     assert reply == "Paused."
     assert [r["op"] for r in counter.runs] == ["search", "pause"]
@@ -2842,6 +2867,62 @@ def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
     )
 
 
+def test_a_look_up_may_be_repeated_after_an_action_to_check_it() -> None:
+    """AG-1: read, write, read again to check must work."""
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a.txt"}, "c1"),
+            _call("write_file", {"q": "a.txt"}, "c2"),
+            _call("read_file", {"q": "a.txt"}, "c3"),
+            _say("Fixed, it reads right now."),
+        ]
+    )
+    agent, audit = _agent(
+        model, [counter.op("read_file", side_effect=False), counter.op("write_file")]
+    )
+
+    reply = agent.handle("fix the typo in a.txt and check it", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["read_file", "write_file", "read_file"]
+    assert "tool_repeated" not in _events(audit)
+    assert reply == "Fixed, it reads right now."
+    assert model.required[-1] is False  # not forced to answer blind
+
+
+def test_a_look_up_repeated_with_no_action_between_is_still_a_repeat() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [_call("read_file", {"q": "a"}), _call("read_file", {"q": "a"}, "c2"), _say("It says x.")]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False)])
+
+    agent.handle("read a", NO_CONFIRM)
+
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)
+
+
+def test_an_action_repeated_after_a_look_up_is_still_a_repeat() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("write_file", {"q": "a"}),
+            _call("read_file", {"q": "a"}, "c2"),
+            _call("write_file", {"q": "a"}, "c3"),
+            _say("Written."),
+        ]
+    )
+    agent, audit = _agent(
+        model, [counter.op("read_file", side_effect=False), counter.op("write_file")]
+    )
+
+    agent.handle("write a", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["write_file", "read_file"]
+    assert "tool_repeated" in _events(audit)
+
+
 def test_a_denied_operation_never_reads_its_target() -> None:
     prepared: list[bool] = []
     op = Counter().op("like", cls=OpClass.DENY, prepare=lambda a: prepared.append(True) or a)
@@ -2856,13 +2937,34 @@ def test_a_denied_operation_never_reads_its_target() -> None:
 PAUSE = Shortcut("pause(?: it)?")
 
 
+def test_typed_words_reach_the_model_even_when_they_are_a_plain_command() -> None:
+    """TL-9: "continue" typed in a chat is an answer to the model, not a Spotify command."""
+    counter = Counter()
+    model = ScriptedModel([_call("no_action"), _say("Going on.")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+
+    assert agent.handle("pause", Hooks(confirm=lambda _q: False)) == "Going on."
+    assert counter.runs == []
+    assert len(model.seen) == 2
+
+
+def test_a_one_word_command_heard_without_the_wake_word_goes_to_the_model() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("no_action"), _say("Who, me?")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+    follow_up = Hooks(confirm=lambda _q: False, commands=Reach.MULTI_WORD)
+
+    assert agent.handle("pause", follow_up) == "Who, me?"
+    assert counter.runs == []
+
+
 def test_a_plain_command_runs_without_the_model() -> None:
     counter = Counter()
     woke: list[bool] = []
     model = ScriptedModel([_call("no_action"), _say("You're welcome.")], loaded=False)
     op = counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))
     agent, audit = _agent(model, [op], names=("Jarvis",))
-    hooks = Hooks(confirm=lambda _q: False, waking=lambda: woke.append(True))
+    hooks = Hooks(confirm=lambda _q: False, waking=lambda: woke.append(True), commands=Reach.ANY)
 
     assert agent.handle("Jarvis, pause it please.", hooks) == "Paused."
     assert counter.runs == [{"op": "pause"}]
@@ -2895,7 +2997,7 @@ def _load_op() -> Operation:
 
 def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() -> None:
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
-    window = Hooks(confirm=lambda _q: False, draft=lambda _text: None)
+    window = Hooks(confirm=lambda _q: False, draft=lambda _text: None, commands=Reach.ANY)
 
     assert agent.handle("load", window) == "All well.\n\n- **CPU**: 12%"
 
@@ -2903,11 +3005,16 @@ def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() ->
 def test_a_plain_command_that_is_spoken_or_printed_plain_keeps_the_sentence() -> None:
     heard: list[str] = []
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
-    voice = Hooks(confirm=lambda _q: False, speak=heard.append, draft=lambda _text: None)
+    voice = Hooks(
+        confirm=lambda _q: False,
+        speak=heard.append,
+        draft=lambda _text: None,
+        commands=Reach.ANY,
+    )
 
     assert agent.handle("load", voice) == "The CPU is at twelve percent."
     assert heard == ["The CPU is at twelve percent."]
-    assert agent.handle("load", NO_CONFIRM) == "The CPU is at twelve percent."
+    assert agent.handle("load", SPOKEN) == "The CPU is at twelve percent."
 
 
 def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
@@ -2915,7 +3022,7 @@ def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
     model = ScriptedModel([_say("Nothing was playing, so I left it.")])
     agent, _ = _agent(model, [counter.op("pause", shortcuts=(PAUSE,))])
 
-    assert agent.handle("pause", NO_CONFIRM) == "Nothing was playing, so I left it."
+    assert agent.handle("pause", SPOKEN) == "Nothing was playing, so I left it."
     assert counter.runs == [{"op": "pause"}]
     assert model.seen[0][-1]["role"] == "tool"
     assert model.required == [False]
@@ -2927,7 +3034,7 @@ def test_a_plain_command_from_pc_audio_still_needs_the_owners_yes() -> None:
     model = ScriptedModel([])
     op = counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))
     agent, _ = _agent(model, [op])
-    hooks = Hooks(confirm=lambda q: asked.append(q) or False)
+    hooks = Hooks(confirm=lambda q: asked.append(q) or False, commands=Reach.ANY)
 
     reply = agent.handle("pause", hooks, origin=Origin.PC_AUDIO)
 
@@ -3420,7 +3527,7 @@ def test_a_plain_command_is_not_kept_waiting_for_a_summary(tmp_path: Path) -> No
     agent, audit = _agent(model, [pause], limits=Limits(memory_tokens=700), memory_file=saved)
     assert agent.memory.over_budget()
 
-    assert agent.handle("pause", NO_CONFIRM) == "Paused."
+    assert agent.handle("pause", SPOKEN) == "Paused."
 
     assert model.seen == []
     assert "memory_summarized" not in _events(audit)
@@ -3435,7 +3542,7 @@ def test_a_plain_command_that_needs_the_model_after_all_gets_a_conversation_that
     for number in range(4):
         agent.handle(f"request {number}", NO_CONFIRM)
 
-    assert agent.handle("pause", NO_CONFIRM) == "Nothing played."
+    assert agent.handle("pause", SPOKEN) == "Nothing played."
 
     assert "memory_summarized" in _events(audit)
     worded = model.seen[-1]
@@ -3566,7 +3673,7 @@ def test_a_plain_command_runs_unasked_on_the_voice_channel_after_outside_text() 
     agent, _ = _agent(model, [counter.op("search", origin=Origin.WEB), pause], limits=limits)
 
     agent.handle("search", NO_CONFIRM)
-    reply = agent.handle("pause", NO_CONFIRM)
+    reply = agent.handle("pause", SPOKEN)
 
     assert reply == "Paused."
     assert [r["op"] for r in counter.runs] == ["search", "pause"]
@@ -4251,7 +4358,9 @@ def test_with_consent_bypassed_the_31st_side_effect_in_ten_minutes_is_refused() 
     counter = Counter()
     agent, audit = _bypassing(ScriptedModel([]), [_pause_op(counter)])
 
-    replies = [agent.handle("pause", Hooks(confirm=_never_asked)) for _ in range(31)]
+    replies = [
+        agent.handle("pause", Hooks(confirm=_never_asked, commands=Reach.ANY)) for _ in range(31)
+    ]
 
     assert len(counter.runs) == 30
     assert replies[:30] == ["Paused."] * 30
@@ -4275,7 +4384,7 @@ def test_actions_may_run_again_once_the_window_has_passed() -> None:
         bypass_consent=True,
         actions=rate,
     )
-    hooks = Hooks(confirm=_never_asked)
+    hooks = Hooks(confirm=_never_asked, commands=Reach.ANY)
 
     for _ in range(3):
         agent.handle("pause", hooks)
@@ -6124,3 +6233,238 @@ def test_a_call_that_ran_is_an_action_even_if_it_stops_being_offered_while_it_ru
 
     assert not any(e["event"] == "tool_not_offered" for e in audit.events)
     assert model.seen[2][2]["content"].startswith("[actions taken: chat_hand_off -> ok]")
+
+
+# --- an outcome that is not known, and one that ran but did not finish (AG-3, AG-2, AG-7) ------
+
+
+def _fails_from_the_second_call(model: ScriptedModel, error: Exception) -> None:
+    """Make `model` answer its first call and fail every one after it."""
+
+    def during() -> None:
+        if len(model.seen) > 1:
+            model.error = error
+
+    model.during = during
+
+
+def test_an_uncertain_outcome_is_remembered_and_shared_as_uncertain() -> None:
+    model = ScriptedModel([_call("send"), _say("It may not have gone through.")])
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    agent.handle("send it", NO_CONFIRM)
+
+    assert agent.memory.turns[-1].actions == "send -> uncertain"
+
+
+def test_a_claim_after_an_uncertain_outcome_is_challenged_as_unknown_not_as_nothing_changed() -> (
+    None
+):
+    model = ScriptedModel(
+        [_call("send"), _say("Sent."), _say("It may or may not have gone through.")]
+    )
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    reply = agent.handle("send it", NO_CONFIRM)
+
+    assert model.seen[2][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
+    assert model.seen[2][-1]["content"] != FAILED_REMINDER
+    assert "nothing has changed" not in agent_module.UNCERTAIN_REMINDER
+    assert reply == "It may or may not have gone through."
+
+
+def test_a_claim_made_again_after_an_uncertain_outcome_is_replaced_by_not_knowing() -> None:
+    model = ScriptedModel([_call("send"), _say("Sent."), _say("Sent, really.")])
+    op = Counter().op("send", error=UncertainOutcomeError("timeout after send"))
+    agent, _ = _agent(model, [op])
+
+    assert agent.handle("send it", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_an_uncertain_outcome_counts_as_an_action_tried() -> None:
+    tried: list[bool] = []
+
+    def peek(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        tried.append(request is not None and request.acted)
+        return Result("peeked")
+
+    peeker = Operation(
+        "peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False
+    )
+    model = ScriptedModel([_call("send"), _call("peek", call_id="c2"), _say("Unsure.")])
+    send = Counter().op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [send, peeker])
+
+    agent.handle("send it", NO_CONFIRM)
+
+    assert tried == [True]
+
+
+def test_running_out_of_time_after_an_uncertain_outcome_does_not_say_nothing_was_done() -> None:
+    clock = Clock()
+    moved = Counter().op(
+        "send",
+        error=UncertainOutcomeError("timeout"),
+        then=lambda: setattr(clock, "now", clock.now + MAX_SECONDS + 1),
+    )
+    agent, _ = _agent(ScriptedModel([_call("send"), _say("unused")]), [moved], clock=clock)
+
+    reply = agent.handle("send it", NO_CONFIRM)
+
+    assert reply == f"{TOO_LONG} {agent_module.MAYBE_FIRST}"
+
+
+def test_the_model_failing_after_an_action_says_what_was_done_first() -> None:
+    model = ScriptedModel([_call("send")])
+    _fails_from_the_second_call(model, ModelError("timed out"))
+    counter = Counter()
+    agent, _ = _agent(model, [counter.op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send the message", NO_CONFIRM)
+
+    assert reply == f"Sent it. {MODEL_DOWN}"
+    assert counter.runs == [{"op": "send"}]
+
+
+def test_the_model_failing_after_an_action_with_no_sentence_still_says_a_change_was_made() -> None:
+    model = ScriptedModel([_call("send")])
+    _fails_from_the_second_call(model, ModelError("timed out"))
+    agent, _ = _agent(model, [Counter().op("send")])
+
+    assert agent.handle("send it", NO_CONFIRM) == f"{agent_module.ACTED_FIRST} {MODEL_DOWN}"
+
+
+def test_a_model_failing_before_any_action_is_said_as_before() -> None:
+    agent, _ = _agent(ScriptedModel([], error=ModelError("down")), [Counter().op("send")])
+
+    assert agent.handle("send it", NO_CONFIRM) == MODEL_DOWN
+
+
+def test_a_context_overflow_after_an_action_does_not_ask_for_it_again() -> None:
+    model = ScriptedModel([_call("send", {"q": "hello"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=20000))
+    agent, _ = _agent(model, [Counter().op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send hello", NO_CONFIRM)
+
+    assert reply.startswith("Sent it. ")
+    assert "ask again" not in reply
+    assert reply != CONTEXT_FULL
+
+
+def _ran_but_failed(name: str = "run_command") -> Operation:
+    return Operation(
+        name,
+        name,
+        {"type": "object", "properties": {}},
+        lambda _args: Result("Exit status 1: tests failed.", ok=False, acted=True),
+    )
+
+
+def test_an_action_that_ran_but_did_not_finish_is_never_answered_done() -> None:
+    model = ScriptedModel([_call("run_command"), _say(""), _say("")])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    reply = agent.handle("run the tests", NO_CONFIRM)
+
+    assert reply == agent_module.NOT_CLEAN == "It ran, but it did not finish cleanly."
+    assert model.seen[2][-1]["content"] == WORDS_REMINDER  # asked for words once first
+
+
+def test_a_wordless_answer_after_an_action_that_ran_but_failed_can_still_be_worded() -> None:
+    model = ScriptedModel([_call("run_command"), _say(""), _say("The tests failed.")])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    assert agent.handle("run the tests", NO_CONFIRM) == "The tests failed."
+
+
+def test_a_wordless_reply_call_after_an_action_that_ran_but_failed_is_not_done_either() -> None:
+    empty = _call("no_action", {"reply": ""}, call_id="c2")
+    model = ScriptedModel([_call("run_command"), empty, {**empty}])
+    agent, _ = _agent(model, [_ran_but_failed()])
+
+    assert agent.handle("run the tests", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_wordless_answer_after_a_clean_action_is_still_done() -> None:
+    model = ScriptedModel([_call("pause"), _say("")])
+    agent, _ = _agent(model, [Counter().op("pause")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Done."
+
+
+def test_a_wordless_answer_after_an_uncertain_outcome_does_not_say_done() -> None:
+    model = ScriptedModel([_call("send"), _say(""), _say("")])
+    agent, _ = _agent(model, [Counter().op("send", error=UncertainOutcomeError("timeout"))])
+
+    assert agent.handle("send it", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_a_wordless_answer_after_an_ok_action_then_an_uncertain_one_is_not_done() -> None:
+    model = ScriptedModel([_call("pause"), _call("send", call_id="c2"), _say(""), _say("")])
+    counter = Counter()
+    send = counter.op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [counter.op("pause"), send])
+
+    assert agent.handle("do both", NO_CONFIRM) == agent_module.MAYBE_DONE
+
+
+def test_a_wordless_answer_after_an_ok_action_then_one_that_ran_badly_is_not_done() -> None:
+    """The edit-then-failing-tests case of AG-7."""
+    model = ScriptedModel([_call("edit"), _call("run_command", call_id="c2"), _say(""), _say("")])
+    agent, _ = _agent(model, [Counter().op("edit"), _ran_but_failed()])
+
+    assert agent.handle("edit and test", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_wordless_answer_after_a_failure_then_an_ok_action_is_not_done() -> None:
+    def refuse(_args: dict[str, Any]) -> Result:
+        return Result("Refused: no.", ok=False)
+
+    nope = Operation("mute", "mute", {"type": "object", "properties": {}}, refuse)
+    model = ScriptedModel([_call("mute"), _call("pause", call_id="c2"), _say(""), _say("")])
+    agent, _ = _agent(model, [nope, Counter().op("pause")])
+
+    assert agent.handle("pause and mute", NO_CONFIRM) == agent_module.NOT_CLEAN
+
+
+def test_a_claim_after_an_ok_action_then_an_uncertain_one_is_still_challenged() -> None:
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _call("send", call_id="c2"),
+            _say("Sent."),
+            _say("The pause worked; the send may not have."),
+        ]
+    )
+    counter = Counter()
+    send = counter.op("send", error=UncertainOutcomeError("timeout"))
+    agent, _ = _agent(model, [counter.op("pause"), send])
+
+    reply = agent.handle("do both", NO_CONFIRM)
+
+    assert model.seen[3][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
+    assert reply == "The pause worked; the send may not have."
+
+
+def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a"}, "c1"),
+            _call("bogus", {}, "c2"),
+            _call("read_file", {"q": "a"}, "c3"),
+            _call("bogus", {}, "c4"),
+            _call("read_file", {"q": "a"}, "c5"),
+            _say("It says x."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False)])
+
+    agent.handle("read a", NO_CONFIRM)
+
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)

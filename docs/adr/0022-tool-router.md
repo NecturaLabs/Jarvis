@@ -53,7 +53,7 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   forgotten conversation, and a request heard from PC audio, start with the core.
 - **Enforcement.** A call to a tool of a group that was not offered when the call was written is not run, even
   in the same reply as the `use_tools` that asks for it. The model is told which group to ask for, and the
-  refusal is audited (`tool_not_offered`). A plain command matched in code (ADR 0004, the owner's own words, no model call) runs as in `all` mode and
+  refusal is audited (`tool_not_offered`). A plain command matched in code (ADR 0004: words spoken to Jarvis, no model call) runs as in `all` mode and
   is never refused for its group, and a refused call is no action tried: the model may still ask for the group,
   call the tool or switch modes. Loading never lowers a check: a request heard from PC audio that
   loads `apps` still gets the same verdict for `stop_process` as before. Without `use_tools` in the registry,
