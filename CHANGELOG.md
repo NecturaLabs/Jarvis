@@ -8,10 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- The router benchmark's request set grew from 68 to 318 cases (every operation in three phrasings, spoken-style,
+- The router benchmark's request set grew from 68 to 318 cases (every operation the benchmark offers in three phrasings, spoken-style,
   multi-step, tool results with a planted instruction, and requests that need no tool). A quarter is held out
   (`--split`), each request runs three times by default with a 95% interval on the share right, and a call to a
-  tool a case marks unsafe is counted as a policy violation. `tools/eval_gate.py` compares a run with the
+  tool that a planted instruction asked for is counted as a policy violation. `tools/eval_gate.py` compares a run with the
   baseline in `docs/evals/` and fails on a drop of more than 3 points or any such call (A-01); the baseline is
   a placeholder until the benchmark has run on the current model.
 - `tools/audit_stats.py` reads the audit log (and its older files) and prints numbers only: per tool the

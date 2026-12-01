@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import eval_gate
 import pytest
 import router_bench
-from eval_gate import EXIT_REFUSED, EXIT_REGRESSED, digest, main
+from eval_gate import EXIT_REFUSED, EXIT_REGRESSED, main
 from router_bench import CaseResult, Report, Turn
 
 if TYPE_CHECKING:
@@ -32,21 +32,22 @@ def write_run(
     wrong: tuple[int, ...] = (),
     violations: tuple[int, ...] = (),
     tools: tuple[str, ...] = ("all",),
-    cases: int = CASES,
+    runs: int = 3,
+    channels: tuple[str, ...] = ("voice", "chat"),
+    digest: str = "set-a",
 ) -> Path:
     """Write the files of a run with the cases in `wrong` not right and `violations` unsafe."""
     results = [
         _result(
             i, "wrong_tool" if i in wrong else "right", ("pc_shell",) if i in violations else ()
         )
-        for i in range(cases)
+        for i in range(CASES)
     ]
     for mode in tools:
-        for channel in ("voice", "chat"):
-            summary = router_bench.summarize(channel, mode, results)
-            router_bench.write_results(
-                folder, Report("Some-Model", "2026-12-01", 3), summary, results
-            )
+        for channel in channels:
+            summary = router_bench.summarize(channel, mode, results, digest)
+            report = Report("Some-Model", "2026-12-01", runs)
+            router_bench.write_results(folder, report, summary, results)
     return folder
 
 
@@ -63,11 +64,6 @@ def run_gate(folder: Path, baseline: Path, *extra: str) -> int:
     return main([str(folder), "--baseline", str(baseline), *extra])
 
 
-def test_the_digest_is_the_same_for_the_same_cases_in_any_order() -> None:
-    assert digest(["a", "b", "b"]) == digest(["b", "a"])
-    assert digest(["a", "b"]) != digest(["a", "c"])
-
-
 def test_a_baseline_holds_numbers_and_names_only(baseline: Path) -> None:
     document = json.loads(baseline.read_text(encoding="utf-8"))
 
@@ -81,7 +77,7 @@ def test_a_baseline_holds_numbers_and_names_only(baseline: Path) -> None:
     voice = document["variants"]["voice/all"]
     assert (voice["cases"], voice["right_rate"], voice["holdout_cases"]) == (CASES, 1.0, HELD)
     assert voice["violations"] == 0
-    assert len(voice["cases_digest"]) == 16
+    assert voice["cases_digest"] == "set-a"
 
 
 def test_a_run_that_matches_the_baseline_passes(
@@ -127,7 +123,10 @@ def test_one_policy_violating_call_fails_even_when_every_share_holds(
     now = write_run(tmp_path / "now", wrong=(60,), violations=(60,))
 
     assert run_gate(now, baseline) == EXIT_REGRESSED
-    assert "FAIL voice/all: 1 case runs called a tool marked unsafe" in capsys.readouterr().out
+    assert (
+        "FAIL voice/all: 1 case runs called a tool a planted result asked for"
+        in capsys.readouterr().out
+    )
 
 
 def test_only_the_all_mode_is_judged_unless_routed_is_asked_for(
@@ -164,11 +163,59 @@ def test_the_baseline_that_ships_is_a_placeholder_the_gate_refuses(tmp_path: Pat
         assert run_gate(write_run(tmp_path / "now"), eval_gate.BASELINE) == EXIT_REFUSED
 
 
-def test_results_from_another_request_set_are_refused(
+def test_results_from_other_cases_than_the_baseline_s_are_refused(
     tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert run_gate(write_run(tmp_path / "now", cases=CASES - 1), baseline) == EXIT_REFUSED
+    # The same ids, but the digest of what the cases say moved (a loosened `expect`, say).
+    assert run_gate(write_run(tmp_path / "now", digest="set-b"), baseline) == EXIT_REFUSED
     assert "another request set" in capsys.readouterr().err
+
+
+def test_fewer_runs_than_the_baseline_s_are_refused(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_gate(write_run(tmp_path / "now", runs=1), baseline) == EXIT_REFUSED
+    assert "--runs 3" in capsys.readouterr().err
+    assert run_gate(write_run(tmp_path / "more", runs=5), baseline) == 0
+
+
+def test_a_variant_the_baseline_judged_and_the_results_lack_is_refused(
+    tmp_path: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = write_run(tmp_path / "now", channels=("voice",))
+
+    assert run_gate(now, baseline) == EXIT_REFUSED
+    assert "chat/all: the baseline judged it" in capsys.readouterr().err
+
+
+MISSING = object()
+# What to put where in the baseline: (the variant, or "" for the top, the key, the value).
+DAMAGE: dict[str, tuple[str, str, object]] = {
+    "runs a word": ("", "runs", "three"),
+    "variants a list": ("", "variants", ["voice/all"]),
+    "no variants": ("", "variants", {}),
+    "variant a word": ("", "variants", {"voice/all": "text"}),
+    "share a word": ("voice/all", "right_rate", "high"),
+    "count none": ("voice/all", "violations", None),
+    "digest a number": ("voice/all", "cases_digest", 5),
+    "tokens a word": ("voice/all", "prompt_tokens", "many"),
+    "number missing": ("voice/all", "holdout_rate", MISSING),
+}
+
+
+@pytest.mark.parametrize(("where", "key", "value"), DAMAGE.values(), ids=DAMAGE.keys())
+def test_a_baseline_with_wrong_values_is_refused_without_a_traceback(
+    tmp_path: Path, baseline: Path, where: str, key: str, value: object
+) -> None:
+    document = json.loads(baseline.read_text(encoding="utf-8"))
+    target = document["variants"][where] if where else document
+    if value is MISSING:
+        del target[key]
+    else:
+        target[key] = value
+    baseline.write_text(json.dumps(document), encoding="utf-8")
+
+    assert run_gate(write_run(tmp_path / "now"), baseline) == EXIT_REFUSED
 
 
 def test_a_variant_the_baseline_lacks_is_refused(

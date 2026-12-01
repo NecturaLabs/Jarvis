@@ -15,8 +15,8 @@ uv run python tools/audit_stats.py --latency --via voice --json
 
 It prints, per field, how many requests recorded it and the median, 90th and 99th percentile and largest value,
 over the newest `--last` requests, with the dates they cover. A field a request did not record is left out of that
-field's count, so read the counts too. A log with no `voice_timing` events (written before they existed, or by a
-build without them) says so: say that instead of inferring a figure from other events.
+field's count, so read the counts too. A log with no `voice_timing` events (written before the voice service recorded them, or by a
+build without them) reports "no voice_timing events": say that instead of inferring a figure from other events.
 
 ## The fields
 

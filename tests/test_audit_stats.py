@@ -151,7 +151,7 @@ def test_a_log_without_timings_says_so(tmp_path: Path, capsys: pytest.CaptureFix
     log = write_log(tmp_path / "audit.jsonl", calls("sing", 1))
 
     assert main(["--latency", str(log)]) == 0
-    assert "No `voice_timing` events" in capsys.readouterr().out
+    assert "No `voice_timing` events in the log: a log written before" in capsys.readouterr().out
 
     assert main(["--latency", "--json", str(log)]) == 0
     assert json.loads(capsys.readouterr().out) == {
@@ -181,3 +181,41 @@ def test_the_tool_table_and_json_hold_numbers_and_names_only(
     assert "| stt_s | 1 | 1.00 |" in timings
     for output in (table, json.dumps(document), timings):
         assert SECRET not in output
+
+
+def test_a_name_that_is_not_one_of_jarvis_tools_is_never_printed(tmp_path: Path) -> None:
+    secret = "my_password_is_hunter2"  # shaped like a tool name, and not one
+    found = events(calls(secret, 2), calls("weather", 1), tmp=tmp_path)
+
+    names = [t.op for t in tool_health(found, 500).tools]
+
+    assert sorted(names) == ["(other)", "weather"]
+    assert secret not in table_of(tool_health(found, 500))
+
+
+def table_of(health: audit_stats.Health) -> str:
+    return audit_stats.health_text(health, 500) + json.dumps(audit_stats.asdict(health))
+
+
+def test_a_timestamp_that_is_not_a_date_prints_no_day(tmp_path: Path) -> None:
+    rows = [
+        json.dumps({"ts": ts, "event": "tool_call", "op": "weather"})
+        for ts in ("hunter2 is the pass", "2026-1-3x", 20261130, None)
+    ]
+    health = tool_health(read_events(write_log(tmp_path / "audit.jsonl", rows)), 500)
+
+    assert (health.first_day, health.last_day) == ("", "")
+    assert "no dates" in audit_stats.health_text(health, 500)
+
+
+def test_a_deeply_nested_line_is_skipped(tmp_path: Path) -> None:
+    deep = "[" * 100_000 + "]" * 100_000
+    log = write_log(tmp_path / "audit.jsonl", [deep, *calls("weather", 1)])
+
+    assert [e["op"] for e in read_events(log)] == ["weather"]
+
+
+def test_percentiles_are_nearest_rank() -> None:
+    assert audit_stats.nearest_rank([4.0, 1.0, 3.0, 2.0], 0.5) == pytest.approx(2.0)
+    assert audit_stats.nearest_rank([1.0, 2.0, 3.0, 4.0, 5.0], 0.9) == pytest.approx(5.0)
+    assert audit_stats.nearest_rank([7.0], 0.99) == pytest.approx(7.0)

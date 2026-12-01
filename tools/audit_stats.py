@@ -3,7 +3,8 @@
 
 The log (`~/.local/state/jarvis/audit.jsonl` and its rotated `.1`, `.2` and so on, or the path
 given) is the owner's private record. This reads it and prints only counts, rates, dates and
-timings, plus tool names (a name that is not a plain tool name is counted as `(other)`). It prints
+timings, plus the names of Jarvis's own tools (any other name in the log is counted as `(other)`)
+and a day only when its timestamp has the shape of one. It prints
 no field that holds words (`text`, `reply`, `request`, `args`, `reason`, `error`, `note`), so its
 output is safe to paste into an issue or a pull request.
 
@@ -18,7 +19,8 @@ Two views:
 - `--latency`: the median, 90th and 99th percentile and the largest of each timing the voice
   service records per spoken request in its `voice_timing` event (`capture_s`, `stt_s`, `agent_s`,
   `spoken_s`, `first_words_s`, `first_audio_s`, `wake_to_cue_ms`), over the newest `--last`
-  requests (default 500). A log with none of those events says so.
+  requests (default 500). A log written before the voice service recorded those events has none,
+  and `--latency` says so.
 
 `--via voice` (or `chat`, `acp`, `ask`) keeps the events of one front end. `--json` prints one JSON
 object. Exit status: 0 read, 2 the log could not be read.
@@ -30,6 +32,7 @@ object. Exit status: 0 read, 2 the log could not be read.
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -37,11 +40,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from first_audio import percentile
-
 from jarvis import paths
 from jarvis.audit import GENERATIONS
 from jarvis.jsonutil import obj
+from jarvis.toolgroups import group_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -51,7 +53,7 @@ TARGET_RATE = 0.03  # a changed tool's failed and rejected share over 500 calls 
 P50, P90, P99 = 0.5, 0.9, 0.99
 EXIT_UNREADABLE = 2
 OTHER = "(other)"
-TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 TIMING_EVENT = "voice_timing"
 TIMING_FIELDS = (
     "wake_to_cue_ms",
@@ -89,7 +91,7 @@ def read_events(path: Path, via: str = "") -> list[dict[str, Any]]:
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 row = obj(json.loads(line))
-            except ValueError:
+            except ValueError, RecursionError:
                 continue
             if row and (not via or row.get("via") == via):
                 events.append(row)
@@ -98,12 +100,12 @@ def read_events(path: Path, via: str = "") -> list[dict[str, Any]]:
 
 def _name(row: Mapping[str, Any]) -> str:
     op = row.get("op")
-    return op if isinstance(op, str) and TOOL_NAME.fullmatch(op) else OTHER
+    return op if isinstance(op, str) and group_name(op) is not None else OTHER
 
 
 def _day(row: Mapping[str, Any]) -> str:
     ts = row.get("ts")
-    return ts[:10] if isinstance(ts, str) else ""
+    return ts[:10] if isinstance(ts, str) and DAY.match(ts) else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +188,12 @@ class Latency:
     fields: dict[str, Spread]
 
 
+def nearest_rank(values: Sequence[float], fraction: float) -> float:
+    """Return the value at `fraction` of the sorted values by the nearest-rank rule."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+
+
 def _number(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
@@ -199,9 +207,9 @@ def latency(events: Sequence[Mapping[str, Any]], last: int) -> Latency:
         if values:
             spreads[name] = Spread(
                 len(values),
-                percentile(values, P50),
-                percentile(values, P90),
-                percentile(values, P99),
+                nearest_rank(values, P50),
+                nearest_rank(values, P90),
+                nearest_rank(values, P99),
                 max(values),
             )
     days = [_day(row) for row in rows if _day(row)]
@@ -237,7 +245,10 @@ def health_text(health: Health, last: int) -> str:
 def latency_text(found: Latency) -> str:
     """Return the timings as a Markdown table, or say there are none."""
     if not found.fields:
-        return f"No `{TIMING_EVENT}` events in the log."
+        return (
+            f"No `{TIMING_EVENT}` events in the log: a log written before the voice service"
+            " recorded them has none."
+        )
     lines = [
         f"{found.requests} spoken requests, {_dates(found.first_day, found.last_day)}.",
         "",
