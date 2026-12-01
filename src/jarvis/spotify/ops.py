@@ -1105,10 +1105,11 @@ class SpotifyOps:
                 of the owner's is called that, two or more are about equally like it, or the login
                 was made before Jarvis asked for changing playlists.
         """
+        if args["change"] != "unlike":
+            self._refuse_playlist_change()  # before Spotify is asked anything
         song = self._playing_song()
         if args["change"] == "unlike":
             return {**args, **song}
-        self._refuse_playlist_change()
         said = str(args.get("playlist") or "").strip()
         if not said:
             msg = "no playlist was named. Ask the owner which playlist to add it to."
