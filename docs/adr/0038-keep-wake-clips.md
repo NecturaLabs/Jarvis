@@ -6,8 +6,12 @@
 ## Context and problem statement
 
 The microphone wake word sometimes fires on singing. Real and sung wakes score alike, so no score separates
-them: a higher threshold, chosen without the audio, would also lose real wakes. These are observations from
-use on 2026-12-01; the repository holds no measurement of either. [ADR 0012](0012-lower-wake-score-while-speaking.md)
+them: a higher threshold, chosen without the audio, would also lose real wakes. Measured from the service's
+journal for the seven days to 2026-12-01 (counts and scores only): 360 microphone wakes, 318 followed by a request
+and 20 by none. While idle (threshold 0.76) the 9 wakes with no request scored 0.76 to 0.81, the 183 with one 0.76
+to 0.95 (median 0.85). A threshold of 0.80 would have dropped 7 of the 9 and 42 of the 183; 0.82 all 9 and 65 of
+the 183. A sung line that Jarvis took as a request counts as a request there, so the counts cannot tell the two
+apart; only the audio can. [ADR 0012](0012-lower-wake-score-while-speaking.md)
 lowered the score needed while Jarvis speaks after measuring what its voice does to recall, and
 [models.md](../models.md#wake-word-and-end-of-speech) records the thresholds measured on synthetic and media
 audio. Neither includes the owner's own false wakes.
