@@ -48,7 +48,7 @@ else
   printf '\nNOT RUN  workflows (actionlint is not installed; CI pins it in .github/workflows/ci.yml)\n'
   not_run=1
 fi
-step "tests, under coverage" uv run coverage run -m pytest -q -m "not local"
+step "tests, under coverage" uv run coverage run -m pytest -q -m "not local" --durations=25
 step "coverage table" uv run coverage report
 step "coverage floor of the security-sensitive files" uv run python tools/check_coverage.py
 step "licence information (REUSE)" uv run reuse lint

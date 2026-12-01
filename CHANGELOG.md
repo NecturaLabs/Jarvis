@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
+  three times, each in a random order, printing the seed of a round that fails.
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a

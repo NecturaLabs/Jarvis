@@ -103,11 +103,12 @@ Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig
 
 The pre-commit hook runs lint and selects non-local tests from staged paths. It skips pytest when
 no test files are affected. To see the selection, run `uv run python tools/affected_tests.py --staged`.
-CI runs the full non-local suite under coverage, prints the table, and fails when the
+CI runs the full non-local suite under coverage, prints the table and the 25 slowest tests, and fails when the
 branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
 the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
-when coverage rises. Rerun `tools/install-hooks.sh` after updating to refresh the installed
-hooks.
+when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
+a random order, and prints the seed of a round that fails. Rerun `tools/install-hooks.sh` after updating to refresh
+the installed hooks.
 
 Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
 `tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses

@@ -93,9 +93,10 @@ jobs:
       - name: Lint and type check
         run: uv run .lint/check.sh
 
-      # Branch coverage; nothing is uploaded, the table is in this log.
+      # Branch coverage, and the 25 slowest tests so a test that grows slow shows up; nothing is uploaded, the
+      # table is in this log.
       - name: Unit tests, under coverage
-        run: uv run coverage run -m pytest -q -m "not local"
+        run: uv run coverage run -m pytest -q -m "not local" --durations=25
 
       - name: Coverage table
         run: uv run coverage report
