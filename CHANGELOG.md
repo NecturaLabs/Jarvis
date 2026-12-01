@@ -1290,6 +1290,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The speaking-voice singer no longer says a whole phrase word by word when the speech runs two words together
+  ("in the", "was a"): it splits them apart where each word's own sounds fit, so songs stay smooth.
 - With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
   refusal is the reason given even when nothing plays.
 - A state file that changed on disk after Jarvis loaded it, and is now damaged or from a newer Jarvis, is set
