@@ -852,6 +852,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   said (`by voice`, `queued`, `steering`, `a picture`).
 - Words typed or spoken while a request runs stay grey in the chat until the request takes them (steering) or
   they start their own request (queued).
+- Scrolled up in the chat, a dim row at the foot of the transcript says how many entries came below
+  (`↓ 3 new · end jumps down`); the End key at the end of a line goes down to the newest entry and follows again.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

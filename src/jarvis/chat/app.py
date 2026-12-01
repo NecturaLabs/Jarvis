@@ -73,6 +73,8 @@ from jarvis.chat.settings import (
 )
 from jarvis.chat.widgets import (
     CHEVRON,
+    DOWN_ARROW,
+    SEPARATOR,
     STAR,
     AskList,
     Chain,
@@ -172,6 +174,7 @@ SHORTCUTS = (
     ("ctrl+v", "paste text or a picture"),
     ("ctrl+o", "show more or less of the work"),
     ("ctrl+t", "fold or open the todo list"),
+    ("end", "from the end of a line, down to the newest entry"),
     ("ctrl+l", "redraw"),
     ("ctrl+c", "clear the input; twice to leave"),
 )
@@ -542,6 +545,7 @@ class ChatApp(App[None]):
     .note { margin: 1 0 0 0; }
     .request { height: auto; margin: 1 0 0 0; padding: 0 2 0 0; }
     .request.pending { color: ansi_bright_black; }
+    #below { dock: bottom; height: 1; padding: 0 1; color: ansi_bright_black; display: none; }
     .reply { height: auto; margin: 1 0 0 0; }
     .reply-mark { width: 2; color: ansi_default; text-style: bold; }
     .reply.draft .reply-mark { color: ansi_bright_black; }
@@ -714,6 +718,7 @@ class ChatApp(App[None]):
         self._exchanges: list[tuple[str, str]] = []  # ("you" or "jarvis", words), for /export
         self._history = self._services.history
         self._stick = True  # follow new entries down until the owner scrolls up
+        self._below = 0  # the entries that came while the owner read further up
         self._attached: dict[int, Picture] = {}  # by the number in their `[Image #N]` tag
         self._pastes: list[str] = []  # text pasted into the input since it was last empty
         self._picture_number = 0
@@ -723,6 +728,7 @@ class ChatApp(App[None]):
         """Lay out the transcript, the working line, the panels, the input and the footer."""
         with Vertical(id="stage"):
             yield Transcript(id="transcript")
+            yield Static("", id="below", markup=False)  # what came below, while scrolled up
         yield Static("", id="working", markup=False)
         yield TodoPanel(id="todos")
         with Vertical(id="ask"):
@@ -935,6 +941,8 @@ class ChatApp(App[None]):
         transcript.mount(widget)
         if self._stick:
             widget.call_after_refresh(self._follow_down)
+        else:
+            widget.call_after_refresh(lambda: self._count_below(widget))
         children = transcript.children
         excess = len(children) - MAX_ENTRIES
         if excess > 0:
@@ -960,6 +968,29 @@ class ChatApp(App[None]):
         with contextlib.suppress(NoMatches):
             transcript = self.query_one("#transcript", VerticalScroll)
             self._stick = scroll_y >= transcript.max_scroll_y - 1
+            if self._stick:
+                self._below = 0
+            self._draw_below()
+
+    def _count_below(self, widget: Widget) -> None:
+        """Count a row that came while scrolled up, if it shows at this verbosity."""
+        if not self._stick and widget.display and widget.size.height:
+            self._below += 1
+            with contextlib.suppress(NoMatches):
+                self._draw_below()
+
+    def _draw_below(self) -> None:
+        below = self.query_one("#below", Static)
+        below.update(f"{DOWN_ARROW} {self._below} new{SEPARATOR}end jumps down")
+        below.display = self._below > 0 and not self._stick
+
+    @on(PromptArea.Jump)
+    def _jump_down(self) -> None:
+        """End at the end of a line: go down to the newest entry and follow it again."""
+        self._stick = True
+        self._below = 0
+        self.query_one("#transcript", VerticalScroll).scroll_end(animate=False)
+        self._draw_below()
 
     def _note(self, body: RenderableType | str, kind: str = "note") -> None:
         if isinstance(body, str):

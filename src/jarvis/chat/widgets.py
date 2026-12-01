@@ -56,6 +56,7 @@ CHEVRON = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}"  # the input,
 ACCENT = "cyan"
 ELBOW = "\N{DENTISTRY SYMBOL LIGHT VERTICAL AND BOTTOM RIGHT}"  # a result under its step
 STAR = "\N{TEARDROP-SPOKED ASTERISK}"
+DOWN_ARROW = "\N{DOWNWARDS ARROW}"  # tokens written, entries below
 BAR_FULL = "\N{BOX DRAWINGS HEAVY HORIZONTAL}"
 BAR_EMPTY = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 BAR_CELLS = 10
@@ -403,6 +404,7 @@ class PromptArea(TextArea):
         Binding("tab", "app.complete", show=False, priority=True),
         Binding("up", "up", show=False, priority=True),
         Binding("down", "down", show=False, priority=True),
+        Binding("end", "end", show=False, priority=True),
         Binding("ctrl+v", "app.paste", show=False, priority=True),
     ]
 
@@ -417,6 +419,10 @@ class PromptArea(TextArea):
         """↑ on the first line (`up`) or ↓ on the last (not `up`): for the window to handle."""
 
         up: bool
+
+    @dataclass
+    class Jump(Message):
+        """End at the end of a line: for the window to take down to its newest entry."""
 
     @dataclass
     class Pasted(Message):
@@ -463,6 +469,14 @@ class PromptArea(TextArea):
             self.post_message(self.Leave(up=False))
         else:
             self.action_cursor_down()
+
+    def action_end(self) -> None:
+        """End: the end of the line, or from there the window's end (its newest entry)."""
+        row, column = self.cursor_location
+        if column >= len(self.document.lines[row]):
+            self.post_message(self.Jump())
+        else:
+            self.action_cursor_line_end()
 
     def set_text(self, text: str) -> None:
         """Replace what is typed and put the cursor at its end."""
@@ -849,7 +863,7 @@ def working_rows(work: Working, width: int) -> Text:
     action goes before the step does.
     """
     head = Text(f"{work.frame} {work.verb}\N{HORIZONTAL ELLIPSIS}", style=ACCENT)
-    optional = [f"\N{DOWNWARDS ARROW} {work.tokens} tokens" if work.tokens else "", work.rate]
+    optional = [f"{DOWN_ARROW} {work.tokens} tokens" if work.tokens else "", work.rate]
     optional = [item for item in optional if item]
     facts = Text()
     for kept in range(len(optional), -1, -1):

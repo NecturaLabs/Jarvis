@@ -3355,6 +3355,95 @@ def test_the_transcript_stays_at_its_newest_line_when_the_menu_opens() -> None:
     _run(test, app)
 
 
+def _replies(count: int, start: int = 0) -> list[dict[str, object]]:
+    return [
+        {"event": "reply", "text": f"Reply number {n}.", "session": "other"}
+        for n in range(start, start + count)
+    ]
+
+
+def test_scrolled_up_a_row_counts_what_came_below_and_goes_when_following_again() -> None:
+    tail = FakeTail(_replies(40))
+    app = _app(tail, session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        transcript = app.query_one("#transcript", VerticalScroll)
+        below = app.query_one("#below", Static)
+        await _until(
+            pilot, lambda: transcript.max_scroll_y > 0 and transcript.is_vertical_scroll_end
+        )
+        assert not below.display  # following: nothing is below
+        transcript.scroll_home(animate=False)
+        await pilot.pause(0.1)
+        tail.entries.extend(_replies(3, 100))
+        await _until(pilot, lambda: below.display)
+        await _until(pilot, lambda: "\N{DOWNWARDS ARROW} 3 new" in _plain(below.content))
+        assert "end jumps down" in _plain(below.content)
+        assert below.region.bottom == app.query_one("#stage").region.bottom  # docked at its foot
+        transcript.scroll_end(animate=False)
+        await _until(pilot, lambda: not below.display)
+
+    _run(test, app)
+
+
+def test_the_count_below_leaves_out_what_the_verbosity_hides() -> None:
+    tail = FakeTail(_replies(40))
+    app = _app(tail, session=FakeSession(), settings=ChatConfig(verbosity="replies"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        transcript = app.query_one("#transcript", VerticalScroll)
+        below = app.query_one("#below", Static)
+        await _until(
+            pilot, lambda: transcript.max_scroll_y > 0 and transcript.is_vertical_scroll_end
+        )
+        transcript.scroll_home(animate=False)
+        await pilot.pause(0.1)
+        tail.entries.extend(_write_call("create", 10))  # a step and its result: hidden
+        tail.entries.extend(_replies(1, 100))
+        await _until(pilot, lambda: below.display)
+        await pilot.pause(0.2)
+        assert "\N{DOWNWARDS ARROW} 1 new" in _plain(below.content)
+
+    _run(test, app)
+
+
+def test_end_jumps_down_when_scrolled_up_and_the_count_starts_again() -> None:
+    tail = FakeTail(_replies(40))
+    app = _app(tail, session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        transcript = app.query_one("#transcript", VerticalScroll)
+        below = app.query_one("#below", Static)
+        await _until(
+            pilot, lambda: transcript.max_scroll_y > 0 and transcript.is_vertical_scroll_end
+        )
+        transcript.scroll_home(animate=False)
+        await pilot.pause(0.1)
+        tail.entries.extend(_replies(2, 100))
+        await _until(pilot, lambda: below.display)
+        await pilot.press("end")
+        await _until(pilot, lambda: transcript.is_vertical_scroll_end and not below.display)
+        transcript.scroll_home(animate=False)
+        await pilot.pause(0.1)
+        tail.entries.extend(_replies(1, 200))
+        await _until(pilot, lambda: "\N{DOWNWARDS ARROW} 1 new" in _plain(below.content))
+
+    _run(test, app)
+
+
+def test_end_still_moves_the_cursor_inside_a_line() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        area = _input(app)
+        area.set_text("hello there")
+        area.move_cursor((0, 0))
+        await pilot.press("end")
+        assert area.cursor_location == (0, 11)
+
+    _run(test, app)
+
+
 def test_slash_exit_leaves() -> None:
     app = _app(session=FakeSession())
 
