@@ -207,8 +207,19 @@ def ci(root: Path, slug: str, branch: str, refresh: Refresh) -> str:
     gh = shutil.which("gh")
     if gh is None:
         return ""
-    args = [gh, "run", "list", "-R", slug, "-b", branch, "-L", "10"]
-    args += ["--json", "headSha,status,conclusion"]
+    args = [
+        gh,
+        "run",
+        "list",
+        "-R",
+        slug,
+        "-b",
+        branch,
+        "-L",
+        "10",
+        "--json",
+        "headSha,status,conclusion",
+    ]
     out = refresh.run(args, root)
     try:
         return ci_state(json.loads(out)) if out else ""

@@ -47,9 +47,8 @@ SUBPROCESS_FILES = {
     "--extended`), `wpctl` and `playerctl` with the fixed arguments of `pc_volume` and "
     "`pc_media`, and the "
     "Azure keyword helper, only inside `unshare --net` (ADR 0010)",
-    "chat/project.py": "`git rev-parse --show-toplevel`, `git remote get-url origin`, `git branch "
-    "--show-current`, `git -c core.fsmonitor=false grep -I -c` and `gh run list -R <repository> "
-    "-b <branch> -L 10 --json`, fixed arguments, for coding mode's project line in the chat",
+    "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "
+    "in the chat",
     "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "
     "owner's request, 2026-11-21)",
     "pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its Hyprland id, "
@@ -71,6 +70,30 @@ SUBPROCESS_FILES = {
     "web/browser.py": "`agent-browser`, headless, with fixed options and only the commands its "
     "action policy allows, every connection through web/proxy.py (ADR 0016)",
 }
+
+# The only commands chat/project.py may start, as its source writes them: the program and its
+# fixed words, "*" for a value read from the repository or from the module's table of tests.
+PROJECT_COMMANDS = frozenset(
+    {
+        ("git", "rev-parse", "--show-toplevel"),
+        ("git", "remote", "get-url", "origin"),
+        ("git", "branch", "--show-current"),
+        ("git", "-c", "core.fsmonitor=false", "grep", "-I", "-c", "-E", "*", "--", "*"),
+        (
+            "gh",
+            "run",
+            "list",
+            "-R",
+            "*",
+            "-b",
+            "*",
+            "-L",
+            "10",
+            "--json",
+            "headSha,status,conclusion",
+        ),
+    }
+)
 
 # Files that may build a path with a `voxtype` component other than the config directory.
 VOXTYPE_PATH_FILES = {
@@ -189,6 +212,72 @@ def scan_urls(path: str, source: str) -> list[Finding]:
                     )
                 )
     return findings
+
+
+def _of_module(node: ast.AST, module: str) -> str:
+    """Return the name `node` takes from `module` (`subprocess.run` gives "run"), else ""."""
+    if isinstance(node, ast.Attribute) and getattr(node.value, "id", "") == module:
+        return node.attr
+    return ""
+
+
+def _command(node: ast.AST) -> tuple[str, ...] | None:
+    """Return the command a list literal starting with `git` or `gh` writes, else None."""
+    if not isinstance(node, ast.List) or not node.elts:
+        return None
+    program = getattr(node.elts[0], "id", "")
+    if program not in {"git", "gh"}:
+        return None
+    words = (
+        e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else "*"
+        for e in node.elts[1:]
+    )
+    return (program, *words)
+
+
+def _from_imports(tree: ast.AST) -> list[int]:
+    """Return the lines that import a name out of subprocess."""
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "subprocess"
+    ]
+
+
+def scan_project_commands(path: str, source: str) -> list[Finding]:
+    """Flag anything chat/project.py could start besides its fixed commands.
+
+    It starts programs at one place, finds only `git` and `gh`, writes each command as one list
+    that is in `PROJECT_COMMANDS`, and adds to no command afterwards.
+    """
+    if path != "chat/project.py":
+        return []
+    tree = ast.parse(source)
+    found = [
+        (line, "imports subprocess apart from its one starter") for line in _from_imports(tree)
+    ]
+    starts = 0
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        name = _of_module(node, "subprocess")
+        starts += name == "Popen" and isinstance(node, ast.Attribute)
+        if name not in {"", "Popen", "DEVNULL", "PIPE", "TimeoutExpired"}:
+            found.append((line, f"uses subprocess.{name}"))
+        if isinstance(node, ast.Call) and _of_module(node.func, "shutil") == "which":
+            wanted = node.args[0] if node.args else None
+            if not (isinstance(wanted, ast.Constant) and wanted.value in {"git", "gh"}):
+                found.append((line, "looks for a program other than git and gh"))
+        command = _command(node)
+        if command is not None and command not in PROJECT_COMMANDS:
+            found.append((line, f"writes the command {' '.join(command)}"))
+        if isinstance(node, ast.AugAssign) and getattr(node.target, "id", "") == "args":
+            found.append((line, "adds to a command"))
+    if starts > 1:
+        found.append((0, "starts programs at more than one place"))
+    return [
+        Finding(path, line, f"{what}; it may start only the commands of PROJECT_COMMANDS.")
+        for line, what in found
+    ]
 
 
 def _path_parts(node: ast.expr) -> list[ast.expr]:
@@ -475,6 +564,47 @@ def test_ordinary_operation_names_pass() -> None:
     for name in ("spotify_play", "no_action", "set_volume"):
         assert scan_operation_names("ops.py", f'Operation("{name}", "d", {{}}, run)') == []
     assert scan_operation_names("ops.py", "x = Other('delegate')") == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'subprocess.run([git, "branch", "--show-current"])',
+        "from subprocess import run",
+        'subprocess.Popen([git, "push"])',
+        'args = [gh, "pr", "list"]',
+        'args = [git, "grep", "-c", pattern]',
+        'shutil.which("sh")',
+        "shutil.which(name)",
+        'args = [git, "branch", "--show-current"]\nargs += ["--delete"]',
+        "subprocess.Popen(a)\nsubprocess.Popen(b)",
+    ],
+)
+def test_a_command_the_project_line_may_not_start_is_flagged(source: str) -> None:
+    findings = scan_project_commands("chat/project.py", source)
+    assert findings
+    assert "PROJECT_COMMANDS" in str(findings[0])
+
+
+def test_the_project_lines_own_commands_pass() -> None:
+    source = (
+        'git = shutil.which("git")\n'
+        'args = [git, "branch", "--show-current"]\n'
+        "subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)"
+    )
+    assert scan_project_commands("chat/project.py", source) == []
+    assert scan_project_commands("cli.py", 'subprocess.run(["sh"])') == []
+
+
+def test_the_projects_line_starts_only_its_fixed_commands() -> None:
+    findings = _scan_tree(scan_project_commands)
+    assert not findings, _report(findings)
+
+
+def test_every_fixed_command_of_the_project_line_is_still_written() -> None:
+    tree = ast.parse((SOURCE / "chat/project.py").read_text(encoding="utf-8"))
+    written = {command for node in ast.walk(tree) if (command := _command(node)) is not None}
+    assert written == PROJECT_COMMANDS
 
 
 # --- the real tree --------------------------------------------------------------------------------

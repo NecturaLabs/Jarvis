@@ -1102,6 +1102,22 @@ def test_ctrl_c_clears_the_input_and_twice_leaves() -> None:
     assert app.return_code is not None
 
 
+# Commands
+
+
+def test_help_lists_the_keys() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/help")
+        await _until(pilot, lambda: _has(app, "/compact"))
+        listed = "".join(_shown(app))
+        assert "ctrl+o" in listed
+        assert "show more or less of the work" in listed
+
+    _run(test, app)
+
+
 def test_clear_starts_a_new_conversation_and_keeps_the_welcome() -> None:
     session = FakeSession()
     app = _app(session=session)
@@ -4542,7 +4558,8 @@ def test_the_project_line_is_coding_modes_alone() -> None:
     app = _app(session=FakeSession(), services=services)
 
     async def test(pilot: Pilot[None]) -> None:
-        await _until(pilot, lambda: "effort" in _plain(app.query_one("#hints", Static).content))
+        await _identity_read(pilot, app)
+        assert "normal mode" in _plain(app.query_one("#hints", Static).content)
         assert "jarvis" not in _plain(app.query_one("#hints", Static).content)
         assert asked == []
 

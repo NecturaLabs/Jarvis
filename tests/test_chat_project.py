@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.chat import project as project_module
-from jarvis.chat.project import ProjectLine, ci_state, count_tests, repository
+from jarvis.chat.project import (
+    TEST_PATTERNS,
+    ProjectLine,
+    ci_state,
+    count_tests,
+    repository,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,6 +62,34 @@ def test_tests_are_counted_by_their_declarations_in_tracked_files(tmp_path: Path
 
     assert count_tests(tmp_path) == 4
     assert repository(tmp_path / ".") == tmp_path.resolve()
+
+
+def test_the_project_line_starts_only_its_fixed_commands(
+    tmp_path: Path, stub_program: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_program("gh", script=GH_RUNS)
+    checkout(tmp_path, "https://github.com/owner/repo.git")
+    started: list[list[str]] = []
+
+    real = subprocess.Popen[bytes]
+
+    def recorded(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
+        started.append([Path(args[0]).name, *args[1:]])
+        return real(args, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType] - passed on
+
+    monkeypatch.setattr(project_module.subprocess, "Popen", recorded)
+
+    assert ProjectLine(tmp_path).read() is not None
+
+    grep = ["git", "-c", "core.fsmonitor=false", "grep", "-I", "-c", "-E"]
+    shown = ["--json", "headSha,status,conclusion"]
+    assert started == [
+        ["git", "rev-parse", "--show-toplevel"],
+        *([*grep, pattern, "--", *paths] for pattern, paths in TEST_PATTERNS),
+        ["git", "remote", "get-url", "origin"],
+        ["git", "branch", "--show-current"],
+        ["gh", "run", "list", "-R", "owner/repo", "-b", "topic", "-L", "10", *shown],
+    ]
 
 
 def test_a_folder_outside_a_repository_has_no_project(tmp_path: Path) -> None:
