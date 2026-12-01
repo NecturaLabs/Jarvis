@@ -1225,7 +1225,9 @@ def shared_turns(config: Config, via: str | None, session: str) -> Session | Non
         channel = "chat"
     else:
         return None
-    shared = Session(paths.conversation_file(), channel)
+    shared = Session(
+        paths.conversation_file(), channel, outside_idle_s=config.channels.outside_idle_s
+    )
     _start_shared_conversation(shared)
     return shared
 

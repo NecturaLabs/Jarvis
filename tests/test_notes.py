@@ -3,12 +3,13 @@
 import fcntl
 import os
 import stat
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
+from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.notes import MAX_NOTE, MAX_NOTES, NotesStore, notes_note
 from jarvis.operations import (
@@ -265,3 +266,54 @@ def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
         os.close(fd)
     assert store.notes() == []
     assert _run(store, {"note": "The owner's name is Sam."}).ok
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_changed_notes_are_read_ahead_of_the_next_request_and_unchanged_ones_are_not(
+    tmp_path: Path, changed: bool
+) -> None:
+    # Practices audit V-04: the next request read the whole prompt again while the owner waited.
+    store = NotesStore(tmp_path / "notes.json")
+    first = call("remember", {"note": "The owner's name is Sam."}) if changed else say("Hi.")
+    model = ScriptedModel([first, say("Got it."), say("")] if changed else [first])
+    agent = Agent(
+        model,
+        Registry([store.operation()]),
+        "You are Jarvis.",
+        AuditLog(tmp_path / "audit.jsonl"),
+        {},
+        notes=store.note,
+    )
+    agent.handle("my name is Sam" if changed else "hello", Hooks(confirm=lambda _q: False))
+
+    assert agent.prime_if_changed() is changed  # at the next wake word
+    assert agent.prime_if_changed() is False  # read once
+
+    primed = [seen for seen in model.seen if seen[-1]["content"] == PRIME_WORDS]
+    assert len(primed) == (1 if changed else 0)
+    if changed:
+        assert "1. The owner's name is Sam." in str(primed[0][0]["content"])
+
+
+def test_instructions_are_not_read_ahead_while_a_request_runs(tmp_path: Path) -> None:
+    # Review: a wake word spoken over a request primed under it, changing what it reads.
+    store = NotesStore(tmp_path / "notes.json")
+    agent: list[Agent] = []
+    seen: list[bool] = []
+
+    def peek(_args: dict[str, object]) -> Result:
+        store.save(["The owner's name is Sam."])
+        done = threading.Thread(target=lambda: seen.append(agent[0].prime_if_changed()))
+        done.start()
+        done.join()
+        return Result("Peeked.")
+
+    op = Operation("peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False)
+    model = ScriptedModel([call("peek"), say("Done.")])
+    agent.append(
+        Agent(model, Registry([op]), "You are Jarvis.", AuditLog(None), {}, notes=store.note)
+    )
+
+    agent[0].handle("look", Hooks(confirm=lambda _q: False))
+
+    assert seen == [False]

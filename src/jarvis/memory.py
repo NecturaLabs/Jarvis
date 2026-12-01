@@ -355,14 +355,14 @@ class Conversation:
 
     # --- keeping it across sessions -----------------------------------------------------------
 
-    def save(self, path: Path) -> None:
-        """Write the conversation to `path`, readable by the owner only."""
+    def save(self, path: Path, *, at: float | None = None) -> None:
+        """Write the conversation to `path`, readable by the owner only, as saved `at` (now)."""
         data = {
             "version": FILE_VERSION,
             "summary": self.summary,
             "summary_outside": self.summary_outside,
             "summary_private": self.summary_private,
-            "saved_at": time.time(),
+            "saved_at": time.time() if at is None else at,
             "revision": self.revision,
             "turns": [asdict(turn) for turn in self.turns],
         }
@@ -403,6 +403,27 @@ class Conversation:
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.revision = saved_at, 0.0, revision
         return bool(turns or summary)
+
+
+def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> int:
+    """Drop what outside or private text marks once `idle` passed `idle_s`; return how much went.
+
+    A turn that holds outside or private file text goes, as does one answered while such text
+    was in the conversation (its reply may repeat it), and a summary written from such text;
+    the other turns stay. Counts the turns dropped, and the summary as one.
+    """
+    if idle_s <= 0 or idle <= idle_s:
+        return 0
+    kept = [turn for turn in conversation.turns if not (turn.outside or turn.private)]
+    summary = bool(conversation.summary) and (
+        conversation.summary_outside or conversation.summary_private
+    )
+    gone = len(conversation.turns) - len(kept) + summary
+    conversation.turns = kept
+    if summary:
+        conversation.summary = ""
+        conversation.summary_outside = conversation.summary_private = False
+    return gone
 
 
 # What reading a saved conversation raises when the file is there but cannot be used.

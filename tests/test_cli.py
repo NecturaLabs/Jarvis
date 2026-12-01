@@ -2148,7 +2148,7 @@ def _cmd_run(
         file_missing=lambda: False,
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
-    agent = SimpleNamespace(prime=run.primed.set)
+    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,

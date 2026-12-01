@@ -23,7 +23,7 @@ from contextlib import ExitStack
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast, override
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from jarvis.pc.files import FileRefusalError
 from jarvis.web.browser import Browser, run_program
@@ -240,9 +240,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _redirect(self, path: str, query: str) -> None:
-        target = f"/{path.lstrip('/')}/"
+        # Percent-encoded again from the decoded request, so no byte of it reaches the header as is.
+        target = f"/{quote(unquote(path).lstrip('/'), safe='/')}/"
         if query:
-            target += f"?{query}"
+            target += f"?{quote(query, safe='=&%+/')}"
         self.send_response(HTTPStatus.PERMANENT_REDIRECT)
         self.send_header("Location", target)
         self.send_header("Content-Length", "0")

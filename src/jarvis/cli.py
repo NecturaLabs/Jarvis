@@ -2393,6 +2393,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.audit,
         keys=keys,
         prime=jarvis.agent.prime,
+        prime_if_changed=jarvis.agent.prime_if_changed,
         remote_status=_remote_status(cfg, jarvis.model),
     )
     _start_model_worker(

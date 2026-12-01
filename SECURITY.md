@@ -48,7 +48,8 @@ days from your report if that comes first. If a fix needs longer, we agree a dat
 
 ## Supported versions
 
-Only the latest release on `main` and the current `dev` branch are supported.
+Jarvis has no tagged release yet: the current `main` and `dev` branches are supported. Once releases start, the
+latest release and `dev` are.
 
 ## Scope
 
@@ -111,6 +112,7 @@ did not confirm. What exists today and what is in scope:
 - **Recordings.** Jarvis keeps no audio. Setting `JARVIS_DEBUG_AUDIO_DIR` saves the owner's requests (never PC
   audio) to that folder, mode 0600, for debugging; leave it unset otherwise.
 
-Planned, not built yet (reports about them are out of scope until they exist): the web tools and the local
-SearXNG container, PC operations other than Spotify and files.
+Everything built is in scope, the web tools (search, page reading, the headless browser and the local SearXNG
+container), the PC operations, the chat window, `jarvis acp` and the plugins' skills included; `docs/plan.md`
+says what is built.
 [AGENTS.md](AGENTS.md) ("Boundaries") lists the security-sensitive code.
