@@ -147,6 +147,21 @@ def test_forget_kept_deletes_the_copies_set_aside_as_unreadable(tmp_path: Path) 
     assert not aside.exists()
 
 
+def test_forget_kept_counts_a_session_whose_meta_file_was_set_aside(tmp_path: Path) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    for name in (
+        "jarvis-0123456789ab.json.bad-20261201T101010Z",
+        "jarvis-0123456789ab.chat.memory.json",
+        "jarvis-ba9876543210.chat.memory.json",
+        "jarvis-cafe00000000.json",
+        "jarvis-cafe00000000.chat.memory.json",
+    ):
+        (store / name).write_text("{}", encoding="utf-8")
+
+    assert acpstore.forget_kept(store) == 3
+
+
 def test_a_forget_that_failed_after_deleting_some_keeps_the_new_stamp_and_counts_them(
     tmp_path: Path,
 ) -> None:

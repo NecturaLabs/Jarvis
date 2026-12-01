@@ -1287,6 +1287,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
   refusal is the reason given even when nothing plays.
+- A state file that changed on disk after Jarvis loaded it, and is now damaged or from a newer Jarvis, is set
+  aside before a write replaces it, instead of being overwritten (the saved PC audio grant among them).
+- `/forget` of kept ACP sessions counts a session whose settings file was set aside.
+- A wake word in PC audio while a lone wake word there waits for its greeting is noted, so a microphone wake
+  at that moment counts as its echo.
 - Pastes whose texts overlap in a request (the shared part edited down to one copy) no longer leave the rest
   of one paste in what counts as the owner's own words, which the index of earlier sessions lists.
 - Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by

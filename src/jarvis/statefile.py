@@ -169,6 +169,22 @@ class StateFile:
         Raises:
             StateFileError: `text` is too large, not a JSON object or of no known version, or a
                 step failed on it.
+        """
+        data, found = self._checked(text)  # its NewerStateError passes through too
+        try:
+            for step in self.steps[found - self.first :]:
+                data = obj(step(data))
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            msg = f"{self.path.name} could not be brought up to version {self.version} ({exc})"
+            raise StateFileError(msg) from exc
+        data[self.key] = self.version
+        return data
+
+    def _checked(self, text: str) -> tuple[dict[str, Any], int]:
+        """Return the object in `text` and its version, running no step on it.
+
+        Raises:
+            StateFileError: `text` is too large, not a JSON object or of no known version.
             NewerStateError: `text` was written by a newer Jarvis.
         """
         if len(text) > self.max_bytes:
@@ -190,14 +206,7 @@ class StateFile:
         if found > self.version:
             msg = f"{self.path.name} was written by a newer Jarvis (version {found})"
             raise NewerStateError(msg)
-        try:
-            for step in self.steps[found - self.first :]:
-                data = obj(step(data))
-        except (ValueError, TypeError, KeyError, AttributeError) as exc:
-            msg = f"{self.path.name} could not be brought up to version {self.version} ({exc})"
-            raise StateFileError(msg) from exc
-        data[self.key] = self.version
-        return data
+        return data, found
 
     def write(self, data: dict[str, Any], **dumps: Any) -> None:  # ruff: ignore[any-type] - json.dumps options
         """Write `data` with the current version, atomically and with mode 0600.
@@ -217,14 +226,19 @@ class StateFile:
         self.path.unlink(missing_ok=True)
 
     def _keep_unread(self) -> None:
-        """Set aside a file that is there but cannot be read, before it is replaced or removed.
+        """Set aside a file that is there but cannot be used, before it is replaced or removed.
+
+        Cannot be used: unreadable, damaged, or written by a newer Jarvis, found here even when
+        nothing read it first (it changed after this process loaded it).
 
         Raises:
             OSError: it could not be set aside, so it must stay.
         """
         try:
-            self._text()
-        except (OSError, StateFileError) as exc:
+            text = self._text()
+            if text is not None:
+                self._checked(text)  # no step runs: a step may write files itself
+        except (OSError, StateFileError, NewerStateError) as exc:
             log.warning("the file holding %s could not be read: %s", self.what, exc)
             if self.set_aside() is None and os.path.lexists(self.path):
                 msg = f"{self.path.name} could not be set aside, so it is not replaced"
