@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 import uuid
@@ -58,6 +59,9 @@ MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = " [... cut: the rest was longer than a transcript keeps]"
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
+SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
+HEAD_BYTES = 4 * 1024 * 1024  # of a transcript's start, read for its first request
+MAX_KIND_CHARS = 40  # of a tool's name, as a hit prints it
 _PRIVATE = 0o600
 _EXTENSIONS = {
     "image/png": ".png",
@@ -227,8 +231,11 @@ class Transcript:
         self._write(session, record)
 
     def cleared(self, session: str) -> None:
-        """Note that the conversation was forgotten: the session ends here."""
-        self._write(session, {"type": "system", "subtype": "cleared"})
+        """Note that the conversation was forgotten: the session ends here.
+
+        Only in a transcript that is there: one deleted just before (`/forget all`) stays gone.
+        """
+        self._write(session, {"type": "system", "subtype": "cleared"}, create=False)
 
     def path(self, session: str) -> Path | None:
         """Return where `session`'s transcript is, None for a session id of another shape."""
@@ -247,14 +254,16 @@ class Transcript:
         if self.folder is not None:
             target = self.folder / PICTURES / name
             try:
-                if not target.exists():
+                if target.exists():  # shown again: as new as the session that names it now
+                    os.utime(target, follow_symlinks=False)
+                else:
                     _private_folder(target.parent)
                     write_atomic_bytes(target, picture.data, _PRIVATE)
             except OSError:
                 log.warning("a picture could not be kept with the transcript", exc_info=True)
         return block
 
-    def _write(self, session: str, record: dict[str, Any]) -> None:
+    def _write(self, session: str, record: dict[str, Any], *, create: bool = True) -> None:
         if not SESSION_ID.fullmatch(session):
             return  # no session yet (a request before the conversation has one): nothing to file
         entry = {
@@ -271,18 +280,28 @@ class Transcript:
                 self.records.append(entry)
                 return
             try:
-                self._append(path, entry)
-            except OSError:
+                self._append(path, entry, create=create)
+            except FileNotFoundError:
+                if create:
+                    log.warning("the transcript could not be written", exc_info=True)
+            except Exception:  # a transcript never stops a request
                 log.warning("the transcript could not be written", exc_info=True)
 
-    def _append(self, path: Path, entry: dict[str, Any]) -> None:
-        """Append `entry` after the file's last line, naming that line's uuid as its parent.
+    def _append(self, path: Path, entry: dict[str, Any], *, create: bool) -> None:
+        """Append `entry` as one whole line, naming the file's last line's uuid as its parent.
+
+        A last line a crash cut off is ended first, so it never swallows this one; a write the
+        system took only part of is finished. Text the model sent that is not valid Unicode (a
+        lone surrogate) is kept escaped, so the file stays valid UTF-8.
 
         Raises:
             TimeoutError: another writer held the file past `lock_wait_s`.
         """
-        _private_folder(path.parent)
-        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+        if create:
+            _private_folder(path.parent)
+        flags = (
+            os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
+        )
         fd = os.open(path, flags, _PRIVATE)
         try:
             deadline = time.monotonic() + self.lock_wait_s
@@ -296,10 +315,19 @@ class Transcript:
                     time.sleep(0.01)
             entry = {"parentUuid": _last_uuid(fd), **entry}
             line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
-            os.write(fd, line.encode())
+            size = os.fstat(fd).st_size
+            ended = not size or os.pread(fd, 1, size - 1) == b"\n"
+            _write_all(fd, (b"" if ended else b"\n") + line.encode("utf-8", "backslashreplace"))
         finally:
             with contextlib.suppress(OSError):
                 os.close(fd)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Write all of `data`, again where the system took only part of it."""
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
 
 
 def _private_folder(folder: Path) -> None:
@@ -367,6 +395,33 @@ class Hit:
     text: str
 
 
+def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
+    """Return a transcript's lines, split at newlines only, and how many bytes were read.
+
+    At most `budget` bytes: its end (`tail`, where the newest records are) or its start, the
+    line cut by the budget left out. Only a regular file, never through a link; none when it
+    cannot be read.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return [], 0
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or budget <= 0:
+            return [], 0
+        size = min(info.st_size, budget)
+        data = os.pread(fd, size, info.st_size - size if tail else 0)
+    except OSError:
+        return [], 0
+    finally:
+        os.close(fd)
+    lines = data.split(b"\n")
+    if size < info.st_size:  # the line the budget cut through is not whole
+        lines = lines[1:] if tail else lines[:-1]
+    return [line.decode("utf-8", "replace") for line in lines if line], len(data)
+
+
 def sessions(folder: Path) -> list[Path]:
     """Return the kept transcripts, newest session first; nothing when the folder is not there."""
     try:
@@ -416,13 +471,14 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
     if not words:
         return []
     hits: list[Hit] = []
+    budget = SEARCH_BYTES
     for path in sessions(folder)[:max_files]:
         if path.stem == skip:
             continue
-        try:
-            lines = path.read_text(errors="replace").splitlines()
-        except OSError:
-            continue
+        if budget <= 0:
+            break
+        lines, read = _read(path, budget, tail=True)
+        budget -= read
         for line in reversed(lines):
             try:
                 record = obj(json.loads(line))
@@ -431,10 +487,11 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
             for kind, text in _texts(record):
                 folded = text.casefold()
                 if all(w in folded for w in words):
-                    when = str(record.get("timestamp", ""))
-                    hits.append(
-                        Hit(path.stem, when, kind, _words(text, folded.find(words[0]), width))
-                    )
+                    when = _one_line(str(record.get("timestamp", "")))[:32]
+                    first = re.search(re.escape(query.split(maxsplit=1)[0]), text, re.IGNORECASE)
+                    at = first.start() if first is not None else 0  # in the text, not its folding
+                    shown = _one_line(kind)[:MAX_KIND_CHARS]
+                    hits.append(Hit(path.stem, when, shown, _words(text, at, width)))
                     if len(hits) >= limit:
                         return hits
     return hits
@@ -520,11 +577,7 @@ INDEX_LINES = 40  # lines of a transcript read for its first request
 
 def _head(path: Path) -> list[str]:
     """Return a transcript's first lines, none when it cannot be read."""
-    try:
-        with path.open(encoding="utf-8", errors="replace") as lines:
-            return [line for _, line in zip(range(INDEX_LINES), lines, strict=False)]
-    except OSError:
-        return []
+    return _read(path, HEAD_BYTES, tail=False)[0][:INDEX_LINES]
 
 
 def _one_line(text: str) -> str:

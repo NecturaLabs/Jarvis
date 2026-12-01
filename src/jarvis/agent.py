@@ -1594,6 +1594,7 @@ class _Turn:
     foreign: bool = False
     request: Request | None = None
     session: str = ""  # the transcript session its records go to (`Agent._bind_session`)
+    when: float = 0.0  # on the wall clock, when the request began: what the turn is dated
     untrusted: bool = False
     outside: str = ""  # where the first outside text this request read came from
     private: bool = False  # the owner's own data (a file, a command's output) is in it
@@ -2486,7 +2487,7 @@ class Agent:
                 work=work,
                 said=self._said(),
                 answered=self._shared.channel if self._shared is not None else "",
-                when=self._wall(),
+                when=turn.when,
             )
         )
         self._save_memory()
@@ -2740,6 +2741,7 @@ class Agent:
             thinking=self._limits.thinking,
             loaded=self._kept_groups(call=foreign) if remembered else (),
             session=session,
+            when=before.when if before is not None else self._wall(),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         turn.public = foreign  # a request heard in PC audio is a stranger's words

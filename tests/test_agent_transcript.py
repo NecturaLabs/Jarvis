@@ -17,7 +17,7 @@ from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.session import Session
-from jarvis.transcript import Transcript, TranscriptSearch, index_note
+from jarvis.transcript import Transcript, TranscriptSearch, forget_all, index_note, sessions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -305,3 +305,44 @@ def test_a_token_is_masked_in_the_request_the_call_and_the_result(tmp_path: Path
     written = path.read_text(encoding="utf-8")
     assert token not in written
     assert written.count("[redacted]") >= 3
+
+
+def test_a_lone_surrogate_from_the_model_never_stops_the_request(tmp_path: Path) -> None:
+    function = {"name": "play", "arguments": '{"q": "\\ud800"}'}
+    lone = {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": function}]}
+    model = ScriptedModel([lone, say("I couldn't find it.")])
+    registry = Registry([Counter().op("play", side_effect=False), no_action_operation()])
+    kept = Transcript(tmp_path, "voice")
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), transcript=kept)
+
+    assert agent.handle("play it", NO) == "I couldn't find it."
+
+    (path,) = tmp_path.glob("*.jsonl")
+    records = [json.loads(line) for line in path.read_bytes().decode("utf-8").split("\n") if line]
+    assert [r["type"] for r in records][:2] == ["user", "assistant"]
+    assert records[-1]["content"] == "I couldn't find it."
+
+
+def test_forgetting_everything_leaves_no_transcript_behind(tmp_path: Path) -> None:
+    kept = Transcript(tmp_path, "chat")
+    model = ScriptedModel([say("Hi.")])
+    agent = Agent(model, Registry([]), "system", AuditLog(None), {}, transcript=kept)
+    agent.handle("hi", NO)
+
+    forget_all(tmp_path)  # what `/forget all` deletes, then the conversation is forgotten
+    agent.forget()
+
+    assert sessions(tmp_path) == []
+
+
+def test_a_turn_is_dated_when_its_request_began() -> None:
+    walls = iter([1_000.0, 2_000.0, 3_000.0, 4_000.0])
+    model = ScriptedModel([say("Done.")])
+    kept = Transcript(None, "chat")
+    agent = Agent(
+        model, Registry([]), "system", AuditLog(None), {}, transcript=kept, wall=lambda: next(walls)
+    )
+
+    agent.handle("hi", NO)
+
+    assert agent.memory.turns[-1].when == pytest.approx(1_000.0)

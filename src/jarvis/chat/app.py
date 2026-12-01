@@ -1959,17 +1959,17 @@ class ChatApp(App[None]):
                     "error",
                 )
                 return
+        self._forget_here()  # first: forgetting notes the end in the transcript being deleted
         try:
             talks = forget_transcripts(transcripts_dir())
         except OSError as exc:
             self._note(
-                f"Couldn't delete all of the session transcripts ({type(exc).__name__}); their "
-                f"folder is {transcripts_dir()}. This conversation was not forgotten.",
+                f"This conversation is forgotten, but not all of the session transcripts could be "
+                f"deleted ({type(exc).__name__}); their folder is {transcripts_dir()}.",
                 "error",
             )
             return
         also = f" Deleted {_count(talks, 'session transcript')}." if talks else ""
-        self._forget_here()
         if archive is None:
             deleted = (
                 f"Deleted {t3} kept T3 Code session{'' if t3 == 1 else 's'}"

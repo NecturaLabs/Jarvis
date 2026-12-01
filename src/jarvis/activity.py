@@ -10,7 +10,7 @@ import contextlib
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, BinaryIO, cast
 
 from jarvis.memory import NOTED
@@ -186,7 +186,8 @@ def when_said(moment: datetime, now: datetime | None = None, zone: tzinfo | None
     "Nov 28, 2025 at 21:56" before it. `zone` is the time zone (this PC's by default).
     """
     local = moment.astimezone(zone)
-    today = (now or datetime.now(local.tzinfo)).astimezone(local.tzinfo).date()
+    # Now in the zone itself, not at the message's offset: a clock change between them moves it.
+    today = (now or datetime.now(UTC)).astimezone(zone).date()
     clock = local.strftime("%H:%M")
     days = (today - local.date()).days
     if days == 0:
