@@ -359,9 +359,15 @@ def _simple(entry: dict[str, object]) -> _Line | None:
         ),
         "memory_expired": ("note", "Started a new conversation after a long pause", False, ""),
         "memory_cleared": ("detail", "the conversation was cleared", True, ""),
-        "shared_turns_taken": (
+        "conversation_read": (
             "detail",
-            f"read {entry.get('turns', '?')} turns of the other channel's talk",
+            f"read the conversation the other channel changed ({entry.get('turns', '?')} turns)",
+            True,
+            "",
+        ),
+        "conversation_merged": (
+            "detail",
+            f"added {entry.get('turns', '?')} turns after the other channel's newer talk",
             True,
             "",
         ),

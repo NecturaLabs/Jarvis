@@ -66,7 +66,7 @@ from jarvis.router import toolbox_section, use_tools_operation
 from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.services import StrataSetupError, read_run_config, reads_pictures
-from jarvis.shared import SharedTurns
+from jarvis.session import Session
 from jarvis.sing.engines import singer_for
 from jarvis.sing.ops import SingOps
 from jarvis.spotify.api import SpotifyApi
@@ -1207,23 +1207,43 @@ SOUNDLESS = frozenset({"ask", "speech-test", "acp"})
 WRITTEN = frozenset({"chat", "acp"})
 
 
-def shared_turns(config: Config, via: str | None, session: str) -> SharedTurns | None:
-    """Return the voice service's or a chat window's side of the shared conversation, if on.
+def shared_turns(config: Config, via: str | None, session: str) -> Session | None:
+    """Return the voice service's or a chat window's hold on the one conversation, if on.
 
-    Only those two share (ADR 0030): `jarvis ask`, an ACP session and a speech test keep their
-    own conversation. A chat window without a session (a test) shares nothing. Both read the
-    turns as recent as the voice conversation is kept (`agent.memory_idle_s`).
+    Only those two share it (ADR 0035): `jarvis ask`, an ACP session and a speech test keep their
+    own conversation. A chat window without a session (a test) shares nothing. The first time,
+    the chat's saved conversation becomes the shared one, and the turns file the two used to copy
+    each other's requests through (ADR 0030) is removed.
     """
     from jarvis.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
 
     if not config.channels.shared:
         return None
-    fresh_s = config.agent.memory_idle_s  # the voice conversation's own: 0 never forgets
     if via == VOICE_VIA:
-        return SharedTurns(paths.shared_turns_file(), "voice", fresh_s=fresh_s)
-    if via == "chat" and session:
-        return SharedTurns(paths.shared_turns_file(), "chat", fresh_s=fresh_s)
-    return None
+        channel: Literal["voice", "chat"] = "voice"
+    elif via == "chat" and session:
+        channel = "chat"
+    else:
+        return None
+    shared = Session(paths.conversation_file(), channel)
+    _start_shared_conversation(shared)
+    return shared
+
+
+def _start_shared_conversation(session: Session) -> None:
+    """Carry the chat's saved conversation over once, and remove the old turns file."""
+    try:
+        session.adopt(chat_memory_file())
+    except (OSError, ValueError) as exc:
+        log.warning("the chat's conversation could not be carried over: %s", exc)
+    for old in (
+        paths.shared_turns_file(),
+        paths.shared_turns_file().with_suffix(".jsonl.lock"),
+    ):
+        try:
+            old.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("the old turns file could not be removed: %s", exc)
 
 
 # Tools that show the owner a picture in the chat window, which `jarvis acp` has no place for.
@@ -1572,9 +1592,14 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         client = model if shared_profile and model.remote else strata_model(cfg, key)
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
-    remembered = chat_memory_file() if via == "chat" else None  # an ACP session has its own
-    if remembered is not None and not config.chat.resume:
-        remembered.unlink(missing_ok=True)
+    fresh = via == "chat" and not config.chat.resume  # a chat window that starts anew
+    if fresh:
+        chat_memory_file().unlink(missing_ok=True)
+    shared = shared_turns(config, via, session)
+    if shared is not None and fresh:
+        shared.path.unlink(missing_ok=True)  # one conversation: the voice starts anew with it
+    # Without sharing, the chat keeps its own conversation; an ACP session has its own.
+    remembered = chat_memory_file() if via == "chat" and shared is None else None
     switcher = (
         None
         if units is None
@@ -1612,7 +1637,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         bypass_consent=config.boundaries.bypass_consent,
         actions=action_rate(config),
         modes=agent_modes,
-        shared=shared_turns(config, via, session),
+        shared=shared,
     )
     forgetter.attach(agent)
     if watch is not None:

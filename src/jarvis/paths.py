@@ -96,8 +96,13 @@ def acp_sessions_dir() -> Path:
     return state_dir() / "acp-sessions"
 
 
+def conversation_file() -> Path:
+    """Return the file of the one conversation the voice and the chat keep (ADR 0035)."""
+    return state_dir() / "conversation.json"
+
+
 def shared_turns_file() -> Path:
-    """Return the file of the conversation the voice service and the chat share (ADR 0030)."""
+    """Return the turns file the voice and the chat copied requests through (ADR 0030)."""
     return state_dir() / "shared-turns.jsonl"
 
 

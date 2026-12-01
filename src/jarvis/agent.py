@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from jarvis.config import AgentConfig
     from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
-    from jarvis.shared import SharedTurns
+    from jarvis.session import Session
 
 log = logging.getLogger(__name__)
 
@@ -1693,7 +1693,7 @@ class Agent:
         bypass_consent: bool = False,
         actions: ActionRate | None = None,
         modes: Modes | None = None,
-        shared: SharedTurns | None = None,
+        shared: Session | None = None,
         today: Callable[[], date] = date.today,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
@@ -1733,13 +1733,18 @@ class Agent:
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
         self._ratio = 1.0
         self._used: list[Registry] = [registry]  # every mode's operations this agent worked with
-        self._memory = Conversation(self._memory_budget(), self._limits.memory_idle_s)
+        # One conversation with the chat (`shared`) is a session: it has no idle reset (ADR 0035).
+        self._memory = Conversation(
+            self._memory_budget(),
+            0.0 if shared is not None else self._limits.memory_idle_s,
+            reader=shared.channel if shared is not None else "",
+        )
         # What was said in a call heard in PC audio, apart from the owner's conversation and
         # only in RAM: it is never saved or shared, and never read by the owner's requests.
         self._call = Conversation(self._memory_budget(), CALL_IDLE_S)
-        self._memory_file = memory_file
-        if memory_file is not None:
-            self._memory.load(memory_file)
+        self._memory_file = None if shared is not None else memory_file
+        if self._memory_file is not None:
+            self._memory.load(self._memory_file)
         self._last_used = 0
         # The tool groups the last remembered request had loaded (routed): the conversation's own.
         self._groups: tuple[str, ...] = ()
@@ -1759,12 +1764,15 @@ class Agent:
         self._mode: str = "normal"
         self._switched = False  # this request already moved to another mode
         self._spoken = False  # the request in flight was handed over from speech
-        self._noted = ""  # ... or began with Jarvis's own note of an answer
+        # ... or began with Jarvis's own note of an answer, or is a job the owner set up earlier
+        self._noted, self._scheduled = "", False
         self._ends = 0.0  # when the request in flight runs out of time
         self._shared_pictures = False  # the request in flight came with pictures
-        self._shared = shared  # the conversation shared with the other channel, if any
-        if shared is not None:  # a saved conversation already holds the turns it took
-            shared.resume(self._memory.shared_mark)
+        self._shared = shared  # the conversation kept with the other channel, if any
+        # The turns as last read from or written to it, kept so `_save_memory` knows its new ones.
+        self._pulled: dict[int, Turn] = {}
+        self._settling = False  # a reply still plays: the shared file waits for what was heard
+        self._pull()
         self._follow_mode()
 
     def _follow_mode(self) -> None:
@@ -1893,14 +1901,8 @@ class Agent:
         self._call.clear()
         self._reset_operations()
         self._last_used = 0
-        # One conversation: the shared turns go too, so the other channel reads none of them again;
-        # what it already took stays until it forgets or its idle time runs out (ADR 0030).
-        if self._shared is not None:
-            try:
-                self._shared.clear()
-            except OSError as exc:
-                log.warning("the shared turns could not be cleared: %s", exc)
         self._audit.record("memory_cleared")
+        self._replace_shared()  # one conversation: the other channel forgets it too
         self._save_memory()
 
     def _reset_operations(self) -> None:
@@ -1919,16 +1921,17 @@ class Agent:
         marked, so it still puts actions behind a yes. The operations forget what they kept, as
         for a new conversation. A file that cannot be read leaves the conversation as it was.
         """
-        restored = Conversation(self._memory.budget, self._memory.idle_s)
+        restored = Conversation(
+            self._memory.budget, self._memory.idle_s, reader=self._memory.reader
+        )
         if not restored.load(path):
             return False
         self._memory = restored
         self._memory.last = self._clock()
-        if self._shared is not None:
-            self._shared.resume(restored.shared_mark)
         self._reset_operations()
         self._last_used = 0
         self._audit.record("memory_resumed", turns=len(restored.turns))
+        self._replace_shared()  # the session goes on from it, for the other channel too
         self._save_memory()
         return True
 
@@ -1948,8 +1951,7 @@ class Agent:
             return False
         memory.fold(folded, summary)
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
-        self._save_memory()
-        return True
+        return self._save_memory()  # the other side's newer conversation took the fold's place
 
     def _summarize(self, folded: list[Turn]) -> str | None:
         """Ask the model for a summary of the old summary and `folded`; None when it fails."""
@@ -2018,29 +2020,50 @@ class Agent:
             self._reset_operations()
             self._audit.record("memory_expired")
 
-    def _take_shared(self, *, foreign: bool, scheduled: bool) -> None:
-        """Add what the owner asked of the other channel since the last request to this talk.
+    def _take_shared(self, *, foreign: bool) -> None:
+        """Read the conversation again when the other channel changed it since this one did.
 
-        A request heard in PC audio reads no history, so it takes none either; nor does a
-        scheduled one, which runs with what this conversation holds when it runs: the other
-        channel's turns wait for the owner's next request. A failure to read the shared file
-        costs the request nothing: it goes on with this channel's own talk.
+        A request heard in PC audio reads no history, so it reads none either. A failure to read
+        the file costs the request nothing: it goes on with the conversation as this side has it.
         """
-        if self._shared is None or foreign or scheduled:
+        if not foreign:
+            self._pull()
+
+    def _pull(self) -> None:
+        if self._shared is None:
             return
         try:
-            taken = self._shared.take()
+            theirs = self._shared.pull(self._memory)
         except OSError as exc:
-            log.warning("the other channel's turns could not be read: %s", exc)
+            log.warning("the shared conversation could not be read: %s", exc)
             return
-        now = self._clock()
-        for shared in taken:  # in the order they happened, not the order they were read
-            at = now - self._shared.age(shared)
-            self._memory.insert(shared.turn(at, reader=self._shared.channel))
-        self._memory.shared_mark = self._shared.mark
-        if taken:
-            self._audit.record("shared_turns_taken", turns=len(taken))
-            self._save_memory()
+        if theirs is None:
+            return
+        if theirs is self._memory:  # the file could not be read: this side's was written over it
+            self._pulled = {id(turn): turn for turn in theirs.turns}
+            return
+        unwritten = self._unwritten()  # a write that failed: they go after the other side's
+        theirs.budget = self._memory.budget
+        self._pulled = {id(turn): turn for turn in theirs.turns}
+        for turn in unwritten:
+            theirs.add(turn)
+        self._memory = theirs
+        self._audit.record("conversation_read", turns=len(theirs.turns))
+
+    def _unwritten(self) -> list[Turn]:
+        """Return the turns of this side's conversation the shared file does not have yet."""
+        return [turn for turn in self._memory.turns if id(turn) not in self._pulled]
+
+    def _replace_shared(self) -> None:
+        """Write this side's conversation over the shared one (forgotten, or resumed)."""
+        if self._shared is None:
+            return
+        try:
+            self._shared.replace(self._memory)
+        except OSError as exc:
+            log.warning("the shared conversation could not be written: %s", exc)
+            return
+        self._pulled = {id(turn): turn for turn in self._memory.turns}
 
     def _given(self, *, call: bool) -> Conversation:
         """Return the conversation a request is given: a call's own, or the owner's."""
@@ -2108,13 +2131,38 @@ class Agent:
             f"({before:,} to {after:,} tokens)."
         )
 
-    def _save_memory(self) -> None:
-        if self._memory_file is None:
-            return
+    def _save_memory(self) -> bool:
+        """Save the conversation; False when the shared one's other side replaced it meanwhile."""
+        if self._shared is not None:
+            return self._push(self._shared)
+        if self._memory_file is not None:
+            try:
+                self._memory.save(self._memory_file)
+            except OSError as exc:
+                log.warning("the conversation could not be saved: %s", exc)
+        return True
+
+    def _push(self, shared: Session) -> bool:
+        """Write the conversation to the shared file, with the other side's turns kept.
+
+        Return False when the other side's conversation took this one's place (it wrote
+        meanwhile), so what this side changed but its new turns is gone.
+        """
+        if self._settling:
+            return True
+        new = self._unwritten()
         try:
-            self._memory.save(self._memory_file)
+            written = shared.push(self._memory, new)
         except OSError as exc:
-            log.warning("the conversation could not be saved: %s", exc)
+            log.warning("the shared conversation could not be written: %s", exc)
+            return True
+        self._pulled = {id(turn): turn for turn in written.turns}
+        if written is self._memory:
+            return True
+        written.budget = self._memory.budget
+        self._memory = written
+        self._audit.record("conversation_merged", turns=len(new))
+        return False
 
     def _remember(self, text: str, reply: str, turn: _Turn, work: list[dict[str, Any]]) -> Turn:
         """Keep a finished or stopped request, its reply and its kept `work` in the conversation.
@@ -2143,10 +2191,24 @@ class Agent:
                 private=turn.private and bool(outside),
                 looked=_newest(turn.looked, MAX_LOOKED),
                 work=work,
+                said=self._said(),
+                answered=self._shared.channel if self._shared is not None else "",
             )
         )
         self._save_memory()
         return self._memory.turns[-1]
+
+    def _said(self) -> str:
+        """Return how the request in flight was made, in the shared conversation.
+
+        A scheduled request is marked as one; one begun by Jarvis's own note is marked by the
+        note itself, never as words the owner said or typed.
+        """
+        if self._shared is None or self._noted:
+            return ""
+        if self._scheduled:
+            return "scheduled"
+        return "voice" if self._spoken else self._shared.channel
 
     def _remember_call(self, text: str, reply: str, turn: _Turn) -> None:
         """Keep a request heard in PC audio and its reply in the call's own conversation.
@@ -2168,18 +2230,13 @@ class Agent:
         )
         self._call.drop_to_fit()
 
-    def _publish(self, kept: Turn, turn: _Turn) -> None:
-        """Share a remembered turn with the other channel, unless the chat already has its words."""
-        handed = f"{HAND_OFF} -> ok" in turn.actions  # the chat shares the words it was handed
-        if (
-            self._shared is not None
-            and not handed
-            and not (turn.request and turn.request.scheduled)
-        ):
-            try:
-                self._shared.publish(kept, said="voice" if self._spoken else None)
-            except OSError as exc:
-                log.warning("the turn could not be shared with the other channel: %s", exc)
+    def _leave_hand_off(self, kept: Turn, turn: _Turn) -> None:
+        """Drop the voice's turn that handed words to the chat, which keeps them as said aloud."""
+        if self._shared is None or f"{HAND_OFF} -> ok" not in turn.actions:
+            return
+        if any(t is kept for t in self._memory.turns):
+            self._memory.turns = [t for t in self._memory.turns if t is not kept]
+            self._save_memory()
 
     def handle(  # ruff: ignore[too-many-arguments] - a request's words and where each part came from
         self,
@@ -2236,6 +2293,7 @@ class Agent:
         foreign = origin not in TRUSTED_ORIGINS
         self._spoken = spoken
         self._noted = noted
+        self._scheduled = scheduled
         text = f"{NOTED} {text}" if noted else text
         handed_over = foreign or bool(steered_by) or scheduled or noted
         if noted and not (foreign or steered_by or scheduled):
@@ -2326,7 +2384,7 @@ class Agent:
             )
         )
         self._expire(started)
-        self._take_shared(foreign=foreign, scheduled=request.scheduled)
+        self._take_shared(foreign=foreign)
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
@@ -2385,9 +2443,16 @@ class Agent:
 
     def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
         """Remember the request, condense the conversation while the reply plays, then settle it."""
-        closed = self._close(asked, reply, turn)
-        self._fit_memory(turn, hooks)  # a summary is a model call: it overlaps the playing
-        reply = self._settle(closed, turn, hooks)
+        # The shared conversation gets the request once what was heard of its reply is known.
+        self._settling = True
+        try:
+            closed = self._close(asked, reply, turn)
+            self._fit_memory(turn, hooks)  # a summary is a model call: it overlaps the playing
+            reply = self._settle(closed, turn, hooks)
+        finally:
+            self._settling = False
+            if self._shared is not None:
+                self._save_memory()
         hooks.finished(_ended(turn))
         self._modes.used()
         return reply
@@ -2463,7 +2528,7 @@ class Agent:
                 kept.reply, kept.work = said, []
                 self._save_memory()
         if kept is not None:
-            self._publish(kept, turn)
+            self._leave_hand_off(kept, turn)
         if self._forget_next:
             self._forget_next = False
             self.forget()  # asked for in this request: it is forgotten with the rest
@@ -2942,7 +3007,9 @@ class Agent:
         dropped = memory.drop_to_fit()
         memory.budget = self._memory_budget()
         self._audit.record("memory_trimmed", turns=dropped)
-        if not turn.foreign:
+        if not turn.foreign and self._shared is None:
+            # The shared conversation is written once the request is done: written now, the
+            # other side's newer one could take the trimmed one's place under the retry.
             self._save_memory()
         return True
 

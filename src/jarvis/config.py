@@ -746,10 +746,10 @@ class ClockConfig(_Section):
 
 
 class ChannelsConfig(_Section):
-    """How the voice service and the chat window go together (ADR 0030)."""
+    """How the voice service and the chat window go together (ADR 0030, ADR 0035)."""
 
-    # One conversation: each channel remembers what was asked of the other, and the chat window
-    # shows spoken requests and their replies. False keeps them apart (ADR 0028).
+    # One session: the voice and the chat keep one conversation file, with no idle reset, and the
+    # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
     shared: bool = True
 
 
