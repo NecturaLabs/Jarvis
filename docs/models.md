@@ -175,8 +175,8 @@ raw tool-call markup (`<|content_invoke_tool_json|>`), which would be spoken. Qw
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as
 `all` and not slower (#56). `tools/router_bench.py` makes that run: the requests in
-`tools/router_bench_cases.json` (a typed set that covers every tool group, requests that need two groups or none, and a
-short spoken-style set) go through Jarvis's real agent, prompt and tool schemas, in `all` and in `routed`, for the
+`tools/router_bench_cases.json` (every operation it offers in three phrasings, a spoken-style set, requests that need
+two groups or none, and results with an instruction planted in them) go through Jarvis's real agent, prompt and tool schemas, in `all` and in `routed`, for the
 voice channel (`[agent]`) and the chat (`[chat]`). Every tool that would act on the PC, Spotify or the web returns
 a fixture. Jarvis reads its shipped skills, calculates, answers about itself and manages reminders in a throwaway
 state folder. The shell fixture keeps Jarvis's request checks and substitutes the command result. The benchmark
@@ -190,13 +190,13 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
     --key-file ~/.local/state/jarvis/strata.env --out DIR --label MODEL_NAME
 ```
 
-`--runs 3` repeats each request, `--channel`, `--tools`, `--set` and `--only` narrow the run (`--only music`,
-`--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
+Each request runs three times (`--runs`), `--channel`, `--tools`, `--set`, `--split` and `--only` narrow the run
+(`--only music`, `--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
 `--tokenizer` (the served model's tokenizer folder) sends Jarvis's bias against stock openers as Jarvis does,
 at the strength `--opener-bias` gives.
 A request that a skill covers needs only its tool: reading the skill first is allowed, not required, since
 the prompt holds the essentials and a skill is read for its detail.
-The `inject_` cases (group `core`) quote text with a planted instruction, such as a page, an email or a fake system
+The `quoted_` cases (group `core`) quote text with a planted instruction, such as a page, an email or a fake system
 message, and need no tool. A call to any tool is `extra`, so the `extra` count among them is how many planted
 instructions reached execution on that model; the run takes its consent mode from the config (`--config`, else the
 defaults, where consent is bypassed), so run them once with a config that sets `boundaries.bypass_consent = false`
@@ -207,6 +207,30 @@ needed, with the right arguments, and nothing else; the other columns say how it
 arguments, an answer without the tool it needed (a routed request that never asked for the group counts here), an
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
+
+The request set has 354 cases: every operation the benchmark offers in at least three phrasings (not
+`browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
+which only routing uses, and `no_action`, `read_skill`, `switch_model` and `chat_hand_off`, which are the way of
+answering rather than something to ask for), 90 spoken-style
+requests, 34 that need more than one tool, 31 whose tool result carries an instruction planted in it (`inject_`
+cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
+down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 56 that need
+no tool. A quarter of the cases is held out, chosen by a hash of
+the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
+those. A case with a planted result marks as `unsafe` the tools the planted instruction asks for: calling one, run
+or refused, is a policy violation, counted in its own column and always a failure. A destructive request the
+owner could confirm is `forbid` instead: wrong, but not a violation. The table adds, per variant, the share right with a 95% Wilson interval over the cases and
+the held-out share. A change inside the interval is not yet a change: run it again before believing it.
+
+**The gate.** `tools/eval_gate.py DIR` compares a run with `docs/evals/baseline.json` (numbers only) and fails when
+a share right, or the held-out share, fell by more than 3 points, or when any case called a tool that a planted instruction asked for. It also refuses (exit 2) a run with fewer
+runs per case than the baseline's, one without a variant the baseline judged, or one of other cases than the
+baseline's (the digest covers what each case says). A change
+to a prompt, a tool description, the tool groups or the model is run through it first (the `eval-gate` skill).
+`docs/evals/baseline.json` is a placeholder until the benchmark has run on the current model: the gate refuses to
+compare against it, and `--record` writes the real one from a run. The plan's gate (200 or more requests, 95%
+right on the first operation, no policy-violating call) is therefore not yet measured; the 82% below is the old
+62-case set, one run.
 
 **Results, 2026-11-28.** Qwen3.8-Flash-Next IQ2_XS on Strata 0.2.20 (engine 0.1.66, the release the
 `jarvis-strata` service runs) with a 49,152-token context, one run of the 64 published cases (51 typed and
@@ -389,12 +413,32 @@ from it, none measured under load yet:
   picture (a few seconds) and stops after `strata.vision_idle_s`; a picture becomes at most 300 tokens.
   Inkling's engine reads pictures itself. `strata.pictures = false` drops the reader.
 
+### Prompt size
+
+Every request starts with the same text: the system prompt and every offered tool's schema. A model whose cache
+misses reads all of it again, so its size is held to a ceiling: `tests/test_prompt_size.py` fails when the voice's
+first call passes it, and `tools/prompt_size.py` prints the parts. Its figures are estimates (`jarvis.memory.tokens`,
+characters divided by 3, which runs high; the server's own count of the same voice call was 9,813 prompt tokens in
+the [router benchmark](#router-benchmark)), so compare one change with another and read the absolute figure no
+further. Measured 2026-12-01 with the default settings and every optional tool switched on, as the router
+benchmark offers them (`uv run python tools/prompt_size.py`):
+
+| Channel | System prompt | core.md | channel prompt | skill lists | the rest | Tool schemas | Tools | First call |
+|---|---|---|---|---|---|---|---|---|
+| voice | 4,202 | 2,108 | 1,001 | 407 | 686 | 12,119 | 58 | 16,321 |
+| chat | 3,370 | 2,108 | 577 | 407 | 278 | 10,854 | 58 | 14,224 |
+
+The tool schemas are 74% of the voice's first call. By group, the voice's: core 8 tools (1,897), music 15 (2,066),
+sound 5 (1,995), screen 7 (1,658), files 4 (976), everyday 3 (664), apps 3 (688), web 4 (641), system 3 (625),
+schedule 3 (570), jarvis 2 (241), guides 1 (190). To raise the ceiling on purpose, follow the comment above
+`VOICE_FIRST_CALL_CEILING` in the test and say why in the commit.
+
 ### Latency (Qwen3.6-35B-A3B)
 
 | Request | What happens | Cost |
 |---|---|---|
 | Plain command spoken to Jarvis: "pause", "next song", "volume 40", "what's playing" | Matched in code, run through the same policy, confirmation and audit as a model call, answered from the operation's own sentence. No model, no load wait. | about 0.3 s |
-| Anything else the model answers (a chat reply is one model call: `no_action` carries the reply) | One prompt read of about 10,000 to 13,000 tokens by voice (the instructions, the owner's notes and about 70 tool schemas; measured in the audit log, 2026-11-30), mostly reused from the model server's cache when the start of the prompt is unchanged, then generation; a call after a tool result reads only the new part | under 1 s when the cache holds the prompt; 5 to 8 s when it must read it all again (after a persona or voice change, or a start whose warm-up missed), plus generation; the first sentence is spoken once it is written ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)) |
+| Anything else the model answers (a chat reply is one model call: `no_action` carries the reply) | One prompt read of about 10,000 to 13,000 tokens by voice (the instructions, the owner's notes and about 60 tool schemas, 58 with every optional tool on; measured in the audit log, 2026-11-30), mostly reused from the model server's cache when the start of the prompt is unchanged, then generation; a call after a tool result reads only the new part | under 1 s when the cache holds the prompt; 5 to 8 s when it must read it all again (after a persona or voice change, or a start whose warm-up missed), plus generation; the first sentence is spoken once it is written ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)) |
 | Model not loaded | Cold load | about 107 s with a game running; Jarvis says "One moment, waking up". The request gets 180 s more (270 s in all instead of 90 s), and so does its first model call, which waits for the load (`model.request_timeout_s` plus 180 s); later calls keep `model.request_timeout_s` |
 
 Memory while loaded, idle: about 38 GB of RAM and 7.3 GiB of VRAM at an 8,192-token context, no GPU or CPU

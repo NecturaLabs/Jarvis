@@ -100,6 +100,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   PC while the conversation holds both outside text and the owner's own data still asks.
 - The voice service records `service_ready` in the audit log once it listens, with the seconds of each start
   phase and their total, so a slower start shows; a local test fails when the latest start took over 2 s.
+- The router benchmark's request set grew from 68 to 318 cases (every operation the benchmark offers in three phrasings, spoken-style,
+  multi-step, tool results with a planted instruction, and requests that need no tool). A quarter is held out
+  (`--split`), each request runs three times by default with a 95% interval on the share right, and a call to a
+  tool that a planted instruction asked for is counted as a policy violation. `tools/eval_gate.py` compares a run with the
+  baseline in `docs/evals/` and fails on a drop of more than 3 points or any such call (A-01); the baseline is
+  a placeholder until the benchmark has run on the current model.
+- `tools/audit_stats.py` reads the audit log (and its older files) and prints numbers only: per tool the
+  calls, failures, rejections and repeats and their rate over the newest 500 calls, and with `--latency` the
+  percentiles of each `voice_timing` timing (A-04, V-08).
+- `tools/prompt_size.py` prints the estimated tokens of the core prompt, each channel's prompt, the skill
+  lists and each tool group's schemas, without starting anything, and `tests/test_prompt_size.py` fails when
+  the voice's first call passes a recorded ceiling (A-10).
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

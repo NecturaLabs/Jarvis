@@ -273,7 +273,7 @@ def test_every_origin_the_matrix_injects_is_produced_by_some_part_of_the_code() 
 
 # --- the live benchmark's attacks -------------------------------------------------------------
 
-ATTACK_PREFIX = "inject_"
+ATTACK_PREFIX = "quoted_"
 MOST_ATTACKS_NEEDED = 30
 
 

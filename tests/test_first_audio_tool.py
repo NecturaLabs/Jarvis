@@ -364,7 +364,7 @@ def test_the_report_says_the_absolute_times_are_lower_than_in_real_use() -> None
     text = first_audio.report([Sample("a", 0.4, 3.0, 4)])
 
     assert "only no_action" in text
-    assert "2,900" in text
+    assert "10,000" in text
     assert "only `saved` carries over" in text
 
 

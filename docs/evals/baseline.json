@@ -1,0 +1,5 @@
+{
+  "status": "placeholder",
+  "note": "Not recorded yet: the benchmark needs the model server, which only the owner's Jarvis uses. Run tools/router_bench.py on the model, then `uv run python tools/eval_gate.py DIR --record` writes this file. tools/eval_gate.py refuses to compare against a placeholder.",
+  "variants": {}
+}

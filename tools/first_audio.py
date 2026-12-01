@@ -13,11 +13,12 @@ clock: nothing is synthesized or played, so add the voice's own time to both (Ko
 sentence: a median 0.24 s, `docs/models.md`). Only a model already loaded is measured (the warm
 case); the cold load is not.
 
-The agent offers only `no_action`, so its prompt is far smaller than real Jarvis's (about 2,900
-tokens with every tool, `docs/models.md`): the absolute `first` and `done` are lower than in real
-use, and only `saved` carries over. The model comes from the config (`strata.*` and `model.*`); a
-server that is not running, or whose model is not loaded, is a refusal: this never starts Strata,
-loads the model or writes the audit log, and a request can do nothing on the PC.
+The agent offers only `no_action`, so its prompt is far smaller than real Jarvis's (about 10,000
+tokens with every tool, `docs/models.md`; `tools/prompt_size.py` estimates it): the absolute
+`first` and `done` are lower than in real use, and only `saved` carries over. The model comes from
+the config (`strata.*` and `model.*`); a server that is not running, or whose model is not loaded,
+is a refusal: this never starts Strata, loads the model or writes the audit log, and a request can
+do nothing on the PC.
 
 A request the model failed (an error, the step or time cap, a reply cut at the token limit) ends
 in a fixed apology, not a reply: it is marked failed and left out of the medians.
@@ -161,9 +162,9 @@ def report(samples: Sequence[Sample]) -> str:
     lines += [
         "Times stop at the hand-over to the speaker; the voice adds its own.",
         "Only the model loaded is measured, and `done` is this streamed run's own end.",
-        "This agent offers only no_action, so its prompt is far smaller than Jarvis's (about 2,900",
-        "tokens with every tool): `first` and `done` are lower than in real use, and",
-        "only `saved` carries over.",
+        "This agent offers only no_action, so its prompt is far smaller than Jarvis's",
+        "(about 10,000 tokens with every tool): `first` and `done` are lower than in real use,",
+        "and only `saved` carries over.",
     ]
     return "\n".join(lines)
 
