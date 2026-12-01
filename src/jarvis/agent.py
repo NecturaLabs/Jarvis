@@ -1734,9 +1734,9 @@ class Agent:
         self._notes = notes  # the owner's notes' prompt note (`jarvis.notes`), read each request
         self._style_seen = ""  # the style note alone, as last taken up
         self._today = today
-        # The style note the prompt holds now, and the system prompt the model last read
-        # (`prime_if_changed`).
-        self._styled, self._system_read = "", ""
+        # The style note the prompt holds now, the system prompt the model last read
+        # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
+        self._styled, self._system_read, self._answering = "", "", threading.RLock()
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
@@ -2350,7 +2350,8 @@ class Agent:
             for seen in sorted(steered_by):
                 request.saw(seen)
             source = (origin, request, frozenset(steered_by), turns)
-            return self._answer(text, hooks, source, (pictures, pasted))
+            with self._answering:
+                return self._answer(text, hooks, source, (pictures, pasted))
 
     def prime_if_changed(self) -> bool:
         """Have the model read the prompt when it changed since it last did (a style, a note).
@@ -2359,9 +2360,14 @@ class Agent:
         ten did, for 5 to 8 s (practices audit V-04, 2026-12-01). The voice service calls this
         at the wake word, while the request is being said. Return whether it primed.
         """
-        if self._style() + self._notes() == self._styled and self._system == self._system_read:
-            return False
-        return self.prime()
+        if not self._answering.acquire(blocking=False):
+            return False  # a request runs (a wake word spoken over it): it reads them itself
+        try:
+            if self._style() + self._notes() == self._styled and self._system == self._system_read:
+                return False
+            return self.prime()
+        finally:
+            self._answering.release()
 
     def _answer(
         self,

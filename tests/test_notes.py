@@ -3,6 +3,7 @@
 import fcntl
 import os
 import stat
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -292,3 +293,27 @@ def test_changed_notes_are_read_ahead_of_the_next_request_and_unchanged_ones_are
     assert len(primed) == (1 if changed else 0)
     if changed:
         assert "1. The owner's name is Sam." in str(primed[0][0]["content"])
+
+
+def test_instructions_are_not_read_ahead_while_a_request_runs(tmp_path: Path) -> None:
+    # Review: a wake word spoken over a request primed under it, changing what it reads.
+    store = NotesStore(tmp_path / "notes.json")
+    agent: list[Agent] = []
+    seen: list[bool] = []
+
+    def peek(_args: dict[str, object]) -> Result:
+        store.save(["The owner's name is Sam."])
+        done = threading.Thread(target=lambda: seen.append(agent[0].prime_if_changed()))
+        done.start()
+        done.join()
+        return Result("Peeked.")
+
+    op = Operation("peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False)
+    model = ScriptedModel([call("peek"), say("Done.")])
+    agent.append(
+        Agent(model, Registry([op]), "You are Jarvis.", AuditLog(None), {}, notes=store.note)
+    )
+
+    agent[0].handle("look", Hooks(confirm=lambda _q: False))
+
+    assert seen == [False]

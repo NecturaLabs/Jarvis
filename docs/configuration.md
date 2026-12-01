@@ -231,7 +231,7 @@ until it ends; the chat's status line says so.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `shared` | `true` | true or false | One session for the voice service and the chat window ([ADR 0035](adr/0035-one-session-for-voice-and-chat.md)): one conversation file both keep, with no idle reset, and the chat shows spoken requests and replies. Each channel still answers the way it was asked. `false`: the two are kept apart ([ADR 0028](adr/0028-voice-and-chat-as-two-channels.md)). Takes effect when the voice service and the window start again (`jarvis restart`, reopen the chat). |
-| `outside_idle_s` | `900` | 0 to 86400 | Seconds the shared session may go unused before the turns that hold outside text (a page, a search, a picture) or your files' text, and a summary written from them, and the turns answered while such text was in the session (their replies may repeat it), are dropped, so their mark stops making actions ask for a yes; the other turns stay. The time counts from the last request by voice or in the chat. 0 keeps them until you clear the session. |
+| `outside_idle_s` | `900` | 0 to 86400 | Seconds the shared session may go unused before the turns that hold outside text (a page, a search, a picture) or your files' text, and a summary written from them, and the turns answered while such text was in the session (their replies may repeat it), are dropped, so their mark stops making actions ask for a yes; the other turns stay. The time counts from the last save of the session by voice or in the chat, which comes at the end of each request: a request still running after 15 minutes does not hold it off. 0 keeps them until you clear the session. |
 
 ## `[chat]`: the same for typed requests in `jarvis chat`
 
