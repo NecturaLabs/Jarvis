@@ -371,10 +371,10 @@ class StatsOps:
         return [
             Operation(
                 "pc_stats",
-                "This PC's specs and how busy it is now: CPU, memory and swap, graphics card "
-                "and VRAM, temperatures, disks, uptime, the programs using the most memory "
-                "and CPU. The result says first whether anything is near its limit: give that, and "
-                "the one figure the owner asked for, not every figure.",
+                "This PC's specs and how busy it is now: CPU, memory, graphics card and VRAM, "
+                "temperatures, disks, uptime, the busiest programs; never answer from memory. The "
+                "result says first whether anything is near its limit: give that, and the one "
+                "figure the owner asked for, not every figure.",
                 {
                     "type": "object",
                     "properties": {

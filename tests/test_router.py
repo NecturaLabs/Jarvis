@@ -188,8 +188,8 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # prompt's own text changes these on purpose: replace them with the new digests; they exist so
 # that routing never changes what "all" mode sends.
 _PROMPT_SHA256 = {
-    "voice": "80c17d1378fcd5e25dc6ddb7baa0407e35aa891f059c285a7936ebad7a16736e",
-    "chat": "8109580535566b4ad07bf0d9d36a8ed92ecd11aea9f89613fcd3f0f50396ef05",
+    "voice": "c1481cf544c71eb958eceddbce2d4a339cd8dcbf24c28bf9af575250671906c9",
+    "chat": "ca0f63bc46ba9521c06c5a9dda4d032055398d99c88414bc8283fa98dbcdffc2",
 }
 
 

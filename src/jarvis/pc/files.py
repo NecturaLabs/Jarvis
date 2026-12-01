@@ -1608,12 +1608,13 @@ class FileOps:
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_PATH,
-            "description": "Such as ~/Documents/notes.md",
+            "description": "Starts with ~/",
         }
         return [
             Operation(
                 "list_dir",
-                "List a folder on the owner's PC, with sizes and dates.",
+                "List a folder on the owner's PC, with sizes and dates. Never guess a path: list "
+                "the likely folder first.",
                 {
                     "type": "object",
                     "properties": {
@@ -1655,8 +1656,8 @@ class FileOps:
             ),
             Operation(
                 "search_files",
-                "Search the owner's files for text or file names, in a folder and below it. "
-                "Use it, not a shell command, to find something in files.",
+                "Find which file mentions something, or a file by name, in a folder and below it, "
+                "then read_file the one it names. Use it, not a shell command.",
                 {
                     "type": "object",
                     "properties": {
@@ -1707,8 +1708,9 @@ class FileOps:
             ),
             Operation(
                 "write_file",
-                "Create, replace, add to or edit a file (mode; edit: find, found exactly once, "
-                "becomes content).",
+                "Write a text file: create (the default) makes a new one; to change one, read it "
+                "first, then edit (find, exactly as read, becomes content), replace or append. "
+                "Past content's limit, write in parts: create, then append.",
                 {
                     "type": "object",
                     "properties": {

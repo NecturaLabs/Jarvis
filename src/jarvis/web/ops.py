@@ -118,12 +118,7 @@ _COUNT = {
 }
 
 
-_RESULT = {
-    "type": "integer",
-    "minimum": 1,
-    "maximum": MAX_RESULTS,
-    "description": "The number of a result in the latest search",
-}
+_RESULT = {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS}
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -970,9 +965,9 @@ class WebOps:
             ),
             Operation(
                 "web_search",
-                "Search the web for current facts, news or anything you don't know. Returns "
-                "titles, addresses and snippets; read a page with web_read when the snippets "
-                "aren't enough.",
+                "Search the web for current facts, news or anything you don't know, with key "
+                "words, not a sentence (add the year for what changes). Returns titles, "
+                "addresses and snippets; web_read one when they aren't enough.",
                 {
                     "type": "object",
                     "properties": {
@@ -1000,7 +995,6 @@ class WebOps:
                             "type": "string",
                             "minLength": 1,
                             "maxLength": MAX_URL,
-                            "description": "An address the owner wrote, exactly",
                         },
                     },
                     "additionalProperties": False,
@@ -1013,7 +1007,8 @@ class WebOps:
             Operation(
                 "reddit_search",
                 "Find Reddit threads about something (what people say, recommendations, "
-                "experiences), optionally in one subreddit. Read one with reddit_read.",
+                "experiences), optionally in one subreddit. Read the best with reddit_read (on a "
+                "tie, the one with more comments).",
                 {
                     "type": "object",
                     "properties": {
@@ -1036,8 +1031,8 @@ class WebOps:
             ),
             Operation(
                 "reddit_read",
-                "Read a Reddit thread from the latest reddit_search, by its number: the post and "
-                "its top comments.",
+                "Read a thread from the latest reddit_search, by its number: the post and its top "
+                "comments.",
                 {
                     "type": "object",
                     "properties": {

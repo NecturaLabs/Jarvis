@@ -251,6 +251,16 @@
       "allow": ["read_skill"]
     },
     {
+      "id": "find_file_mentioning",
+      "group": "files",
+      "set": "typed",
+      "turns": ["Which of my files in Documents mention the dentist?"],
+      "expect": [
+        {"tool": "search_files", "args": {"pattern": {"contains": "dentist"}}}
+      ],
+      "allow": ["read_skill", "list_dir", "read_file"]
+    },
+    {
       "id": "read_notes",
       "group": "files",
       "set": "typed",

@@ -1126,6 +1126,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a
+  folder rather than guess a path, search then read, write a long file in parts, search with key words, never
+  answer the PC's numbers from memory) are now in the tools' own descriptions, since the model rarely read the
+  skill first; the same words were cut from the main instructions.
 - A queued song's result now says it is in the queue and must not be queued again in the same request,
   so the model stops asking for the same song twice.
 - `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
