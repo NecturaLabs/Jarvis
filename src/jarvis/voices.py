@@ -86,7 +86,7 @@ def _v(voice_id: str, grade: str, gain_db: float, about: str) -> Voice:
 
 
 VOICES: tuple[Voice, ...] = (
-    _v("af_heart", "A", +1.6, "warm and expressive, steady pace"),
+    _v("af_heart", "A", +1.6, "warm and expressive, steady pace; the default"),
     _v("af_bella", "A-", +0.4, "warm and inviting, lively"),
     _v("af_nicole", "B-", +0.1, "calm and close, slow with long pauses"),
     _v("af_aoede", "C+", -3.4, "soft and melodic"),
@@ -110,7 +110,7 @@ VOICES: tuple[Voice, ...] = (
     _v("bf_isabella", "C", -3.0, "youthful and animated"),
     _v("bf_alice", "D", -0.6, "refined classic British, much pitch movement"),
     _v("bf_lily", "D", -0.1, "gentle and airy"),
-    _v("bm_george", "C", -0.3, "mature and authoritative; the default"),
+    _v("bm_george", "C", -0.3, "mature and authoritative"),
     _v("bm_fable", "C", +2.5, "storyteller"),
     _v("bm_lewis", "D+", +2.2, "natural and conversational"),
     _v("bm_daniel", "D", -0.1, "businesslike and clear, flat pitch"),

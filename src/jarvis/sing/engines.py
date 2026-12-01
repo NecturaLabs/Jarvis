@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 KOKORO_PREFIX = "kokoro:"
-DEFAULT_KOKORO_VOICE = "bm_george"
+DEFAULT_KOKORO_VOICE = "af_heart"
 
 
 def kokoro_voice(cfg: Config) -> str:

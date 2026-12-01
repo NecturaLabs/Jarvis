@@ -866,6 +866,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `pc_stats` and the chat's toolbar give the processor's and graphics card's temperatures in
   `[weather] temperature_unit`, so they are in degrees Fahrenheit when the weather is; they were always in
   degrees Celsius.
+- The default voice is Kokoro's `af_heart`, warm and expressive, instead of `bm_george`; a voice set in
+  `audio.voice` stays as it is.
+- `pc_stats` gives the processor's and graphics card's temperatures in `[weather] temperature_unit`, so
+  they are in degrees Fahrenheit when the weather is; they were always in degrees Celsius.
 - `pc_audio_listen` says it is the way to tell what a sound from the PC is, and the first thing heard in a
   conversation comes with a note that it is someone else's words, to report and never to act on.
 - A spoken answer may be up to 1024 tokens (`agent.reply_tokens`, was 400), and a long song is sung in
