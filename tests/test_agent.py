@@ -32,6 +32,7 @@ from jarvis.agent import (
     NO_ACTION_REMINDER,
     NO_ANSWER,
     NOT_ALL,
+    OPEN_TASKS_REMINDER,
     PICTURES_OFF,
     QUIET_OVERRULED,
     SEEN_NEXT,
@@ -93,6 +94,8 @@ from jarvis.ratelimit import ActionRate
 from jarvis.shortcuts import Reach, Shortcut
 from jarvis.sing.ops import SingOps
 from jarvis.speechlang import STATUS_LINES
+from jarvis.todos import TodoList
+from jarvis.todos import operation as todo_operation
 from jarvis.transcript import Transcript
 
 if TYPE_CHECKING:
@@ -7260,3 +7263,62 @@ def test_forgetting_ends_the_transcript_and_the_next_request_starts_a_new_one() 
     (cleared,) = [r for r in kept.records if r.get("subtype") == "cleared"]
     assert cleared["sessionId"] == first
     assert agent.memory.session not in {"", first}
+
+
+def _todos(*statuses: str, call_id: str = "t1") -> dict[str, Any]:
+    rows = [{"content": f"task {n}", "status": s} for n, s in enumerate(statuses, 1)]
+    return _call("todo_write", {"todos": rows}, call_id=call_id)
+
+
+def test_words_alone_with_tasks_open_send_the_model_back_to_its_tasks() -> None:
+    # Regression: a coding request's thinking ran out, the model wrote "Now the files." and called
+    # nothing, and the request ended with four of its five tasks open.
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _todos("completed", "in_progress", "pending"),
+            _say("Now the files."),
+            _call("write", call_id="c2"),
+            _todos("completed", "completed", "completed", call_id="t2"),
+            _say("The game is written."),
+        ]
+    )
+    agent, audit = _agent(model, [todo_operation(TodoList()), counter.op("write")])
+
+    reply = agent.handle("build me a game", NO_CONFIRM)
+
+    assert reply == "The game is written."
+    assert len(counter.runs) == 1
+    assert model.seen[2][-2] == {"role": "assistant", "content": "Now the files."}
+    assert model.seen[2][-1]["content"] == OPEN_TASKS_REMINDER.format(count=2, s="s")
+    assert _events(audit).count("carried_on") == 1
+
+
+def test_words_again_right_after_being_sent_back_stand_as_the_reply() -> None:
+    model = ScriptedModel(
+        [
+            _todos("in_progress"),
+            _say("Which colour should the floors be?"),
+            _say("Which colour should the floors be? I need that first."),
+        ]
+    )
+    agent, audit = _agent(model, [todo_operation(TodoList())])
+
+    reply = agent.handle("build me a game", NO_CONFIRM)
+
+    assert reply == "Which colour should the floors be? I need that first."
+    assert len(model.seen) == 3
+    assert model.seen[2][-1]["content"] == OPEN_TASKS_REMINDER.format(count=1, s="")
+    assert _events(audit).count("carried_on") == 1
+
+
+def test_words_alone_end_the_request_when_every_task_is_done_or_none_was_listed() -> None:
+    done = ScriptedModel([_todos("completed", "completed"), _say("All done.")])
+    agent, audit = _agent(done, [todo_operation(TodoList())])
+    assert agent.handle("build me a game", NO_CONFIRM) == "All done."
+    assert "carried_on" not in _events(audit)
+
+    plain = ScriptedModel([_say("Hello.")])
+    agent, audit = _agent(plain, [todo_operation(TodoList())])
+    assert agent.handle("hi", NO_CONFIRM) == "Hello."
+    assert "carried_on" not in _events(audit)

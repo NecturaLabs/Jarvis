@@ -178,6 +178,7 @@ def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compact
     model = ScriptedModel(
         [
             call("todo_write", {"todos": rows}),
+            say("Writing it next."),  # words alone with a task open: sent back once
             say("Working on it."),
             say("The request so far: reading and writing."),
         ]
