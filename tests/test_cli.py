@@ -27,7 +27,19 @@ import numpy as np
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import __version__, acpstore, app, cli, config, models, modes, paths, services, voices
+from jarvis import (
+    __version__,
+    acpstore,
+    app,
+    cli,
+    config,
+    control,
+    models,
+    modes,
+    paths,
+    services,
+    voices,
+)
 from jarvis import audio as audio_module
 from jarvis import voice as voice_module
 from jarvis.agent import Hooks, Progress
@@ -2094,6 +2106,7 @@ class _Run:
         default_factory=list[voices.VoiceControl | None]
     )
     watch: object = field(default_factory=object)  # the service's screen watches, as built
+    consent: list[bool] = field(default_factory=list[bool])  # each `set_bypass_consent(on=...)`
 
     def part(self, *args: object, **kwargs: object) -> _Part:
         made = _Part(*args, **kwargs)
@@ -2148,7 +2161,13 @@ def _cmd_run(
         file_missing=lambda: False,
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
-    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
+
+    def set_bypass_consent(*, on: bool) -> None:
+        run.consent.append(on)
+
+    agent = SimpleNamespace(
+        prime=run.primed.set, prime_if_changed=lambda: False, set_bypass_consent=set_bypass_consent
+    )
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,
@@ -2900,6 +2919,138 @@ def test_a_consent_change_whose_restart_failed_exits_with_an_error(
 
     assert config.load().boundaries.bypass_consent is False  # saved, and runs once restarted
     assert "asks" in capsys.readouterr().out
+
+
+@contextlib.contextmanager
+def _service(apply: Callable[[str], dict[str, object]] | None) -> Generator[None]:
+    """Serve the control socket as a running voice service does, taking settings with `apply`."""
+    server = control.ControlServer(
+        lambda _command: {}, apply=apply, started_by_jarvis=lambda _pid: False
+    )
+    server.start()
+    try:
+        yield
+    finally:
+        server.close()
+
+
+def _running_unit(monkeypatch: pytest.MonkeyPatch, *, active: bool = True) -> list[tuple[str, ...]]:
+    """Make the voice unit read as running (or not) and record each `systemctl` call."""
+
+    def state(_unit: str) -> str:
+        return "active" if active else "inactive"
+
+    monkeypatch.setattr(cli, "_unit_state", state)
+    calls: list[tuple[str, ...]] = []
+
+    def systemctl(*args: str) -> int:
+        calls.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    return calls
+
+
+def test_a_consent_change_takes_effect_in_the_running_service_without_a_restart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _running_unit(monkeypatch)
+    applied: list[str] = []
+
+    def apply(setting: str) -> dict[str, object]:
+        applied.append(setting)
+        return {"applied": True}
+
+    with _service(apply):
+        assert main(["consent", "ask"]) == 0
+
+    assert applied == ["boundaries.bypass_consent"]  # only the name is sent, never the value
+    assert config.load().boundaries.bypass_consent is False
+    assert [call for call in calls if call[0] in {"restart", "reset-failed"}] == []
+    assert "asks" in capsys.readouterr().out
+
+
+def _cannot_take_it_live(_setting: str) -> dict[str, object]:
+    return {"applied": False}
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        pytest.param(_cannot_take_it_live, id="cannot take it live"),
+        pytest.param(None, id="an older service that does not know apply"),
+    ],
+)
+def test_a_consent_change_the_service_cannot_take_live_restarts_it(
+    monkeypatch: pytest.MonkeyPatch, service: Callable[[str], dict[str, object]] | None
+) -> None:
+    calls = _running_unit(monkeypatch)
+
+    with _service(service):
+        assert main(["consent", "bypass"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+    assert config.load().boundaries.bypass_consent is True
+
+
+def test_a_consent_change_the_service_does_not_answer_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _running_unit(monkeypatch)
+
+    def no_answer(_setting: str) -> dict[str, object]:
+        return {"ok": False, "error": "Jarvis did not answer in time"}
+
+    monkeypatch.setattr(control, "apply", no_answer)
+
+    assert main(["consent", "bypass"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+
+
+def test_a_consent_change_with_no_service_running_does_nothing_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _running_unit(monkeypatch, active=False)
+
+    assert main(["consent", "ask"]) == 0
+
+    assert calls == []
+    assert config.load().boundaries.bypass_consent is False
+
+
+def test_a_consent_change_while_the_service_is_still_starting_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The unit runs but serves no socket yet, so it may have read the config before the change.
+    calls = _running_unit(monkeypatch)
+
+    assert main(["consent", "ask"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+
+
+def test_the_running_service_takes_the_saved_consent_mode_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served: list[control.Controls] = []
+
+    def serve(handler: control.Controls, _audit: object) -> object:
+        served.append(handler)
+        return types.SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(cli, "_serve_controls", serve)
+    run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
+    (handler,) = served
+    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=False)))
+
+    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
+    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=True)))
+    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
+
+    assert run.consent == [False, True]  # what the file held each time, not what was sent
+    assert handler.apply("audio.speech_speed") == {"applied": False}
+    assert run.consent == [False, True]
 
 
 def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:

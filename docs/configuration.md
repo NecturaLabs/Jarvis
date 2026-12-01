@@ -43,16 +43,32 @@ current file. The running voice service reads it once, when it starts.
   anyway. An empty `model.base_url` follows
   Strata's port; a saved URL that only repeated that port is dropped when the file is read, and
   `jarvis doctor` fails a saved URL on another port than Strata's.
-- `jarvis pc-audio on|off` changes the file and restarts the voice service itself when it is running.
+- A command that saves a setting restarts a running voice service itself, except where the service can take
+  the setting while it runs:
+  - `jarvis consent ask|bypass` is taken in place and restarts nothing. The command saves the setting, then
+    asks the service to apply it (over the control socket, which answers only your own programs, and not one
+    Jarvis started). The service reads the setting from the saved file; only its name is sent. Each
+    later decision to ask or not follows it, one inside a request already under way included. The
+    instructions and a few tool descriptions that say whether Jarvis asks (the shell and scheduling tools, what
+    it may do for someone heard in PC audio) keep their old wording until the next restart; what is asked is
+    decided in code, so only that wording lags. When no service is running, nothing more happens. When it does
+    not answer (an older one, an error, no answer in 3 s) or is not yet serving its socket, the command
+    restarts it as below.
+  - `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake` restart the voice service when it is running: they
+    change the microphone, the voice, the tool list or the models it loaded at start.
+  - The chat's settings restart it once, when you close them (when it is idle).
+  - `jarvis setup` with units enabled, `jarvis restart` and `jarvis update --apply` restart it too, the update
+    only when idle.
 
 A command or the chat that saves a setting (`jarvis setup`, `consent`, `pc-audio`, `wake`, the chat's
 `/config`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
 never writes a default the file does not already hold, and takes out a key set back to its default, so a
 changed default in a later version reaches you. Each writes only what it changed, on top of the file as it is
 then, so two saving at once keep both changes, down to single entries of a table such as
-`boundaries.classes` (a list, such as `pc_audio_apps`, is taken whole). `consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`
-then restart a running voice service; when that restart fails the setting stays saved, the command exits
-with an error, and the voice service keeps the old setting until it restarts.
+`boundaries.classes` (a list, such as `pc_audio_apps`, is taken whole). `speed`, `voice`, `tools`, `pc-audio` and `wake`
+then restart a running voice service, and so does `consent` when the service cannot take the change in place;
+when that restart fails the setting stays saved, the command exits with an error, and the voice service keeps
+the old setting until it restarts.
 
 ## Top level
 

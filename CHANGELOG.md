@@ -1128,6 +1128,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `jarvis consent ask|bypass` takes effect in the running voice service at once, without a restart: the command
+  saves the setting, then asks the service over its control socket to apply it (only the setting's name is sent;
+  the service reads the saved value). A service that cannot (an older one, an error, no answer) is restarted as
+  before, and a stopped one is left stopped. `docs/configuration.md` now lists which commands restart the
+  service.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

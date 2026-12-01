@@ -102,6 +102,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from pydantic import BaseModel
 
+    from jarvis.agent import Agent
     from jarvis.app import AgentModes
     from jarvis.audio import AppAudio, FallbackWake, Speaker, VoxtypeWatch, WakeWord
     from jarvis.chat.app import SharedSetting
@@ -2165,7 +2166,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
 
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
-    controls = control.ControlServer(handler, audit=audit)
+    controls = control.ControlServer(handler, audit=audit, apply=handler.apply)
     try:
         controls.start()
     except OSError as exc:
@@ -2293,6 +2294,20 @@ class _StartClock:
             name: round(value, 3)
             for name, value in {**self._phases, "total": self._clock() - self._began}.items()
         }
+
+
+def _live_settings(agent: Agent) -> dict[str, Callable[[], None]]:
+    """Return what the running voice service does to take each setting a command saves.
+
+    A command names the setting (`control.apply`); each entry reads the saved config itself, so
+    nothing but the name travels over the socket. A setting not listed here needs a restart, and
+    to take one more live, add its entry here and have its command use `_apply_or_restart`.
+    """
+
+    def consent() -> None:
+        agent.set_bypass_consent(on=config.load().boundaries.bypass_consent)
+
+    return {"boundaries.bypass_consent": consent}
 
 
 def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
@@ -2427,6 +2442,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.model,
         jarvis.audit,
         keys=keys,
+        live=_live_settings(jarvis.agent),
         prime=jarvis.agent.prime,
         prime_if_changed=jarvis.agent.prime_if_changed,
         remote_status=_remote_status(cfg, jarvis.model),
@@ -4154,6 +4170,21 @@ def _restart_if_running(*, no_block: bool = False) -> bool:
     return True
 
 
+def _apply_or_restart(setting: str) -> bool:
+    """Have a running voice service take the saved `setting`; restart it when it cannot.
+
+    The service applies it in place when it can (`_live_settings`), and then nothing restarts. With
+    no answer, an error or `applied: false` (an older service, a setting it takes only at start)
+    the restart is today's: `_restart_if_running`, which does nothing when the service is stopped.
+    A service whose socket is not up yet may have read the config before the change, so it too is
+    restarted. Return False when a restart was needed and failed.
+    """
+    reply = control.apply(setting)
+    if reply is not None and reply.get("ok") is True and reply.get("applied") is True:
+        return True
+    return _restart_if_running()
+
+
 CONSENT_SAID = {
     True: "consent: bypassed (Jarvis acts without asking, except a serious action such as a "
     "restart or a dangerous command, which still waits for your yes; `deny` still refuses)",
@@ -4172,7 +4203,9 @@ def cmd_consent(args: argparse.Namespace) -> int:
         )
         config.save(cfg, base=before)
         AuditLog(paths.audit_file()).record("consent_changed", bypass_consent=bypass)
-        restarted = _restart_if_running()  # it says why on its own when it could not
+        restarted = _apply_or_restart(
+            "boundaries.bypass_consent"
+        )  # says why when it could not restart
         print(CONSENT_SAID[cfg.boundaries.bypass_consent])
         return 0 if restarted else 1
     print(CONSENT_SAID[cfg.boundaries.bypass_consent])
