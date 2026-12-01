@@ -974,7 +974,9 @@ class ChatApp(App[None]):
 
     def _count_below(self, widget: Widget) -> None:
         """Count a row that came while scrolled up, if it shows at this verbosity."""
-        if not self._stick and widget.display and widget.size.height:
+        level = widget.shown.level if isinstance(widget, Entry | Chain) else "replies"
+        shows = VERBOSITY.index(self._settings.verbosity) >= VERBOSITY.index(level)
+        if not self._stick and shows:
             self._below += 1
             with contextlib.suppress(NoMatches):
                 self._draw_below()
