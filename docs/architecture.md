@@ -234,7 +234,8 @@ another wake word. A request said at the microphone is acknowledged with a soft 
 (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word there that ends
 with no request gets one low note. The cues are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
-first audio, agent and total seconds, and the wake-to-chime milliseconds).
+first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
+line played, a progress line included, and first words the answer's own.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.

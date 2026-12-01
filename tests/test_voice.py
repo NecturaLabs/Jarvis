@@ -5760,3 +5760,15 @@ def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:
     )
 
     assert not [event for event in audit.events if event["event"] == "voice_timing"]
+
+
+def test_a_request_heard_over_held_speech_records_no_earlier_chime() -> None:
+    # It gets no listening chime of its own, so the last request's chime time must not count.
+    audit = AuditLog(None)
+    loop = _loop(Agent(), Mic(), Speaker(), audit=audit)
+    loop._cue_at = loop._clock() - 30.0  # pyright: ignore[reportPrivateUsage] - an earlier chime
+
+    loop.handle_wake(heard=(np.zeros(16000, dtype=np.int16), 0.5))
+
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    assert "wake_to_cue_ms" not in timing

@@ -1472,6 +1472,7 @@ class VoiceLoop:
         wake_at = self._clock() if wake_at is None else wake_at
         wake = _MicWake(wake_at)
         self._mic_wake = wake
+        self._cue_at = None  # set by this request's own chime, if it gets one
         if _same_wake(self._pc_wake_at, wake_at):
             wake.echoed = True
         try:

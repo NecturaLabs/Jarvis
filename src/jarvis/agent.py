@@ -2390,6 +2390,7 @@ class Agent:
         if not self._answering.acquire(blocking=False):
             return False  # a request runs (a wake word spoken over it): it reads them itself
         try:
+            self._follow_mode()  # another process may have switched the mode since
             if self._prompt_digest() == self._read_digest:
                 return False
             return self.prime()
