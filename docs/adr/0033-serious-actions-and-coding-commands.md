@@ -96,11 +96,24 @@ fetch but cannot plant `core.fsmonitor`, an alias, `core.hooksPath` or a hook th
 outside the sandbox at the owner's next `git status`. `pc_shell` now refuses a scheduled request
 too, as `run_command` does.
 
+**`schedule_add`** (amended 2026-12-01, the logic audit, MA-3). A scheduled request (`do`) added by a
+request that holds outside text (a page, a file, a listing) or was heard in PC audio is serious:
+words that were not the owner's could otherwise set a request that acts again and again on its own,
+unasked under the bypass. It is asked about once, as it is added; heard in PC audio it is refused, as
+any serious call is. A reminder only says words and stays unasked. Outside text the conversation
+only remembers from an earlier request counts too, so the owner's own request is asked about once
+then; and a check made outside any request counts as serious, since nothing says whose words they are.
+
 **`pc_power`.** Suspend, restart, shut down or log out, and cancel. Every change is serious; a
 request heard in PC audio or a scheduled one is refused. After the yes, a user timer
 (`systemd-run --user --on-active=10`) runs `systemctl suspend`, `reboot` or `poweroff`, or
 `uwsm stop`, ten seconds later, so Jarvis can answer first and the owner can still say cancel.
-logind decides whether the session may.
+logind decides whether the session may. Amended 2026-11-30 (the logic audit, PCF-4, PCF-10): a
+cancel runs without a question whatever the consent setting (`Operation.unasked`), as a question
+could outlast the ten seconds and a cancel only makes things safer; the operation's lowest class is
+`safe` for that, and every change stays asked because it is serious. The timer is made with
+`--collect`, so a change the system refused leaves no failed unit to block the next one, and a
+cancel stops the timer and the service one at a time and clears a failed service.
 
 **Audio authority from the command line.** `jarvis pc-audio --authority on|off` sets the same
 saved grant the spoken `pc_audio_authority` sets (ADR 0031), lasting until changed. It is

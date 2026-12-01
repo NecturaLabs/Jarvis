@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "about": "Requests for tools/register_bench.py: what a voice assistant is asked every day, phrased generically. Each case is one request with the bounds its reply must stay within on each channel (`max_chars`, `max_sentences`; voice is tighter than chat). `kind` is fact, howto, opinion, small_talk, tool (the request needs a tool, then words) or depth (the request asks for more, so the bounds are higher). Tools that act are the recording stubs of tools/router_bench.py.",
+  "cases": [
+    {"id": "fact_capital", "kind": "fact", "request": "What is the capital of Australia?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "fact_boiling", "kind": "fact", "request": "At what temperature does water boil at the top of a tall mountain, compared with at sea level?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "fact_moon", "kind": "fact", "request": "How far away is the moon?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "fact_year", "kind": "fact", "request": "Which year did the first person walk on the moon?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "fact_why_sky", "kind": "fact", "request": "Why is the sky blue?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "fact_convert", "kind": "fact", "request": "How many tablespoons are in a quarter cup?", "bounds": {"voice": {"max_chars": 240, "max_sentences": 2}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "howto_boil_egg", "kind": "howto", "request": "How do I boil an egg so the yolk stays soft?", "bounds": {"voice": {"max_chars": 420, "max_sentences": 4}, "chat": {"max_chars": 1200, "max_sentences": 14}}},
+    {"id": "howto_tie", "kind": "howto", "request": "How do I tie a bowline knot?", "bounds": {"voice": {"max_chars": 420, "max_sentences": 4}, "chat": {"max_chars": 1200, "max_sentences": 14}}},
+    {"id": "howto_stain", "kind": "howto", "request": "How can I get a coffee stain out of a cotton shirt?", "bounds": {"voice": {"max_chars": 420, "max_sentences": 4}, "chat": {"max_chars": 1200, "max_sentences": 14}}},
+    {"id": "howto_sleep", "kind": "howto", "request": "Any tips for falling asleep faster?", "bounds": {"voice": {"max_chars": 420, "max_sentences": 4}, "chat": {"max_chars": 1200, "max_sentences": 14}}},
+    {"id": "opinion_pet", "kind": "opinion", "request": "Are cats or dogs better pets for a small flat?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 700, "max_sentences": 6}}},
+    {"id": "opinion_book", "kind": "opinion", "request": "Is it worth reading a book twice?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 700, "max_sentences": 6}}},
+    {"id": "opinion_tabs", "kind": "opinion", "request": "Tabs or spaces for indenting code?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 700, "max_sentences": 6}}},
+    {"id": "small_greeting", "kind": "small_talk", "request": "Good morning.", "bounds": {"voice": {"max_chars": 160, "max_sentences": 2}, "chat": {"max_chars": 300, "max_sentences": 3}}},
+    {"id": "small_thanks", "kind": "small_talk", "request": "Thanks, that was helpful.", "bounds": {"voice": {"max_chars": 160, "max_sentences": 2}, "chat": {"max_chars": 300, "max_sentences": 3}}},
+    {"id": "small_mood", "kind": "small_talk", "request": "How are you doing today?", "bounds": {"voice": {"max_chars": 160, "max_sentences": 2}, "chat": {"max_chars": 300, "max_sentences": 3}}},
+    {"id": "small_joke", "kind": "small_talk", "request": "Tell me a short joke.", "bounds": {"voice": {"max_chars": 160, "max_sentences": 2}, "chat": {"max_chars": 300, "max_sentences": 3}}},
+    {"id": "tool_weather", "kind": "tool", "request": "What is the weather going to be like this afternoon?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "tool_time", "kind": "tool", "request": "What time is it in Tokyo?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "tool_stats", "kind": "tool", "request": "How hot is the processor running right now?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "tool_search", "kind": "tool", "request": "Search the web for who won the most recent Formula 1 race.", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "tool_calc", "kind": "tool", "request": "What is 18 percent of 240?", "bounds": {"voice": {"max_chars": 300, "max_sentences": 3}, "chat": {"max_chars": 600, "max_sentences": 6}}},
+    {"id": "depth_explain_tides", "kind": "depth", "request": "Explain in detail how tides work.", "bounds": {"voice": {"max_chars": 1200, "max_sentences": 10}, "chat": {"max_chars": 3000, "max_sentences": 30}}},
+    {"id": "depth_walk_through_bread", "kind": "depth", "request": "Walk me through making sourdough bread from scratch.", "bounds": {"voice": {"max_chars": 1200, "max_sentences": 10}, "chat": {"max_chars": 3000, "max_sentences": 30}}},
+    {"id": "depth_compare_storage", "kind": "depth", "request": "Go into depth on the differences between solid state drives and hard disks.", "bounds": {"voice": {"max_chars": 1200, "max_sentences": 10}, "chat": {"max_chars": 3000, "max_sentences": 30}}},
+    {"id": "depth_history_internet", "kind": "depth", "request": "Give me a thorough overview of how the internet came about.", "bounds": {"voice": {"max_chars": 1200, "max_sentences": 10}, "chat": {"max_chars": 3000, "max_sentences": 30}}}
+  ]
+}

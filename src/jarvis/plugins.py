@@ -9,10 +9,12 @@ The repositories live in Jarvis's own folder, `<data_dir>/plugins/`: `marketplac
 repo>/` for each marketplace and `sources/<...>/` for a plugin that lives in another repository.
 Jarvis never reads any other agent's plugins or settings. `pluginsync.py` fetches and updates them;
 this module only reads what is there, once per process like the owner's skills, so the prompt and
-`read_skill` agree. Each skill is `plugin:skill`. A skill named under `always_on` for a channel has
-its text in that channel's instructions on every request; the others are listed and read when
-needed. Plugin text is the owner's choice of third-party instructions: it guides the model and
-never widens what an operation may do, since every boundary is in code before an operation runs.
+`read_skill` agree. Each skill is `plugin:skill`; a name that plugins of two enabled marketplaces
+share is read from neither, since `always_on` and `hide` name a skill without its marketplace. A
+skill named under `always_on` for a channel has its text in that channel's instructions on every
+request; the others are listed and read when needed. Plugin text is the owner's choice of
+third-party instructions: it guides the model and never widens what an operation may do, since
+every boundary is in code before an operation runs.
 
 Only regular files and folders of the owner's are read, opened without following a link, within
 the size limits below. `jarvis doctor` says what was left out and why.
@@ -596,8 +598,7 @@ def load(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
     if settings.enabled:
         recover(data_dir)
     notes: list[str] = []
-    found: list[Skill] = []
-    room = MAX_DESCRIPTIONS_CHARS
+    gathered: list[tuple[str, Skill]] = []  # each skill with the marketplace it came from
     with ExitStack() as stack:
         market = _markets(settings, root, notes, stack) if settings.enabled else {}
         for ref in settings.enabled:
@@ -611,20 +612,50 @@ def load(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
                 continue
             got, why = _plugin_skills(root, market[called], entry, stack)
             notes.extend(why)
-            for skill in got:
-                if len(found) >= MAX_PLUGIN_SKILLS:
-                    notes.append(f"only {MAX_PLUGIN_SKILLS} plugin skills are read")
-                    break
-                hidden = skill.name in settings.hide
-                if not hidden and len(skill.description) > room:
-                    notes.append(
-                        f"{skill.name}: all descriptions together may be "
-                        f"{MAX_DESCRIPTIONS_CHARS} characters"
-                    )
-                    continue
-                found.append(skill)
-                room -= 0 if hidden else len(skill.description)
-    return _arranged(settings, tuple(found), notes)
+            gathered.extend((called, skill) for skill in got)
+    found = _unshared(gathered, notes)
+    return _arranged(settings, _within_limits(settings, found, notes), notes)
+
+
+def _unshared(gathered: list[tuple[str, Skill]], notes: list[str]) -> list[Skill]:
+    """Return the skills whose name only one marketplace's plugin has, noting the others.
+
+    A skill is named `plugin:skill`, and `always_on` and `hide` name it so, with no marketplace:
+    the same name in two enabled marketplaces would take the approval given to the other. Neither
+    is read, so the owner enables the one meant.
+    """
+    sources: dict[str, set[str]] = {}
+    for called, skill in gathered:
+        sources.setdefault(skill.name, set()).add(called)
+    for name, called in sources.items():
+        if len(called) > 1:
+            notes.append(
+                f"{name} is in marketplaces {' and '.join(sorted(called))}, so it is not read: "
+                "enable the plugin from one of them only"
+            )
+    return [skill for _, skill in gathered if len(sources[skill.name]) == 1]
+
+
+def _within_limits(
+    settings: config.PluginsConfig, skills: list[Skill], notes: list[str]
+) -> tuple[Skill, ...]:
+    """Return the skills that fit the count and description limits, noting the rest."""
+    found: list[Skill] = []
+    room = MAX_DESCRIPTIONS_CHARS
+    for skill in skills:
+        if len(found) >= MAX_PLUGIN_SKILLS:
+            notes.append(f"only {MAX_PLUGIN_SKILLS} plugin skills are read")
+            break
+        hidden = skill.name in settings.hide
+        if not hidden and len(skill.description) > room:
+            notes.append(
+                f"{skill.name}: all descriptions together may be "
+                f"{MAX_DESCRIPTIONS_CHARS} characters"
+            )
+            continue
+        found.append(skill)
+        room -= 0 if hidden else len(skill.description)
+    return tuple(found)
 
 
 def _arranged(settings: config.PluginsConfig, found: tuple[Skill, ...], notes: list[str]) -> Loaded:

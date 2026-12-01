@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -34,6 +34,20 @@ stop a program only when a request heard in PC audio opened it (`pc.spawned.Call
 `open_app`, checked by `pc_window_close` and `stop_process`). The owner chose no limit on what callers
 may make Jarvis say.
 
+Amended again (2026-11-30, the logic audit, PCD-1, PCD-2, PCD-8): what a call opened is kept by
+identity, not by label, because Hyprland reuses window addresses and the kernel reuses PIDs. A window
+is the call's only with the same address, stable id, class and PID, and is forgotten once a listing no
+longer shows it; a program is the call's only with the same PID and start time, and only if it
+started after the call asked for it (a single-instance program that only showed a new window stays
+the owner's). The same rule now covers `pc_window`: a call may focus, move, float or fullscreen only a
+window one of its requests opened, as for closing. A caller who opened a program can still arrange
+it; the owner's own windows stay the owner's.
+Stopping the fullscreen program itself stays allowed: a frozen fullscreen game is a reason to stop it,
+and the strong question names it; `stop_process` refuses only a program with a window beside another
+program's fullscreen window, and any program while Hyprland does not answer. Two races stay open, as
+the design cannot close them: a window or program may be replaced between the last check and Hyprland's
+dispatch by address (milliseconds), and a window of the same program that the owner opens during
+`open_app`'s wait (up to about 16 seconds) is recorded as the call's.
 ## Amendment (2026-11-30): a revoke holds under bypass
 
 On 2026-11-30 the owner revoked the grant three times in two minutes while callers kept playing and
@@ -43,3 +57,19 @@ Bypass is the owner's consent to their own requests, never a caller's: with it o
 call without the grant that would need a yes is refused (`agent._HEARD_UNGRANTED`, audited as
 `tool_denied`), not run. Answering and look-ups that need no yes still work. With bypass off, such an
 action is asked about as before, so the owner's no stops it.
+
+## Amendment (2026-12-01): a grant waits for the confirm key
+
+Jarvis hears the owner's microphone and PC audio separately and has no echo cancellation, so a
+caller's voice played through the speakers can reach the microphone and run as the owner's own
+speech, "yes" included. The grant was `safe` and gated only by the request's origin, so an echo
+could have given callers full authority. The grant is now a serious call
+(`Operation.serious`, [ADR 0033](0033-serious-actions-and-coding-commands.md)) of an operation
+shipped as `strong`: it is asked about whatever the consent mode (`boundaries.bypass_consent`
+included), and it waits for the confirm key, which a voice cannot press. Where there is no key (the
+chat window, `jarvis ask`) a grant is refused; `jarvis pc-audio --authority on` is the way there.
+A revoke stays unasked: it only removes authority, so `Operation.unasked` lowers it to `safe`
+(`policy.decide` now lowers a `strong` as well as a `confirm` for an operation that names such a
+call; none did before). An owner who sets `boundaries.classes.pc_audio_authority` to a lower class
+gets a spoken question for a grant instead of the key, never none: a serious call is always asked.
+The check stays at the operation, so it still fails closed.

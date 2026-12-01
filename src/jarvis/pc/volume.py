@@ -120,11 +120,12 @@ class VolumeOps:
         return [
             Operation(
                 "pc_volume",
-                "The PC's own output volume: everything it plays (games, videos, calls, Spotify). "
-                "No argument reads it; percent sets it; delta turns it up (positive) or down; "
-                "mute true or false. While Spotify plays, turning the music up or down is "
-                "Spotify's own volume: use spotify_change_volume, or spotify_set_volume for a "
-                "level, unless the owner names the PC, a game or a video.",
+                "The PC's own output volume, not Spotify's: everything it plays (games, videos, "
+                "calls, Spotify). No argument reads it; percent sets it; delta turns it up "
+                "(positive) or down; mute true or false. When the owner names Spotify, or "
+                "Spotify plays and they mean the music, use Spotify's own volume instead "
+                "(spotify_change_volume, or spotify_set_volume for a level), unless they name "
+                "the PC, a game or a video.",
                 {
                     "type": "object",
                     "properties": {

@@ -208,3 +208,16 @@ def test_a_call_that_changes_nothing_is_not_run(tmp_path: Path) -> None:
 
     assert not result.ok
     assert result.text.startswith("Not run:")
+
+
+@pytest.mark.parametrize("args", [{"style": ""}, {"style": "a pirate"}, {"language": "fr"}])
+def test_the_result_says_the_voice_is_not_part_of_it(tmp_path: Path, args: dict[str, str]) -> None:
+    # Regression (owner's session, 2026-11-30): asked to reset the style and switch the voice,
+    # the model called only set_persona and then said the voice had changed too.
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with request_scope(foreign=False, words="reset your style and switch your voice"):
+        result = op.run(validate_args(op, args))
+
+    assert "not the voice you speak in" in result.text

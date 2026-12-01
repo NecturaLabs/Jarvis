@@ -502,6 +502,52 @@ def test_a_stream_that_stalls_ends_at_its_time_not_when_the_next_piece_comes() -
     assert "too long" in str(raised[0])
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_server_slow_to_send_its_headers_ends_at_its_time(*, streamed: bool) -> None:
+    # CX-13: httpx's timeouts restart with every byte, so the call's own time covers the
+    # connection and the headers too, not only the streamed lines.
+    release = threading.Event()
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        release.wait(30)  # the headers are not done until the server lets go
+        return httpx.Response(200, json={"choices": [{"message": {"content": "late"}}]})
+
+    model = _model(httpx.MockTransport(handle))
+    raised: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            model.chat(
+                MESSAGES, TOOLS, timeout_s=0.3, on_delta=(lambda _piece: None) if streamed else None
+            )
+        except ModelError as exc:
+            raised.append(exc)
+
+    caller = threading.Thread(target=call, daemon=True)
+    caller.start()
+    try:
+        caller.join(5)
+        assert not caller.is_alive()
+    finally:
+        release.set()
+    assert len(raised) == 1
+    assert "too long" in str(raised[0])
+
+
+def test_the_pieces_of_a_streamed_answer_reach_the_listener_on_the_callers_thread() -> None:
+    last = {"choices": [{"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}]}
+    events = [_chunk({"content": "Hel"}), last]
+    transport = httpx.MockTransport(lambda _r: httpx.Response(200, content=_sse(*events)))
+    threads: list[threading.Thread] = []
+
+    _model(transport).chat(
+        MESSAGES, TOOLS, on_delta=lambda _p: threads.append(threading.current_thread())
+    )
+
+    assert threads
+    assert set(threads) == {threading.current_thread()}
+
+
 def test_an_error_raised_by_the_listener_ends_the_stream_and_is_raised() -> None:
     class EnoughError(Exception):
         pass
@@ -514,6 +560,44 @@ def test_an_error_raised_by_the_listener_ends_the_stream_and_is_raised() -> None
     )
     with pytest.raises(EnoughError):
         _model(transport).chat(MESSAGES, TOOLS, on_delta=stop)
+
+
+class _Held(httpx.SyncByteStream):
+    """A response body that sends one piece, then holds until `release`; notes when closed."""
+
+    def __init__(self, release: threading.Event, closed: threading.Event) -> None:
+        super().__init__()
+        self._release = release
+        self._closed = closed
+
+    @override
+    def __iter__(self) -> Iterator[bytes]:
+        yield _sse(_chunk({"content": "a"}), done=False)
+        self._release.wait(10)
+        yield _sse(_chunk({"content": "b"}), done=False)
+
+    @override
+    def close(self) -> None:
+        self._closed.set()
+
+
+def test_a_call_given_up_on_closes_its_stream_at_once() -> None:
+    # The listener ends the call while the server is quiet: the stream must not wait for it.
+    release, closed = threading.Event(), threading.Event()
+    transport = httpx.MockTransport(lambda _r: httpx.Response(200, stream=_Held(release, closed)))
+
+    class EnoughError(Exception):
+        pass
+
+    def stop(_piece: Delta) -> None:
+        raise EnoughError
+
+    try:
+        with pytest.raises(EnoughError):
+            _model(transport).chat(MESSAGES, TOOLS, on_delta=stop, timeout_s=5.0)
+        assert closed.wait(1.0)
+    finally:
+        release.set()
 
 
 def test_each_call_carries_its_own_token_cap() -> None:

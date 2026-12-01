@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis.activity import call_target, describe, progress_label
 from jarvis.agent import Declined, Hooks, NoReason, Progress
-from jarvis.announce import Announcement
+from jarvis.announce import Announcement, written
 from jarvis.config import EFFORTS
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj, objs
@@ -92,6 +92,9 @@ MAX_STEP = 200  # characters of one call or result line shown as a thought
 STEP_EVENTS = frozenset(
     {"tool_call", "tool_result", "tool_failed", "tool_denied", "tool_rejected", "tool_uncertain"}
 )
+# The work of writing the reply: the reply call carries the words the client already shows,
+# so it is neither a step done (`_step`) nor a working line (`Pace`).
+REPLY_WORK = frozenset({"reply", "no_action"})
 MAX_PUSHES = 8  # announcements waiting to be pushed; a hung `t3` loses the oldest
 MAX_PENDING = 50  # announcements a session keeps for its next prompt
 FEED_RETRY_S = 10.0  # how long to wait before looking again for the running Jarvis
@@ -266,7 +269,7 @@ class Pace:
     """Turn the answer's progress into a few thought lines for the client.
 
     One line when what is written changes, and one every PACE_EVERY_S while it goes on, so a
-    long think never looks stalled.
+    long think never looks stalled. Writing the reply says no line: its words show it.
     """
 
     def __init__(
@@ -287,6 +290,8 @@ class Pace:
             return
         self._doing = progress.doing
         self._said = now
+        if progress.doing in REPLY_WORK:
+            return  # the reply's own words show it being written
         self._say(progress_label(progress.doing, progress.tokens, progress.rate))
 
 
@@ -483,7 +488,7 @@ class AcpServer:
             if note is None:
                 continue  # a push took care of this one
             if not self._write(
-                session, run, f"{SEPARATOR if run.total else ''}Jarvis: {note.text}"
+                session, run, f"{SEPARATOR if run.total else ''}Jarvis: {_shown(note)}"
             ):
                 return
             with session.lock:
@@ -1166,7 +1171,9 @@ class AcpServer:
                     waiting = session.pending.get((note.id, note.at))
                     # Keep the full words, but replace the copy the push worker may remove.
                     session.keep(
-                        Delivery(note.id, note.at, note.text if waiting is None else waiting.text)
+                        Delivery(
+                            note.id, note.at, note.text if waiting is None else _shown(waiting)
+                        )
                     )
                 self._error(request_id, BUSY, "a request is still being answered")
                 return
@@ -1256,7 +1263,7 @@ class AcpServer:
         lines come from the audit log, so the owner sees each call and its result beside it.
         """
         shown = describe(entry)
-        if shown is None or entry.get("event") not in STEP_EVENTS:
+        if shown is None or entry.get("event") not in STEP_EVENTS or entry.get("op") in REPLY_WORK:
             return
         if shown.kind == "step":
             target = call_target(entry.get("args"))
@@ -1366,6 +1373,11 @@ def _is_clear(blocks: list[dict[str, Any]]) -> bool:
         and blocks[0].get("type") == "text"
         and str(blocks[0].get("text", "")).strip().casefold() == CLEAR
     )
+
+
+def _shown(note: Announcement | Delivery) -> str:
+    """Return the words a session writes after its "Jarvis:" label for a kept announcement."""
+    return written(note) if isinstance(note, Announcement) else note.text
 
 
 def _words(blocks: list[dict[str, Any]]) -> str:

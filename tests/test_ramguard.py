@@ -709,6 +709,32 @@ def test_warming_the_model_at_start_gives_up_at_once_when_it_would_not_fit(
     assert "not enough free memory" in caplog.text
 
 
+def test_warming_checks_the_memory_again_before_each_load_it_retries() -> None:
+    """Regression (LC-14): memory taken while a busy server was waited for was never looked at."""
+    requests: list[str] = []
+    fits = ramguard.Verdict(MODEL, 64 * GIB, 4 * GIB)
+    verdicts = iter([fits, fits, _short()])  # free for the start and the first load, then taken
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(409)
+
+    model = StrataModel(
+        config.ModelConfig(base_url="http://127.0.0.1:8080/v1"),
+        "key",
+        transport=httpx.MockTransport(busy),
+        model_file=Path("/models/model.gguf"),
+        ram_guard=lambda _file: next(verdicts, _short()),
+        sleep=lambda _seconds: None,
+    )
+
+    assert model.warm(attempts=5) is False
+
+    assert requests.count("/v1/load") == 1
+
+
 def test_a_cold_request_does_not_make_the_server_load_into_too_little_memory() -> None:
     requests: list[str] = []
 

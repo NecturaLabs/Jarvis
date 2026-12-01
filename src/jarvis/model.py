@@ -8,7 +8,7 @@ import re
 import ssl
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
@@ -395,7 +395,7 @@ class _Probes:
             self._status, self._at = status, now
 
 
-TODAY = "\nToday is "  # how the system prompt's last line begins (`date_line`)
+TODAY = "\nToday is "  # how the date line after the fixed prompt begins (`date_line`)
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MONTHS = (
     "January", "February", "March", "April", "May", "June",
@@ -409,7 +409,7 @@ def date_line(day: date) -> str:
 
 
 def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
-    """Return the `strata_prefix` mark: the system prompt and tools, up to its date line.
+    """Return the `strata_prefix` mark: the tools and the fixed system prompt, up to its date line.
 
     The date changes daily, so the pin ends just before it, and a new day reads only that line
     again rather than the whole prompt and every tool schema (Strata 0.1.70: a mark it cannot
@@ -608,7 +608,8 @@ class StrataModel:
         waits and tries again, up to `attempts` times; a 503 that says `Retry-After` is waited
         out for that long (1 to 30 seconds) instead of the usual two. A load reads the whole model
         and can take minutes when it is not in the page cache, so the request waits for it. Each
-        attempt first asks `keep_going`, so a load nobody wants any more (a pause came) stops.
+        attempt first asks `keep_going`, so a load nobody wants any more (a pause came) stops, and
+        checks the free memory again, so a load is never sent into memory taken during a wait.
         """
         if self.remote or self._load_refused():
             return False
@@ -618,20 +619,30 @@ class StrataModel:
             wait = WARM_RETRY_S
             # Answering, even with no model listed while it restarts; still wanted after the check.
             if self._listing()[0] and keep_going():
-                try:
-                    with self._loads.asking(), self._client(LOAD_TIMEOUT_S) as client:
-                        response = client.post("/load", json={})
-                except httpx.ReadTimeout:
-                    return True  # still loading on the server's side
-                except httpx.HTTPError:
-                    pass
-                else:
-                    if response.is_success:
-                        return True
-                    if response.status_code == SERVICE_UNAVAILABLE:
-                        wait = _retry_after(response) or wait
+                # Memory may have been taken since the last attempt (a game started meanwhile).
+                if self._load_refused():
+                    return False
+                over, asked = self._ask_load()
+                if over:
+                    return True
+                wait = asked or wait
             self.sleep(wait)
         return False
+
+    def _ask_load(self) -> tuple[bool, float | None]:
+        """Send one load for `warm`; return whether it is over and the wait a 503 asked for."""
+        try:
+            with self._loads.asking(), self._client(LOAD_TIMEOUT_S) as client:
+                response = client.post("/load", json={})
+        except httpx.ReadTimeout:
+            return True, None  # still loading on the server's side
+        except httpx.HTTPError:
+            return False, None
+        if response.is_success:
+            return True, None
+        return False, _retry_after(
+            response
+        ) if response.status_code == SERVICE_UNAVAILABLE else None
 
     def unload(self) -> bool:
         """Ask the server to free the model now; return whether it did."""
@@ -711,13 +722,7 @@ class StrataModel:
         body = cast("dict[str, Any]", unbroken_json(body))  # httpx sends UTF-8: no lone surrogate
         for attempt in (1, 2):
             try:
-                with self._client(max(1.0, deadline - self.clock())) as client:
-                    if on_delta is None:
-                        return self._answer(client.post("/chat/completions", json=body))
-                    body["stream"] = True
-                    body["stream_options"] = {"include_usage": True}
-                    with client.stream("POST", "/chat/completions", json=body) as response:
-                        return self._streamed(response, deadline, on_delta, passed_on)
+                return self._exchange(body, deadline, on_delta, passed_on)
             except httpx.TransportError as exc:
                 retry = attempt == 1 and not passed_on and not isinstance(exc, httpx.ReadTimeout)
                 self._recover_connection(exc, deadline, retry=retry)
@@ -728,6 +733,103 @@ class StrataModel:
                 raise RemoteModelError(msg) from exc
         msg = "unreachable"
         raise ModelError(msg)
+
+    def _exchange(
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+        passed_on: list[Delta],
+    ) -> dict[str, Any]:
+        """Make one request on a thread of its own and wait for its answer until `deadline`.
+
+        httpx's timeouts restart with every byte, so a server that is slow to connect, or sends
+        its headers or a whole answer a byte at a time, would otherwise hold the call past its
+        time; the streamed lines have their own check besides (`_lines_until`). The pieces of a
+        streamed answer are passed on here, on the caller's thread. A call given up on (its time
+        ran out, or the listener raised) closes its response and client at once, so its thread
+        ends at the server's next byte, or at httpx's read timeout if none comes.
+        """
+        out: queue.Queue[tuple[str, Any]] = queue.Queue()
+        stop = threading.Event()
+        ended = threading.Event()  # the thread has its answer or its error
+        held: list[httpx.Client | httpx.Response] = []  # what to close when the call is given up
+
+        def piece(delta: Delta) -> None:
+            if stop.is_set():
+                msg = "the call was given up"
+                raise ModelError(msg)
+            out.put(("piece", delta))
+
+        def run() -> None:
+            try:
+                answer = self._request(
+                    body, deadline, piece if on_delta else None, passed_on, held.append
+                )
+            except BaseException as exc:  # ruff: ignore[blind-except] - raised on the caller's thread
+                ended.set()
+                out.put(("error", exc))
+            else:
+                ended.set()
+                out.put(("done", answer))
+
+        threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
+        try:
+            return self._awaited(out, deadline, on_delta)
+        finally:
+            stop.set()
+            if not ended.is_set():
+                for thing in reversed(held):  # the response first, then its client
+                    with suppress(Exception):
+                        thing.close()
+
+    def _request(
+        self,
+        body: dict[str, Any],
+        deadline: float,
+        piece: Callable[[Delta], None] | None,
+        passed_on: list[Delta],
+        hold: Callable[[httpx.Client | httpx.Response], None],
+    ) -> dict[str, Any]:
+        """Send one request and read its answer, streamed to `piece` when given.
+
+        `hold` is told of the client and the response, so a call given up on can close them.
+        """
+        with self._client(max(1.0, deadline - self.clock())) as client:
+            hold(client)
+            if piece is None:
+                return self._answer(client.post("/chat/completions", json=body))
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
+            with client.stream("POST", "/chat/completions", json=body) as response:
+                hold(response)
+                return self._streamed(response, deadline, piece, passed_on)
+
+    def _awaited(
+        self,
+        out: queue.Queue[tuple[str, Any]],
+        deadline: float,
+        on_delta: Callable[[Delta], None] | None,
+    ) -> dict[str, Any]:
+        """Pass on each piece `out` brings and return the answer, or raise, by `deadline`.
+
+        Raises:
+            ModelError: the time ran out.
+        """
+        late = "model server took too long to answer"
+        while True:
+            try:
+                kind, value = out.get(timeout=max(0.0, deadline - self.clock()))
+            except queue.Empty:
+                raise ModelError(late) from None
+            if kind == "error":
+                raise value
+            if self.clock() > deadline:
+                raise ModelError(late)
+            if kind == "done":
+                return value
+            if on_delta is not None:
+                on_delta(value)
 
     def _recover_connection(
         self, error: httpx.TransportError, deadline: float, *, retry: bool

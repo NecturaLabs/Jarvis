@@ -222,7 +222,9 @@ def _agent(
 
 
 def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_mode() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("The game is written.")])
+    model = _Model(
+        [_call("switch_model", {"mode": "coding"}), _reply("Here is how the game will work.")]
+    )
     agent, kept = _agent(model)
     drafted: list[str] = []
 
@@ -230,7 +232,7 @@ def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_
         "build me a small game", Hooks(confirm=lambda _q: True, draft=drafted.append)
     )
 
-    assert reply == "The game is written."
+    assert reply == "Here is how the game will work."
     assert kept.switched == ["coding"]
     assert model.systems == ["normal prompt", "coding prompt"]
     assert model.max_tokens == [400, 8192]
@@ -703,6 +705,53 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
 
     assert ("daemon-reload",) in ran
     assert ran[-1] == ("restart", services.STRATA_UNIT)
+
+
+@pytest.mark.usefixtures("installed")
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [("loaded", "flash-coder, loaded in "), ("loading", "flash-coder, still loading.")],
+)
+def test_the_switch_line_says_only_what_the_server_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, said: str
+) -> None:
+    _systemd(monkeypatch, "active")
+    answers = iter(["loaded"])  # before the restart: the old model was in memory
+
+    class Server:
+        @staticmethod
+        def status() -> str:
+            return next(answers, state)
+
+        @staticmethod
+        def load() -> bool:
+            return True
+
+    def strata(_cfg: Config) -> Server:
+        return Server()
+
+    monkeypatch.setattr(cli, "_strata", strata)
+
+    assert main(["model", "coding"]) == 0
+
+    assert said in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("installed")
+def test_a_switch_stopped_by_only_if_is_not_reported_as_already_there(
+    stopped_server: list[tuple[str, ...]],
+) -> None:
+    # The state is out of step (a killed switch's note) with its mode the one asked for: the
+    # request was cancelled before the switch, which is not "Already in normal mode".
+    cfg = config.load()
+    modes._write_state(modes.State("normal", pending="coding"))  # pyright: ignore[reportPrivateUsage]
+    said: list[str] = []
+
+    line = cli.switch_model(cfg, "normal", said.append, "chat", only_if=lambda: False)
+
+    assert not line
+    assert (said, stopped_server) == ([], [])
+    assert modes.read_state().pending == "coding"  # nothing was changed
 
 
 @pytest.mark.usefixtures("stopped_server")

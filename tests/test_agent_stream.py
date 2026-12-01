@@ -145,6 +145,24 @@ def test_a_claim_before_any_action_is_never_spoken_while_streaming() -> None:
     assert counter.runs == []
 
 
+def test_a_claim_past_the_actions_that_succeeded_waits_for_the_check_while_streaming() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("pause"),
+            _call("no_action", {"reply": "Paused it. I also muted it. Anything else?"}),
+            _call("no_action", {"reply": "Paused it. Nothing else was changed."}),
+        ]
+    )
+    ear = Ear(model)
+    agent, _ = _agent(model, [counter.op("pause"), counter.op("mute")])
+
+    assert agent.handle("pause it and mute it", ear.hooks()) == (
+        "Paused it. Nothing else was changed."
+    )
+    assert "I also muted it." not in " ".join(ear.heard)
+
+
 _CALL_TEXT = (
     "<tool_call>\n<function=pc_watch>\n<parameter=window>\n9\n</parameter>\n"
     "<parameter=condition>\na chat line saying an item sold\n</parameter>\n</function>\n"
@@ -647,7 +665,7 @@ def _spoken_in_pieces(text: str, size: int, *, as_call: bool) -> tuple[list[str]
     heard: list[str] = []
     hooks = Hooks(confirm=lambda _q: False, speak=heard.append)
     stream = agent_module._ReplyStream(  # pyright: ignore[reportPrivateUsage] - the stream under test
-        heard.append, hooks, may_claim=True, reply_allowed=True, before_first=lambda: None
+        heard.append, hooks, claims_allowed=99, reply_allowed=True, before_first=lambda: None
     )
     written = json.dumps({"reply": text}) if as_call else text
     if as_call:

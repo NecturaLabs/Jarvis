@@ -125,6 +125,14 @@ def test_dropping_the_interjection_keeps_what_was_spoken_the_start_of_the_reply(
         ("Feel free to ask again.", True),
         ("Hope that helps the plants grow.", False),
         ("Feel free to skip the intro.", False),
+        # An offer to try again, after the owner's session heard it close 45 replies.
+        ("If you meant something else, tell me and I'll look again.", True),
+        ("If that's not the one, let me know.", True),
+        ("If that isn't what you meant, just say so.", True),
+        # One that names what is left, or carries a fact, is an answer.
+        ("Tell me if you want the other two.", False),
+        ("If you meant Paris, Texas, it is 30 degrees there.", False),
+        ("If that's not the one, the other is on page two.", False),
     ],
 )
 def test_an_offer_is_judged_as_a_whole_sentence(sentence: str, offer: bool) -> None:

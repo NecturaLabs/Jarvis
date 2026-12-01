@@ -219,7 +219,8 @@ class Questions:
         if question.deadline is None:
             return None
         with self._lock:
-            now = self._held_at if self._holds else self._clock()
+            # Held: the clock stands where the hold began, or where the question opened if later.
+            now = max(self._held_at, question.opened) if self._holds else self._clock()
         return max(0.0, question.deadline - now)
 
     @contextlib.contextmanager
@@ -236,7 +237,9 @@ class Questions:
                 self._holds -= 1
                 question = self._current
                 if not self._holds and question is not None and question.deadline is not None:
-                    question.deadline += self._clock() - self._held_at
+                    # Only the held time since the question opened was taken from its countdown.
+                    since = max(self._held_at, question.opened)
+                    question.deadline += max(0.0, self._clock() - since)
 
     def answer(self, question: Question, picks: Sequence[int], typed: str = "") -> bool:
         """Settle `question` with the owner's picks (positions in `options`) and typed words.

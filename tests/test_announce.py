@@ -156,3 +156,17 @@ def test_an_announcement_survives_the_trip_through_json() -> None:
     item = Announcement(7, 12.5, "process", "firefox stopped")
 
     assert Announcement.from_json(item.to_json()) == item
+
+
+def test_written_drops_the_label_of_a_reminder_on_time_only() -> None:
+    on_time = announce.Announcement(1, 1.0, announce.REMINDER, "Reminder: tea")
+    late = announce.Announcement(
+        2, 1.0, announce.REMINDER, "This reminder was due 5 minutes ago: tea"
+    )
+    watch = announce.Announcement(3, 1.0, announce.WATCH, "Reminder: tea")
+    bare = announce.Announcement(4, 1.0, announce.REMINDER, "Reminder: ")
+
+    assert announce.written(on_time) == "tea"
+    assert announce.written(late) == late.text
+    assert announce.written(watch) == watch.text
+    assert announce.written(bare) == bare.text

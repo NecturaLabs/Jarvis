@@ -43,6 +43,10 @@ REFRESH_RETRY_S = 60.0
 QUEUE_BUDGET_S = 30.0
 LIKED_PAGES = 4  # pages of saved songs read to pick a play of liked songs from
 RECENT_QUEUE_S = 30 * 60.0
+# Once Spotify's own queue has been read, what Jarvis queued is remembered only for the song's
+# length (this when Spotify gave none) plus a little for its queue to catch up.
+SONG_S = 5 * 60.0
+QUEUE_LAG_S = 60.0
 ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
 QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
 SAY_WHAT_TO_PLAY = "nothing was named to play. Ask the owner what to play."
@@ -148,6 +152,8 @@ def _play_what(kind: str, name: str) -> str:
             return name
         case "artist":
             return f"songs by {name}"
+        case "genre":
+            return f"some {name}"
         case _:
             return f"the {kind} {name}"
 
@@ -195,21 +201,45 @@ def best_match(
 
 
 _NAME_LIKENESS = 0.7  # how alike a said device or playlist name must be to a real one
+_NAME_TIE = 0.05  # names this near the best one are as good a match as it
+_EXACT = 0.999  # a name said in full is never a tie
 _LEADING_ARTICLE = re.compile(r"^(?:the|my|our)\s+", re.IGNORECASE)
 MAX_SEEK_S = 6 * 3600  # the longest track or episode a position may point into
 _MS = 1000
 _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
 _UP_NEXT = 5  # queued songs named by now_playing(more=true)
+SKIP_POLLS = 4  # how often the player is read for the new track after a skip
+SKIP_SETTLE_S = 0.3  # the wait before each of those reads: Spotify updates a moment late
 
 
-def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | None:
-    """Return the item whose name is most like `heard` ("the kitchen speaker"), if alike enough."""
+def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[T] | None:
+    """Return the item whose name is most like `heard` ("the kitchen speaker"), if alike enough.
+
+    When the best two are about as alike as each other ("Bedroom 1" and "Bedroom 2" for "the
+    bedroom") and neither is the name said in full, there is no best: the list of those close
+    names comes back instead, so the owner can be asked rather than the list order deciding.
+    Items with the same name are one choice.
+    """
     said = _LEADING_ARTICLE.sub("", heard.strip())
     scored = [(likeness(said, name(item)), item) for item in items]
     if not scored:
         return None
-    score, item = max(scored, key=operator.itemgetter(0))
-    return item if score >= _NAME_LIKENESS else None
+    best = max(score for score, _item in scored)
+    if best < _NAME_LIKENESS:
+        return None
+    if best >= _EXACT:
+        return next(item for score, item in scored if score >= _EXACT)
+    close = [item for score, item in scored if score >= best - _NAME_TIE]
+    if len({name(item).casefold() for item in close}) == 1:
+        return close[0]
+    return sorted(close, key=lambda item: name(item).casefold())
+
+
+def _which(close: list[str]) -> str:
+    """Return the refusal that lists names alike enough to be what was said (Spotify's words)."""
+    shown = [_spoken(n) for n in close[:_NAMED_IN_REPLY]]
+    names = f"{', '.join(shown[:-1])} or {shown[-1]}"
+    return f"that could be {names}"
 
 
 def _clock(seconds: int) -> str:
@@ -317,6 +347,7 @@ class _Current:
     kind: str
     item: dict[str, Any]
     playing: bool
+    progress_ms: int | None = None
 
 
 def _current(state: dict[str, Any] | None) -> _Current:
@@ -330,7 +361,8 @@ def _current(state: dict[str, Any] | None) -> _Current:
     if not item:
         return _Current("unknown", {}, playing)
     kind = "episode" if item.get("type") == "episode" else "track"
-    return _Current(kind, item, playing)
+    progress = state.get("progress_ms")
+    return _Current(kind, item, playing, progress if isinstance(progress, int) else None)
 
 
 def _say(sentence: str) -> Result:
@@ -361,6 +393,7 @@ class SpotifyOps:
         settings: SpotifyConfig,
         rng: random.Random | None = None,
         clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         """Use `api` with the owner's `settings` (device by name, match strictness, limits).
 
@@ -373,12 +406,14 @@ class SpotifyOps:
         self._preferred = settings.device_name
         self._rng = rng or random.SystemRandom()
         self._clock = clock
+        self._sleep = sleep
         self._names: list[str] = []
         self._warm = False
         self._login_expired = False
+        self._not_connected = False
         self._playlist_cache: list[dict[str, Any]] | None = None
         self._playlist_at = 0.0
-        self._recent: dict[str, float] = {}
+        self._recent: dict[str, tuple[float, float]] = {}  # identity -> (sent at, song length)
 
     def artist_names(self) -> list[str]:
         """Return the owner's artist names (top, followed, recently played), most played first.
@@ -397,6 +432,7 @@ class SpotifyOps:
         """
         self._warm = False
         self._login_expired = False
+        self._not_connected = False
         try:
             self._api.ensure_login()
             library = self._api.reload_library()
@@ -405,6 +441,7 @@ class SpotifyOps:
             log.warning("Spotify login has expired; run `jarvis spotify-login`")
             return
         except SpotifyError as exc:
+            self._not_connected = isinstance(exc, SpotifyAuthError) and not self._api.has_login()
             log.warning("Spotify library refresh failed: %s", exc)
             return
         except Exception:  # a warm-up must never take Jarvis down
@@ -426,16 +463,28 @@ class SpotifyOps:
     def start_refresh(self, stop: threading.Event) -> threading.Thread:
         """Refresh now and then every `library_refresh_s` on a daemon thread, until `stop` is set.
 
-        A refresh that failed (offline at start-up, say) is tried again after a minute; one that
-        failed because the login expired is not, as only a new login can fix that.
+        A refresh that failed (offline at start-up, say) is tried again after a minute, then after
+        two, four and so on up to one period. One that failed because the login expired is not
+        tried again until the next period, as only a new login can fix that. With no login at all
+        it waits quietly, looking for the login file once a minute, and refreshes when it appears.
         """
 
         def loop() -> None:
+            delay = REFRESH_RETRY_S
             while not stop.is_set():
                 self.refresh()
                 period = self._settings.library_refresh_s
-                retry_soon = not (self._warm or self._login_expired)
-                if stop.wait(min(period, REFRESH_RETRY_S) if retry_soon else period):
+                if self._not_connected:
+                    delay = REFRESH_RETRY_S
+                    while not self._api.has_login():
+                        if stop.wait(REFRESH_RETRY_S):
+                            return
+                    continue
+                if self._warm or self._login_expired:
+                    delay, wait = REFRESH_RETRY_S, period
+                else:
+                    wait, delay = min(delay, period), min(delay * 2, period)
+                if stop.wait(wait):
                     return
 
         thread = threading.Thread(target=loop, name="jarvis-spotify-refresh", daemon=True)
@@ -673,7 +722,7 @@ class SpotifyOps:
         if kind == "liked":
             return args
         artist = str(args.get("artist") or "").strip()
-        if kind == "playlist":
+        if kind in {"playlist", "genre"}:
             found = self._find_playlist(query, mine=bool(args.get("mine")))
         else:
             found = self._find(query, kind, artist)
@@ -773,14 +822,17 @@ class SpotifyOps:
         """Return what is queued or playing, from Spotify and from what Jarvis queued lately.
 
         Spotify's own list is partial and can lag, so Jarvis also remembers its own queueing for
-        a while. When Spotify's list cannot be read, the memory alone guards.
+        a while. When Spotify's list was read, only what was sent within a song's length (and a
+        minute) counts: a song that has played is no longer queued. When it cannot be read, the
+        memory alone guards, for half an hour.
 
         Raises:
             SpotifyAuthError: the login is gone.
         """
         now = self._clock()
-        self._recent = {k: t for k, t in self._recent.items() if now - t < RECENT_QUEUE_S}
+        self._recent = {k: v for k, v in self._recent.items() if now - v[0] < RECENT_QUEUE_S}
         live: set[str] = set()
+        read = True
         try:
             for item in self._api.queue():
                 live.update(_identities(item))
@@ -789,7 +841,12 @@ class SpotifyOps:
         except SpotifyAuthError:
             raise
         except SpotifyError:
+            read = False
             log.warning("could not read Spotify's queue; relying on what was queued lately")
+        if read:
+            self._recent = {
+                k: v for k, v in self._recent.items() if now - v[0] < v[1] + QUEUE_LAG_S
+            }
         return _Taken(frozenset(live), frozenset(self._recent))
 
     def _candidates(
@@ -811,9 +868,10 @@ class SpotifyOps:
     def queue(self, args: dict[str, Any]) -> Result:
         """Add one or more different songs to the queue, optionally in random order.
 
-        Songs already queued or playing, and songs queued by Jarvis in the last half hour (a send
-        whose outcome is unknown counts), are left out and replaced from the candidates; the whole
-        operation stops after 30 seconds and reports what it queued.
+        Songs already queued or playing, and songs queued by Jarvis lately (a send whose outcome is
+        unknown counts; once Spotify's queue was read, only for a song's length), are left out
+        and replaced from the candidates; the whole operation stops after 30 seconds and reports
+        what it queued.
 
         Raises:
             SpotifyError: Spotify failed before anything was queued.
@@ -863,7 +921,9 @@ class SpotifyOps:
 
     def _remember(self, item: dict[str, Any]) -> None:
         """Note that Jarvis sent `item` to the queue, so a quick repeat of the ask is not sent."""
-        self._recent.update(dict.fromkeys(_identities(item), self._clock()))
+        length = item.get("duration_ms")
+        seconds = length / _MS if isinstance(length, int) and length > 0 else SONG_S
+        self._recent.update(dict.fromkeys(_identities(item), (self._clock(), seconds)))
 
     @staticmethod
     def _partial(queued: list[str], asked: int, why: str, *, retry: bool = False) -> Result:
@@ -999,13 +1059,16 @@ class SpotifyOps:
 
         Raises:
             OperationError: no listed device is called anything like that (with the names there
-                are, which are Spotify's words).
+                are, which are Spotify's words), or two or more are about equally like it.
         """
         said = str(args.get("device") or "").strip()
         if not said:
             return args
         devices = self._api.devices()
         found = _named(said, devices, lambda device: device.name)
+        if isinstance(found, list):
+            msg = _which([device.name for device in found])
+            raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
             names = ", ".join(_spoken(device.name) for device in devices)
             msg = (
@@ -1030,8 +1093,8 @@ class SpotifyOps:
 
         Raises:
             OperationError: nothing that can be saved is playing, no playlist was named or none
-                of the owner's is called that, or the login was made before Jarvis asked
-                for changing playlists.
+                of the owner's is called that, two or more are about equally like it, or the login
+                was made before Jarvis asked for changing playlists.
         """
         song = self._playing_song()
         if args["change"] == "unlike":
@@ -1052,6 +1115,9 @@ class SpotifyOps:
             and _PLAYLIST_ID.fullmatch(p["id"])  # it goes into the request's path
         ]
         found = _named(said, mine, lambda p: str(p.get("name", "")))
+        if isinstance(found, list):
+            msg = _which([str(p.get("name", "")) for p in found])
+            raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
             names = ", ".join(_spoken(p.get("name", "")) for p in mine[:_NAMED_IN_REPLY])
             msg = (
@@ -1148,29 +1214,51 @@ class SpotifyOps:
 
     def next_track(self, args: dict[str, Any]) -> Result:
         """Skip to the next track, or `count` tracks ahead; it never starts Spotify."""
-        count = int(args.get("count", 1))
-        if count == 1:
-            done = Result("Skipped to the next track.", spoken="Skipped to the next track.")
-        else:
-            done = Result(f"Skipped {count} tracks.", spoken=f"Skipped {count} tracks.")
-        return self._skip("/me/player/next", count, done, "Skipped")
+        return self._skip("/me/player/next", int(args.get("count", 1)), back=False)
 
     def previous_track(self, args: dict[str, Any]) -> Result:
         """Go back a track, or `count` tracks; it never starts Spotify."""
-        count = int(args.get("count", 1))
-        if count == 1:
-            done = Result("Went back a track.", spoken="Back to the previous track.")
-        else:
-            done = Result(f"Went back {count} tracks.", spoken=f"Went back {count} tracks.")
-        return self._skip("/me/player/previous", count, done, "Went back")
+        return self._skip("/me/player/previous", int(args.get("count", 1)), back=True)
 
-    def _skip(self, path: str, count: int, done: Result, verb: str) -> Result:
-        """Send one skip request per track; report how far it got when one fails part-way.
+    def _read_current(self) -> _Current | None:
+        """Return what the player is on, or None when Spotify cannot be read right now."""
+        try:
+            return _current(self._api.player())
+        except SpotifyError, UncertainOutcomeError:
+            return None
+
+    def _settled(self, before_uri: str) -> _Current | None:
+        """Return what the player shows once a skip has shown, waiting a moment for Spotify.
+
+        Spotify updates its state a moment after a skip, so the state is read up to
+        `SKIP_POLLS` times, `SKIP_SETTLE_S` apart, until it names a track other than
+        `before_uri`. The last state read comes back, None when none could be read.
+        """
+        seen: _Current | None = None
+        for _ in range(SKIP_POLLS):
+            self._sleep(SKIP_SETTLE_S)
+            now = self._read_current()
+            if now is None:
+                continue
+            seen = now
+            if str(now.item.get("uri", "")) not in {"", before_uri}:
+                break
+        return seen
+
+    def _skip(self, path: str, count: int, *, back: bool) -> Result:
+        """Send one skip request per track, then say what plays now.
 
         Raises:
             SpotifyError: Spotify failed before any track was skipped.
             UncertainOutcomeError: the first request timed out after it was sent.
         """
+        if back:
+            verb = "Went back"
+            said = "Went back a track." if count == 1 else f"Went back {count} tracks."
+        else:
+            verb = "Skipped"
+            said = "Skipped to the next track." if count == 1 else f"Skipped {count} tracks."
+        before = self._read_current()
         for skipped in range(count):
             try:
                 self._api.request("POST", path)
@@ -1186,7 +1274,52 @@ class SpotifyOps:
                 else:
                     why = "Spotify could not do the next one"
                 return self._skipped_part(verb, skipped, count, why)
-        return done
+        fallback = "Back to the previous track." if back and count == 1 else said
+        return self._after_skip(before, said, fallback, back=back)
+
+    def _after_skip(
+        self, before: _Current | None, said: str, fallback: str, *, back: bool
+    ) -> Result:
+        """Say which track plays after a skip that was sent, or why that is not known.
+
+        The skip counts as done when the new track cannot be read. A track that did not change
+        is said plainly: for "previous" Spotify restarts a track that is a few seconds in
+        instead of going back.
+        """
+        was = str(before.item.get("uri", "")) if before is not None else ""
+        now = self._settled(was)
+        if now is None or now.kind in {"nothing", "unknown"}:
+            return Result(f"{said} Which track plays now could not be read.", spoken=fallback)
+        if now.kind == "ad":
+            return Result(f"{said} An ad is playing now.", spoken=f"{fallback} An ad is on.")
+        if not now.item.get("uri"):
+            return Result(f"{said} Which track plays now could not be read.", spoken=fallback)
+        if str(now.item["uri"]) == was:
+            restarted = (
+                back
+                and before is not None
+                and before.progress_ms is not None
+                and now.progress_ms is not None
+                and now.progress_ms < before.progress_ms
+            )
+            if restarted:
+                reason = (
+                    "previous restarted the current track instead of going back a track "
+                    "(Spotify does that once a track is a few seconds in)"
+                )
+                text = wording.line(
+                    wording.FAILED, reason, "Call spotify_previous once more to go back a track."
+                )
+            else:
+                reason = "the skip was sent, but Spotify still shows the same track playing"
+                text = wording.line(wording.UNCERTAIN, reason, wording.TELL_OWNER)
+            return Result(text, ok=False, acted=True)
+        names = _names(now.item)
+        arrived = f"Back to {_spoken(names)}." if back else f"Skipped to {_spoken(names)}."
+        # Only the title is Spotify's text; the note beside it is Jarvis's own.
+        return Result(
+            names, Origin.SPOTIFY, spoken=arrived, note=f"{said} The track above is playing now."
+        )
 
     @staticmethod
     def _skipped_part(verb: str, skipped: int, count: int, why: str) -> Result:
@@ -1271,17 +1404,19 @@ class SpotifyOps:
             Operation(
                 "spotify_play",
                 "Play a track, album, artist or playlist on Spotify (query says which), or "
-                "kind=liked for the owner's saved songs (shuffled; no query). Use kind=playlist "
-                "for the owner's playlists, "
-                'with mine=true when they said "my" playlist, and for a genre or mood ("some '
-                'rock") rather than an artist. For "the song X by Y" set query=X and artist=Y.',
+                "kind=liked for the owner's saved songs (shuffled; no query). kind=artist only "
+                'when the owner named a person or band. A genre, mood or activity ("some rock", '
+                '"something chill", "workout music") is kind=genre, which plays a playlist '
+                "for it: never kind=artist, even when an artist is named like it. Use "
+                'kind=playlist with mine=true when they said "my" playlist. For "the song X by '
+                'Y" set query=X and artist=Y.',
                 {
                     "type": "object",
                     "properties": {
                         "query": _QUERY,
                         "kind": {
                             "type": "string",
-                            "enum": ["track", "album", "artist", "playlist", "liked"],
+                            "enum": ["track", "album", "artist", "playlist", "genre", "liked"],
                         },
                         "artist": _ARTIST,
                         "mine": {
@@ -1365,7 +1500,8 @@ class SpotifyOps:
             ),
             Operation(
                 "spotify_set_volume",
-                "Set Spotify's volume to a percentage.",
+                "Set Spotify's own volume (the music player's, not the PC's: pc_volume) to a "
+                "percentage. Use it whenever the owner names Spotify or the music.",
                 {
                     "type": "object",
                     "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
@@ -1378,8 +1514,9 @@ class SpotifyOps:
             ),
             Operation(
                 "spotify_change_volume",
-                "Turn Spotify's volume up (positive) or down (negative) "
-                "by a number of percentage points.",
+                "Turn Spotify's own volume (the music player's, not the PC's: pc_volume) up "
+                "(positive) or down (negative) by a number of percentage points. Use it whenever "
+                "the owner names Spotify or the music.",
                 {
                     "type": "object",
                     "properties": {"delta": {"type": "integer", "minimum": -50, "maximum": 50}},

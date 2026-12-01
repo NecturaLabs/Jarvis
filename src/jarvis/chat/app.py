@@ -39,6 +39,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList, Static
 
+from jarvis import announce
 from jarvis.acpstore import ForgetError, forget_kept
 from jarvis.activity import (
     VOICE_VIA,
@@ -48,8 +49,9 @@ from jarvis.activity import (
     full_text,
     progress_label,
     working_label,
+    working_line,
 )
-from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF, Declined, Hooks, NoReason
+from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF, Declined, Hooks, NoReason, Progress
 from jarvis.chat import commands
 from jarvis.chat.clipboard import ClipboardError
 from jarvis.chat.commands import EFFORT_LEVELS, FORMATS, VERBOSITY
@@ -247,7 +249,8 @@ class Services:
     details: Callable[[], list[tuple[str, str]]] = list  # more for /status: (name, value)
     model_report: Callable[[], list[str]] | None = None  # /model: the mode and the models
     # /model <mode>: switches, passing on the line that says a model must load; returns how it went
-    switch_model: Callable[[str, Callable[[str], None]], str] | None = None
+    # (mode, say, only_if): `only_if` is asked under the mode lock; False leaves everything as it is
+    switch_model: Callable[[str, Callable[[str], None], Callable[[], bool]], str] | None = None
     # each mode's model name and purpose, as the /model menu lists them
     model_choices: Callable[[], dict[str, tuple[str, str]]] | None = None
     stats: Callable[[], Stats] | None = None  # the PC's load
@@ -312,6 +315,8 @@ class _Question:
 class _Work:
     started: float
     label: str = "Thinking"
+    step: int = 0  # the model call the request is on, and the last action it did (`Progress`)
+    last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
     draft: str = ""
     # (words, source) typed or spoken meanwhile, not yet taken
@@ -744,7 +749,7 @@ class ChatApp(App[None]):
                     self._announce_feed = feed
                     try:
                         for item in feed:
-                            self._from_worker(self._note, f"Jarvis: {item.text}")
+                            self._from_worker(self._note, f"Jarvis: {announce.written(item)}")
                     except OSError, ValueError:
                         log.info("the announcements stopped", exc_info=True)
                     finally:
@@ -1128,7 +1133,13 @@ class ChatApp(App[None]):
         frame = SPINNER[int(self._clock() / TICK_S) % len(SPINNER)]
         stopping = work.stop.is_set()
         asking = self._question is not None or (self._ask is not None and self._ask.wait)
-        label = "Stopping" if stopping else "Waiting for your answer" if asking else work.label
+        label = (
+            "Stopping"
+            if stopping
+            else "Waiting for your answer"
+            if asking
+            else working_line(work.label, work.step, work.last)
+        )
         line = Text.assemble((f"{frame} {label}…", "cyan"), (f" ({seconds}s", "bright_black"))
         if not stopping and not asking:
             line.append(" · esc to interrupt", style="bright_black")
@@ -1766,11 +1777,17 @@ class ChatApp(App[None]):
 
         def run() -> None:
             try:
-                line = switch(mode, lambda said: self._from_worker(self._note, said))
+                # Esc, or closing the window, while the switch waits for its locks cancels it.
+                line = switch(
+                    mode,
+                    lambda said: self._from_worker(self._note, said),
+                    lambda: not (self._closing or work is None or work.stop.is_set()),
+                )
             except Exception as exc:  # ruff: ignore[blind-except] - shown in the window
                 self._from_worker(self._note, f"Couldn't switch: {type(exc).__name__}", "error")
             else:
-                self._from_worker(self._note, line)
+                stopped = not line and work is not None and work.stop.is_set()
+                self._from_worker(self._note, "Stopped." if stopped else line)
             finally:
                 self._finish(work)
 
@@ -2347,7 +2364,7 @@ class ChatApp(App[None]):
             steer=lambda: self._take_steering(work),
             notices=lambda: self._take_notices(work),
             condensed=lambda note: self._from_worker(self._note, note),
-            progress=lambda p: self._relabel(work, progress_label(p.doing, p.tokens, p.rate)),
+            progress=lambda p: self._progress(work, p),
         )
         reply = ""
         rate: float | None = None
@@ -2418,6 +2435,11 @@ class ChatApp(App[None]):
     @staticmethod
     def _relabel(work: _Work, label: str) -> None:
         work.label = label
+
+    @staticmethod
+    def _progress(work: _Work, progress: Progress) -> None:
+        work.label = progress_label(progress.doing, progress.tokens, progress.rate)
+        work.step, work.last = progress.step, progress.last
 
     # A question
 

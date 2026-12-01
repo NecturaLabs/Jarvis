@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/register_bench.py`, a benchmark of how replies read, for the maintainer: generic requests (including
+  "explain in detail" ones) go through the voice and chat agents on a running model server, and code checks each
+  reply for length, a stock opener, a closing offer, a preamble instead of an answer, and in voice replies
+  Markdown, paths and tool names, with the variety of first words across runs, a random sample for a slop-check
+  reading, and `--baseline-audit` for counts over a local audit log without any reply text.
 - The assistant's name, personality, traits and form of address can be set from the chat's `/config`, on a
   new Persona tab, and from `jarvis setup` with `--name`, `--personality`, `--traits` (up to 8, separated by
   semicolons) and `--address`. A bad value is refused with its limit and nothing is saved.
@@ -474,11 +479,143 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   began as you spoke over Jarvis ("Jarvis, stop" to stop the talking) no longer also pauses the music, and a
   lone word heard without the wake word ("stop", "next") is left to the model. "Volume -10" and "would you
   like this song" now reach the model too, instead of setting volume 10 and saving the song.
+- A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
+  in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
+  the reply, and writing it, are not shown as work, since the reply's own words already show them.
+- A reply that says more was done than what worked is checked before you hear it. After one action
+  worked and another failed, "I paused it and muted it" is sent back to the model with the action that
+  failed, and if the model says it again you hear "Not all of that was done." after it. A reply that
+  claims more deeds than the actions that succeeded is checked once the same way. More ways of saying
+  something was done count as a claim ("Reminder set for five.", "Screenshot taken.", "The file has been
+  written."), and a short factual answer no longer does ("Created by Valve.", "Opened in 2015."). A reply of
+  several lines, such as instructions you asked to hear, counts only by its first and last lines.
+- Asking to change the assistant's style no longer lets the model say the voice changed too: the style
+  result says it does not change the voice. After a style or language change, callers heard in PC audio
+  no longer get replies in the old style copied from what their call remembered.
+- A closing "If you meant something else, tell me and I'll look again." is dropped like other closing
+  offers.
+- The first request after a style change, after Jarvis starts, or after a chat window opens or closes no longer
+  reads the whole prompt again (5 to 8 s on this PC): the style and project notes now follow the date line, after
+  what the model server keeps, the prompt read ahead at start holds the style note, and the hand-off to the chat
+  is always offered, saying when no chat window is open.
+- A question about a picture, sent with the request or from a screenshot Jarvis takes, is read at the
+  highest thinking effort `thinking_max` allows, and the model is told that small text is easy to misread
+  and to say when it is unsure. Screenshot reads of small game text were wrong with confidence until the
+  model thought harder. Such a question now takes longer to answer.
+- A tool call whose text holds a broken character (half of an escaped emoji) is now refused with a
+  reason the model can fix, instead of failing later as an internal error when it is written or sent.
+- Text on a web page or in a file can no longer make Jarvis forget your conversation without asking:
+  forgetting now counts as an action, so with consent asked it waits for your yes.
+- A model server that is slow to send the start of its answer, or sends a whole answer a byte at a
+  time, no longer holds a request past `model.request_timeout_s`: the time limit now covers the whole
+  call, not only the streamed words.
+- A chat window opened with no saved conversation no longer takes in what another chat window was asked
+  before it opened. A window reads the turns of the voice and never of another window; only the voice
+  service takes back its own earlier turns after a restart.
+- A plugin skill whose name two enabled marketplaces share is no longer read from either, so an always-on
+  or hidden skill you chose cannot be replaced by another marketplace's skill of the same name.
+  `jarvis doctor` names both marketplaces.
+- A blocked audit log no longer holds a request up for good. Each event waits at most two seconds
+  for the log's lock; after that it goes to the service log, as any event that cannot be written does.
+- The cap on actions in a window is dated when Jarvis gets the shared count, not when it began
+  waiting for it, so a wait on another Jarvis process no longer makes an action age out early.
+- Asking to move the music to "the bedroom" when there is a "Bedroom 1" and a "Bedroom 2" (or to add a song to
+  "road trip" when there are two such playlists) now asks which one, instead of taking whichever Spotify listed first.
+  A name said in full still goes to that device or playlist at once, even when another name differs by one character.
+- Queueing a song again after it has played no longer answers "sent to the queue a few minutes ago" for half an
+  hour: when Spotify's own queue could be read and does not hold it, the song can be queued once its length has passed.
+- A Spotify rate limit with a huge wait (a day, or a faulty number) no longer blocks every Spotify call
+  until Jarvis restarts: the block lasts an hour at most, then one request goes out to check. A wait given as a
+  date is read as that date instead of one second, and a long wait is told in minutes or hours.
+- A Spotify that is set up but not logged in no longer retries and logs a warning every minute: Jarvis
+  says so once, waits for the login file to appear, and starts when it does. A refresh that keeps failing is
+  tried less and less often, up to the normal refresh period, instead of every minute for ever.
+- After Spotify's library failed to load, a request no longer waits hours for the next try (or, with a short
+  refresh period, re-sends all four requests on every play): it is asked again a minute later.
+- A request to do something later, set while Jarvis had words from a page or a file in front of it, is now
+  asked about once as it is set, even with consent bypassed; from PC audio it is refused. Before, such
+  words could set a repeating request that then acted on its own. Reminders are not affected.
+- A forecast with no chance of rain for a day or hour no longer says "0 percent chance of rain", and a
+  week missing any day's chance no longer says "little rain expected".
 - A screen watch no longer misses its alert when the model answers with a quoted, bold or italic YES.
 - A tool hidden from the model for now (handing words to a chat window that is not open) can no longer
   be run by naming it; the model is told there is no such tool.
 - The project folder a coding app opens a conversation in now reaches the model as the app's data, so
   an odd folder name cannot pass for Jarvis's own instructions.
+- Jarvis no longer starts a voice recording when you ask it to sing or speak: `voice_record` is for when you
+  ask to record, save or keep the audio. It still asks first (and runs unasked with `bypass_consent` on, as it
+  records only what Jarvis itself says or sings, and writes nothing until it is stopped).
+- Giving PC audio your tool access now waits for your confirm key, even with `bypass_consent` on: a spoken
+  yes is not enough, since a caller's voice played through the speakers can reach the microphone and say
+  one. Taking the access back is still never asked about. Where there is no confirm key (the chat window,
+  `jarvis ask`), use `jarvis pc-audio --authority on`.
+- A long request in the chat no longer looks stalled: its working line, at every verbosity, now starts with
+  the step it is on and the last thing it did ("step 9 · Created game.js · Thinking · about 1.2k tokens").
+  When you stop a request with Esc, the reply says what it had done so far (the newest five actions, or
+  that it had only looked things up) instead of nothing; a spoken request that is stopped stays quiet.
+- Calling off a waiting restart, shutdown, suspend or log-out is never asked about now, even with consent
+  on: the extra question could outlast the ten seconds before the change. Every change is still asked.
+- A restart or shutdown the system refused no longer leaves the power tool stuck saying a change is
+  waiting; calling it off now also clears what such a change left behind.
+- A question that opened while you were being asked about an action no longer gets extra time for the
+  part of that wait before it opened.
+- A coding session in T3 Code or another coding app no longer keeps asking the normal model after you ran
+  `jarvis model normal` or coding mode went back to normal when unused: each request checks the model server
+  is still in coding mode and switches it back, or answers with why it cannot.
+- Pressing Esc in the chat while `/model` waits for a request to end now stops a switch that has not begun
+  yet instead of switching the model anyway afterwards, and the chat says "Stopped." (the request is checked
+  once, under the locks, so a switch already under way finishes).
+- A call that starts while a request has let its mark go for its own mode switch (the prompt read ahead, a
+  summary) now takes the mark itself and waits for the switch, instead of counting as holding it and having
+  the model server restarted under it.
+- A switch to coding or normal mode no longer says "loaded in N seconds" when the model was not loaded:
+  it says "still loading" when the server was still loading it, and "model server restarted" when the
+  model was left unloaded, and it keeps a load time only when the server reported the model loaded.
+- A coding-mode switch that fails now puts the old model back in memory when it was loaded before, and keeps
+  its note until the old server answers again, so a restart systemd accepted but the server skipped is
+  made whole by the next switch instead of being forgotten. A model server that stops answering right after
+  its load counts as not back, instead of "still loading".
+- Waking the model at start no longer sends a load into memory a game took while it waited to retry.
+- The screenshot tool's own notes no longer say that a request heard in PC audio can never take a
+  screenshot: under the owner's grant it can, as the docs for that grant already said.
+- Resuming music or video can name the player ("play VLC"). Before, Jarvis resumed whichever paused player
+  the system listed first, and the owner could only refuse it.
+- A screen watch for a freeze says that the window's picture has not changed for so long and that the
+  program may be frozen, not that it is: an idle program that shows the same picture looks the same.
+- A watch on a process no longer says it was stuck on a disk for thousands of seconds because the PC
+  slept between two checks: time asleep does not count as waiting.
+- Asking how the CPU is doing again later gives its load right now, not an average since you last asked
+  (a game that had just pinned it read as nearly idle). A stalled disk or network share no longer makes
+  Jarvis call an idle CPU overloaded.
+- A reminder shown in a text front end no longer reads "Jarvis: Reminder: ..." with the label twice: the chat
+  window, the line `jarvis acp` writes into a T3 Code reply, and the message pushed into a T3 Code thread
+  (`[acp] push_to_t3`) all show "Jarvis: ..." and the words of the reminder. A reminder that is late still says
+  how late. The pushed message's tag and format are unchanged.
+- Skipping to the next or previous track now tells you which track plays. It waits a moment for Spotify to
+  show it, says plainly when the same track is still on, and says when "previous" only restarted the track
+  (Spotify does that a few seconds in) instead of saying "Done".
+- "Volume up to 75 percent on Spotify" now changes Spotify's volume and not the PC's: the descriptions of the
+  Spotify and PC volume tools and of their tool groups each say which volume they change.
+- "Play some rock" no longer plays an artist named "Rock Music". A genre, mood or activity is its own kind
+  (`genre`) of `spotify_play` and plays a playlist for it; an artist is for a named person or band.
+- A request heard in PC audio under your grant can move, focus, float or close a window, or stop a
+  program, only when one of its own requests opened it. Jarvis now knows those windows and programs by
+  identity instead of by address or PID, both of which get reused, so a call can no longer close or stop
+  something of yours that took over an old address or PID, or a program that was already running.
+- Stopping a program is refused when one of its windows shares a workspace with another program's
+  fullscreen window, as closing that window already was (a game there can crash). The fullscreen
+  program itself can still be stopped.
+- Closing a window no longer fails just because its title changed while you were asked (a browser tab,
+  say), when Hyprland gives the window a stable id that proves it is the same window.
+- A process watch no longer says a program exited when its process entry merely could not be read; that
+  counts as a failed check. A program that exits in the middle of a check is reported as exited.
+- Opening a program stops waiting for its window as soon as you talk over Jarvis or hush it, and asking
+  to open a program that is already open on another workspace now offers to move that window.
+- Stopping a program is refused when Hyprland does not answer, because a fullscreen game cannot then be
+  ruled out; it used to go ahead as if none was open. A fullscreen window with an unreadable field is no
+  longer skipped by that check.
+- Asking from PC audio to open a program that is already open elsewhere no longer suggests moving it,
+  as a request heard in PC audio cannot move your window.
 - The lines Jarvis says when an action was not done or no answer was found no longer open with "Sorry", the
   notes on a reply cut short or a repeating reply are said without brackets, and the note memory keeps for a
   request you stopped is never read out as part of a later reply.

@@ -250,7 +250,8 @@ class Forgetter:
             {"type": "object", "properties": {}, "additionalProperties": False},
             self._run,
             default_class=OpClass.SAFE,
-            side_effect=False,
+            # It cannot be undone, so outside text (a page saying "forget") makes it ask first.
+            side_effect=True,
             spoken_summary=lambda _args: "forget our conversation",
         )
 
@@ -900,7 +901,7 @@ def pc_operations(
             if config.apps.installed
             else None,
         ).operations(),
-        *PowerOps(bypass_consent=config.boundaries.bypass_consent).operations(),
+        *PowerOps().operations(),
         *ShellOps(
             config.shell,
             home or Path.home(),

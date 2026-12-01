@@ -552,13 +552,27 @@ class FakeAnnouncements:
         self.items.put(None)
 
 
+def test_a_reminder_line_in_the_window_has_the_label_jarvis_only_once() -> None:
+    feed = FakeAnnouncements()
+    app = _app(services=Services(announcements=feed.open))
+
+    async def test(pilot: Pilot[None]) -> None:
+        feed.items.put(Announcement(1, 1.0, "reminder", "Reminder: take the bread out"))
+        feed.items.put(Announcement(2, 2.0, "watch", "Reminder: check the build"))
+        await _until(pilot, lambda: _has(app, "Jarvis: Reminder: check the build"))
+        assert _has(app, "Jarvis: take the bread out")
+        assert not _has(app, "Jarvis: Reminder: take the bread out")
+
+    _run(test, app)
+
+
 def test_an_announcement_of_the_voice_service_is_shown_as_a_line_while_the_window_is_open() -> None:
     feed = FakeAnnouncements()
     app = _app(services=Services(announcements=feed.open))
 
     async def test(pilot: Pilot[None]) -> None:
         feed.items.put(Announcement(1, 1.0, "reminder", "Reminder: take the bread out"))
-        await _until(pilot, lambda: _has(app, "Jarvis: Reminder: take the bread out"))
+        await _until(pilot, lambda: _has(app, "Jarvis: take the bread out"))
 
     _run(test, app)
     assert feed.closed.is_set()  # the window let go of the feed as it closed
@@ -652,6 +666,60 @@ def test_the_working_line_says_how_far_a_long_answer_is() -> None:
         await _until(pilot, lambda: "about 1.3k tokens · 66 tok/s" in _plain(working.content))
         release.set()
         await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_the_working_line_keeps_the_step_and_the_last_action_while_the_work_changes() -> None:
+    """Regression: a 331 s request's line stayed on one label with no sign of progress."""
+    tail = FakeTail()
+    release = threading.Event()
+    shown = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1320, 20.0, 9, "Created game.js."))
+        shown.wait(5)
+        tail.entries.append({"event": "tool_call", "op": "web_search", "session": SESSION})
+        release.wait(5)
+        return ""
+
+    app = _app(tail, FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        await _type(pilot, "build it")
+        await _until(
+            pilot, lambda: "step 9 · Created game.js · Thinking" in _plain(working.content)
+        )
+        shown.set()
+        await _until(pilot, lambda: "Searching the web" in _plain(working.content))
+        assert "step 9 · Created game.js · Searching the web" in _plain(working.content)
+        release.set()
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_a_stopped_request_shows_the_words_the_agent_gave_for_what_it_did() -> None:
+    started = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        started.set()
+        for _ in range(500):
+            if hooks.cancelled():
+                return "Stopped. Done so far: Created game.js."
+            threading.Event().wait(0.01)
+        return ""
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "build it")
+        await _until(pilot, started.is_set)
+        await pilot.press("escape")
+        await _until(pilot, lambda: _has(app, "Done so far: Created game.js."))
+        assert not _has(app, NO_REPLY)
 
     _run(test, app)
 
@@ -1468,7 +1536,7 @@ def test_effort_refuses_a_level_it_does_not_know() -> None:
 def test_model_shows_the_mode_and_each_modes_model() -> None:
     services = Services(
         model_report=lambda: ["mode: normal", "* normal: flash", "  coding: flash-coder"],
-        switch_model=lambda _to, _say: "",
+        switch_model=lambda _to, _say, _only_if: "",
     )
     app = _app(session=FakeSession(), services=services)
 
@@ -1484,7 +1552,7 @@ def test_the_model_menu_shows_each_models_name_and_use_whole_in_80_columns() -> 
     named = {"normal": "Qwen3.8 Flash Next", "coding": longest}
     services = Services(
         model_report=list,
-        switch_model=lambda _to, _say: "",
+        switch_model=lambda _to, _say, _only_if: "",
         model_choices=lambda: {mode: (named[mode], modes.PURPOSE[mode]) for mode in modes.MODES},
     )
     app = _app(session=FakeSession(), services=services)
@@ -1508,7 +1576,7 @@ def test_the_model_menu_shows_each_models_name_and_use_whole_in_80_columns() -> 
 def test_model_switches_the_mode_and_says_what_is_loading() -> None:
     asked: list[str] = []
 
-    def switch(to: str, say: Callable[[str], None]) -> str:
+    def switch(to: str, say: Callable[[str], None], _only_if: Callable[[], bool]) -> str:
         asked.append(to)
         say("Switching to the coding model, Flash Coder. It takes about 20 seconds.")
         return "Now in coding mode: flash-coder, loaded in 21 s."
@@ -1525,9 +1593,37 @@ def test_model_switches_the_mode_and_says_what_is_loading() -> None:
     assert asked == ["coding"]
 
 
+def test_esc_stops_a_model_switch_that_has_not_begun() -> None:
+    # The switch waits for the mode lock (a request in another process); Esc while it waits means
+    # the owner no longer wants it, and it asks the chat again once it holds every lock.
+    waiting = threading.Event()
+    released = threading.Event()
+    wanted: list[bool] = []
+
+    def switch(_to: str, _say: Callable[[str], None], only_if: Callable[[], bool]) -> str:
+        waiting.set()
+        released.wait(5.0)
+        wanted.append(only_if())
+        return ""
+
+    app = _app(session=FakeSession(), services=Services(model_report=list, switch_model=switch))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/model coding")
+        await _until(pilot, waiting.is_set)
+        await pilot.press("escape")
+        released.set()
+        await _until(pilot, lambda: _has(app, "Stopped."))
+
+    _run(test, app)
+    assert wanted == [False]
+
+
 def test_model_refuses_a_mode_it_does_not_know() -> None:
     asked: list[str] = []
-    services = Services(model_report=list, switch_model=lambda to, _say: asked.append(to) or "")
+    services = Services(
+        model_report=list, switch_model=lambda to, _say, _only_if: asked.append(to) or ""
+    )
     app = _app(session=FakeSession(), services=services)
 
     async def test(pilot: Pilot[None]) -> None:
