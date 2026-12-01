@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,7 +21,14 @@ from jarvis import paths
 from jarvis.config import ConfigError
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis.jsonutil import obj
-from jarvis.secretfile import read_api_key, read_private, remote_key, write_private_json
+from jarvis.secretfile import (
+    ensure_private_file,
+    private_folder,
+    read_api_key,
+    read_private,
+    remote_key,
+    write_private_json,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -724,7 +732,7 @@ def strata_profile(config: Config) -> dict[str, object]:
         "args_written": args,
         # The folder Strata's run config names (its control release), else its terminal's.
         "cwd": str(run.data.get("cwd") or s.home / "terminal" / "current"),
-        "log": str(paths.state_dir() / "strata.log"),
+        "log": str(paths.strata_log_file()),
         "port": s.port,
         "host": s.listen,
         "open_browser": False,
@@ -763,16 +771,20 @@ def strata_changed_since(started: float) -> bool:
     return any(path.exists() and path.stat().st_mtime > started for path in files)
 
 
-def _write_if_changed(path: Path, text: str) -> None:
-    """Write `text` atomically unless the file already holds it.
+def _write_if_changed(path: Path, text: str, mode: int = 0o644) -> None:
+    """Write `text` atomically, with `mode`, unless the file already holds it.
 
     `jarvis restart` restarts Strata when its profile or unit is newer than the running server,
-    so a file rewritten with the same text must keep its old time.
+    so a file rewritten with the same text must keep its old time. A file that holds the text
+    but is open to more than `mode` allows is narrowed to it, which leaves its time alone.
     """
     with contextlib.suppress(OSError, ValueError):  # missing or unreadable: write it
         if path.read_text(encoding="utf-8") == text:
+            current = stat.S_IMODE(path.stat().st_mode)
+            if current & ~mode:
+                path.chmod(current & mode)
             return
-    write_atomic(path, text)
+    write_atomic(path, text, mode)
 
 
 def due_expert_seed(config: Config) -> tuple[Path, Path] | None:
@@ -825,7 +837,10 @@ def write_strata_profile(config: Config) -> Path:
     path = strata_profile_file()
     profile = strata_profile(config)
     seed_expert_profile(config)
-    _write_if_changed(path, json.dumps(profile, indent=1) + "\n")
+    private_folder(path.parent)
+    _write_if_changed(path, json.dumps(profile, indent=1) + "\n", 0o600)
+    private_folder(paths.strata_log_file().parent)
+    ensure_private_file(paths.strata_log_file())  # a log made before this was 0644
     return path
 
 

@@ -61,6 +61,11 @@ def remote_strata_key_file() -> Path:
     return state_dir() / "strata-remote.json"
 
 
+def strata_log_file() -> Path:
+    """Return the file the model server logs to."""
+    return state_dir() / "strata.log"
+
+
 def spotify_token_file() -> Path:
     """Return the Spotify token file."""
     return state_dir() / "spotify-token.json"

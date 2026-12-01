@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -1310,6 +1311,34 @@ def test_each_picture_reader_pin_is_the_release_strata_names(sha256: str, licenc
     assert pin.licence == licence
 
 
+def test_doctor_reports_what_other_users_can_read_and_changes_nothing(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _doctor_config(home / "models")
+    paths.config_file().chmod(0o644)
+    paths.config_dir().chmod(0o755)
+
+    assert cli.main(["doctor"]) == 1
+
+    (line,) = [line for line in _doctor_lines(capsys) if "other users can read" in line]
+    assert line.startswith("FAIL ")
+    assert f"{paths.config_file()} (0644)" in line
+    assert f"chmod go-rwx {paths.config_dir()} {paths.config_file()}" in line
+    assert stat.S_IMODE(paths.config_file().stat().st_mode) == 0o644
+    assert stat.S_IMODE(paths.config_dir().stat().st_mode) == 0o755
+
+
+def test_doctor_says_the_files_are_private_when_they_are(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _doctor_config(home / "models")
+
+    cli.main(["doctor"])
+
+    out = _doctor_lines(capsys)
+    assert "ok   config folder, state folder and model log are private" in out
+
+
 def test_doctor_still_fails_a_missing_file_and_points_at_the_models_doc(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1997,6 +2026,20 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     assert settings.read_text() == audio_module.voxtype_settings(8, short_window=True)
 
 
+def test_the_settings_written_for_voxtype_are_private_in_a_private_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _transcribed(monkeypatch, "pause")
+    paths.config_dir().mkdir(parents=True)
+    paths.config_dir().chmod(0o755)
+
+    cli._transcribers(config.Config(), lambda: "")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+
+    settings = paths.config_dir() / "voxtype.toml"
+    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
+    assert stat.S_IMODE(paths.config_dir().stat().st_mode) == 0o700
+
+
 def test_a_gguf_engine_gets_its_model_in_jarvis_settings_and_no_hint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2204,6 +2247,24 @@ def test_a_second_voice_service_refuses_to_start_before_it_opens_the_microphone(
     assert code == 1
     assert not run.kinds.get("Microphone")
     assert "already running" in capsys.readouterr().err
+
+
+def test_the_voice_service_makes_what_an_older_version_left_open_private(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config.save(config.Config())
+    paths.config_file().chmod(0o644)
+    paths.config_dir().chmod(0o755)
+    seen: list[int] = []
+
+    def body(_run: _Run, _should_stop: Callable[[], bool]) -> None:
+        seen.append(stat.S_IMODE(paths.config_file().stat().st_mode))
+        seen.append(stat.S_IMODE(paths.config_dir().stat().st_mode))
+
+    _, code = _cmd_run(monkeypatch, body)
+
+    assert code == 0
+    assert seen == [0o600, 0o700]
 
 
 def test_a_voice_service_can_start_again_once_the_last_one_stopped(

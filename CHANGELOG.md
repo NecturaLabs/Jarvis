@@ -1126,6 +1126,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Everything Jarvis keeps in its config folder is now private to you: saving the settings, `jarvis setup` and
+  starting the voice service make `~/.config/jarvis` 0700 and `config.toml`, `strata-profile.json`, `voxtype.toml`
+  and the model log (`strata.log`) 0600, where older versions left them readable by other users.
+  `jarvis doctor` reports any that still are, with the `chmod` command that fixes them.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

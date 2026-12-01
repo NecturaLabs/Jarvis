@@ -42,6 +42,7 @@ from jarvis import (
     modes,
     paths,
     pluginsync,
+    privacy,
     ramguard,
     services,
     skills,
@@ -84,6 +85,7 @@ from jarvis.schedule import JobStore
 from jarvis.secretfile import (
     MAX_KEY_INPUT,
     ensure_api_key,
+    private_folder,
     read_api_key,
     read_private,
     remote_key_input,
@@ -2032,6 +2034,7 @@ def _transcribers(
     audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
     settings = paths.config_dir() / settings_file
+    private_folder(settings.parent)
     write_atomic(
         settings,
         voxtype_settings(
@@ -2041,6 +2044,7 @@ def _transcribers(
             model=model,
             backend=audio.transcribe_backend,
         ),
+        0o600,
     )
     # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
     hinted = audio.vocabulary_hint and engine in {"", "whisper"}
@@ -2205,6 +2209,8 @@ def _load_for_run() -> config.Config:
     for the watcher.
     """
     paths.restart_pending_file().unlink(missing_ok=True)
+    for place in privacy.narrow():
+        log.info("made %s private: it was open to other users", place)
     return _load_client()
 
 
@@ -2556,7 +2562,7 @@ def _strata_journal() -> Generator[Iterator[str]]:
     """
     commands = (
         ["journalctl", "--user", "-u", STRATA_UNIT, "-o", "cat", "-f", "-n", "0"],
-        ["tail", "-F", "-n", "0", str(paths.state_dir() / "strata.log")],
+        ["tail", "-F", "-n", "0", str(paths.strata_log_file())],
     )
     readers = [
         subprocess.Popen(
@@ -3170,6 +3176,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvis doctor` runs; print nothing."""
     cfg = _load()
     checks, notes = essential_checks(cfg)
+    checks.append(privacy.doctor_check())
     if cfg.strata.mode == "backend":
         return _backend_report(cfg, checks, wait=args.wait, no_service=args.no_service)
     if cfg.spotify.client_id:

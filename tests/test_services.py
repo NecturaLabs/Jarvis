@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 from strata_fixture import engine_run_config, inkling_run_config, install_engine
 
-from jarvis import services
+from jarvis import paths, services
 from jarvis.config import Config, ConfigError, StrataConfig
 
 
@@ -1007,3 +1007,50 @@ def test_a_run_config_with_a_relative_model_path_is_refused_everywhere(tmp_path:
         services.strata_profile(cfg)
     with pytest.raises(services.StrataSetupError, match="full path"):
         services.strata_unit(cfg, tmp_path / "strata.env")
+
+
+def test_the_strata_profile_and_its_folder_are_private(tmp_path: Path) -> None:
+    path = services.write_strata_profile(_config(tmp_path))
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_a_profile_an_older_version_left_open_is_narrowed_and_keeps_its_time(
+    tmp_path: Path,
+) -> None:
+    cfg = _config(tmp_path)
+    path = services.write_strata_profile(cfg)
+    path.chmod(0o644)
+    path.parent.chmod(0o755)
+    before = path.stat()
+
+    services.write_strata_profile(cfg)
+
+    after = path.stat()
+    assert stat.S_IMODE(after.st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+def test_the_model_log_is_made_private_before_the_server_writes_it(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    log = paths.strata_log_file()
+
+    services.write_strata_profile(cfg)
+
+    assert log.read_bytes() == b""
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    log.write_text("what it was asked\n", encoding="utf-8")
+    log.chmod(0o644)  # a log the server made under an older version
+
+    services.write_strata_profile(cfg)
+
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert log.read_text(encoding="utf-8") == "what it was asked\n"
+    assert json.loads(services.strata_profile_file().read_text(encoding="utf-8"))["log"] == str(log)
+
+
+def test_unit_files_keep_the_usual_mode(tmp_path: Path) -> None:
+    for unit in services.write_units(_config(tmp_path), tmp_path / "strata.env"):
+        assert stat.S_IMODE(unit.stat().st_mode) == 0o644

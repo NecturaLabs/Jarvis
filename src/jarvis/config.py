@@ -26,6 +26,7 @@ from pydantic import (
 
 from jarvis import paths
 from jarvis.files import write_atomic
+from jarvis.secretfile import private_folder
 
 SCHEMA_VERSION = 1
 
@@ -1510,7 +1511,10 @@ def _lock(fd: int, target: Path) -> None:
 
 
 def save(config: Config, path: Path | None = None, *, base: Config | None = None) -> None:
-    """Write the config file (not secret) in one step, so a reader never sees half of it.
+    """Write the config file in one step, so a reader never sees half of it.
+
+    The file is private (0600) in a private folder (0700), whatever it was before: it names the
+    owner's apps, folders and accounts, though it holds no secret.
 
     `base` is the config the caller started from. With it, only what `config` changed from `base`
     is written, on top of what the file says now, so another command's save in between (a consent
@@ -1519,7 +1523,7 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
     refuses it.
     """
     target = path or paths.config_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    private_folder(target.parent)
     fd = os.open(lock_file(target), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         _lock(fd, target)
@@ -1531,6 +1535,6 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
             # Checked again whole: two saves may each be valid alone and not together.
             merged = _changed(load(target), base, config)
             config = Config.model_validate(merged.model_dump())
-        write_atomic(target, dumps(config, text))
+        write_atomic(target, dumps(config, text), 0o600)
     finally:
         os.close(fd)  # closing the file drops the lock

@@ -7,7 +7,7 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 
 | What | Where (default) | Set by |
 |---|---|---|
-| Config file | `~/.config/jarvis/config.toml` (`$XDG_CONFIG_HOME/jarvis/`) | `jarvis setup`, `jarvis pc-audio`, or by hand |
+| Config file | `~/.config/jarvis/config.toml` (`$XDG_CONFIG_HOME/jarvis/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvis setup`, `jarvis pc-audio`, or by hand |
 | Strata profile (generated) | `~/.config/jarvis/strata-profile.json` | `jarvis setup` |
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
 | Your own skills | `~/.config/jarvis/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvis restart` or chat window |
@@ -21,6 +21,12 @@ personal values: copy it to `~/.config/jarvis/config.toml` and change what you n
 means all defaults. An unknown key, an out-of-range value, a malformed file or a
 `schema_version` other than `1` is an error that names the file and key; `jarvis` exits with status 2.
 Paths and names may not contain control characters, because they are written into systemd units.
+
+The config file names your apps, folders and accounts, so Jarvis keeps it private: every save, `jarvis setup`
+and each start of the voice service make `~/.config/jarvis` 0700 and the files Jarvis keeps in it
+(`config.toml`, `strata-profile.json`, `voxtype.toml`) 0600, and `strata.log` 0600, whatever an older version
+left. `jarvis doctor` fails with the `chmod` command to run when other users can still read any of them. Your
+own skills in `skills/` are yours: Jarvis never changes their modes.
 
 The service log (`jarvis logs`) is at INFO: what Jarvis heard, each wake word's score, what it decided
 and why, and any warnings. The environment variable `JARVIS_LOG_LEVEL` sets another level. `DEBUG`
@@ -485,7 +491,8 @@ Both units are written by `jarvis setup`; their text is `jarvis_unit` and `strat
   watches `app.slice` on Omarchy, killed the app reclaiming hardest beside it, such as a terminal or a game.
   `MemoryHigh`, `MemoryMax` and the memory check still limit the server.
 - The voice service keeps your session's umask, so a file the file tools write at your request gets the
-  mode it asks for (0644, a folder 0755).
+  mode it asks for (0644, a folder 0755). It needs no `UMask` for its own files: Jarvis writes each of them
+  private on purpose (0600, folders 0700), and the model server, which writes nothing for you, has `UMask=0077`.
 - A program you ask Jarvis to open (`open_app`) is started by Hyprland, not by the voice service, so
   it does not inherit these settings.
 - Not set, each for a reason: `ProtectKernelModules=` and `ProtectKernelLogs=` on the voice service (in a user
