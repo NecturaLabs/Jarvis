@@ -1309,3 +1309,18 @@ def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_va
     assert cfg.agent.max_tool_calls == 40
     assert cfg.chat.memory_tokens == config.ChatConfig().memory_tokens  # unset: the chat's own
     assert cfg.chat.thinking_max == "medium"  # unset: the chat's, raised to coding's thinking
+
+
+def test_a_mode_switched_elsewhere_reads_the_new_prompt_ahead_of_the_request() -> None:
+    # Practices audit V-04: another process switched Jarvis to coding mode; the wake word must
+    # read coding mode's prompt and tools ahead, not judge by the mode this agent last worked in.
+    model = _Model([_reply("Hi."), _reply(""), _reply("")])
+    agent, kept = _agent(model)
+    agent.handle("hello", Hooks(confirm=lambda _q: True))
+    assert agent.prime_if_changed() is False
+
+    kept.mode = "coding"
+
+    assert agent.prime_if_changed() is True
+    assert model.systems[-1] == "coding prompt"
+    assert agent.prime_if_changed() is False

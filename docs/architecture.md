@@ -232,7 +232,11 @@ Without one within `RESUME_AFTER_S` (2 s), the speech resumes from the cut sente
 and the work goes on. At the microphone, a wake word followed by `audio.wake_greeting_s` of silence is
 greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
 another wake word. A request said at the microphone is acknowledged with a soft falling chime
-(`audio.heard_cue`) as soon as it is taken, before it is transcribed.
+(`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word there that ends
+with no request gets one low note. The cues are rendered once, at `audio.cue_level`. Each spoken
+request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
+first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
+line played, a progress line included, and first words the answer's own.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
@@ -249,8 +253,10 @@ follow-up window. A sentence the speaker found wake-like (`Speaker.interruptible
 while it plays and for `GUARD_TAIL_S` (1 s) after. After
 speech that was not interrupted, `_end_speaking` drains the capture so Jarvis cannot hear itself. A
 waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`. After
-`audio.working_line_s` with nothing said, the timer can queue one working line while the loop stays
-in `THINK`. The timer skips it after a waiting line, a question or a request for silence.
+`audio.working_line_s` with nothing said, the ladder can queue a working line while the loop stays
+in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
+operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
+line back. They are skipped after a waiting line, a question or a request for silence.
 Every capture has a timeout, and a failed request ends in `IDLE`.
 
 ## One request, from wake word to spoken reply
@@ -341,8 +347,8 @@ Threads in the `jarvis run` process:
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
-| `jarvis-working-line` | `VoiceLoop._working_timer`: one timer for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, and is cancelled and joined when the request ends. |
-| Short-lived | A model prewarm on each wake (it also has a loaded model read instructions that changed, `Agent.prime_if_changed`), the chime, the "waking up" lines (`jarvis-waking` and a timer). |
+| `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
+| Short-lived | A model prewarm on each wake (it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime, the "waking up" lines (`jarvis-waking` and a timer). |
 
 Every `threading.Thread` Jarvis starts itself, and the waiting-line timer, is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a

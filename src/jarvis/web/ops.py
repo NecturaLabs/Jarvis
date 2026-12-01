@@ -1017,6 +1017,7 @@ class WebOps:
                 side_effect=False,
                 first_note=SEARCH_NOTE,
                 concurrent=True,
+                slow=True,
                 outbound=True,
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
             ),
@@ -1039,6 +1040,7 @@ class WebOps:
                 self.web_read,
                 side_effect=False,
                 concurrent=True,
+                slow=True,
                 spoken_summary=self._read_summary,
             ),
             Operation(
@@ -1064,6 +1066,7 @@ class WebOps:
                 side_effect=False,
                 first_note=REDDIT_NOTE,
                 concurrent=True,
+                slow=True,
                 outbound=True,
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
             ),
@@ -1082,6 +1085,7 @@ class WebOps:
                 self.reddit_read,
                 side_effect=False,
                 concurrent=True,
+                slow=True,
                 spoken_summary=lambda _a: "read that Reddit thread",
             ),
             *(self._picture_operations() if self._shown is not None else []),
@@ -1106,6 +1110,7 @@ class WebOps:
                 self.image_search,
                 side_effect=False,
                 concurrent=True,
+                slow=True,
                 outbound=True,
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"

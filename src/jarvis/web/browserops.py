@@ -431,6 +431,7 @@ class BrowserOps:
                 self.open,
                 side_effect=False,
                 spoken_summary=lambda _a: "open that page",
+                slow=True,
             ),
             *(
                 [
@@ -478,6 +479,7 @@ class BrowserOps:
                 outbound_args=frozenset({"text"}),
                 spoken_summary=act_summary,
                 prepare=self.bind,
+                slow=True,
             ),
         ]
         if self._shown is not None:

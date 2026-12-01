@@ -385,6 +385,8 @@ class Operation:
     `first_note` is Jarvis's own word on how to use the tool (the two lines of its skill that decide
     a call): the agent adds it after the data wrapper of the tool's first successful result in a
     conversation, once, and again after the conversation is forgotten.
+    `slow` marks an operation that usually takes more than a second (it waits on the web or a
+    picture): a voice says what it is doing as it starts, rather than leave the owner in silence.
     """
 
     name: str
@@ -408,6 +410,7 @@ class Operation:
     offered: Callable[[], bool] | None = None
     unasked: Callable[[dict[str, Any]], str] | None = None
     first_note: str = ""
+    slow: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

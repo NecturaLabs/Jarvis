@@ -14,7 +14,7 @@ from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Sequence
+    from collections.abc import Callable, Collection, Generator, Sequence
 
     from numpy.typing import NDArray
 
@@ -111,7 +111,12 @@ class Speaker:
 
     chimes: int = 0
 
-    def chime(self, kind: str = "listening") -> None:
+    @staticmethod
+    def take_first_audio() -> float | None:
+        return None
+
+    def chime(self, kind: str = "listening", started: Callable[[], None] | None = None) -> None:
+        del started
         if kind == "listening":
             self.chimes += 1
 

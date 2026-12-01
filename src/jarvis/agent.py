@@ -1427,6 +1427,8 @@ class Hooks:
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
     commands: shortcuts.Reach = shortcuts.Reach.NONE
+    # Told the name of an operation marked `slow` as it starts, after any question about it.
+    started_slow: Callable[[str], None] = lambda _op: None
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -1741,7 +1743,8 @@ class Agent:
         self._today = today
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
-        self._styled, self._system_read, self._answering = "", "", threading.RLock()
+        # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
+        self._styled, self._read_digest, self._answering = "", "", threading.RLock()
         # Forget the conversation once this request ends, and what the prompt and tools take.
         self._forget_next, self._fixed = False, tokens(system_prompt) + self._schemas
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
@@ -2013,9 +2016,10 @@ class Agent:
         like a request's first one: the same prompt, tools and thinking. One token is asked for
         and dropped; no tool runs and nothing is remembered. Return whether the model answered.
         """
+        self._follow_mode()
         thinking = self._limits.thinking
         self._follow_style()  # the prompt the first request sends, style note and all
-        self._system_read = self._system
+        self._read_digest = self._prompt_digest()
         began = self._clock()
         try:
             with self._modes.answering():  # no mode switch restarts the model under this call
@@ -2369,17 +2373,37 @@ class Agent:
             with self._answering:
                 return self._answer(text, hooks, source, (pictures, pasted))
 
-    def prime_if_changed(self) -> bool:
-        """Have the model read the prompt when it changed since it last did (a style, a note).
+    def _prompt_digest(self) -> str:
+        """Return a digest of what a request's first call starts with, as it would be sent now.
 
-        The next request would read it all again at its start, while the owner waits: one in
-        ten did, for 5 to 8 s (practices audit V-04, 2026-12-01). The voice service calls this
-        at the wake word, while the request is being said. Return whether it primed.
+        The instructions with the style and notes the owner set since (not yet taken up), the
+        mode's tools and how hard the model thinks: a change to any makes the server read it
+        all again.
+        """
+        thinking = self._limits.thinking
+        head = [
+            self._system,
+            date_line(self._today()),
+            self._folder,
+            self._style() + self._notes(),
+            self._offered(()),
+            None if thinking is None else thinking.effort,
+        ]
+        return hashlib.sha256(json.dumps(head, sort_keys=True).encode()).hexdigest()
+
+    def prime_if_changed(self) -> bool:
+        """Have the model read the prompt when it changed since it last did (`_prompt_digest`).
+
+        A style, a note, the tools of another mode or a new day: the next request would read it
+        all again at its start, while the owner waits; one in ten did, for 5 to 8 s (practices
+        audit V-04, 2026-12-01). The voice service calls this at the wake word, while the
+        request is being said. Return whether it primed.
         """
         if not self._answering.acquire(blocking=False):
             return False  # a request runs (a wake word spoken over it): it reads them itself
         try:
-            if self._style() + self._notes() == self._styled and self._system == self._system_read:
+            self._follow_mode()  # another process may have switched the mode since
+            if self._prompt_digest() == self._read_digest:
                 return False
             return self.prime()
         finally:
@@ -2521,7 +2545,7 @@ class Agent:
             self._modes.rest(lambda line: _tell(hooks, line))
         self._follow_mode()
         self._follow_style()
-        self._system_read = self._system
+        self._read_digest = self._prompt_digest()
         started = self._clock()
         self._ends = started + self._limits.max_seconds
         self._shared_pictures = pictures
@@ -3504,6 +3528,9 @@ class Agent:
                 for item in admitted
             ]
         if ready:
+            slow = next((item.op.name for item in ready.values() if item.op.slow), None)
+            if slow is not None:
+                hooks.started_slow(slow)
             workers = min(len(ready), MAX_SIDE_BY_SIDE)
             with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
                 # Each run gets its own copy of the request's context (`current_request`).
@@ -3742,6 +3769,8 @@ class Agent:
             return item
         if hooks.cancelled():  # stopped after the yes, before the action started
             return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
+        if item.op.slow:
+            hooks.started_slow(item.op.name)
         outcome = self._run_counted(item.op, item.args, item.digest)
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs

@@ -231,6 +231,8 @@ class Speaker:
     held: int = 0
     resumed: int = 0
     heard: list[str] = field(default_factory=list[str])  # what `take_heard` gives next
+    cues: list[str] = field(default_factory=list[str])  # every chime, in order
+    first_audio: float | None = None  # what `take_first_audio` gives next
     _failed: bool = False
 
     def say(self, text: str) -> None:
@@ -275,9 +277,18 @@ class Speaker:
         heard, self.heard = self.heard, []
         return heard
 
-    def chime(self, kind: str = "listening") -> None:
+    def take_first_audio(self) -> float | None:
+        first, self.first_audio = self.first_audio, None
+        return first
+
+    def chime(self, kind: str = "listening", started: Callable[[], None] | None = None) -> None:
+        self.cues.append(kind)
+        if started is not None:
+            started()
         if kind == "heard":
             self.heard_cues += 1
+            return
+        if kind == "dropped":
             return
         self.chimes += 1
         self.during_chime()
@@ -3220,7 +3231,7 @@ def test_a_request_is_taken_again_after_dictation_that_cut_one_short() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
-    assert [event["event"] for event in audit.events] == ["wake_ignored"]
+    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
 
 
 def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
@@ -3232,7 +3243,7 @@ def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert len(agent.calls) == 1
-    assert len(audit.events) == 1
+    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
 
 
 def test_a_wake_word_is_taken_while_the_status_is_unknown() -> None:
@@ -3262,7 +3273,7 @@ def test_a_wake_word_said_over_jarvis_while_the_owner_dictates_starts_no_request
     _run(_loop(agent, mic, speaker, dictating=lambda: bool(agent.calls), audit=audit))
 
     assert len(agent.calls) == 1
-    assert [event["event"] for event in audit.events] == ["wake_ignored"]
+    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
 
 
 def test_no_window_opens_while_a_meeting_runs() -> None:
@@ -5588,3 +5599,177 @@ def test_speech_in_the_follow_up_window_gets_no_heard_cue() -> None:
 
     assert len(agent.calls) == 2
     assert speaker.heard_cues == 1  # the first request only
+
+
+# Practices audit V-01, V-02 and V-08: a wake word that took nothing is heard as such, slow work
+# is named as it starts, a long wait is told more than once, and each spoken request's timing is
+# kept as numbers.
+NO_GREETING = CFG.model_copy(update={"wake_greeting_s": 0.0})
+
+
+def test_a_wake_word_with_no_request_plays_the_dropped_cue() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=NO_GREETING))
+
+    assert speaker.cues == ["listening", "dropped"]
+
+
+def test_the_dropped_cue_is_off_with_the_heard_cue() -> None:
+    speaker = Speaker()
+    quiet = NO_GREETING.model_copy(update={"heard_cue": False})
+
+    _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=quiet))
+
+    assert speaker.cues == ["listening"]
+
+
+def test_a_request_that_is_taken_plays_no_dropped_cue() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker))
+
+    assert "dropped" not in speaker.cues
+
+
+def test_a_slow_operation_is_named_as_it_starts() -> None:
+    speaker = Speaker()
+    patient = CFG.model_copy(update={"working_line_s": 30.0})
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "tool_call", "op": "web_read"})
+        hooks.started_slow("web_read")
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=patient))
+
+    assert speaker.said == ["Reading a page.", "Done."]
+
+
+def test_a_slow_operation_is_not_named_once_words_are_on_their_way() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Let me look.")
+        hooks.started_slow("web_search")
+        return "Let me look. Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert "Searching the web." not in speaker.said
+
+
+def test_a_slow_operation_of_a_request_heard_in_pc_audio_is_not_named() -> None:
+    speaker = Speaker()
+    agent = Agent(lambda _t, hooks, _o: (hooks.started_slow("web_search"), "Done.")[1])
+
+    _run(_loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST)))
+
+    assert "Searching the web." not in speaker.said
+
+
+def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 0.05))
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "model_call"})
+        until(lambda: len(speaker.said) == 3)()
+        threading.Event().wait(BEYOND_THE_LINE_S)  # time for a fourth, which must not come
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == [
+        "Still thinking.",
+        "Still working on it.",
+        "This one is taking a while.",
+        "Done.",
+    ]
+
+
+def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 30.0))
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "model_call"})
+        until(lambda: len(speaker.said) == 1)()
+        hooks.recorded({"event": "tool_call", "op": "weather"})
+        until(lambda: len(speaker.said) == 2)()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=LONG_WAIT))
+
+    assert speaker.said == ["Still thinking.", "Checking the weather.", "Done."]
+
+
+def test_a_slow_line_puts_the_next_working_line_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (30.0, 30.0))
+    speaker = Speaker()
+    late = CFG.model_copy(update={"working_line_s": 0.3})
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(0.2)
+        hooks.started_slow("web_search")
+        threading.Event().wait(0.25)  # past when the first timed line was due, not 0.3 s after
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=late))
+
+    assert speaker.said == ["Searching the web.", "Done."]
+
+
+def test_each_spoken_request_records_its_timing_as_numbers_only() -> None:
+    audit = AuditLog(None)
+    speaker = Speaker(first_audio=None)
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Done.")
+        speaker.first_audio = time.monotonic()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, audit=audit))
+
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    fields = {k: v for k, v in timing.items() if k not in {"event", "ts"}}
+    assert {"capture_s", "stt_s", "agent_s", "spoken_s", "first_words_s", "first_audio_s"} <= set(
+        fields
+    )
+    assert "wake_to_cue_ms" in fields
+    assert all(isinstance(value, int | float) for value in fields.values())
+    assert 0 <= cast("float", fields["first_words_s"]) <= cast("float", fields["spoken_s"])
+
+
+def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:
+    audit = AuditLog(None)
+    agent = Agent()
+
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: bool(agent.calls))),
+            Speaker(),
+            pc=PcAudio(*REQUEST),
+            audit=audit,
+        )
+    )
+
+    assert not [event for event in audit.events if event["event"] == "voice_timing"]
+
+
+def test_a_request_heard_over_held_speech_records_no_earlier_chime() -> None:
+    # It gets no listening chime of its own, so the last request's chime time must not count.
+    audit = AuditLog(None)
+    loop = _loop(Agent(), Mic(), Speaker(), audit=audit)
+    loop._cue_at = loop._clock() - 30.0  # pyright: ignore[reportPrivateUsage] - an earlier chime
+
+    loop.handle_wake(heard=(np.zeros(16000, dtype=np.int16), 0.5))
+
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    assert "wake_to_cue_ms" not in timing
