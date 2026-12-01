@@ -38,18 +38,31 @@ def _sound(symbol: str, frames: int, rng: np.random.Generator) -> np.ndarray:
 
 
 class Voice:
-    """Says text letter by letter; `merge` says two words as one, so they do not line up."""
+    """Says text letter by letter; `merge` says two words of a phrase as one, `split` a phrase
+    as two chunks."""
 
-    def __init__(self, *, merge: bool = False) -> None:
+    def __init__(self, *, merge: bool = False, split: bool = False) -> None:
         super().__init__()
         self.merge = merge
+        self.split = split  # also say a phrase as two chunks, which cannot be regrouped
         self.said: list[str] = []
+
+    @staticmethod
+    def symbols(text: str) -> tuple[str, ...]:
+        return tuple(text.lower())
 
     def timed(self, text: str, *, speed: float = 1.0) -> list[Timed]:
         assert speed > 0
         self.said.append(text)
-        if self.merge and text.count(" ") > 1:  # a phrase, not a word said alone
+        if self.split and text.count(" ") > 1:  # a phrase, not a word said alone
+            head, tail = text.split(" ", 1)
+            return [*self._timed(head), *self._timed(tail)]
+        if self.merge and text.count(" ") > 1:
             text = text.replace(" ", "", 1)
+        return self._timed(text)
+
+    @staticmethod
+    def _timed(text: str) -> list[Timed]:
         rng = np.random.default_rng(len(text))
         symbols = tuple(text.lower())
         frames = [
@@ -141,8 +154,20 @@ def test_a_rest_is_silent_and_the_words_are_said_with_one_more_after_them() -> N
     assert voice.said == [f"pa ta {psola.TRAILER}", f"maka {psola.TRAILER}"]
 
 
-def test_words_that_do_not_line_up_with_the_speech_are_said_one_by_one() -> None:
+def test_words_the_speech_runs_together_are_split_from_the_phrase_not_said_again() -> None:
+    # espeak says "in the" as one word: the phrase is split back into its words where each
+    # one's own symbols fit, rather than every word said alone (choppy, and slower).
     voice = Voice(merge=True)
+    score = tune("pa C4 1, ta E4 1, ka G4 1", 120)
+    audio = _render(voice, score)
+
+    assert audio.size == round(score.seconds * RATE)
+    assert voice.said == [f"pa ta ka {psola.TRAILER}"]
+    assert all(heard is not None for heard, _ in _sung(audio, score))
+
+
+def test_a_phrase_that_cannot_be_regrouped_is_said_one_by_one() -> None:
+    voice = Voice(split=True)
     score = tune("pa C4 1, ta E4 1", 120)
     audio = _render(voice, score)
 

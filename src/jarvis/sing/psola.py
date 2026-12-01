@@ -14,6 +14,7 @@ whose request ran out of time, stops there.
 import itertools
 import logging
 import math
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -63,6 +64,10 @@ class Speech(Protocol):
 
     def timed(self, text: str, *, speed: float = 1.0) -> list[Timed]:
         """Return the chunks of `text` spoken, with their symbols and lengths."""
+        ...
+
+    def symbols(self, text: str) -> tuple[str, ...]:
+        """Return the phoneme symbols `text` is said with, making no sound."""
         ...
 
 
@@ -181,7 +186,106 @@ def _said(speech: Speech, words: Sequence[str]) -> list[_Word] | None:
     if len(chunks) != 1:
         return None
     said = _words_of(chunks[0])
-    return said[: len(words)] if len(said) == len(words) + 1 else None
+    if len(said) == len(words) + 1:
+        return said[: len(words)]
+    return _regrouped(speech, said, [*words, TRAILER])
+
+
+def _regrouped(speech: Speech, said: Sequence[_Word], words: Sequence[str]) -> list[_Word] | None:
+    """Split words the speech ran together ("in the" as one) back into `words`, less the last.
+
+    Each spoken word covers a run of `words`: the runs are chosen so that each word's own
+    sounds, counted alone, best fill the spoken word's (stress and length marks are not
+    counted: a word said alone is stressed as it is not in a phrase), and a spoken word is cut
+    between its sounds in that share. None when there are more spoken words than `words`, or a
+    run has more words than its spoken word has sounds.
+    """
+    if not said or len(said) > len(words):
+        return None
+    alone = [tuple(filter(_is_sound, speech.symbols(word))) or (word,) for word in words]
+    runs = _runs([tuple(filter(_is_sound, w.symbols)) for w in said], alone)
+    out: list[_Word] = []
+    for word, (first, end) in zip(said, runs, strict=True):
+        parts = _cut(word, alone[first:end])
+        if parts is None:
+            return None
+        out.extend(parts)
+    return out[: len(words) - 1]
+
+
+def _is_sound(symbol: str) -> bool:
+    """Whether a phoneme symbol is a sound, not a space, stress, length or a modifier."""
+    category = unicodedata.category(symbol)
+    return category.startswith("L") and category != "Lm"
+
+
+def _runs(
+    spoken: Sequence[tuple[str, ...]], alone: Sequence[tuple[str, ...]]
+) -> list[tuple[int, int]]:
+    """Return, for each spoken word's sounds in `spoken`, the run of words of `alone` it covers.
+
+    The runs cover the words in order, at least one each, with the fewest sounds to change
+    between each spoken word and its run's sounds said alone, put together.
+    """
+    words, said = len(alone), len(spoken)
+    best: dict[tuple[int, int], tuple[int, int]] = {(0, 0): (0, 0)}  # (words, said): (cost, from)
+    for j in range(1, said + 1):
+        for i in range(j, words - (said - j) + 1):
+            options = [
+                (best[k, j - 1][0] + _distance(spoken[j - 1], sum(alone[k:i], ())), k)
+                for k in range(j - 1, i)
+                if (k, j - 1) in best
+            ]
+            if options:
+                best[i, j] = min(options)
+    runs: list[tuple[int, int]] = []
+    end = words
+    for j in range(said, 0, -1):
+        first = best[end, j][1]
+        runs.append((first, end))
+        end = first
+    return runs[::-1]
+
+
+def _distance(a: Sequence[str], b: Sequence[str]) -> int:
+    """Return how many sounds to add, drop or change to make `a` into `b`."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, start=1):
+        diagonal, row[0] = row[0], i
+        for j, y in enumerate(b, start=1):
+            diagonal, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diagonal + (x != y))
+    return row[-1]
+
+
+def _cut(word: _Word, alone: Sequence[tuple[str, ...]]) -> list[_Word] | None:
+    """Cut one spoken word into `len(alone)` words, each where its piece best matches its sounds.
+
+    A cut falls before the sound it is at, and before any stress mark that leads into it.
+    """
+    sounds = [i for i, symbol in enumerate(word.symbols) if _is_sound(symbol)]
+    spoken = [word.symbols[i] for i in sounds]
+    if len(alone) > len(sounds):
+        return None
+    marks = [0]
+    for number, own in enumerate(alone[:-1], start=1):
+        least, most = marks[-1] + 1, len(sounds) - (len(alone) - number)
+        marks.append(
+            min(range(least, most + 1), key=lambda at: _distance(spoken[marks[-1] : at], own))
+        )
+    edges = [0]
+    for mark in marks[1:]:
+        at = sounds[mark]
+        while at > edges[-1] + 1 and not _is_sound(word.symbols[at - 1]):
+            at -= 1  # a stress mark goes with the sound after it
+        edges.append(at)
+    edges.append(len(word.symbols))
+    out: list[_Word] = []
+    for a, b in itertools.pairwise(edges):
+        start = word.starts[a]
+        audio = word.audio[start:] if b == len(word.symbols) else word.audio[start : word.starts[b]]
+        starts = tuple(s - start for s in word.starts[a : b + 1])
+        out.append(_Word(audio, word.symbols[a:b], starts))
+    return out
 
 
 def _spoken(speech: Speech, words: Sequence[str]) -> list[_Word]:
