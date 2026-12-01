@@ -102,19 +102,27 @@ def forget_session(store: Path, session_id: str) -> None:
 
 
 def _delete_kept(store: Path) -> int:
-    gone = files = 0
+    """Delete every kept session's files; return how many sessions had any.
+
+    A session counts by any of its files, so one whose meta file was set aside counts too.
+
+    Raises:
+        ForgetError: a file could not be deleted after some sessions' files were.
+        OSError: none could be deleted.
+    """
+    gone: set[str] = set()
     try:
         for path in sorted(store.glob("jarvis-*")):
-            if SESSION_ID.fullmatch(path.name.split(".", 1)[0]):
+            session = path.name.split(".", 1)[0]
+            if SESSION_ID.fullmatch(session):
                 path.unlink(missing_ok=True)
-                files += 1
-                gone += path.name.count(".") == 1  # the meta file, one per session
+                gone.add(session)
         _remove_temps(store, None)
     except OSError as exc:
-        if files:
-            raise ForgetError(gone, exc) from exc
+        if gone:
+            raise ForgetError(len(gone), exc) from exc
         raise
-    return gone
+    return len(gone)
 
 
 def _sessions(store: Path) -> dict[str, float]:
