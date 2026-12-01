@@ -350,8 +350,9 @@ class Numbered:
     """What searches listed, each under a number no other result of the conversation has.
 
     A search goes on from the number the last one stopped at, so a number names one result for as
-    long as it is kept, whichever search listed it. Only the newest `REMEMBERED` are kept. The
-    caller holds `Found.lock`.
+    long as it is kept, whichever search listed it, and is never given twice, not even after the
+    results were forgotten: a resumed conversation's remembered work still shows them. Only the
+    newest `REMEMBERED` are kept. The caller holds `Found.lock`.
     """
 
     items: dict[int, str] = field(default_factory=dict[int, str])
@@ -367,9 +368,8 @@ class Numbered:
         return first
 
     def clear(self) -> None:
-        """Forget every result, and start the numbers again."""
+        """Forget every result but not the numbers: a resumed conversation still shows them."""
         self.items.clear()
-        self.last = 0
 
 
 @dataclass(eq=False, slots=True)

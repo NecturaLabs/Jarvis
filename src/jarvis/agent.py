@@ -3184,6 +3184,8 @@ class Agent:
                     f"{key} append."
                 )
         whole = chars * WHOLE_SHARE // 100 // 100 * 100  # all of it must fit in the one answer
+        if type(content_limit) is int:
+            whole = min(whole, content_limit)  # the tool's own limit on its text, when smaller
         return (
             f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
         )

@@ -729,6 +729,19 @@ def test_a_search_that_finds_nothing_leaves_the_numbers_of_the_one_before() -> N
         _run(ops, "web_read", result=2)
 
 
+def test_numbers_are_not_reused_after_the_conversation_is_forgotten_or_resumed() -> None:
+    # A resumed conversation still shows the earlier "1. ..." listings in its remembered work.
+    ops = _ops(Net())
+    _run(ops, "web_search", query="kettle", count=2)
+
+    ops.reset()
+    second = _run(ops, "web_search", query="kettle", count=2)
+
+    assert second.text.splitlines()[1].startswith("3. ")
+    with pytest.raises(OperationError, match="no result 1: the results kept are 3 to 4"):
+        _run(ops, "web_read", result=1)
+
+
 def test_a_result_forgotten_to_make_room_is_said_so() -> None:
     ops = _ops(Net())
     for _ in range(REMEMBERED):  # 60 searches of one result each, then one more
