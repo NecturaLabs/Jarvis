@@ -54,6 +54,7 @@ from jarvis.config import (
     SpotifyConfig,
     StrataConfig,
 )
+from jarvis.notes import NotesStore
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -1308,6 +1309,26 @@ def test_a_setting_for_a_watch_tool_is_known_where_the_chat_does_not_offer_it() 
     config = Config.model_validate({"boundaries": {"classes": {"pc_watch": "deny"}}})
 
     assert unknown_overrides(config, []) == []
+
+
+@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
+def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
+    monkeypatch: pytest.MonkeyPatch, via: str
+) -> None:
+    # Review of the notes: nothing showed `build` wiring the notes into the prompt.
+    ensure_api_key(strata_key_file())
+    NotesStore(paths.notes_file()).save(["The owner's name is Sam."])
+    config = Config()
+    jarvis = build(config, via=via)
+    model = ScriptedModel([say("Hi, Sam.")])
+    monkeypatch.setattr(jarvis.agent, "_model", model)
+
+    jarvis.agent.handle("what's my name", Hooks(confirm=lambda _q: False))
+
+    assert "1. The owner's name is Sam." in str(model.seen[0][0]["content"])
+    channel = "voice" if via == VOICE_VIA else "chat"
+    limits = channel_limits(config, channel)
+    assert channel_registry(config, [], limits, channel).get("remember") is not None
 
 
 def test_build_without_spotify_does_not_offer_spotify_tools() -> None:

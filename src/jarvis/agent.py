@@ -1668,6 +1668,7 @@ class Agent:
         audio_authorized: Callable[[float | None], bool] = lambda _at: False,
         names: Sequence[str] = (),
         style: Callable[[], str] = lambda: "",
+        notes: Callable[[], str] = lambda: "",
         still_waiting_s: float = STILL_WAITING_S,
         limits: Limits | None = None,
         memory_file: Path | None = None,
@@ -1706,6 +1707,8 @@ class Agent:
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
         self._folder = ""  # the note naming the project folder the conversation is about
         self._style = style  # the passing style's prompt note (`jarvis.persona`), read each request
+        self._notes = notes  # the owner's notes' prompt note (`jarvis.notes`), read each request
+        self._style_seen = ""  # the style note alone, as last taken up
         self._today = today
         self._styled = ""  # the style note the prompt holds now
         self._forget_next = False  # forget the conversation once this request ends
@@ -1814,16 +1817,18 @@ class Agent:
         return self._system + date_line(self._today()) + self._folder + self._styled
 
     def _follow_style(self) -> None:
-        """Take up the style the owner set since the last request (`jarvis.persona`).
+        """Take up the style and notes the owner set since the last request (`jarvis.persona`).
 
-        A call heard in PC audio forgets what it heard: its remembered replies are in the old
-        style, and the model copies them over the new note.
+        A new style makes a call heard in PC audio forget what it heard: its remembered replies
+        are in the old style, and the model copies them over the new note. New notes do not.
         """
-        note = self._style()
+        style = self._style()
+        note = style + self._notes()
         if note != self._styled:
-            if self._call.turns:
+            if style != self._style_seen and self._call.turns:
                 self._call.clear()
                 self._audit.record("call_memory_cleared", reason="style")
+            self._style_seen = style
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas
             self._memory.budget = self._call.budget = self._memory_budget()

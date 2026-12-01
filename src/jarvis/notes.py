@@ -7,8 +7,9 @@ short note and calls `remember`. The notes are kept in a private file and added 
 prompt of every request, by voice and in the chat, so they hold across conversations, the
 summary, the idle reset and restarts: the way a coding agent keeps its memory file apart from its
 transcript. Only the owner's own request may write or remove one: a request heard in PC audio,
-even under the owner's authority, or a scheduled one may not, and with outside text in the
-conversation it waits for the owner's yes, as an action does, so a page cannot plant one.
+even under the owner's authority, or a scheduled one may not. With outside text in the request or
+the conversation it remembers, a call is serious (ADR 0033): it is asked about even when the
+owner has consent bypassed, so a page cannot plant a standing instruction.
 """
 
 import json
@@ -35,6 +36,22 @@ NAME = "remember"
 MAX_NOTE = 200  # characters a note may take
 MAX_NOTES = 40  # notes kept; the oldest goes when a new one would pass it
 log = logging.getLogger(__name__)
+SERIOUS = "outside text came into this request or the conversation it remembers"
+
+
+def one_line(text: str) -> str:
+    """Return `text` as one line of printable words, so a note cannot add lines to the list."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:MAX_NOTE]
+
+
+def _serious(_args: dict[str, Any]) -> str:
+    """Return why a note may not be kept unasked: outside text could have written it."""
+    request = current_request()
+    return SERIOUS if request is None or request.outside else ""
+
+
+def _listed(notes: list[str]) -> str:
+    return "; ".join(f"{number}. {note}" for number, note in enumerate(notes, 1)) or "none"
 
 
 def notes_note(notes: list[str]) -> str:
@@ -64,8 +81,8 @@ class NotesStore:
         except OSError, ValueError:
             return []
         kept = objs(obj(data).get("notes"))
-        texts = (entry.get("text") for entry in kept)
-        return [text.strip()[:MAX_NOTE] for text in texts if isinstance(text, str) and text.strip()]
+        texts = (one_line(text) for entry in kept if isinstance(text := entry.get("text"), str))
+        return [text for text in texts if text]
 
     def note(self) -> str:
         """Return the system prompt's note for the notes kept now (`notes_note`)."""
@@ -84,7 +101,7 @@ class NotesStore:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled:
             raise OperationRefusedError(owner_only("change what you remember"))
-        note = str(args.get("note", "")).strip()
+        note = one_line(str(args.get("note", "")))
         remove = int(args.get("remove", 0))
         if not note and not remove:
             return Result(line(NOT_RUN, "nothing was given", "Give a note or a number."), ok=False)
@@ -94,15 +111,19 @@ class NotesStore:
             return Result(line(NOT_RUN, reason), ok=False)
         gone = notes.pop(remove - 1) if remove else ""
         if note:
-            notes.append(note[:MAX_NOTE])
+            notes.append(note)
         try:
             self.save(notes)
         except OSError as exc:
             msg = "the notes could not be saved. Tell the owner in a few words."
             raise OperationError(msg) from exc
         done = [f"removed: {gone}"] if gone else []
-        done += [f"kept: {note[:MAX_NOTE]}"] if note else []
-        return Result(f"Notes {'; '.join(done)}. Say so in a few words.")
+        done += [f"kept: {note}"] if note else []
+        # The numbers in the instructions are from before this call: give the ones that hold now.
+        return Result(
+            f"Notes {'; '.join(done)}. They are now numbered: {_listed(self.notes())}. "
+            "Say so in a few words."
+        )
 
     def operation(self) -> Operation:
         """Return `remember`."""
@@ -111,7 +132,8 @@ class NotesStore:
             "Keep something the owner wants remembered for good, whatever the conversation: a "
             "fact about them (their name), a preference, or a standing instruction (never do X, "
             "always do Y). Call it when they tell you something like that, or ask you to remember "
-            "or forget it. Your notes are listed in your instructions, numbered.",
+            "or forget it. Your notes are listed in your instructions, numbered; after a change, "
+            "use the numbers its result gives.",
             {
                 "type": "object",
                 "properties": {
@@ -137,8 +159,13 @@ class NotesStore:
             },
             self._run,
             default_class=OpClass.SAFE,
-            # The notes stay in the system prompt, so outside text in the conversation (a page
-            # read just now or remembered) asks for the owner's yes first, like any action.
+            # The notes stay in the system prompt: outside text in the request or the remembered
+            # conversation makes a call serious, so it is asked about even with consent bypassed.
             side_effect=True,
-            spoken_summary=lambda args: "remember that" if args.get("note") else "forget that note",
+            serious=_serious,
+            spoken_summary=lambda args: (
+                f'remember "{one_line(str(args["note"]))}"'
+                if args.get("note")
+                else f"forget note {args.get('remove', '')}"
+            ),
         )
