@@ -1260,6 +1260,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When the Reddit archive fails (an error, no answer, an unreadable answer), Jarvis now leaves that look-up alone
+  for 30 seconds, as it already did when the archive said it was busy, instead of telling the model not to retry
+  and asking again for the next thread. Two reads at once share one short wait, an answer without its data is no
+  longer reported as a missing thread, a `Retry-After` given as a date is honoured, and a failed thread read says
+  whether its post or its comments failed, and why.
 - A reply that starts with a copied mark such as "(Answered aloud)", "(said aloud)" or "(typed in the chat)" is
   now shown and spoken without it, whatever its case. A reply that quotes a closing data tag as text keeps its
   words: a closing tag now pairs only with an opening tag written the same way.

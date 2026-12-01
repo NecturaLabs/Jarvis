@@ -9,7 +9,10 @@ import socket
 import threading
 import time
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import format_datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
@@ -19,7 +22,13 @@ import pytest
 
 from jarvis.web import guard
 from jarvis.web import page as page_module
-from jarvis.web.arctic import API, ArcticShift, RedditUnavailableError
+from jarvis.web.arctic import (
+    API,
+    BUSY_UNSAID_S,
+    ArcticShift,
+    RedditBusyError,
+    RedditUnavailableError,
+)
 from jarvis.web.guard import (
     WITHIN,
     BlockedDestinationError,
@@ -1438,6 +1447,211 @@ def test_archive_failure_is_reported() -> None:
 
     with pytest.raises(RedditUnavailableError):
         ArcticShift(_mock(handler)).posts(["abc"])
+
+
+@dataclass
+class _Clock:
+    """Time that moves only when a test says so; a sleep moves it and is recorded."""
+
+    now: float = 1000.0
+    waits: list[float] = field(default_factory=list[float])
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def _no_answer() -> httpx.Response:
+    raise httpx.ConnectError("down")
+
+
+_FAILURES: dict[str, Callable[[], httpx.Response]] = {
+    "server error": lambda: httpx.Response(503),
+    "no answer": _no_answer,
+    "not JSON": lambda: httpx.Response(200, content=b"<html>"),
+    "no data": lambda: httpx.Response(200, json={"error": "x"}),
+    "data not a list": lambda: httpx.Response(200, json={"data": None}),
+    "not an object": lambda: httpx.Response(200, json=[1]),
+    "too deep": lambda: httpx.Response(200, content=b"[" * 100_000),
+}
+
+
+@pytest.mark.parametrize("failure", list(_FAILURES))
+def test_a_failed_read_leaves_that_look_up_alone_for_a_while(failure: str) -> None:
+    seen: list[str] = []
+    clock = _Clock()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return _FAILURES[failure]()
+
+    arctic = ArcticShift(_mock(handler), clock=clock, sleep=clock.sleep)
+
+    with pytest.raises(RedditUnavailableError):
+        arctic.posts(["abc"])
+    clock.now += BUSY_UNSAID_S - 1
+    with pytest.raises(RedditUnavailableError, match="left alone for about 1 second"):
+        arctic.posts(["def"])
+    assert seen == ["/api/posts/ids"]
+    with pytest.raises(RedditUnavailableError):
+        arctic.top_comments("abc", 3)  # the other look-up is its own
+    assert seen == ["/api/posts/ids", "/api/comments/tree"]
+    clock.now += 1
+    with pytest.raises(RedditUnavailableError):
+        arctic.posts(["def"])
+    assert seen == ["/api/posts/ids", "/api/comments/tree", "/api/posts/ids"]
+    assert clock.waits == []
+
+
+def test_a_thread_with_no_comments_is_an_answer_not_a_failure() -> None:
+    arctic = ArcticShift(_mock(lambda _r: httpx.Response(200, json={"data": []})))
+
+    assert arctic.top_comments("abc", 3) == []
+    assert arctic.posts(["abc"]) == {}
+
+
+def _busy_once(headers: dict[str, str], times: int = 1) -> tuple[ArcticShift, _Clock, list[int]]:
+    """Return an archive that answers 429 with `headers` `times` times, then posts."""
+    answered: list[int] = []
+    clock = _Clock()
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        answered.append(429 if len(answered) < times else 200)
+        if answered[-1] == 429:
+            return httpx.Response(429, headers=headers)
+        return httpx.Response(200, json=POSTS)
+
+    arctic = ArcticShift(
+        _mock(handler),
+        clock=clock,
+        sleep=clock.sleep,
+        wall=lambda: datetime(2026, 11, 21, 12, 0, tzinfo=UTC).timestamp(),
+    )
+    return arctic, clock, answered
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        ({"x-ratelimit-reset": "20"}, 20),
+        ({"retry-after": "45"}, 45),
+        ({"retry-after": format_datetime(datetime(2026, 11, 21, 12, 2, tzinfo=UTC))}, 120),
+        ({"retry-after": "Sat, 21 Nov 2026 12:02:00 GMT"}, 120),
+        ({"retry-after": "Sat, 21 Nov 2026 18:00:00 GMT"}, 300),  # at most five minutes
+        ({"retry-after": "soon"}, 30),
+        ({"x-ratelimit-reset": "-4"}, 30),
+        ({}, 30),
+    ],
+)
+def test_a_busy_archive_is_left_alone_for_as_long_as_it_asks(
+    headers: dict[str, str], seconds: int
+) -> None:
+    arctic, clock, answered = _busy_once(headers)
+
+    with pytest.raises(RedditBusyError) as busy:
+        arctic.posts(["1w4c63y"])
+    assert busy.value.seconds == seconds
+    clock.now += seconds - 1
+    with pytest.raises(RedditBusyError, match="about 1 seconds"):
+        arctic.posts(["1w4c63y"])
+    assert answered == [429]
+    clock.now += 1
+    assert "1w4c63y" in arctic.posts(["1w4c63y"])
+    assert clock.waits == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"x-ratelimit-reset": "0"},
+        {"retry-after": "Sat, 21 Nov 2026 11:00:00 GMT"},  # already past
+    ],
+)
+def test_a_reset_of_zero_is_asked_again_once_without_waiting(headers: dict[str, str]) -> None:
+    arctic, clock, answered = _busy_once(headers)
+
+    assert "1w4c63y" in arctic.posts(["1w4c63y"])
+    assert answered == [429, 200]
+    assert clock.waits == [0.0]
+
+
+def test_a_reset_of_zero_that_stays_busy_is_not_asked_in_a_loop() -> None:
+    arctic, clock, answered = _busy_once({"x-ratelimit-reset": "0"}, times=2)
+
+    with pytest.raises(RedditBusyError, match="about 1 seconds"):
+        arctic.posts(["1w4c63y"])
+    with pytest.raises(RedditBusyError):
+        arctic.posts(["1w4c63y"])
+    assert answered == [429, 429]
+    clock.now += 1
+    assert "1w4c63y" in arctic.posts(["1w4c63y"])
+    assert clock.waits == [0.0]
+
+
+def test_a_read_that_comes_during_a_short_wait_is_told_busy_without_a_request() -> None:
+    answered: list[int] = []
+    clock = _Clock()
+    refused: list[RedditBusyError] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        answered.append(429 if not answered else 200)
+        if answered[-1] == 429:
+            return httpx.Response(429, headers={"x-ratelimit-reset": "2"})
+        return httpx.Response(200, json=POSTS)
+
+    def sleep(seconds: float) -> None:
+        try:
+            arctic.posts(["1w4c63y"])
+        except RedditBusyError as exc:
+            refused.append(exc)
+        clock.sleep(seconds)
+
+    arctic = ArcticShift(_mock(handler), clock=clock, sleep=sleep)
+
+    assert "1w4c63y" in arctic.posts(["1w4c63y"])
+    assert [exc.seconds for exc in refused] == [2]
+    assert answered == [429, 200]
+
+
+def test_two_reads_refused_side_by_side_share_one_short_wait() -> None:
+    answered: list[int] = []
+    clock = _Clock()
+    both_asking = threading.Barrier(2)
+    other_refused = threading.Event()
+    lock = threading.Lock()
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        with lock:
+            answered.append(429 if len(answered) < 2 else 200)
+            status = answered[-1]
+        if status == 429:
+            both_asking.wait(timeout=5)  # both are on their way before either is refused
+            return httpx.Response(429, headers={"x-ratelimit-reset": "1"})
+        return httpx.Response(200, json=POSTS)
+
+    def sleep(seconds: float) -> None:
+        other_refused.wait(timeout=2)
+        clock.sleep(seconds)
+
+    arctic = ArcticShift(_mock(handler), clock=clock, sleep=sleep)
+
+    def read() -> str:
+        try:
+            arctic.posts(["1w4c63y"])
+        except RedditBusyError:
+            other_refused.set()
+            return "busy"
+        return "read"
+
+    with ThreadPoolExecutor(2) as pool:
+        ended = [job.result(timeout=10) for job in [pool.submit(read), pool.submit(read)]]
+
+    assert sorted(ended) == ["busy", "read"]
+    assert clock.waits == [1.0]
+    assert answered == [429, 429, 200]
 
 
 IMAGES_ANSWER = {
