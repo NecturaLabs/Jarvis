@@ -3339,18 +3339,22 @@ def test_the_menu_keeps_its_columns_and_one_line_a_command_on_a_narrow_window() 
 
 
 def test_the_transcript_stays_at_its_newest_line_when_the_menu_opens() -> None:
+    """Regression: the test asserted before the window had laid out and followed the shrink."""
     app = _app(session=FakeSession())
 
     async def test(pilot: Pilot[None]) -> None:
         transcript = app.query_one("#transcript", VerticalScroll)
         for number in range(60):
             transcript.mount(Static(f"line {number}"))
-        await pilot.pause(0.05)
-        assert transcript.is_vertical_scroll_end
+        # Laid out and following: it overflows, and it is at its newest line.
+        await _until(
+            pilot, lambda: transcript.max_scroll_y > 0 and transcript.is_vertical_scroll_end
+        )
+        height = transcript.size.height
         _input(app).set_text("/")
-        await pilot.pause()
-        assert app.query_one("#menu").display
-        assert transcript.is_vertical_scroll_end
+        await _until(pilot, lambda: app.query_one("#menu").display)
+        await _until(pilot, lambda: transcript.size.height < height)  # the menu took its rows
+        await _until(pilot, lambda: transcript.is_vertical_scroll_end)  # and it followed
 
     _run(test, app)
 
