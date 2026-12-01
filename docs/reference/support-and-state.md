@@ -122,8 +122,8 @@ The service units and profile come from `services.py`.
 
 ### Locks
 
-Every `threading.Lock`, `RLock` and `Condition` Jarvis makes. Each guards one object's own state; those
-held while another lock is taken are listed [below](#lock-order). Locks between processes are file locks
+Every `threading.Lock`, `RLock` and `Condition` Jarvis makes, and what it guards. Those held while
+another lock is taken are listed under [lock order](#lock-order). Locks between processes are file locks
 (`flock`), not in this table.
 
 | Lock | Guards |
