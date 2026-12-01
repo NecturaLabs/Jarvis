@@ -60,6 +60,11 @@ def test_a_minus_sign_is_kept_so_a_signed_number_never_matches() -> None:
     assert match("Volume 10", SHORTCUTS) == Matched("set_volume", {"percent": 10})
 
 
+@pytest.mark.parametrize("dash", ["\u2010", "\u2011", "\u2012", "\u2013"])
+def test_a_dash_written_as_the_sign_of_a_number_is_kept_too(dash: str) -> None:
+    assert match(f"volume {dash}10", SHORTCUTS) is None
+
+
 @pytest.mark.parametrize(
     "said", ["Would you like this song?", "will you like this song", "Would you like this"]
 )

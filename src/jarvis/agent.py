@@ -47,6 +47,7 @@ from jarvis.model import (
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
+    REMEMBERED_PRIVATE,
     UNASKED_ARG,
     ArgumentError,
     OperationError,
@@ -181,6 +182,15 @@ CONTEXT_FULL_AFTER = (
     "The rest didn't fit in what my model can read at once, so I stopped there and made room by "
     "forgetting the oldest part of our conversation."
 )
+TOO_LONG_ALONE = (
+    "That's too long for what my model can read at once, even without our earlier conversation. "
+    "Please send it shorter, or in parts."
+)
+TOO_LONG_WORK = (
+    "What I found was too long for what my model can read at once, even without our earlier "
+    "conversation, so I couldn't finish."
+)
+TOO_LONG_ALONE_AFTER = "The rest didn't fit in what my model can read at once, so I stopped there."
 NOT_ALL = "Not all of that was done."
 MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
 NO_ANSWER = "I couldn't find an answer to that."
@@ -615,6 +625,13 @@ def _nothing_said(turn: _Turn) -> str:
     return NOT_CLEAN if turn.succeeded else NO_ANSWER
 
 
+def _too_many_steps(turn: _Turn) -> str:
+    """Say that the request took too many steps, and what it did first if it acted."""
+    return (
+        _after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
+    )
+
+
 def _after_acting(turn: _Turn, said: str) -> str:
     """Put what an action already did, or may have done, before `said`: it is not asked twice."""
     first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
@@ -1037,7 +1054,7 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
         return
     turn.untrusted = True
     turn.outside = turn.outside or carried[0]
-    private = {origin.value for origin in PRIVATE_ORIGINS}
+    private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
 
 
@@ -1726,6 +1743,7 @@ class Agent:
         self._last_used = 0
         # The tool groups the last remembered request had loaded (routed): the conversation's own.
         self._groups: tuple[str, ...] = ()
+        self._call_groups: tuple[str, ...] = ()  # the same, for a call's conversation
         self._clock = clock
         self._pc_audio_source = pc_audio_source
         self._audio_authorized = audio_authorized
@@ -2024,6 +2042,10 @@ class Agent:
             self._audit.record("shared_turns_taken", turns=len(taken))
             self._save_memory()
 
+    def _given(self, *, call: bool) -> Conversation:
+        """Return the conversation a request is given: a call's own, or the owner's."""
+        return self._call if call else self._memory
+
     def _remembered(self, *, plain: bool, call: bool = False) -> list[dict[str, Any]]:
         """Return the remembered conversation for a new request, cut to fit its budget.
 
@@ -2035,7 +2057,7 @@ class Agent:
         newest turns that fit, and keeps the rest for the summary after the reply
         (`_fit_memory`). A `plain` command gets it whole, as it does not call the model.
         """
-        memory = self._call if call else self._memory
+        memory = self._given(call=call)
         if plain or not memory.over_budget():
             return memory.messages()
         return memory.fitted_messages()
@@ -2321,7 +2343,7 @@ class Agent:
             foreign=foreign,
             request=request,
             thinking=self._limits.thinking,
-            loaded=self._kept_groups() if remembered else (),
+            loaded=self._kept_groups(call=foreign) if remembered else (),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         if pictures:
@@ -2337,19 +2359,21 @@ class Agent:
         _carried(turn, before)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None
         if reply is None:
-            if hit is not None and remembered and self._memory.over_budget():
+            if hit is not None and remembered and self._given(call=foreign).over_budget():
                 # The plain command needs the model after all: fit what it remembers first.
-                remembered = self._remembered(plain=False)
+                remembered = self._remembered(plain=False, call=foreign)
                 turn.messages[1 : turn.first] = remembered
                 turn.first = 1 + len(remembered)
                 if remembered:
-                    self._note_remembered(request)
+                    self._note_remembered(request, call=foreign)
             # A plain command is the owner's own words; what the model chooses may have been
             # steered by outside text it remembers, so that needs a yes for side effects.
             turn.untrusted = turn.untrusted or (
-                bool(remembered) and self._memory.holds_outside_text
+                bool(remembered) and self._given(call=foreign).holds_outside_text
             )
-            turn.private = turn.private or (bool(remembered) and self._memory.holds_private_text)
+            turn.private = turn.private or (
+                bool(remembered) and self._given(call=foreign).holds_private_text
+            )
             reply = self._converse(hooks, turn)
         if turn.switch:
             # The request starts again in the new mode: its prompt, tools, limits and time.
@@ -2414,6 +2438,7 @@ class Agent:
             self._groups = turn.loaded
         elif turn.foreign and turn.answered:
             self._remember_call(asked, said, turn)
+            self._call_groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         return _Closed(reply, kept)
@@ -2444,17 +2469,19 @@ class Agent:
             self.forget()  # asked for in this request: it is forgotten with the rest
         return reply
 
-    def _kept_groups(self) -> tuple[str, ...]:
+    def _kept_groups(self, *, call: bool = False) -> tuple[str, ...]:
         """Return the tool groups a request continuing the conversation starts with (routed).
 
         They are the groups the last remembered request had loaded, so a follow-up ("keep going")
-        is offered the tools the conversation was using without asking for them again. Groups only
-        decide what is offered: every call is still classified as it would be without them.
+        is offered the tools the conversation was using without asking for them again: the
+        owner's, or with `call` the call's own. Groups only decide what is offered: every call is
+        still classified as it would be without them.
         """
-        if not self._routed or not self._groups:
+        groups = self._call_groups if call else self._groups
+        if not self._routed or not groups:
             return ()
         have = {group.name for group in self._registry.groups()}
-        kept = tuple(name for name in self._groups if name in have)
+        kept = tuple(name for name in groups if name in have)
         if kept:
             self._audit.record("tools_kept", groups=list(kept))
         return kept
@@ -2465,11 +2492,14 @@ class Agent:
         Process listings alone are noted apart (`REMEMBERED_LISTING`), so a program listed earlier
         can still be stopped; a summary of outside text counts in full, whatever its origin.
         """
-        memory = self._call if call else self._memory
+        memory = self._given(call=call)
         if memory.holds_outside_text_but(Origin.PROCESS.value):
             request.saw(REMEMBERED)
         elif memory.holds_outside_text:
             request.saw(REMEMBERED_LISTING)
+        if memory.holds_private_text:
+            # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
+            request.saw(REMEMBERED_PRIVATE)
 
     def _outside_pastes(self, text: str, pasted: Sequence[str]) -> list[str]:
         """Return the pastes that count as outside data; one no longer in `text` makes it all.
@@ -2575,7 +2605,7 @@ class Agent:
                 done = self._step(turn, hooks, step)
                 if done is not None:
                     return done
-            return TOO_MANY_STEPS
+            return _too_many_steps(turn)
         finally:
             turn.cues.settle()
 
@@ -2755,7 +2785,7 @@ class Agent:
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
-            return TOO_MANY_STEPS if turn.last else _nothing_said(turn)
+            return _too_many_steps(turn) if turn.last else _nothing_said(turn)
         turn.wordless = True
         turn.messages.append({"role": "user", "content": reminder})
         return None
@@ -2857,13 +2887,16 @@ class Agent:
         turn.failed = True
         if isinstance(exc, ModelContextError):
             log.warning("the request did not fit the model's context: %s", exc)
-            self._overflowed(turn, exc.prompt_tokens)
+            made_room = self._overflowed(turn, exc.prompt_tokens)
             # After an action, "ask again" would have it done twice.
-            return (
-                _after_acting(turn, CONTEXT_FULL_AFTER)
-                if turn.succeeded or turn.uncertain
-                else CONTEXT_FULL
-            )
+            if turn.succeeded or turn.uncertain:
+                return _after_acting(
+                    turn, CONTEXT_FULL_AFTER if made_room else TOO_LONG_ALONE_AFTER
+                )
+            if made_room:
+                return CONTEXT_FULL
+            # Past the request's own words come what its calls brought: then that is the bulk.
+            return TOO_LONG_WORK if len(turn.messages) > turn.first + 1 else TOO_LONG_ALONE
         log.warning("the model did not answer: %s", exc)
         return _after_acting(turn, _model_failure(exc))
 
@@ -2882,23 +2915,36 @@ class Agent:
         self._ratio = ratio
         self._memory.budget = self._call.budget = self._memory_budget()
 
-    def _overflowed(self, turn: _Turn, counted: int | None) -> None:
-        """Make room after the server refused a request too long for its window.
+    def _overflowed(self, turn: _Turn, counted: int | None) -> bool:
+        """Make room after the server refused a request too long for its window; return if it did.
 
-        The server's count corrects the estimate, then the oldest of the conversation goes until
-        it fits; the refused request is not remembered (`_close`).
+        The server's count corrects the estimate, then the oldest of the conversation the request
+        was given (the owner's, or a call's) goes until it fits; the refused request is not
+        remembered (`_close`). When the request is too long on its own, so that forgetting the
+        whole conversation would not make it fit, the conversation is kept and False returned.
         """
         self._calibrate(counted, turn.estimate)
-        memory = self._memory
+        memory = self._given(call=turn.foreign)
         memory.budget = min(memory.budget, self._memory_budget())
         if counted is not None and turn.estimate:
-            window = int(self._limits.context_tokens / self._ratio) - self._limits.answer_tokens
+            limits = self._limits
+            window = int(limits.context_tokens / self._ratio) - limits.answer_tokens
+            remembered = sum(_cost(message) for message in turn.messages[1 : turn.first])
+            # Judged in the server's count, of which the request has its share of the estimate:
+            # the estimate alone misses what the server reads denser (a long result, say).
+            alone = counted * (turn.estimate - remembered) / turn.estimate
+            if alone > limits.context_tokens - limits.answer_tokens - CONTEXT_MARGIN:
+                memory.budget = self._memory_budget()
+                self._audit.record("request_too_long", tokens=counted)
+                return False
             over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
             memory.budget = max(0, min(memory.budget, memory.cost() - over))
         dropped = memory.drop_to_fit()
         memory.budget = self._memory_budget()
         self._audit.record("memory_trimmed", turns=dropped)
-        self._save_memory()
+        if not turn.foreign:
+            self._save_memory()
+        return True
 
     def last_rate(self) -> float | None:
         """Return how fast the model wrote in the last request, in tokens per second."""
@@ -2925,7 +2971,14 @@ class Agent:
 
     @classmethod
     def _whole(cls, call: dict[str, Any]) -> bool:
-        """Whether a call's arguments arrived whole, as JSON the call can be read from."""
+        """Whether a call's arguments arrived whole, as JSON the call can be read from.
+
+        It is asked only of a message the length cap cut off, so a call with no arguments at all
+        was cut before they came: it is not read as a call without any.
+        """
+        raw = obj(call.get("function")).get("arguments")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return False
         try:
             cls._arguments(obj(call.get("function")))
         except ValueError, RecursionError:
@@ -3059,7 +3112,7 @@ class Agent:
         finish is never "Done.").
         """
         if turn.last:
-            return TOO_MANY_STEPS
+            return _too_many_steps(turn)
         if turn.clean and not turn.uncertain:
             return "Done."
         if turn.wordless:
@@ -3242,7 +3295,10 @@ class Agent:
         if tried and not going_on and (op is None or op.side_effect):
             self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
             turn.uncertain = turn.uncertain or result.uncertain
-            turn.spoiled = turn.spoiled or (op is not None and not result.ok)
+            # A call refused as a repeat ran nothing: what the first one did stands.
+            turn.spoiled = turn.spoiled or (
+                op is not None and not result.ok and result is not _REPEATED
+            )
             _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)

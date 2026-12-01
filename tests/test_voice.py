@@ -4444,7 +4444,7 @@ def test_a_due_request_added_beside_outside_text_runs_with_that_text_counted() -
     assert agent.calls[0][1] is Origin.OWNER_SPEECH
     assert agent.steered == [frozenset({"web"})]
     assert agent.scheduled == [True]  # its words are the model's, not the owner's own
-    assert agent.commands == [Reach.ANY]
+    assert agent.commands == [Reach.NONE]  # model-written words take no plain command
     due = next(e for e in audit.events if e["event"] == "schedule_due")
     assert (due["foreign"], due["outside"]) == (False, ["web"])
 

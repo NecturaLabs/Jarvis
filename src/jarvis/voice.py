@@ -1916,7 +1916,7 @@ class VoiceLoop:
             origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
             self._outcome = None
             self._think(
-                scheduled_request(job), origin, job.outside, scheduled=True, commands=Reach.ANY
+                scheduled_request(job), origin, job.outside, scheduled=True, commands=Reach.NONE
             )
             outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
         finally:
