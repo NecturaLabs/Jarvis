@@ -2268,7 +2268,35 @@ def cmd_run(_args: argparse.Namespace) -> int:
         os.close(lock)
 
 
+START_PHASES = ("imports", "config", "agent", "speaker", "audio", "wake", "loop", "listening")
+
+
+class _StartClock:
+    """Times the voice service's start on a monotonic clock, phase by phase."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Start timing now."""
+        super().__init__()
+        self._clock = clock
+        self._began = self._last = clock()
+        self._phases: dict[str, float] = {}
+
+    def phase(self, name: str) -> None:
+        """End the phase `name`: the time since the one before it ended."""
+        now = self._clock()
+        self._phases[name] = now - self._last
+        self._last = now
+
+    def seconds(self) -> dict[str, float]:
+        """Return each phase's seconds so far and, as `total`, the seconds since the start."""
+        return {
+            name: round(value, 3)
+            for name, value in {**self._phases, "total": self._clock() - self._began}.items()
+        }
+
+
 def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
+    start = _StartClock()
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         MIC_STALL_S,
         FileWarmer,
@@ -2281,7 +2309,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
 
+    start.phase("imports")
     cfg = _load_for_run()
+    start.phase("config")
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.
     request, answer = _transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda] - `jarvis` is built below
@@ -2307,7 +2337,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     except SetupError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    start.phase("agent")
     speaker = _speaker(cfg, recording)
+    start.phase("speaker")
     pc_audio = _pc_audio(cfg)
     stop_requested, refresh_stop = threading.Event(), threading.Event()
 
@@ -2336,7 +2368,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.ops.start_refresh(refresh_stop)
     speech_model = FileWarmer(_speech_model_file(cfg.audio))
     mic.start()
+    start.phase("audio")
     wakes = [wake_word(cfg), *([wake_word(cfg)] if pc_audio is not None else [])]
+    start.phase("wake")
 
     def after_sleep() -> None:
         handler.after_sleep()  # made below, once the loop it controls exists
@@ -2386,6 +2420,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         watching=jarvis.watch,
         notices=notices.take,
     )
+    start.phase("loop")
     handler = control.Controls(
         loop,
         mic,
@@ -2406,6 +2441,11 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     )
     speech_model.start()
     jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
+
+    def ready() -> None:
+        start.phase("listening")
+        jarvis.audit.record("service_ready", **start.seconds())
+
     try:
         return _run_until_stopped(
             loop,
@@ -2414,6 +2454,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
             voxtype,
             wakes,
             recording=recording,
+            ready=ready,
         )
     finally:
         stop_requested.set()
@@ -2629,13 +2670,18 @@ def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice ser
     wakes: list[WakeWord | FallbackWake],
     *,
     recording: OutputRecorder | None = None,
+    ready: Callable[[], None] = lambda: None,
 ) -> int:
-    """Run `loop` with Voxtype's status followed, then end what the run started."""
+    """Run `loop` with Voxtype's status followed, then end what the run started.
+
+    `ready` is called once everything is up, as the loop starts to listen.
+    """
     from jarvis.audio import FallbackWake  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     try:
         _watch_for_restart_note(loop, stop_requested)
         voxtype.start()
+        ready()
         loop.run(stop_requested.is_set)
     except Exception:
         if stop_requested.is_set():

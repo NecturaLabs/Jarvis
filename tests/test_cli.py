@@ -2922,9 +2922,39 @@ def test_the_voice_service_records_its_consent_mode_when_it_starts(
     run, code = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
 
     assert code == 0
-    assert [(e["event"], e["bypass_consent"]) for e in run.audit.events][:1] == [
+    assert [(e["event"], e["bypass_consent"]) for e in run.audit.events[:1]] == [
         ("service_started", True)
     ]
+
+
+def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_listens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        # It is recorded before the loop listens, so nothing here ran first.
+        assert [e["event"] for e in run.audit.events][-1] == "service_ready"
+
+    run, code = _cmd_run(monkeypatch, body)
+
+    assert code == 0
+    ready = [e for e in run.audit.events if e["event"] == "service_ready"]
+    assert len(ready) == 1
+    phases = {name: value for name, value in ready[0].items() if name not in {"ts", "event"}}
+    assert set(phases) == {*cli.START_PHASES, "total"}
+    seconds = [value for value in phases.values() if isinstance(value, float)]
+    assert len(seconds) == len(phases)  # every phase is a number
+    assert min(seconds) >= 0
+    assert phases["total"] == max(seconds)
+
+
+def test_the_start_clock_names_each_phase_and_the_whole() -> None:
+    now = iter([0.0, 0.5, 1.25, 4.0])
+    start = cli._StartClock(lambda: next(now))  # pyright: ignore[reportPrivateUsage] - the run's own timer
+
+    start.phase("config")
+    start.phase("agent")
+
+    assert start.seconds() == {"config": 0.5, "agent": 0.75, "total": 4.0}
 
 
 def test_a_systemctl_call_that_hangs_is_given_up(

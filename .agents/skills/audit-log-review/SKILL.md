@@ -31,6 +31,7 @@ holds transcripts too: the same rule applies.
   `memory_*`, `reply_cut`), since a change at the head of the prompt costs the next request the whole read.
 - **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
   `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
+- **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).
 - **Consent and safety:** `confirmation` events and `tool_call` reasons; `service_started` carries
   `bypass_consent`.
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
