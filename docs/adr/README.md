@@ -45,3 +45,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
 | [0035](0035-one-session-for-voice-and-chat.md) | One session for voice and chat: one conversation file both keep, speech like dictation into the chat, no idle reset (supersedes the sharing of 0030) | accepted |
 | [0036](0036-session-transcripts.md) | Session transcripts kept whole, as Claude Code keeps them, and searchable by Jarvis | accepted |
+| [0038](0038-keep-wake-clips.md) | Keep the audio of microphone wakes, off by default, to retrain the wake word before any threshold change | proposed |

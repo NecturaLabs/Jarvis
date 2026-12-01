@@ -37,6 +37,7 @@ from jarvis.audio import (
     RATE,
     AudioError,
     Cue,
+    KeepsDetections,
     MicPausedError,
     OverSpeech,
     is_phantom,
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from jarvis.confirmkey import ConfirmKey, Waiting
     from jarvis.operations import Sound
     from jarvis.schedule import Due, Job, Outcome
+    from jarvis.wakeclips import WakeClips, WakeEnd
 
 log = logging.getLogger(__name__)
 
@@ -543,6 +545,7 @@ class _PcCapture:
 class _MicWake:
     at: float
     echoed: bool = False
+    outcome: WakeEnd = "cut_off"  # how it ended, for its clip; set once known to be otherwise
 
 
 class EarlyTranscript:
@@ -802,6 +805,7 @@ class VoiceLoop:
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
+        clips: WakeClips | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -832,10 +836,15 @@ class VoiceLoop:
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
+        `clips` keeps the audio of each microphone wake and how it ended (`audio.keep_wake_clips`);
+        a wake PC audio heard too is never kept.
         """
         super().__init__()
+        if clips is not None and isinstance(wake, KeepsDetections):
+            wake.keep_audio()
+        self._clips = clips
         self._agent = agent
-        self._mic = mic
+        self._mic = mic if clips is None else clips.tap(mic)
         self._wake = wake
         self._vad = vad
         self._speaker = speaker
@@ -1006,6 +1015,7 @@ class VoiceLoop:
         wake_at = self._clock()
         if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
             return False
+        self._keep_clip(wake_at)
         if not self._asking_confirmation:
             # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it
             # answers that; without, it goes on.
@@ -1096,6 +1106,9 @@ class VoiceLoop:
                     self._take_held_request(
                         heard, wake_at, time.perf_counter() - started, held_by=held_by
                     )
+                    if self._barged_request is None:  # else `handle_wake` ends its clip
+                        none_said = isinstance(heard, Utterance)
+                        self._end_clip("no_request" if none_said else "cut_off", wake_at)
         finally:  # the agent goes on now, and sees the request to stop if there is one
             if self._barged_request is not None or heard is None:
                 self._speaker.hush()
@@ -1530,6 +1543,7 @@ class VoiceLoop:
     def _wait_for_key(self, keys: ConfirmKey, waiting: Waiting) -> str:
         """Read the mic until the key is pressed or the wait ends; return what ended it."""
         self._wake.reset()
+        pc_speech = self._pc_speech
         for frame in self._mic.frames():
             if waiting.pressed.is_set():
                 return "pressed"
@@ -1543,6 +1557,8 @@ class VoiceLoop:
                     continue
                 log.info("the wake word while waiting for the confirm key; counting it as no")
                 self._barged_at = wake_at  # what follows it is the next request
+                if self._pc_speech == pc_speech:  # else PC audio may be what said it
+                    self._keep_clip(wake_at)
                 return "the wake word"
         return "the microphone ended"
 
@@ -1570,6 +1586,7 @@ class VoiceLoop:
                 self.state = State.IDLE
                 self._note_activity()
             request = self._next_request()
+        self._end_clip("cut_off")  # a wake whose request was dropped
 
     def _next_request(self) -> Callable[[], None] | None:
         """Return the request that follows the last one: spoken over it, or in the follow-up."""
@@ -1658,6 +1675,8 @@ class VoiceLoop:
                 log.info("the PC slept in the follow-up window; it is over")
                 return None, None
             if window.woke_at is not None:
+                if self._pc_speech == pc_speech:  # else PC audio may be what said it
+                    self._keep_clip(window.woke_at)
                 return window.woke_at, None
             if heard.samples is None:
                 return None, None
@@ -1772,6 +1791,7 @@ class VoiceLoop:
                 )
         finally:
             self._mic_wake = None
+            self._end_clip(wake.outcome, wake_at)
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
         threading.Thread(target=self._prewarm, daemon=True).start()
@@ -1814,6 +1834,7 @@ class VoiceLoop:
             return
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("wake without a request (%s)", _no_request(heard))
+            self._note_wake_end("no_request")
             if self._cfg.heard_cue and not self._heard_on_pc(wake_at) and not self._silent():
                 self._chime("dropped")  # the owner hears that nothing was taken
             self.state = State.IDLE
@@ -1874,6 +1895,34 @@ class VoiceLoop:
         mic = self._mic_wake
         if mic is not None and _same_wake(mic.at, wake_at):
             mic.echoed = True
+        if self._clips is not None:  # nothing PC audio heard is kept
+            self._clips.drop(functools.partial(_same_wake, wake_at))
+
+    def _keep_clip(self, wake_at: float) -> None:
+        """Hold the audio of a microphone wake for its clip.
+
+        Never one PC audio heard too, nor one while the owner dictates: that audio is dictation.
+        """
+        clips, wake = self._clips, self._wake
+        if clips is None or not isinstance(wake, KeepsDetections) or self._dictating() is True:
+            return
+        detection = wake.take_detection()
+        if detection is None:
+            return
+        clips.heard(wake_at, detection)
+        # Asked once it is held: a PC wake noted after this drops it itself (`_note_pc_wake`).
+        if self._heard_on_pc(wake_at):
+            clips.drop(lambda at: at == wake_at)
+
+    def _note_wake_end(self, outcome: WakeEnd) -> None:
+        """Note how the microphone wake whose request is being handled ends, for its clip."""
+        if self._mic_wake is not None:
+            self._mic_wake.outcome = outcome
+
+    def _end_clip(self, outcome: WakeEnd, wake_at: float | None = None) -> None:
+        """End the clip of the wake at `wake_at` (None: every clip still open)."""
+        if self._clips is not None:
+            self._clips.end(outcome, wake_at)
 
     def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
@@ -1946,8 +1995,10 @@ class VoiceLoop:
         recording = keep_for_debugging(samples) if from_owner else None
         if is_phantom(text) or (not text and not from_owner):
             log.info("ignored a phantom or empty transcript: %r", text)
+            self._note_wake_end("no_request")
             return
         if not text:
+            self._note_wake_end("no_request")
             if not follow_up:
                 self._say("I didn't catch that.")
                 self._answered = True
@@ -1961,6 +2012,8 @@ class VoiceLoop:
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
             commands=commands,
         )
+        if not (self._cancelled() or self._muted):
+            self._note_wake_end("answered")
         # A reply that said nothing (the owner asked for quiet) opens no follow-up window.
         self._answered = (
             from_owner and not self._cancelled() and not self._muted and not self._said_nothing
@@ -2790,7 +2843,9 @@ class VoiceLoop:
             self._wake.reset()
             return
         log.info("wake word")
+        self._keep_clip(wake_at)
         self._serve_if_admitted(functools.partial(self.handle_wake, wake_at))
+        self._end_clip("cut_off")  # a request not admitted never ran
         self._mic.drain()
 
     def _serve_if_admitted(self, request: Callable[[], None]) -> None:

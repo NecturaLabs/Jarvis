@@ -63,6 +63,7 @@ def test_the_private_files_live_in_the_state_folder(home: Path) -> None:
     assert paths.strata_key_file() == state / "strata.env"
     assert paths.spotify_token_file() == state / "spotify-token.json"
     assert paths.audit_file() == state / "audit.jsonl"
+    assert paths.wake_clips_dir() == state / "wake-clips"
 
 
 def test_the_app_module_still_offers_the_moved_helpers() -> None:

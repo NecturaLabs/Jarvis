@@ -46,6 +46,7 @@ from jarvis import audio as audio_module
 from jarvis import voice as voice_module
 from jarvis.agent import Hooks, Progress
 from jarvis.askowner import Questions
+from jarvis.audio import Detection
 from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
 from jarvis.chat.archive import ChatArchive
@@ -60,6 +61,7 @@ from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
 from jarvis.todos import TodoList
 from jarvis.voice import PcListener
+from jarvis.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
@@ -2247,6 +2249,25 @@ def _cmd_run(
 
     monkeypatch.setattr(voice_module, "VoiceLoop", Loop)
     return run, main(["run"])
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_voice_service_keeps_wake_clips_only_when_asked_and_writes_them_as_it_stops(
+    monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    cfg = config.Config(audio=config.AudioConfig(keep_wake_clips=on))
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        clips = run.loops[0]["clips"]
+        assert isinstance(clips, WakeClips) is on
+        if isinstance(clips, WakeClips):  # a wake the service stops during
+            clips.heard(1.0, Detection("hey_jarvis", 0.9, 0.5, [SAMPLES]))
+
+    _, code = _cmd_run(monkeypatch, body, cfg)
+
+    assert code == 0
+    assert len(list(paths.wake_clips_dir().glob("*.json"))) == int(on)
+    assert paths.wake_clips_dir().exists() is on
 
 
 def test_a_second_voice_service_refuses_to_start_before_it_opens_the_microphone(

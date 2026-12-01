@@ -313,6 +313,17 @@ def test_a_link_in_a_kept_folder_is_not_followed(tmp_path: Path) -> None:
     assert outside.exists()
 
 
+def test_wake_clips_expire_with_the_other_kept_files() -> None:
+    folder = paths.wake_clips_dir()
+    old = [_file(folder / "wake-1.wav", 40), _file(folder / "wake-1.json", 40)]
+    new = [_file(folder / "wake-2.wav", 10), _file(folder / "wake-2.json", 10)]
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 2
+
+    assert not any(path.exists() for path in old)
+    assert all(path.exists() for path in new)
+
+
 # --- forgetting it all ------------------------------------------------------------------------
 
 
@@ -381,6 +392,17 @@ def test_forgetting_deletes_the_model_log_too() -> None:
 
     assert (deleted, failed) == (["the model server's log"], [])
     assert not log.exists()
+
+
+def test_wake_clips_are_listed_as_kept_and_forgotten_with_the_rest() -> None:
+    clip = _file(paths.wake_clips_dir() / "wake-1.wav", 1)
+
+    (only,) = privacy.present()
+
+    assert (only.what, only.places) == ("wake clips", (paths.wake_clips_dir(),))
+    assert privacy.forget_everything() == (["wake clips"], [])
+    assert not clip.exists()
+    assert not paths.wake_clips_dir().exists()
 
 
 def test_forgetting_removes_a_link_and_never_follows_it(tmp_path: Path) -> None:
