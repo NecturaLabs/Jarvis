@@ -65,4 +65,4 @@ Each new test is seen failing first (break the operation, watch it fail, restore
 - `docs/configuration.md` `[boundaries.classes]` when the class matters to the owner; `README.md` "What it does today";
   `docs/plan.md` build status; `CHANGELOG.md` (Unreleased); a new ADR only for a consequential decision.
 
-Done when: `tools/check.sh` passes and the `jarvis-reviewer` agent has no blocking finding.
+Done when: the affected tests (`uv run python tools/affected_tests.py <changed paths>`, then `uv run pytest -q -m "not local" <those files>`) and `uv run .lint/check.sh` pass (agents never run the full suite: CI runs `tools/check.sh`), `uv run python tools/check_docs.py` passes, and the `jarvis-reviewer` agent has no blocking finding.

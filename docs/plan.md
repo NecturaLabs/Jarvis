@@ -9,7 +9,7 @@ Piper answers by voice (Kokoro is the default voice now). First core feature: Sp
 
 ## Build status
 
-Checked against the code on `feature/spotify-voice-control`. The decisions below stand; this section says
+Checked against the code on `dev` (2026-12-01). The decisions below stand; this section says
 which parts exist. Details of what is built are in [configuration.md](configuration.md) and
 [models.md](models.md).
 
@@ -315,7 +315,7 @@ enforced in code before any tool runs.
 
 - Tool-use quality and latency of Qwen3.6-35B-A3B in hybrid mode at ~8 GB VRAM on gfx1100 — phase 1 gate,
   fallback named.
-- Memory and CPU under games — fixed VRAM cap, mapped experts, 5-minute idle unload, `jarvis unload`, load
+- Memory and CPU under games — fixed VRAM cap, mapped experts, an idle unload after 24 hours (`strata.idle_unload_s`), `jarvis unload`, load
   refusal below a reserve. Under RAM pressure the kernel drops cached experts and the next reply is slower.
 - Voxtype contention with the owner's dictation — ownership rule or file path B.
 - Spotify policy and quota changes — clear errors; MPRIS transport still works.

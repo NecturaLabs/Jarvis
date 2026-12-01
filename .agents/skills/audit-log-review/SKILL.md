@@ -1,0 +1,40 @@
+---
+name: audit-log-review
+description: How an agent reads Jarvis's audit log (`~/.local/state/jarvis/audit.jsonl`) for evidence - request latency, cold prompt reads, tool failures, consent and memory events - as counts and timings only, never quoting what the owner said or what came back. Use when a bug report, a latency complaint or a design question needs numbers from real use, and before claiming how Jarvis behaves in practice.
+---
+
+# Review the audit log
+
+The audit log is the owner's private record: one JSON object per line, written by `jarvis.audit.AuditLog`. It
+holds what was said and answered, so an agent reads it locally and reports **counts and timings only**: never
+paste a request, a reply, a tool result or a name from it into a commit, an issue, a test, a doc or anything sent
+off the machine (`AGENTS.md`, Open source). The service's journal (`journalctl --user -u jarvis --no-pager`)
+holds transcripts too: the same rule applies.
+
+## Reading it
+
+- Load it with a short Python script in the scratchpad (`json.loads` per line) that keeps only numeric and
+  name fields (`ts`, `event`, `via`, `origin`, `op`, `seconds`, `prompt_tokens`, `reused_tokens`, `verdict`)
+  and prints only counts and timings. Never print, `head` or `grep` raw lines, or the `text`, `reply`,
+  `request`, `result`, `note`, `args` or `reason` fields: whatever is printed enters a hosted model's context.
+- Group by request: a `request` event starts one; the `model_call`, `tool_call` and `tool_result` events after
+  it with the same `via` belong to it, and `reply` ends it (`seconds` is the whole request).
+- `via` tells the channel (`voice`, `chat`, `acp`, `ask`); `origin` tells who spoke (`owner_speech`,
+  `pc_audio`, ...). Keep the owner's requests apart from PC audio and scheduled ones.
+
+## Common questions
+
+- **Latency:** per request, the first `model_call`'s `seconds` (reading the prompt) and the `reply`'s
+  `seconds`; report the median and the 90th percentile, and the number of model calls per request.
+- **Cold prompt reads:** a first `model_call` whose `reused_tokens` is 0 or far below `prompt_tokens` read the
+  prompt again; list what came just before it (`set_persona`, `set_voice`, `remember`, `service_started`,
+  `memory_*`, `reply_cut`), since a change at the head of the prompt costs the next request the whole read.
+- **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
+  `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
+- **Consent and safety:** `confirmation` events and `tool_call` reasons; `service_started` carries
+  `bypass_consent`.
+- **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
+  `conversation_merged`, `request_too_long`.
+
+Say how many requests and which dates the numbers cover, and what the log cannot show (time from the end of
+speech to the request event lives in the journal at debug level, not here).

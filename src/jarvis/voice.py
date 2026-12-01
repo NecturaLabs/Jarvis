@@ -1,10 +1,12 @@
 """The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> CONFIRM? -> SPEAK -> IDLE.
 
-One thread owns the microphone and listens for the wake word while IDLE. While Jarvis speaks, a
-watcher listens for it too (`audio.barge_in`): the owner saying it stops the speech and the
-request, and the loop hears the new one. A sentence that would trigger the wake word by itself
-cannot be spoken over, and Jarvis's own voice is drained from the capture once it is done.
-Every state has a timeout, and a request that fails is apologised for without ending the loop.
+One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
+speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
+the work while the request after it is heard; with one, the request in flight ends and the loop
+answers the new one, and without, Jarvis goes on. A wake word that came alone is greeted aloud. A
+sentence that would trigger the wake word by itself cannot be spoken over, and Jarvis's own voice
+is drained from the capture once it is done. Every state has a timeout, and a request that fails is
+apologised for without ending the loop.
 """
 
 import contextlib
@@ -317,10 +319,12 @@ class State(StrEnum):
     NO_MIC = "no-mic"  # the microphone's capture ended on its own; waiting to reopen it
 
 
-# Heard in PC audio (the owner's choice, 2026-11-28): a wake word with its request plays no chime
-# and is simply answered; a wake word alone is greeted aloud, never the same way twice running,
-# and the request after it is taken without another wake word. The microphone keeps the chime.
-PC_GREETINGS = (
+# A wake word alone is greeted aloud, never the same way twice running, and the request after it
+# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a wake
+# word plays no chime; at the microphone the chime plays at once and the greeting follows when
+# nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
+# when Jarvis heard its name, so an owner who waited after it thought it had not heard).
+GREETINGS = (
     "Yes?",
     "Hi.",
     "I'm listening.",
@@ -596,7 +600,7 @@ class VoiceLoop:
 
     _asking_confirmation = False
     _work_wake_at = 0.0
-    _greeted = ""  # the last greeting a bare wake word in PC audio got
+    _greeted = ""  # the last greeting a bare wake word got
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
     _outcome: Outcome | None = None  # how the agent said the last request ended
@@ -770,8 +774,8 @@ class VoiceLoop:
     def _making_sound(self) -> Generator[None]:
         """Listen for the wake word while an operation makes a sound (the `making_sound` hook).
 
-        A song takes a while to make with nothing playing meanwhile; spoken over, the request
-        is cancelled, which stops it being made, and the owner's new request is taken.
+        A song takes a while to make with nothing playing meanwhile; spoken over with a request,
+        the request in flight is cancelled, which stops it being made, and the new one is taken.
         """
         self._making = True
         self._watch()
@@ -781,7 +785,7 @@ class VoiceLoop:
             self._making = False
 
     def _watch_speech(self, done: threading.Event) -> None:
-        """Listen for the wake word while Jarvis works or speaks; on it, end that request.
+        """Listen for the wake word while Jarvis works or speaks; on it, hear what follows.
 
         The loop joins the watcher before taking the microphone for an answer to a question,
         or for the next request.
@@ -818,8 +822,10 @@ class VoiceLoop:
                 wake_at = self._clock()
                 if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
                     continue
-                if speaking and not self._asking_confirmation:
-                    if self._hold_for_request(frames, wake_at):
+                if not self._asking_confirmation:
+                    # Spoken to while it speaks or works, Jarvis stops to listen (the owner,
+                    # 2026-12-01): with a request, it answers that; without, it goes on.
+                    if self._hold_for_request(frames, wake_at, speaking=speaking):
                         return
                     self._wake.reset()
                     continue
@@ -830,7 +836,9 @@ class VoiceLoop:
                 self._speaker.hush()
                 return
 
-    def _hold_for_request(self, frames: Iterator[NDArray[np.int16]], wake_at: float) -> bool:
+    def _hold_for_request(
+        self, frames: Iterator[NDArray[np.int16]], wake_at: float, *, speaking: bool = True
+    ) -> bool:
         """Hold the speech and hear the request said over it; True when there is one.
 
         With a request, the request in flight ends and the one heard is answered next; without
@@ -845,7 +853,10 @@ class VoiceLoop:
             with self._hearing:
                 try:
                     self._speaker.hold()
-                    log.info("wake word while speaking: holding the speech to listen")
+                    log.info(
+                        "wake word while %s: holding to listen",
+                        "speaking" if speaking else "working",
+                    )
                     heard = self._hear_over_held(frames)
                 finally:
                     self._take_held_request(heard, wake_at, time.perf_counter() - started)
@@ -854,7 +865,7 @@ class VoiceLoop:
                 self._speaker.hush()
             else:
                 why = _no_request(heard) if isinstance(heard, Utterance) else "microphone failed"
-                log.info("wake without a request (%s): resuming the speech", why)
+                log.info("wake without a request (%s): going on", why)
                 self._speaker.resume()
         return self._barged_request is not None
 
@@ -1428,29 +1439,30 @@ class VoiceLoop:
         self.state = State.CAPTURE
         started = time.perf_counter()
         frames, lead = _with_lead(self._wake, self._mic.frames())
-        dictated = [False]
-        slept = [False]
-
-        def until_dictation() -> Iterator[NDArray[np.int16]]:
-            for frame in frames:
-                if self._dictating() is True:
-                    dictated[0] = True
+        greet_s = self._cfg.wake_greeting_s
+        greets = 0 < greet_s < self._cfg.no_speech_timeout_s
+        first = self._cfg.model_copy(update={"no_speech_timeout_s": greet_s}) if greets else None
+        heard = self._hear_request(frames, lead, first or self._cfg)
+        if greets and heard is not None and heard.samples is None and heard.reason == NO_SPEECH:
+            if self._heard_on_pc(wake_at):
+                # PC audio said it too (a video): no greeting, the rest of the usual wait.
+                rest = self._cfg.model_copy(
+                    update={"no_speech_timeout_s": self._cfg.no_speech_timeout_s - greet_s}
+                )
+                heard = self._hear_request(self._mic.frames(), 0, rest)
+            else:
+                # The wake word came alone and the owner is waiting to be answered: say so
+                # aloud, then hear the request without another wake word. Words begun as the
+                # greeting starts are drained with its echo.
+                log.info("a wake word came alone: greeting")
+                self._greet()
+                if self._silent():  # spoken over: the loop takes the new wake word
+                    self.state = State.IDLE
                     return
-                if self._slept():
-                    slept[0] = True
-                    return
-                yield frame
-
-        heard = capture_utterance(until_dictation(), self._vad, self._cfg, lead_frames=lead)
-        if dictated[0] or self._dictating() is True:
-            # The owner's own dictation started meanwhile: what was said is going into it.
-            self._note_dictation_ignored(
-                "a request being captured", reason="dictation started mid-request"
-            )
-            self.state = State.IDLE
-            return
-        if slept[0]:
-            log.info("the PC slept after the wake word; dropping the request and listening afresh")
+                self.state = State.CAPTURE
+                started = time.perf_counter()
+                heard = self._hear_request(self._mic.frames(), 0, self._cfg)
+        if heard is None:
             self.state = State.IDLE
             return
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
@@ -1464,6 +1476,40 @@ class VoiceLoop:
             capture_s=time.perf_counter() - started,
             commands=commands,
         )
+
+    def _hear_request(
+        self, frames: Iterator[NDArray[np.int16]], lead: int, cfg: AudioConfig
+    ) -> Utterance | None:
+        """Hear a request at the microphone; None when dictation or sleep took it."""
+        dictated = [False]
+        slept = [False]
+
+        def until_dictation() -> Iterator[NDArray[np.int16]]:
+            for frame in frames:
+                if self._dictating() is True:
+                    dictated[0] = True
+                    return
+                if self._slept():
+                    slept[0] = True
+                    return
+                yield frame
+
+        heard = capture_utterance(until_dictation(), self._vad, cfg, lead_frames=lead)
+        if dictated[0] or self._dictating() is True:
+            # The owner's own dictation started meanwhile: what was said is going into it.
+            self._note_dictation_ignored(
+                "a request being captured", reason="dictation started mid-request"
+            )
+            return None
+        if slept[0]:
+            log.info("the PC slept after the wake word; dropping the request and listening afresh")
+            return None
+        return heard
+
+    def _greet(self) -> None:
+        """Answer a wake word that came alone, never with the same words twice running."""
+        self._greeted = secrets.choice([line for line in GREETINGS if line != self._greeted])
+        self._try_say(self._greeted)
 
     def _heard_on_pc(self, wake_at: float) -> bool:
         mic = self._mic_wake
@@ -2164,10 +2210,8 @@ class VoiceLoop:
             if answered is not None and answered.is_set():
                 return
             self.state = State.SPEAK
-            fresh = [line for line in PC_GREETINGS if line != self._greeted]
-            self._greeted = secrets.choice(fresh)
             try:
-                self._try_say(self._greeted)
+                self._greet()
                 self._speaker.wait()
             finally:
                 self.state = State.IDLE

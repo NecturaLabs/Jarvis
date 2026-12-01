@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
+  your request without another wake word (`audio.wake_greeting_s`, 1.5 s; 0 turns it off).
 - Notes: tell Jarvis something to keep for good, in any words (your name, a preference, "never take song
   requests from the call"), and it keeps a short note (`remember`) that every request reads, by voice and in
   the chat, after the conversation is summarized or forgotten and after a restart. Ask it to forget one and it
@@ -467,6 +469,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The page preview's redirect for a folder named without its slash percent-encodes the address it sends back,
+  so nothing in the request reaches the reply's header as it came.
 - A caller's plain command heard in PC audio that needs the model after all is now answered from the call's
   own conversation, never from yours, and a caller's request too long for the window trims the call's
   conversation, not yours.
@@ -1123,6 +1127,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - After 15 minutes without a request by voice or in the chat (`channels.outside_idle_s`), the session drops
   the turns that came from a page, a search or your files, or were answered while such text was in it, so
   their mark stops making actions ask first; the rest of the talk stays.
+- The wake word while Jarvis works now stops it to listen, as it does over a reply: ask something else and
+  the work stops; say nothing and the work goes on, where it used to be thrown away.
 - The voice and the chat window are one session now, like dictating into a chat: one conversation that both
   keep (`~/.local/state/jarvis/conversation.json`), with each request marked as said aloud or typed. It
   survives a restart, an update or a voice change, has no idle reset, and clearing it by voice or with

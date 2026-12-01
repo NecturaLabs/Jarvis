@@ -198,7 +198,7 @@ def test_a_bare_wake_word_in_pc_audio_is_answered_aloud_and_the_request_after_it
 
     assert agent.calls == [("skip this song", Origin.PC_AUDIO)]
     (greeting, *rest) = speaker.said
-    assert greeting in voice.PC_GREETINGS
+    assert greeting in voice.GREETINGS
     assert rest == ["Skipped it."]
 
 
