@@ -467,6 +467,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The page preview's redirect for a folder named without its slash percent-encodes the address it sends back,
+  so nothing in the request reaches the reply's header as it came.
 - A caller's plain command heard in PC audio that needs the model after all is now answered from the call's
   own conversation, never from yours, and a caller's request too long for the window trims the call's
   conversation, not yours.

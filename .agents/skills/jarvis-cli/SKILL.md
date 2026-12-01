@@ -75,4 +75,4 @@ checks are hidden from the view and can still be read with `journalctl`.
   interactive command goes in `INTERACTIVE`.
 - Test both formats in `tests/test_cli_agent.py` (agent keys, one line) and `tests/test_cli.py` (the
   lines people read); `tests/test_cliout.py` covers the module itself.
-- Update the command table in `README.md` and this skill's tables, then run `tools/check.sh`.
+- Update the command table in `README.md` and this skill's tables, then run the affected tests, `uv run .lint/check.sh` and `uv run python tools/check_docs.py`.

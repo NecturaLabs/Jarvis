@@ -1,6 +1,6 @@
 # Practices audit
 
-Each area below is audited weekly against the sources listed, the vendor's documentation for the version
+Each area below is audited before each release, and at least monthly until releases start, against the sources listed, the vendor's documentation for the version
 the project pins first. An audit reads the area's code, config and docs against those sources, fixes the
 gaps or files them as issues, and only then sets the area's date (UTC, `YYYY-MM-DD`).
 
@@ -20,3 +20,8 @@ gaps or files them as issues, and only then sets the area's date (UTC, `YYYY-MM-
 | systemd user services | systemd.service, systemd.exec and systemd.resource-control man pages (systemd in Arch), Arch Wiki systemd/User | 2026-11-22 (practices audit; `Type=exec`, timeouts and ordering fixed; hardening and game-side limits in #33) |
 | CI and supply chain | GitHub Actions security hardening guide, Dependabot docs, OpenSSF Scorecard checks | 2026-11-21 (open-source audit, then a comparison with the sibling project Canopy; gaps filed as #24, #25, #26) |
 | Repository basics and docs | GitHub community health docs, opensource.guide, Contributor Covenant 3.0, Keep a Changelog, REUSE 3.3, agentic-setup `project-setup` repository basics | 2026-11-21 (open-source audit; owner decisions in #26) |
+| Voice experience and latency | NN/g response-time limits, Amazon Alexa design guide (acknowledgement and progress), LiveKit Agents turn-taking docs | 2026-12-01 (Fable practices audit V-01 to V-11; lone wake greeted and wake-while-working held on dev; rest in the audit plan) |
+| Agent evaluation | Anthropic "Writing tools for agents" and "Building effective agents", OpenAI evals guide | 2026-12-01 (Fable practices audit A-01, A-10, T-06; open) |
+| Coding-agent setup | Claude Code docs (skills, subagents, hooks), Codex `AGENTS.md` docs | 2026-12-01 (Fable practices audit G-01 to G-04; skills and reviewer aligned with the affected-tests rule, two skills added) |
+| Data retention and privacy | GDPR storage-limitation principle (Art. 5(1)(e)), OWASP Top 10 for LLM Applications (sensitive information) | 2026-12-01 (Fable practices audit S-03, S-04; open) |
+| Releases | Semantic Versioning 2.0, Keep a Changelog 1.1, GitHub releases and signed tags docs | 2026-12-01 (Fable practices audit O-01; no release yet) |

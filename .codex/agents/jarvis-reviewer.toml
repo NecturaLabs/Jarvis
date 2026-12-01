@@ -24,8 +24,18 @@ Check, with file:line evidence for every finding:
    services bound to localhost.
 6. **Tests** — each behavior has a test at the right level; bug fixes come with a regression test that fails
    without the fix; no weakened assertions, skips or retries; audio tests run silent.
-7. **Checks** — run `tools/check.sh` (it cuts audio and skips `local` tests) and quote its summary; a check it
-   reports as NOT RUN (exit 3) is named as unverified, not as passed.
+7. **Checks** — run the affected tests (`uv run python tools/affected_tests.py <changed paths>`, then
+   `uv run pytest -q -m "not local" <those files>`, silent) and `uv run .lint/check.sh`, and quote their
+   summaries; never the full suite or `tools/check.sh` (owner, 2026-11-26: CI runs those). Name what was not
+   run as unverified, not as passed.
+8. **Tool design** — a new or changed operation's description says when to pick it in a sentence or two;
+   closed sets are enums and numbers are bounded; it reuses an argument on an existing operation of its area
+   where one would do (every tool's schema is in every request); its result says what happened in words the
+   model can repeat, and a result from outside keeps its origin; the tool list did not grow without a reason.
+9. **Voice feel and latency** — nothing new waits on the loop thread without the owner hearing something
+   (the chime, a greeting, a working line); no change to the system prompt, the tool list or the remembered
+   conversation breaks the model server's cached prefix on every request (a per-request time, counter or
+   random value at the head of the prompt); spoken words stay short and plain.
 
 Do not edit files, and never change the shared checkout's state (no `git checkout`, `switch`, `stash`,
 `reset` or `restore`): another session may be working in it. To build or test an exact commit, export it

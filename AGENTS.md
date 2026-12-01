@@ -80,7 +80,7 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
 - Recipes: the `add-operation` skill for anything Jarvis can do, `add-dependency-or-voice` before adding a package,
   model or voice, `run-silent` before any `jarvis` command other than `--help`, `doctor` or `status` (it lists
   which ones act on the owner's setup), `jarvis-cli` to read a command's answer (`--agent`, one JSON line) or change
-  what one prints. Skills live in `.claude/skills/` with a byte-identical copy in
+  what one prints, `merge-to-dev` to land a reviewed branch, `audit-log-review` to read the audit log for numbers. Skills live in `.claude/skills/` with a byte-identical copy in
   `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.
 
 ## Git
