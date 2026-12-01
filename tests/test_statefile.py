@@ -1,0 +1,258 @@
+"""Private JSON state files: one reader and writer, with versions and a place for bad files."""
+
+import json
+import logging
+import operator
+import os
+import stat
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from jarvis import statefile
+from jarvis.statefile import KEPT_BAD, NewerStateError, StateFile
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _add_colour(data: dict[str, Any]) -> dict[str, Any]:
+    return {**data, "colour": data.get("color", "none")}
+
+
+def _drop_color(data: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if k != "color"}
+
+
+def _state(path: Path, version: int = 3) -> StateFile:
+    steps = (_add_colour, _drop_color)[: version - 1]
+    return StateFile(path, version, "the test notes", steps=steps)
+
+
+def _put(path: Path, text: str, mode: int = 0o600) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+
+
+def _aside(path: Path) -> list[Path]:
+    return sorted(path.parent.glob(f"{path.name}.bad-*"))
+
+
+def test_a_missing_file_reads_as_nothing_and_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _state(tmp_path / "notes.json").read() is None
+    assert not caplog.records
+
+
+def test_a_written_file_is_private_carries_its_version_and_reads_back(tmp_path: Path) -> None:
+    path = tmp_path / "state" / "notes.json"
+    state = _state(path)
+
+    state.write({"colour": "red"})
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert json.loads(path.read_text(encoding="utf-8")) == {"colour": "red", "version": 3}
+    assert state.read() == {"colour": "red", "version": 3}
+    assert not list(path.parent.glob(".*tmp"))
+
+
+def test_garbage_is_set_aside_privately_and_the_caller_starts_empty(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, "{not json")
+
+    with caplog.at_level(logging.WARNING):
+        assert _state(path).read() is None
+
+    assert not path.exists()
+    (kept,) = _aside(path)
+    assert kept.read_text(encoding="utf-8") == "{not json"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert any("could not be used" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "text", ["[1, 2]", '"text"', '{"version": "two"}', '{"version": true}', '{"version": 0}']
+)
+def test_a_file_that_is_no_versioned_object_is_set_aside(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, text)
+
+    assert _state(path).read() is None
+    assert len(_aside(path)) == 1
+
+
+def test_a_newer_version_is_set_aside_not_overwritten_in_place(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 4, "colour": "blue"}')
+
+    assert _state(path).read() is None
+
+    (kept,) = _aside(path)
+    assert json.loads(kept.read_text(encoding="utf-8"))["version"] == 4
+
+
+def test_an_older_version_is_brought_up_by_each_step_in_turn(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 1, "color": "green"}')
+
+    assert _state(path).read() == {"colour": "green", "version": 3}
+    assert path.exists()  # migrated in memory; the next write stores it
+    assert not _aside(path)
+
+
+def test_a_file_without_a_version_is_read_as_the_first(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"color": "green"}')
+
+    assert _state(path).read() == {"colour": "green", "version": 3}
+
+
+def test_a_version_key_under_another_name_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"format": 1, "a": 1}')
+
+    assert StateFile(path, 1, "x", key="format").read() == {"format": 1, "a": 1}
+
+
+def test_a_step_that_fails_sets_the_file_aside(tmp_path: Path) -> None:
+    broken = operator.itemgetter("missing")  # a step that fails on a file it does not fit
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 1}')
+
+    assert StateFile(path, 2, "x", steps=(broken,)).read() is None
+    assert len(_aside(path)) == 1
+
+
+def test_a_symbolic_link_is_not_followed_read_or_moved(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = tmp_path / "elsewhere.json"
+    _put(target, '{"version": 3, "colour": "red"}')
+    path = tmp_path / "notes.json"
+    path.symlink_to(target)
+
+    with caplog.at_level(logging.WARNING):
+        assert _state(path).read() is None
+
+    assert path.is_symlink()
+    assert not _aside(path)
+    assert any("could not be read" in r.getMessage() for r in caplog.records)
+
+
+def test_a_file_others_can_read_is_refused_and_left_in_place(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 3}', mode=0o644)
+
+    assert _state(path).read() is None
+    assert path.exists()
+    assert not _aside(path)
+
+
+def test_a_file_over_the_cap_is_set_aside(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, json.dumps({"version": 3, "pad": "x" * 100}))
+
+    assert StateFile(path, 3, "x", steps=(_add_colour, _drop_color), max_bytes=50).read() is None
+    assert len(_aside(path)) == 1
+
+
+def test_only_the_newest_bad_copies_are_kept(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    for n in range(KEPT_BAD + 2):
+        (tmp_path / f"notes.json.bad-2026010{n}T000000Z").write_text("old", encoding="utf-8")
+    _put(path, "garbage")
+
+    assert _state(path).read() is None
+
+    kept = _aside(path)
+    assert len(kept) == KEPT_BAD
+    assert "garbage" in {p.read_text(encoding="utf-8") for p in kept}
+    assert not (tmp_path / "notes.json.bad-20260100T000000Z").exists()
+
+
+def test_two_bad_files_in_the_same_second_are_both_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    second = statefile.time.gmtime(0)
+    monkeypatch.setattr(statefile.time, "gmtime", lambda: second)
+    path = tmp_path / "notes.json"
+    state = _state(path)
+    _put(path, "first")
+    state.read()
+    _put(path, "second")
+    state.read()
+
+    assert {p.read_text(encoding="utf-8") for p in _aside(path)} == {"first", "second"}
+
+
+def test_steps_must_match_the_versions_they_bridge(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="2 steps needed"):
+        StateFile(tmp_path / "x.json", 3, "x", steps=(_add_colour,))
+
+
+def test_parse_says_why_a_text_cannot_be_used(tmp_path: Path) -> None:
+    with pytest.raises(NewerStateError, match="newer Jarvis"):
+        _state(tmp_path / "x.json").parse('{"version": 9}')
+
+
+def test_a_strict_read_leaves_a_newer_file_in_place_and_says_so(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 4}')
+
+    with pytest.raises(NewerStateError):
+        _state(path).read_strict()
+
+    assert path.exists()
+    assert not _aside(path)
+
+
+def test_a_strict_read_raises_for_a_file_it_may_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 3}', mode=0o640)
+
+    with pytest.raises(PermissionError):
+        _state(path).read_strict()
+
+
+def test_a_strict_read_still_sets_a_damaged_file_aside(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, "garbage")
+
+    assert _state(path).read_strict() is None
+    assert len(_aside(path)) == 1
+
+
+def test_a_file_that_cannot_be_moved_aside_is_logged_and_replaced_by_the_next_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise PermissionError("read-only")
+
+    path = tmp_path / "notes.json"
+    _put(path, "garbage")
+    monkeypatch.setattr(os, "link", refuse)
+    state = _state(path)
+
+    with caplog.at_level(logging.WARNING):
+        assert state.read() is None
+    assert any("could not be set aside" in r.getMessage() for r in caplog.records)
+
+    state.write({"colour": "red"})
+    assert state.read() == {"colour": "red", "version": 3}
+
+
+def test_a_link_set_aside_stays_a_link_and_its_target_is_untouched(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.json"
+    _put(target, "{}", mode=0o644)
+    path = tmp_path / "notes.json"
+    path.symlink_to(target)
+
+    (kept,) = [_state(path).set_aside()]
+
+    assert kept is not None
+    assert kept.is_symlink()
+    assert not path.exists()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
