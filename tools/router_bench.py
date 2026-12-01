@@ -825,7 +825,7 @@ STUBS: dict[str, Stub] = {
     "search_transcripts": _say(
         "Earlier sessions mentioning the query, newest first:\n"
         "- 2026-11-24 18:02 UTC, reply: Simmer it for twenty minutes, then blend.",
-        Origin.FILE,
+        Origin.TRANSCRIPT,
     ),
     "reddit_search": _say(
         "Reddit threads for 'steam deck oled':\n"

@@ -78,7 +78,7 @@ from jarvis.todos import NAME as TODO_NAME
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
-from jarvis.transcript import Transcript, TranscriptSearch
+from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.voices import SET_VOICE, with_voice
 from jarvis.web import browser, browserops, preview
 from jarvis.web.arctic import ArcticShift
@@ -1654,9 +1654,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
         style=persona.note,
-        notes=(lambda: notes.note() + transcripts.note())
-        if config.privacy.transcripts
-        else notes.note,
+        notes=notes.note,
         language=persona.language,
         limits=normal.limits,
         memory_file=remembered,
@@ -1669,6 +1667,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         transcript=(
             Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
         ),
+        earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)

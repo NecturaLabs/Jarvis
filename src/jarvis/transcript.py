@@ -31,8 +31,16 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs
-from jarvis.operations import Operation, OperationError, Result, inert
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    current_request,
+    inert,
+)
 from jarvis.policy import OpClass, Origin
+from jarvis.wording import HEARD, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -121,21 +129,31 @@ class Transcript:
     records: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def user(
+    def user(  # ruff: ignore[too-many-arguments] - a request's words and where each came from
         self,
         session: str,
         text: str,
         *,
         origin: str,
+        words: str = "",
         pictures: Sequence[Picture] = (),
         steering: bool = False,
+        how: Mapping[str, object] | None = None,
     ) -> None:
-        """Keep a request (or words added while it ran, `steering`) and its pictures."""
+        """Keep a request (or words added while it ran, `steering`) and its pictures.
+
+        `words` are the owner's own words of it (`Request.words`): none for a request heard in PC
+        audio, a scheduled one or one begun by a note, and without the pastes that count as
+        outside data. Only they name a session in the index (`first_request`). `how` says how
+        the request came (`scheduled`, the `noted` kind, how many characters were `pasted`).
+        """
         content: list[dict[str, Any]] = [{"type": "text", "text": _cut(text)}]
         content.extend(self._picture(picture) for picture in pictures)
         record: dict[str, Any] = {
             "type": "user",
             "origin": origin,
+            "words": _cut(words),
+            **{key: value for key, value in (how or {}).items() if value},
             "message": {"role": "user", "content": content},
         }
         if steering:
@@ -422,9 +440,11 @@ HITS = 8  # results a search gives
 class TranscriptSearch:
     """`search_transcripts`: find words in the transcripts of earlier sessions.
 
-    The session in progress is left out: the model already reads it. What it finds is the
-    owner's own record, from a file on this PC: data, never instructions, and private, so it
-    holds back text that would leave the PC as file text does (`Origin.FILE`).
+    The session in progress is left out: the model already reads it. Only the owner's own request
+    may search (not one heard in PC audio, granted or not, nor a scheduled one or one Jarvis
+    began by itself): the sessions are theirs. What it finds is data, never instructions, from a
+    file on this PC that may hold a page's or a caller's words, so it is `Origin.TRANSCRIPT`:
+    private and outside text at once.
     """
 
     def __init__(self, folder: Path) -> None:
@@ -437,9 +457,9 @@ class TranscriptSearch:
         """Leave out the session `current` names (the agent's own, once it is made)."""
         self._current = current
 
-    def note(self) -> str:
-        """Return the system prompt's index of the newest earlier sessions (`index_note`)."""
-        return index_note(self._folder, self._current())
+    def index(self, skip: str) -> Index:
+        """Return the prompt's index of the newest earlier sessions but `skip` (`index_note`)."""
+        return index_note(self._folder, skip)
 
     def operation(self) -> Operation:
         """Return the operation."""
@@ -462,6 +482,12 @@ class TranscriptSearch:
         )
 
     def _run(self, args: dict[str, Any]) -> Result:
+        request = current_request()
+        if request is None or not request.owner_asked or request.scheduled:
+            because = ""
+            if request is not None:
+                because = HEARD if request.foreign else SCHEDULED if request.scheduled else ""
+            raise OperationRefusedError(owner_only("search earlier sessions", because))
         query = " ".join(str(args["query"]).split())
         try:
             found = search(self._folder, query, limit=HITS, skip=self._current())
@@ -474,7 +500,7 @@ class TranscriptSearch:
         lines.extend(
             f"- {hit.when[:16].replace('T', ' ')} UTC, {hit.kind}: {hit.text}" for hit in found
         )
-        return Result("\n".join(lines), Origin.FILE)
+        return Result("\n".join(lines), Origin.TRANSCRIPT)
 
 
 # --- the index of earlier sessions (ADR 0037) ---------------------------------------------------
@@ -493,32 +519,49 @@ def _head(path: Path) -> list[str]:
         return []
 
 
+def _one_line(text: str) -> str:
+    """Return `text` as one line of printable characters: no breaks, controls or direction marks."""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+
+
 def first_request(path: Path) -> tuple[str, str] | None:
-    """Return when a session began and its first request the owner made, from its first lines."""
+    """Return when a session began and the owner's own words of its first request.
+
+    Only a request's `words` count (`Transcript.user`): a request heard in PC audio, a scheduled
+    one, one Jarvis began by itself or one that was all paste has none, and names no session.
+    """
     for line in _head(path):
         try:
             record = obj(json.loads(line))
         except ValueError:
             continue
-        if record.get("type") != "user" or record.get("steering"):
+        if record.get("type") != "user" or record.get("steering") or "message" not in record:
             continue
-        if record.get("origin") != "owner_speech":
+        if record.get("origin") != "owner_speech" or "toolUseResult" in record:
             continue
-        for kind, text in _texts(record):
-            if kind == "request" and (words := " ".join(text.split())):
-                cut = words if len(words) <= INDEX_CHARS else f"{words[:INDEX_CHARS]}..."
-                return str(record.get("timestamp", "")), cut
+        if words := _one_line(str(record.get("words", ""))):
+            cut = words if len(words) <= INDEX_CHARS else f"{words[:INDEX_CHARS]}..."
+            return str(record.get("timestamp", "")), cut
     return None
 
 
-def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> str:
-    """Return the system prompt's note naming the newest earlier sessions, "" when there are none.
+@dataclass(frozen=True, slots=True)
+class Index:
+    """The prompt's note naming earlier sessions (`text`, "" for none) and which it names."""
 
-    Each is its date and the first request the owner made in it: an index to search from
-    (`search_transcripts`), not their content. The requests are the owner's words, but a typed
-    one may hold pasted text, so the list is data.
+    text: str = ""
+    sessions: frozenset[str] = frozenset()
+
+
+def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> Index:
+    """Return the system prompt's note naming the newest earlier sessions but `skip`.
+
+    Each is its date and the owner's own words of its first request: an index to search from
+    (`search_transcripts`), not their content. Even the owner's typed words can quote others, so
+    the list is data, read back from a transcript.
     """
     listed: list[str] = []
+    named: set[str] = set()
     for path in sessions(folder):
         if len(listed) >= INDEX_SESSIONS:
             break
@@ -530,10 +573,12 @@ def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> str:
         except ValueError:
             continue
         listed.append(f"- {day:%b} {day.day}: {words}")
+        named.add(path.stem)
     if not listed:
-        return ""
-    return (
+        return Index()
+    text = (
         "\n\nEarlier sessions, newest first, each by the first thing the owner asked in it; "
         "search_transcripts finds what was said in them:\n"
-        f'<data origin="file">{inert(chr(10).join(listed))}</data>'
+        f'<data origin="transcript">{inert(chr(10).join(listed))}</data>'
     )
+    return Index(text, frozenset(named))

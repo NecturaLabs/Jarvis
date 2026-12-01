@@ -18,7 +18,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `policy.py`
 
-**Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page), `OpClass`, `decide` (the decision table: outside text raises side effects to `confirm`, and file text or a shell command's output raises `outbound` operations to it; an owner's class below an operation's `lowest_class` is raised to it), `action_hash`, `is_yes`. Plain data and pure functions.
+**Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; text read back from an earlier session's transcript is `transcript` text, private and outside at once), `OpClass`, `decide` (the decision table: outside text raises side effects to `confirm`, and file text or a shell command's output raises `outbound` operations to it; an owner's class below an operation's `lowest_class` is raised to it), `action_hash`, `is_yes`. Plain data and pure functions.
 
 **Must not.** Do I/O, or let text from outside the owner's speech raise an operation's class.
 

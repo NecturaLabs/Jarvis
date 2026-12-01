@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from jarvis.operations import validate_args
+from jarvis.operations import request_scope, validate_args
 from jarvis.policy import Origin
 from jarvis.transcript import (
     CUT,
@@ -186,7 +186,7 @@ def test_without_a_folder_records_are_kept_for_tests() -> None:
     assert kept.records[1]["parentUuid"] == kept.records[0]["uuid"]
 
 
-def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_as_a_files(
+def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_as_a_transcripts(
     tmp_path: Path,
 ) -> None:
     kept = _transcript(tmp_path)
@@ -196,27 +196,31 @@ def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_a
     finder.attach(lambda: SESSION)
     op = finder.operation()
 
-    result = op.run(validate_args(op, {"query": "trail"}))
+    with request_scope(foreign=False, words="what was that trail called"):
+        result = op.run(validate_args(op, {"query": "trail"}))
+        missing = op.run(validate_args(op, {"query": "kettle"}))
 
-    assert result.origin is Origin.FILE
+    assert result.origin is Origin.TRANSCRIPT
     assert "Ridge Loop" in result.text
     assert "what was that trail called" not in result.text
-    assert "No earlier session" in op.run(validate_args(op, {"query": "kettle"})).text
+    assert "No earlier session" in missing.text
 
 
 def test_the_index_names_earlier_sessions_by_their_first_request_as_data(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
-    kept.user("20261130-090000-aaaaaa", "plan a <b>trip</b> to the coast", origin="owner_speech")
-    kept.user("20261130-090000-aaaaaa", "and the hotel", origin="owner_speech")
+    trip = "plan a <b>trip</b> to the coast"
+    kept.user("20261130-090000-aaaaaa", trip, origin="owner_speech", words=trip)
+    kept.user("20261130-090000-aaaaaa", "and the hotel", origin="owner_speech", words="the hotel")
     kept.user("20261201-090000-bbbbbb", "heard on a call", origin="pc_audio")
-    kept.user(SESSION, "what is happening now", origin="owner_speech")
+    kept.user("20261201-090000-cccccc", "made before words were kept", origin="owner_speech")
+    kept.user(SESSION, "what is happening now", origin="owner_speech", words="happening now")
     finder = TranscriptSearch(tmp_path)
-    finder.attach(lambda: SESSION)
 
-    note = finder.note()
+    index = finder.index(SESSION)
 
-    assert note.count("- ") == 1
-    assert "Dec 1: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in note
-    assert '<data origin="file">' in note
-    assert "now" not in note
-    assert not TranscriptSearch(tmp_path / "none").note()
+    assert index.text.count("- ") == 1
+    assert "Dec 1: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in index.text
+    assert '<data origin="transcript">' in index.text
+    assert "now" not in index.text
+    assert index.sessions == {"20261130-090000-aaaaaa"}
+    assert not TranscriptSearch(tmp_path / "none").index("").text
