@@ -1290,6 +1290,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse
+  are not said, and only the reply after the song is.
 - With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
   refusal is the reason given even when nothing plays.
 - A state file that changed on disk after Jarvis loaded it, and is now damaged or from a newer Jarvis, is set
