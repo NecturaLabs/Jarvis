@@ -1430,7 +1430,11 @@ def lock_file(path: Path | None = None) -> Path:
 
 
 def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseModel:
-    """Return `current` with what `config` changed from `base`, and nothing else."""
+    """Return `current` with what `config` changed from `base`, and nothing else.
+
+    A section is merged key by key, and so is a table (`boundaries.classes`): an entry `config`
+    did not touch keeps what `current` holds. Any other value `config` changed is taken whole.
+    """
     updates: dict[str, object] = {}
     for key in type(config).model_fields:
         mine, was = getattr(config, key), getattr(base, key)
@@ -1443,9 +1447,29 @@ def _changed(current: BaseModel, base: BaseModel, config: BaseModel) -> BaseMode
             and isinstance(here, BaseModel)
         ):
             updates[key] = _changed(here, was, mine)
+        elif isinstance(mine, dict) and isinstance(was, dict) and isinstance(here, dict):
+            updates[key] = _changed_entries(
+                cast("dict[object, object]", here),
+                cast("dict[object, object]", was),
+                cast("dict[object, object]", mine),
+            )
         else:
             updates[key] = mine
     return current.model_copy(update=updates)
+
+
+def _changed_entries(
+    current: dict[object, object], base: dict[object, object], config: dict[object, object]
+) -> dict[object, object]:
+    """Return `current` with the entries `config` added, changed or took out since `base`."""
+    merged = dict(current)
+    merged.update(
+        {key: value for key, value in config.items() if key not in base or base[key] != value}
+    )
+    for key in base:
+        if key not in config:
+            merged.pop(key, None)
+    return merged
 
 
 def save(config: Config, path: Path | None = None, *, base: Config | None = None) -> None:
@@ -1467,7 +1491,9 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
         except FileNotFoundError:
             text = ""
         if base is not None:
-            config = cast("Config", _changed(load(target), base, config))
+            # Checked again whole: two saves may each be valid alone and not together.
+            merged = _changed(load(target), base, config)
+            config = Config.model_validate(merged.model_dump())
         write_atomic(target, dumps(config, text))
     finally:
         os.close(fd)  # closing the file drops the lock

@@ -4556,3 +4556,30 @@ def test_a_setting_whose_restart_failed_is_saved_and_exits_with_an_error(
     assert main(argv) == 1
 
     assert saved(config.load())  # saved, and taken once the voice service restarts
+
+
+def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    config.save(config.Config())
+    real = config.save
+    bases: list[bool] = []
+
+    def save(
+        cfg: config.Config, path: Path | None = None, *, base: config.Config | None = None
+    ) -> None:
+        bases.append(base is not None)
+        real(cfg, path, base=base)
+
+    monkeypatch.setattr(config, "save", save)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+
+    for argv in (
+        ["speed", "1.5"],
+        ["voice", "af_heart"],
+        ["consent", "ask"],
+        ["tools", "reddit_search", "off"],
+        ["pc-audio", "on"],
+        ["wake", "--words", "hey_jarvis"],
+    ):
+        assert main(argv) == 0, argv
+
+    assert bases == [True] * 6  # each passes the config it began from

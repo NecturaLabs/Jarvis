@@ -470,7 +470,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   microphone, and when another voice service is running it says so and exits instead of both acting on the
   same request.
 - `jarvis setup` no longer saves a run config it then fails to serve: it checks the usual and the coding
-  profile and renders the units first, and a refused setup leaves your saved settings as they were.
+  profile and renders the units first, and a refused setup leaves your saved settings as they were. So a
+  saved coding run config that has gone missing now stops any setup until it is fixed or set again.
 - `jarvis consent`, `jarvis speed`, `jarvis voice`, `jarvis tools`, `jarvis pc-audio` and `jarvis wake` now
   exit with an error when the voice service could not restart, so a script or you can tell that the old
   setting still holds; the new setting itself is saved.
@@ -479,7 +480,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis
   voice` that ran while `jarvis consent ask` was saving could put consent back to bypassed. A save now writes
   only what that command changed, and the chat's settings screen, `jarvis update --auto` and the plugin
-  commands do the same. The same save is also one at a time.
+  commands do the same. Two `jarvis tools` changes at once keep both tools' settings. The same save is also
+  one at a time.
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.

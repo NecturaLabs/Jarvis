@@ -537,6 +537,23 @@ def test_a_save_with_a_base_writes_only_what_it_changed(tmp_path: Path) -> None:
     assert saved.boundaries.bypass_consent is False
 
 
+def test_two_saves_that_change_different_entries_of_one_table_keep_both(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config.save(_with(config.Config(), "boundaries", classes={"web_fetch": "confirm"}), path)
+    start = config.load(path)
+    config.save(
+        _with(start, "boundaries", classes={"web_fetch": "confirm", "reddit_search": "deny"}),
+        path,
+        base=start,
+    )
+
+    config.save(
+        _with(start, "boundaries", classes={}), path, base=start
+    )  # web_fetch back as shipped
+
+    assert config.load(path).boundaries.classes == {"reddit_search": "deny"}
+
+
 def test_a_save_without_a_base_still_writes_the_whole_config(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     config.save(_with(config.Config(), "boundaries", bypass_consent=False), path)
