@@ -281,25 +281,15 @@ def test_the_description_names_no_package_manager(home: Path) -> None:
     assert "npm" not in op.description
 
 
-def test_the_question_reads_the_command_out_and_names_the_folder_by_its_name(home: Path) -> None:
+def test_the_question_shows_the_command_as_written_and_names_the_folder(home: Path) -> None:
+    # The owner (2026-12-02): the chat showed "sed space dash i ...". run_command is offered only
+    # where questions are read (the chat, a coding app), so the command is shown as written.
     (op,) = _shell(home, FakeRunner()).operations()
-
-    said = op.spoken_summary({"command": "git status", "folder": str(home / "Projects" / "game")})
-
-    assert said == "run this command in the project folder game: git space status"
-    assert "`" not in said
-    assert "/" not in said
-
-
-def test_a_command_too_long_to_read_out_says_so_and_is_written_exactly(home: Path) -> None:
-    (op,) = _shell(home, FakeRunner()).operations()
-    command = "echo " + "$(date) | tr a-z A-Z; " * 70
+    command = "sed -i 's/^export //' js/game.js && grep -n '^const' js/game.js"
 
     said = op.spoken_summary({"command": command, "folder": str(home / "Projects" / "game")})
 
-    assert said.startswith("run this command in the project folder game")
-    assert "too long to read out" in said
-    assert said.endswith(command)  # the written question keeps the exact command
+    assert said == f"run this command in the project folder game: {command}"
 
 
 def test_a_command_for_a_request_that_is_not_the_owners_is_refused_in_the_one_shape(

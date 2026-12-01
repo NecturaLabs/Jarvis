@@ -57,12 +57,10 @@ from jarvis.pc.shell import (
     DESCRIPTION,
     HEADROOM,
     MAX_COMMAND,
-    MAX_SPELLED,
     SETPRIV,
     SYSTEMD_RUN,
     Runner,
     run_in_scope,
-    spelled,
 )
 from jarvis.policy import ON_THE_PC, OpClass, Origin
 
@@ -274,17 +272,13 @@ class CodingShell:
 
     @staticmethod
     def _summary(args: dict[str, Any]) -> str:
-        """Word the question: the command, read out when it fits, and the folder by its name.
+        """Word the question: the command exactly as written, and the folder by its name.
 
-        One question serves every channel, so a command too long to read out stays exact, and
-        the question says so rather than claim it was read out.
+        It is offered only where questions are read, not heard (the chat, a coding app), so the
+        command is not spelled out as `pc_shell`'s spoken question is.
         """
         folder = Path(str(args.get("folder", "")))
-        command = str(args.get("command", ""))
-        where = f"run this command in the project folder {folder.name}"
-        if len(spelled(command)) <= MAX_SPELLED:
-            return f"{where}: {spelled(command)}"
-        return f"{where}, which is too long to read out, so here it is as written: {command}"
+        return f"run this command in the project folder {folder.name}: {args.get('command', '')}"
 
     @staticmethod
     def serious(args: dict[str, Any]) -> str:

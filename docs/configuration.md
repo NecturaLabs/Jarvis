@@ -725,8 +725,8 @@ from off this PC is in the request or the conversation it remembers: a web or Re
 a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
 from the PC itself does not count: your files, a command's output, a process listing, a skill. It needs `bwrap` (the `bubblewrap`
 package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
-When it asks first, the question reads the command out character by character, as `pc_shell`'s does; one too
-long to read out is shown as written, and the question says so.
+When it asks first, the question shows the command exactly as written (it is asked only in the chat or a coding
+app, where it is read, not heard).
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
 workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope

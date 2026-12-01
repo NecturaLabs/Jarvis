@@ -831,6 +831,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A `run_command` question shows the command as written instead of spelling it out character by character:
+  it is asked only where it is read.
 - In coding mode, a command (`run_command`) is asked about after outside text only when that text came from off
   the PC (a page, a message, a paste, a picture, PC audio). Your files, a command's output and skills no longer
   make every later command wait for a yes with consent bypassed (ADR 0033, amended).
