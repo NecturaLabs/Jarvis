@@ -101,8 +101,10 @@ pull request can merge; fix findings rather than silencing them. Where a suppres
 the narrowest line and give the reason beside it, as the existing `# ruff: ignore[...] - reason` comments do.
 Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig.json`.
 
-The pre-commit hook runs lint and selects non-local tests from staged paths. It skips pytest when
-no test files are affected. To see the selection, run `uv run python tools/affected_tests.py --staged`.
+The pre-commit hook runs lint and selects non-local tests from staged paths: the tests that reach a changed
+file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
+when only CI-only files (`tests/conftest.py`, `pyproject.toml`, `uv.lock`) are staged. To see the selection and
+the number of files, run `uv run python tools/affected_tests.py --staged`.
 CI runs the full non-local suite. Rerun `tools/install-hooks.sh` after updating to refresh the installed
 hooks.
 

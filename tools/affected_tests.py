@@ -2,7 +2,12 @@
 # SPDX-FileCopyrightText: NecturaLabs and the Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Print affected test files from changed paths or the Git index, from the repository root."""
+"""Print the tests changed paths or the Git index can affect, from the repository root.
+
+A test is affected when it imports a changed file directly or through the imports of the package,
+the tools and the test helpers, or names a changed data file or tool. A fixed set of fast contract
+tests is added to every selection. The count goes to stderr, the names to stdout.
+"""
 
 from __future__ import annotations
 
@@ -19,12 +24,16 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 TESTS = Path("tests")
+TOOLS = Path("tools")
 PACKAGE = Path("src/jarvis")
 CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
-# Tests that read the whole tree rather than import it: the product rules over the package and the
-# docs check over the docs and the modules they describe. Any change to either selects them.
-TREE_SCANS = (TESTS / "test_product_rules.py", TESTS / "test_check_docs.py")
-DOCS = Path("docs")
+# Tests that run with every selection, in seconds: the product rules and the docs check read the
+# whole tree rather than import it, and the guards, policy and operations hold what no change may
+# break. A change that reaches no test through imports still runs these.
+CONTRACT = tuple(
+    TESTS / f"test_{name}.py"
+    for name in ("product_rules", "check_docs", "hermetic", "policy", "operations")
+)
 
 
 def _staged_paths(root: Path) -> list[str]:
@@ -70,24 +79,6 @@ def _imports(path: Path, source: str) -> set[str]:
     return names
 
 
-def _helper_dependents(imports: dict[Path, set[str]], helpers: set[Path]) -> set[Path]:
-    seen = set(helpers)
-    while helpers:
-        names = {
-            name
-            for path in helpers
-            for name in (_module(path), _module(path.relative_to(TESTS)))
-            if name
-        }
-        helpers = {
-            path
-            for path, modules in imports.items()
-            if path not in seen and _mentions_module(modules, names)
-        }
-        seen.update(helpers)
-    return seen
-
-
 def _mentions_module(imports: set[str], modules: set[str]) -> bool:
     return any(
         name == module or name.startswith(f"{module}.") for name in imports for module in modules
@@ -111,46 +102,76 @@ def _loaders(root: Path, assets: set[Path]) -> set[str]:
     }
 
 
-def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
-    source_paths = {path.relative_to("src") for path in changed if path.is_relative_to(PACKAGE)}
-    modules = {_module(path) for path in source_paths if path.suffix == ".py"}
-    assets = {path for path in source_paths if path.suffix != ".py"}
-    helpers = {path for path in changed if path.is_relative_to(TESTS) and path.suffix == ".py"}
-    scans: set[Path] = (
-        {path for path in TREE_SCANS if (root / path).is_file()}
-        if any(path.is_relative_to(PACKAGE) or path.is_relative_to(DOCS) for path in changed)
-        else set()
-    )
-    if not (modules or assets or helpers):
-        return sorted(scans, key=Path.as_posix)
+def _graph(root: Path) -> dict[Path, tuple[set[str], set[str], str]]:
+    """Return each Python file of the package, tools and tests with its names, imports and text.
 
+    A file's names are the dotted forms another file may import it by: `jarvis.pc.watch` for
+    `src/jarvis/pc/watch.py`, `check_docs` for `tools/check_docs.py`, and `tests.helper` and
+    `helper` for `tests/helper.py` (the tests folder is also on the path).
+    """
+    graph: dict[Path, tuple[set[str], set[str], str]] = {}
+    for folder, base in ((PACKAGE, Path("src")), (TOOLS, TOOLS), (TESTS, TESTS)):
+        for file in sorted((root / folder).rglob("*.py")):
+            path = file.relative_to(root)
+            if path in CI_ONLY or not file.is_file() or file.is_symlink():
+                continue
+            source = file.read_text(encoding="utf-8")
+            anchored = path if base == TESTS else path.relative_to(base)
+            names = {_module(path.relative_to(base))}
+            if base == TESTS:
+                names.add(_module(path))
+            names.discard("")
+            graph[path] = (names, _imports(anchored, source), source)
+    return graph
+
+
+def _reaching(graph: dict[Path, tuple[set[str], set[str], str]], changed: set[str]) -> set[Path]:
+    """Return the files that import a changed module, directly or through other files."""
+    reached: set[Path] = set()
+    while True:
+        more = {
+            path
+            for path, (_names, imports, _source) in graph.items()
+            if path not in reached and _mentions_module(imports, changed)
+        }
+        if not more:
+            return reached
+        reached |= more
+        changed |= {name for path in more for name in graph[path][0]}
+
+
+def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
+    """Return the tests the changed files can affect, and the contract tests with them."""
+    if not changed:
+        return []
+    contract = {path for path in CONTRACT if (root / path).is_file()}
+    graph = _graph(root)
+    source_paths = {path.relative_to("src") for path in changed if path.is_relative_to(PACKAGE)}
+    assets = {path for path in source_paths if path.suffix != ".py"}
+    # Every changed Python file is a module its importers depend on (a new test file is not in the
+    # graph's imports but is itself selected below).
+    modules = {name for path in changed if path in graph for name in graph[path][0]}
     packages = {".".join(path.parent.parts) for path in assets}
     modules.update(packages)
     modules.update(_loaders(root, assets))
-    data_mentions = [re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)") for name in sorted(packages)]
-    data_mentions.extend(
-        re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)")
-        for name in sorted({path.name for path in assets})
+    # A file named as a string, not imported, is read by path: a packaged data file, a tool or a
+    # hook that a test runs.
+    named = {path.name for path in assets} | {
+        path.name for path in changed if path.is_relative_to(TOOLS)
+    }
+    mentions = [re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)") for name in sorted(packages)]
+    mentions.extend(
+        re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)") for name in sorted(named)
     )
-    imports: dict[Path, set[str]] = {}
-    selected: set[Path] = set()
-    test_dir = root / TESTS
-    files = test_dir.rglob("*.py") if helpers else test_dir.glob("test_*.py")
-    for file in sorted(files):
-        path = file.relative_to(root)
-        if path in CI_ONLY or not file.is_file() or file.is_symlink():
-            continue
-        source = file.read_text(encoding="utf-8")
-        names = _imports(path, source)
-        imports[path] = names
-        if _is_test(path) and (
-            _mentions_module(names, modules)
-            or any(pattern.search(source) for pattern in data_mentions)
-        ):
-            selected.add(path)
-
-    selected.update(path for path in _helper_dependents(imports, helpers) if _is_test(path))
-    return sorted(selected | scans, key=Path.as_posix)
+    selected = {
+        path for path in _reaching(graph, modules) | (changed & graph.keys()) if _is_test(path)
+    }
+    selected.update(
+        path
+        for path, (_names, _imports, source) in graph.items()
+        if _is_test(path) and any(pattern.search(source) for pattern in mentions)
+    )
+    return sorted(selected | contract, key=Path.as_posix)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -176,8 +197,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             file=sys.stderr,
         )
 
-    for path in _select_tests(root, changed - CI_ONLY):
+    selected = _select_tests(root, changed - CI_ONLY)
+    for path in selected:
         print(path.as_posix(), end="\0" if args.null else "\n")
+    print(f"affected tests: {len(selected)} files chosen.", file=sys.stderr)
 
 
 if __name__ == "__main__":

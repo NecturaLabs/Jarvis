@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: NecturaLabs and the Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The affected-test selector reads imports and package data references without importing tests."""
+"""The affected-test selector follows imports through the whole tree without importing tests."""
 
 import subprocess
 import sys
@@ -51,7 +51,7 @@ def test_selects_direct_importers_and_changed_tests(tmp_path: Path) -> None:
         "tests/test_import.py",
         "tests/test_nested.py",
     ]
-    assert not stderr
+    assert stderr == "affected tests: 5 files chosen.\n"
 
 
 @pytest.mark.parametrize("helper", ["test_windows", "windows_fixture"])
@@ -110,16 +110,9 @@ def test_selects_tests_that_mention_packaged_data(tmp_path: Path) -> None:
     assert selected == ["tests/test_filename.py", "tests/test_package.py", "tests/test_resource.py"]
 
 
-def test_ignores_docs_tooling_and_missing_files(tmp_path: Path) -> None:
-    changes = [
-        "docs/plan.md",
-        "CHANGELOG.md",
-        "README.md",
-        ".github/workflows/ci.yml",
-        "tools/run.py",
-    ]
+def test_ignores_docs_and_missing_files(tmp_path: Path) -> None:
+    changes = ["docs/plan.md", "CHANGELOG.md", "README.md", ".github/workflows/ci.yml"]
     files = dict.fromkeys(changes, "")
-    files["tests/test_tool.py"] = "import run\n"
     files["tests/test_gone.py"] = "import jarvis.gone\n"
 
     selected, stderr = _select(
@@ -127,7 +120,7 @@ def test_ignores_docs_tooling_and_missing_files(tmp_path: Path) -> None:
     )
 
     assert selected == []
-    assert not stderr
+    assert stderr == "affected tests: 0 files chosen.\n"
 
 
 def test_ci_only_paths_are_reported_without_selecting_tests(tmp_path: Path) -> None:
@@ -140,6 +133,7 @@ def test_ci_only_paths_are_reported_without_selecting_tests(tmp_path: Path) -> N
     assert selected == []
     assert "CI" in stderr
     assert all(path in stderr for path in changes)
+    assert "0 files chosen" in stderr
 
 
 def test_a_packaged_file_selects_the_tests_of_the_modules_that_load_its_folder(
@@ -161,21 +155,140 @@ def test_a_packaged_file_selects_the_tests_of_the_modules_that_load_its_folder(
     assert selected == ["tests/test_router.py", "tests/test_skills.py"]
 
 
-@pytest.mark.parametrize("change", ["src/jarvis/new_tool.py", "docs/architecture.md"])
-def test_a_change_to_the_package_or_docs_selects_the_whole_tree_scans(
-    tmp_path: Path, change: str
-) -> None:
+CONTRACT = [
+    "tests/test_check_docs.py",
+    "tests/test_hermetic.py",
+    "tests/test_operations.py",
+    "tests/test_policy.py",
+    "tests/test_product_rules.py",
+]
+
+
+@pytest.mark.parametrize(
+    "change", ["src/jarvis/new_tool.py", "docs/architecture.md", "tools/new_check.py"]
+)
+def test_every_selection_carries_the_contract_tests(tmp_path: Path, change: str) -> None:
     # Regression: a new module passed every selected test and failed CI's product-rule and docs
     # scans, which read the whole tree and import none of it.
+    files = {change: "", "tests/test_other.py": "import os\n"}
+    files.update(dict.fromkeys(CONTRACT, "import ast\n"))
+
+    selected, stderr = _select(tmp_path, files, change)
+
+    assert selected == CONTRACT
+    assert "tests/test_other.py" not in selected
+    assert "5 files chosen" in stderr
+
+
+def test_a_missing_contract_test_is_left_out(tmp_path: Path) -> None:
+    selected, _ = _select(
+        tmp_path, {"src/jarvis/a.py": "", "tests/test_policy.py": ""}, "src/jarvis/a.py"
+    )
+
+    assert selected == ["tests/test_policy.py"]
+
+
+def test_a_change_two_imports_away_selects_the_test(tmp_path: Path) -> None:
+    """Regression: a test of the code that uses a changed module was not run, and failed in CI."""
     files = {
-        change: "",
-        "tests/test_product_rules.py": "import ast\n",
-        "tests/test_check_docs.py": "import check_docs\n",
+        "src/jarvis/ramguard.py": "",
+        "src/jarvis/pc/__init__.py": "",
+        "src/jarvis/pc/watch.py": "from jarvis import ramguard\n",
+        "src/jarvis/app.py": "from jarvis.pc.watch import ScreenWatch\n",
+        "src/jarvis/cli.py": "def run():\n    from . import app\n",
+        "src/jarvis/standalone.py": "import json\n",
+        "tests/test_cli.py": "import jarvis.cli\n",
+        "tests/test_standalone.py": "import jarvis.standalone\n",
+    }
+
+    selected, _ = _select(tmp_path, files, "src/jarvis/ramguard.py")
+
+    assert selected == ["tests/test_cli.py"]
+
+
+def test_a_changed_package_file_selects_what_imports_any_module_in_it(tmp_path: Path) -> None:
+    files = {
+        "src/jarvis/pc/__init__.py": "",
+        "src/jarvis/pc/watch.py": "",
+        "src/jarvis/other.py": "",
+        "tests/test_watch.py": "import jarvis.pc.watch\n",
+        "tests/test_other.py": "import jarvis.other\n",
+    }
+
+    selected, _ = _select(tmp_path, files, "src/jarvis/pc/__init__.py")
+
+    assert selected == ["tests/test_watch.py"]
+
+
+def test_an_import_cycle_ends(tmp_path: Path) -> None:
+    files = {
+        "src/jarvis/a.py": "import jarvis.b\n",
+        "src/jarvis/b.py": "import jarvis.a\n",
+        "tests/test_a.py": "import jarvis.a\n",
+    }
+
+    selected, _ = _select(tmp_path, files, "src/jarvis/b.py")
+
+    assert selected == ["tests/test_a.py"]
+
+
+def test_a_changed_source_file_selects_the_tests_of_the_helpers_that_import_it(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "src/jarvis/strata.py": "",
+        "tests/strata_fixture.py": "from jarvis import strata\n",
+        "tests/test_server.py": "from strata_fixture import Fake\n",
         "tests/test_other.py": "import os\n",
     }
 
-    selected, _ = _select(tmp_path, files, change)
+    selected, _ = _select(tmp_path, files, "src/jarvis/strata.py")
 
-    assert "tests/test_product_rules.py" in selected
-    assert "tests/test_check_docs.py" in selected
-    assert "tests/test_other.py" not in selected
+    assert selected == ["tests/test_server.py"]
+
+
+def test_a_changed_tool_selects_the_tests_that_import_or_run_it(tmp_path: Path) -> None:
+    files = {
+        "tools/check_docs.py": "",
+        "tools/helper.py": "import check_docs\n",
+        "tests/test_check.py": "import check_docs\n",
+        "tests/test_helper.py": "import helper\n",
+        "tests/test_runs_it.py": 'SCRIPT = ROOT / "tools" / "check_docs.py"\n',
+        "tests/test_unrelated.py": "import check_docs_extra\n",
+    }
+
+    selected, _ = _select(tmp_path, files, "tools/check_docs.py")
+
+    assert selected == ["tests/test_check.py", "tests/test_helper.py", "tests/test_runs_it.py"]
+
+
+def test_a_changed_hook_selects_the_tests_that_name_it(tmp_path: Path) -> None:
+    files = {
+        "tools/hooks/pre-commit": "",
+        "tests/test_hooks.py": 'HOOK = ROOT / "tools" / "hooks" / "pre-commit"\n',
+        "tests/test_other.py": 'HOOK = "pre-commit-extra"\n',
+    }
+
+    selected, _ = _select(tmp_path, files, "tools/hooks/pre-commit")
+
+    assert selected == ["tests/test_hooks.py"]
+
+
+def test_null_output_ends_each_name_with_nul_and_keeps_the_count_on_stderr(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "src/jarvis").mkdir(parents=True)
+    (tmp_path / "src/jarvis/a.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_a.py").write_text("import jarvis.a\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--null", "src/jarvis/a.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.stdout == "tests/test_a.py\0"
+    assert result.stderr == "affected tests: 1 files chosen.\n"
