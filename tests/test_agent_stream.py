@@ -313,9 +313,13 @@ def test_an_answered_mark_the_model_copied_is_never_spoken_nor_shown() -> None:
     model = ScriptedModel([_say(copied)])
     ear = Ear(model)
     agent, _ = _agent(model, [])
+    drafts: list[str] = []
 
-    assert agent.handle("is she american", ear.hooks()) == "Yes. She is."
+    hooks = replace(ear.hooks(), draft=drafts.append)
+
+    assert agent.handle("is she american", hooks) == "Yes. She is."
     assert ear.heard == ["Yes.", "She is."]
+    assert drafts == ["Yes."]  # shown while it streams; the end shows the reply returned
 
 
 def test_a_cancelled_request_stops_the_stream_and_keeps_only_what_was_said() -> None:

@@ -40,6 +40,7 @@ from jarvis.web.ops import (
     PAGE_KEPT_S,
     REMEMBERED,
     Clients,
+    Found,
     WebOps,
     spoken_date,
     spoken_time,
@@ -227,6 +228,8 @@ def _ops(
     shown: PictureCache | None = None,
     now: datetime = NOW,
     uptime: list[float] | None = None,
+    *,
+    found: Found | None = None,
 ) -> WebOps:
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
     seconds = uptime if uptime is not None else [0.0]
@@ -242,6 +245,7 @@ def _ops(
         local_zone=BERLIN,
         shown=shown,
         uptime=lambda: seconds[0],
+        found=found,
     )
 
 
@@ -1035,14 +1039,21 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
 
 def test_a_thread_is_read_from_its_comments_when_the_archive_refuses_the_post() -> None:
     net = Net()
-    ops = _ops(net)
+    found = Found()
+    ops = _ops(net, found=found)
     _run(ops, "reddit_search", query="kettle")
     net.busy["/posts/ids"] = 20
 
     result = _run(ops, "reddit_read", post_id="abc123")
 
+    assert result.origin is Origin.WEB  # the title the search listed is outside text too
     assert result.text.startswith("r/Coffee: Kettle scale?")
     assert "- (score 9) Citric acid, every month." in result.text
+    assert found.post_heads
+
+    ops.reset()
+
+    assert not found.post_heads
 
 
 def test_a_busy_archive_says_how_long_and_is_not_asked_again_until_then() -> None:
