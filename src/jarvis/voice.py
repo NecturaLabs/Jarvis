@@ -45,6 +45,7 @@ from jarvis.levels import levels
 from jarvis.policy import Origin, is_yes
 from jarvis.schedule import missed_words, reminder_words, scheduled_request
 from jarvis.sentences import MAX_SPOKEN_CHARS, split_sentences
+from jarvis.shortcuts import Reach
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterator, Sequence
@@ -631,6 +632,7 @@ class VoiceLoop:
         keys: ConfirmKey | None = None,
         due: Callable[[], Sequence[Due]] = tuple,
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
+        begin: Callable[[Job], bool] = lambda _job: True,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
@@ -658,7 +660,9 @@ class VoiceLoop:
         `strong` action waits for (`jarvis confirm`); without it such an action is refused.
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
-        owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`).
+        owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`); one
+        that `begin` says was cancelled meanwhile is not run (`JobStore.begin`, which also notes
+        the others started).
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
@@ -686,7 +690,7 @@ class VoiceLoop:
         self._reopen = reopen
         self._locked = locked
         self._keys = keys
-        self._due, self._ran = due, ran
+        self._due, self._ran, self._begin = due, ran, begin
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
         self._screens = None if watching is None else _Screens(watching)
@@ -1267,7 +1271,7 @@ class VoiceLoop:
                 return None
             if self._ignored_while_dictating("a request spoken over Jarvis"):
                 return None
-            return functools.partial(self.handle_wake, barged_at, barged)
+            return functools.partial(self.handle_wake, barged_at, barged, barged_in=True)
         follow_up = self._follow_up()
         if follow_up is not None and self._ignored_while_locked("a follow-up request"):
             return None  # asked once one was heard, so a lock during the window counts too
@@ -1317,6 +1321,7 @@ class VoiceLoop:
             Origin.OWNER_SPEECH,
             capture_s=time.perf_counter() - started,
             follow_up=True,
+            commands=Reach.MULTI_WORD,
         )
 
     def _listen_for_follow_up(
@@ -1383,11 +1388,16 @@ class VoiceLoop:
         self,
         wake_at: float | None = None,
         heard: tuple[NDArray[np.int16], float] | None = None,
+        *,
+        barged_in: bool = False,
     ) -> None:
         """Capture one request after the wake word (heard at `wake_at`) and answer it.
 
         `heard` is a request already heard over Jarvis's held speech, and how long that took.
+        A request that began as a `barged_in` over Jarvis's own speech takes no plain command:
+        "Jarvis, stop" there means stop talking.
         """
+        commands = Reach.NONE if barged_in else Reach.ANY
         wake_at = self._clock() if wake_at is None else wake_at
         wake = _MicWake(wake_at)
         self._mic_wake = wake
@@ -1395,14 +1405,20 @@ class VoiceLoop:
             wake.echoed = True
         try:
             if heard is None:
-                self._capture_mic(wake_at)
+                self._capture_mic(wake_at, commands)
             else:
                 samples, capture_s = heard
-                self._answer(samples, Origin.OWNER_SPEECH, wake_at=wake_at, capture_s=capture_s)
+                self._answer(
+                    samples,
+                    Origin.OWNER_SPEECH,
+                    wake_at=wake_at,
+                    capture_s=capture_s,
+                    commands=commands,
+                )
         finally:
             self._mic_wake = None
 
-    def _capture_mic(self, wake_at: float) -> None:
+    def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
         threading.Thread(target=self._prewarm, daemon=True).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
@@ -1446,6 +1462,7 @@ class VoiceLoop:
             Origin.OWNER_SPEECH,
             wake_at=wake_at,
             capture_s=time.perf_counter() - started,
+            commands=commands,
         )
 
     def _heard_on_pc(self, wake_at: float) -> bool:
@@ -1461,7 +1478,7 @@ class VoiceLoop:
         if mic is not None and _same_wake(mic.at, wake_at):
             mic.echoed = True
 
-    def _answer(
+    def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
         origin: Origin,
@@ -1469,19 +1486,28 @@ class VoiceLoop:
         wake_at: float | None = None,
         capture_s: float = 0.0,
         follow_up: bool = False,
+        commands: Reach = Reach.NONE,
     ) -> None:
         """Transcribe one captured request and speak the agent's reply.
 
         A `follow_up` request (heard without the wake word) that cannot be made out is dropped
-        without a word: it may not have been meant for Jarvis.
+        without a word: it may not have been meant for Jarvis. `commands` is how far the way it
+        was heard lets it take a plain command (`Hooks.commands`).
         """
         self._reply_origin = origin
         try:
-            self._reply(samples, origin, wake_at=wake_at, capture_s=capture_s, follow_up=follow_up)
+            self._reply(
+                samples,
+                origin,
+                wake_at=wake_at,
+                capture_s=capture_s,
+                follow_up=follow_up,
+                commands=commands,
+            )
         finally:
             self._reply_origin = None
 
-    def _reply(
+    def _reply(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
         origin: Origin,
@@ -1489,6 +1515,7 @@ class VoiceLoop:
         wake_at: float | None,
         capture_s: float,
         follow_up: bool = False,
+        commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
         log.debug("levels: %s", levels(samples).summary())
@@ -1522,6 +1549,7 @@ class VoiceLoop:
             origin,
             input_recording="" if recording is None else recording.name,
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
+            commands=commands,
         )
         # A reply that said nothing (the owner asked for quiet) opens no follow-up window.
         self._answered = (
@@ -1561,11 +1589,13 @@ class VoiceLoop:
         scheduled: bool = False,
         input_recording: str = "",
         pc_audio_at: float | None = None,
+        commands: Reach = Reach.NONE,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
         is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
+        `commands` is how far the way the words were heard lets them take a plain command.
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -1611,6 +1641,7 @@ class VoiceLoop:
                     finished=self._finished,
                     heard_reply=heard_reply,
                     pc_audio_at=pc_audio_at,
+                    commands=commands,
                 ),
                 origin,
                 steered_by=steered_by,
@@ -1793,6 +1824,17 @@ class VoiceLoop:
     def _finished(self, outcome: Outcome) -> None:
         self._outcome = outcome
 
+    def _wanted(self, job: Job) -> bool:
+        """Note a job taken to run as started, unless it was cancelled since (then False).
+
+        A store that cannot say lets it run.
+        """
+        try:
+            return self._begin(job)
+        except Exception:
+            log.exception("could not read whether job %d was cancelled", job.id)
+            return True
+
     def _note_run(self, job: Job, outcome: Outcome) -> None:
         """Keep how a job's run went; a store that cannot be written never stops the loop."""
         try:
@@ -1834,6 +1876,9 @@ class VoiceLoop:
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
+        if not self._wanted(job):
+            log.info("job %d was cancelled after it came due: not done", job.id)
+            return
         fields = {
             "id": job.id,
             "action": job.action,
@@ -1870,7 +1915,9 @@ class VoiceLoop:
                 return
             origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
             self._outcome = None
-            self._think(scheduled_request(job), origin, job.outside, scheduled=True)
+            self._think(
+                scheduled_request(job), origin, job.outside, scheduled=True, commands=Reach.ANY
+            )
             outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
         finally:
             self._note_run(job, outcome)
@@ -2127,7 +2174,7 @@ class VoiceLoop:
                 if answered is not None:
                     answered.set()
             return
-        self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at)
+        self._answer(request.samples, Origin.PC_AUDIO, wake_at=request.wake_at, commands=Reach.ANY)
 
     def run(self, should_stop: Callable[[], bool] = lambda: False) -> None:
         """Listen for the wake word and handle requests until `should_stop` is true.

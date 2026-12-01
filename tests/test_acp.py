@@ -2150,6 +2150,7 @@ def test_clear_after_a_stop_waits_for_the_stopped_request_then_clears(tmp_path: 
         first = client.prompt(session, text("work"))
         client.notify("session/cancel", {"sessionId": session})
         cleared = client.prompt(session, text("/clear"))
+        client.ask("initialize", {"protocolVersion": 1})  # the cancel was read: release now
         release.set()
 
         assert client.response(first)["result"]["stopReason"] == "cancelled"
@@ -2194,6 +2195,7 @@ def test_a_prompt_typed_right_after_clear_runs_on_the_cleared_session(
         clear = client.prompt(session, text("/clear"))  # sent first, so it goes first
         after = client.prompt(session, text("next"))
         try:
+            client.ask("initialize", {"protocolVersion": 1})  # the cancel was read: release now
             release.set()
             assert client.response(first)["result"]["stopReason"] == "cancelled"
             assert client.response(clear)["result"]["stopReason"] == "end_turn"

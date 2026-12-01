@@ -462,6 +462,51 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A tool call that the reply-length cap cut off right after its name, before any of its arguments came, is
   no longer run as a call without arguments; like any other cut call, it is not run and the model is told.
+- A reminder or scheduled request that came due while you were dictating or in a meeting can be cancelled
+  while it waits: `schedule_cancel` no longer answers that there is no such job and then says it anyway.
+  Until it runs, the list says it "came due and is not known to have run".
+- Setting a class for `run_command` in `boundaries.classes` (`jarvis tools run_command off`, or by hand) no
+  longer stops Jarvis starting with "names no operation": coding-only tools are known to the class overrides,
+  and `jarvis tools` and the chat's Tools list show `run_command`.
+- The settings page for coding mode's limits (`[coding.chat]` and `[coding.voice]`) now says what a key you
+  take out really does: it takes coding mode's own value from the table, not the channel's, and a test keeps
+  it so. To have the channel's value there, write it.
+- A second `jarvis run` no longer starts listening beside the first: it takes a lock before it opens the
+  microphone, and when another voice service is running it says so and exits instead of both acting on the
+  same request.
+- `jarvis setup` no longer saves a run config it then fails to serve: it checks the usual and the coding
+  profile and renders the units first, and a refused setup leaves your saved settings as they were. So a
+  saved coding run config that has gone missing now stops any setup until it is fixed or set again.
+- `jarvis consent`, `jarvis speed`, `jarvis voice`, `jarvis tools`, `jarvis pc-audio` and `jarvis wake` now
+  exit with an error when the voice service could not restart, so a script or you can tell that the old
+  setting still holds; the new setting itself is saved.
+- A Strata run config that names its model by a relative path is refused with a clear message, instead of
+  reaching the Strata unit, the RAM check and the doctor as different places.
+- Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis
+  voice` that ran while `jarvis consent ask` was saving could put consent back to bypassed. A save now writes
+  only what that command changed, and the chat's settings screen, `jarvis update --auto` and the plugin
+  commands do the same. Two `jarvis tools` changes at once keep both tools' settings. The same save is also
+  one at a time.
+- A reply without words after a step that worked and one that failed, ran badly or may not have gone
+  through is no longer "Done."; and a look-up is freed to be repeated only by a step that actually ran, not
+  by an unknown tool or a refused call.
+- When the model stops answering, or the request runs out of room, after Jarvis already did something, the
+  reply says what was done first, so you do not repeat a message already sent.
+- A step that may or may not have gone through (a timeout after sending) is remembered as "uncertain", not
+  as "not done", and Jarvis no longer tells itself that nothing changed or answers that it was not done: it
+  says it is not sure. A spoken reply saying it was done is no longer heard while it is being written, even
+  after an earlier try of the same step worked: it waits for that check.
+- After a command that ran but did not finish cleanly (a failing test run), a reply without words is no
+  longer "Done."; Jarvis asks for words, then says "It ran, but it did not finish cleanly."
+- Jarvis can read something, change it and read it again to check the change in the same request; the
+  second read was refused as a repeat, so it answered without having seen the result.
+- A tool call that was cut off for being too long, and so never ran, no longer counts as an action tried: it
+  no longer blocks a switch of model or a hand-off to the chat later in the request.
+- Typed words ("continue", "next", "stop") in the chat, in T3 Code and with `jarvis ask` always reach the
+  model; only words spoken to Jarvis can pause, skip or change the volume without it. A request that
+  began as you spoke over Jarvis ("Jarvis, stop" to stop the talking) no longer also pauses the music, and a
+  lone word heard without the wake word ("stop", "next") is left to the model. "Volume -10" and "would you
+  like this song" now reach the model too, instead of setting volume 10 and saving the song.
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.

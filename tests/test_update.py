@@ -621,3 +621,26 @@ def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
     systemctl = [a[2:4] for a in called if a[0] == "systemctl"]
     assert systemctl == [("stop", "jarvis.service"), ("start", "jarvis.service")]
     assert _results() == ["rolled back"]
+
+
+def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config.save(config.Config())
+    real = config.load
+
+    def load_then_another_save(*args: object, **kwargs: object) -> config.Config:
+        snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        monkeypatch.setattr(config, "load", real)
+        other = real()
+        bounds = other.boundaries.model_copy(update={"bypass_consent": False})
+        config.save(other.model_copy(update={"boundaries": bounds}), base=other)
+        return snapshot
+
+    monkeypatch.setattr(config, "load", load_then_another_save)
+
+    update._timer(config.Config(), on=False)  # pyright: ignore[reportPrivateUsage] - the save itself
+
+    saved = config.load()
+    assert not saved.boundaries.bypass_consent
+    assert not saved.update.auto

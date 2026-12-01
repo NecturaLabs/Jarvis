@@ -1,9 +1,13 @@
 """Switching tools on and off, and how much each asks first (`jarvis.toolswitch`)."""
 
+import functools
+
 import pytest
 
+from jarvis import app
 from jarvis.app import ALWAYS_OFFERED, spotify_operations
 from jarvis.config import BoundariesConfig, Config, ConfigError, OpClassName, SpotifyConfig
+from jarvis.pc.coding_shell import CodingShell
 from jarvis.policy import OpClass
 from jarvis.toolswitch import ToolSetting, tool_settings, with_class
 
@@ -108,3 +112,26 @@ def test_stepping_back_is_the_cycle_the_other_way_and_never_below_the_shipped_cl
             _setting(with_class(config, setting, setting.following()), name).preceding()
             is setting.state
         )
+
+
+def test_a_coding_only_tool_is_known_to_class_overrides_and_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `run_command` is offered only in coding mode, yet `boundaries.classes` may name it: an
+    # unknown name refuses to start Jarvis, and the tools list is where its class is changed.
+    monkeypatch.setattr(app, "CodingShell", functools.partial(CodingShell, bwrap="/bin/true"))
+    config = _config(run_command="deny")
+
+    assert app.unknown_overrides(config, []) == []
+    assert app.overrides_below_floor(config, []) == {}
+    setting = _setting(config, "run_command")
+    assert setting.state is OpClass.DENY
+    assert setting.shipped is OpClass.CONFIRM
+
+
+def test_a_class_override_for_a_coding_only_tool_is_known_without_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app, "CodingShell", functools.partial(CodingShell, bwrap="/nonexistent"))
+
+    assert app.unknown_overrides(_config(run_command="deny"), []) == []

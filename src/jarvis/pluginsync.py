@@ -615,7 +615,10 @@ def _update(cfg: config.Config, launch: Launch) -> int:
 def _save(**changes: object) -> None:
     """Write `[plugins]` settings into the config file, leaving the rest of it as it is."""
     current = config.load()
-    config.save(current.model_copy(update={"plugins": current.plugins.model_copy(update=changes)}))
+    config.save(
+        current.model_copy(update={"plugins": current.plugins.model_copy(update=changes)}),
+        base=current,
+    )
 
 
 def _fetched(fetched: list[str]) -> str:

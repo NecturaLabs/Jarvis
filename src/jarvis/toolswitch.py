@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from jarvis.app import ALWAYS_OFFERED, channel_limits, channel_registry
+from jarvis.app import ALWAYS_OFFERED, CHANNEL_VIEWS, channel_limits, channel_registry
 from jarvis.config import ConfigError
 from jarvis.policy import OpClass, effective_class
 from jarvis.voices import SET_VOICE, VoiceControl
@@ -80,8 +80,10 @@ def _summary(op: Operation) -> str:
 def tool_settings(config: Config, spotify: list[Operation]) -> list[ToolSetting]:
     """Return every tool of the voice service and the chat with its setting, by name."""
     ops = {SET_VOICE: VoiceControl(config.audio.voice, rvc=config.audio.rvc).operation()}
-    for channel in ("voice", "chat"):
-        registry = channel_registry(config, spotify, channel_limits(config, channel), channel)
+    for channel, coding in CHANNEL_VIEWS:
+        registry = channel_registry(
+            config, spotify, channel_limits(config, channel), channel, coding=coding
+        )
         for name in registry.names():
             op = registry.get(name)
             if op is not None and name not in ALWAYS_OFFERED:

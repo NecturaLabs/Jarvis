@@ -173,6 +173,14 @@ CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
 CALL_TOO_LONG = "What I was writing was too long for one answer, so I stopped there."
 UNDONE = "That was not done."
+MAYBE_DONE = "I'm not sure that went through."
+MAYBE_FIRST = "What I tried may or may not have gone through."
+ACTED_FIRST = "I made a change first."
+NOT_CLEAN = "It ran, but it did not finish cleanly."
+CONTEXT_FULL_AFTER = (
+    "The rest didn't fit in what my model can read at once, so I stopped there and made room by "
+    "forgetting the oldest part of our conversation."
+)
 NOT_ALL = "Not all of that was done."
 MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
 NO_ANSWER = "I couldn't find an answer to that."
@@ -216,6 +224,12 @@ FAILED_REMINDER = (
     "System check: no action in this request succeeded, so nothing has changed. Say plainly "
     "what went wrong, without saying that anything was done. The owner has not seen your last "
     "reply, so give your answer in full."
+)
+UNCERTAIN_REMINDER = (
+    "System check: an action in this request may or may not have gone through, so what it did "
+    "is unknown. Tell the owner plainly that it may or may not have worked; don't say it was "
+    "done, and don't say that nothing changed. The owner has not seen your last reply, so give "
+    "your answer in full."
 )
 NO_SOUND = (
     "Nothing was played: this channel has no sound, so a song can only be sung when the owner"
@@ -584,10 +598,27 @@ def _model_failure(error: Exception) -> str:
 def _out_of_time(turn: _Turn) -> str:
     """Say that the request ran out of time, and what it did first if it acted."""
     if not turn.succeeded:
-        return TOO_LONG
-    if turn.done:
-        return f"{turn.done[-1]} {RAN_OUT}"
-    return ACTED_THEN_TOO_LONG
+        said = TOO_LONG
+    elif turn.done:
+        said = f"{turn.done[-1]} {RAN_OUT}"
+    else:
+        said = ACTED_THEN_TOO_LONG
+    return f"{said} {MAYBE_FIRST}" if turn.uncertain else said
+
+
+def _nothing_said(turn: _Turn) -> str:
+    """Say what the owner hears when the model had no words after a request's work."""
+    if turn.uncertain:
+        return MAYBE_DONE
+    if turn.clean:
+        return "Done."
+    return NOT_CLEAN if turn.succeeded else NO_ANSWER
+
+
+def _after_acting(turn: _Turn, said: str) -> str:
+    """Put what an action already did, or may have done, before `said`: it is not asked twice."""
+    first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
+    return " ".join([*first, *([MAYBE_FIRST] if turn.uncertain else []), said])
 
 
 def _stopped_words(turn: _Turn, hooks: Hooks) -> str:
@@ -638,6 +669,8 @@ def _outcome(result: Result) -> str:
     """Say how a call ended, for the note of what a request did."""
     if result.ok:
         return "ok"
+    if result.uncertain:
+        return "uncertain"
     return "done, not cleanly" if result.acted else "not done"
 
 
@@ -1335,7 +1368,9 @@ class Hooks:
     ended once its reply is recorded (`Outcome`), so a scheduled request's result can be kept.
     `heard_reply` waits for the voice channel to finish playback and returns the part heard
     if it was interrupted by a new request. `progress` hears how each answer is being written
-    (`Progress`), so a window can show it is not stalled.
+    (`Progress`), so a window can show it is not stalled. `commands` says how far the way the
+    request was made lets it take a plain command (`shortcuts.Reach`): none by default, so typed
+    words always reach the model, and the voice sets it for words spoken to Jarvis.
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1363,6 +1398,7 @@ class Hooks:
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
+    commands: shortcuts.Reach = shortcuts.Reach.NONE
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -1492,12 +1528,18 @@ class _Turn:
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
+    clean: bool = False  # an action's result was `ok` and no tried action failed or was unsure
+    spoiled: bool = False  # a tried action did not succeed: `clean` stays false from then on
+    uncertain: bool = False  # an action may or may not have gone through (`Result.uncertain`)
     wins: int = 0  # how many action calls succeeded: the deeds a reply may say were done
     won: set[str] = field(default_factory=set[str])  # the actions that succeeded, by name
     lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
     seen: set[str] = field(default_factory=set[str])
+    # The look-ups among `seen`: an action may change what they read, so it frees them to be
+    # made again (`_note_tried`).
+    reads: set[str] = field(default_factory=set[str])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
@@ -2252,7 +2294,9 @@ class Agent:
         hit = (
             None
             if pictures or outside
-            else shortcuts.match(text, self._registry.shortcuts(), self._names)
+            else shortcuts.match(
+                text, self._registry.shortcuts(), self._names, reach=hooks.commands
+            )
         )
         self._expire(started)
         self._take_shared(foreign=foreign, scheduled=request.scheduled)
@@ -2452,7 +2496,7 @@ class Agent:
         return _ReplyStream(
             hooks.speak,
             hooks,
-            claims_allowed=0 if _missed(turn) else turn.wins,
+            claims_allowed=0 if _missed(turn) or turn.uncertain else turn.wins,
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
@@ -2706,7 +2750,7 @@ class Agent:
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
-            return TOO_MANY_STEPS if turn.last else "Done." if turn.succeeded else NO_ANSWER
+            return TOO_MANY_STEPS if turn.last else _nothing_said(turn)
         turn.wordless = True
         turn.messages.append({"role": "user", "content": reminder})
         return None
@@ -2809,9 +2853,14 @@ class Agent:
         if isinstance(exc, ModelContextError):
             log.warning("the request did not fit the model's context: %s", exc)
             self._overflowed(turn, exc.prompt_tokens)
-            return CONTEXT_FULL
+            # After an action, "ask again" would have it done twice.
+            return (
+                _after_acting(turn, CONTEXT_FULL_AFTER)
+                if turn.succeeded or turn.uncertain
+                else CONTEXT_FULL
+            )
         log.warning("the model did not answer: %s", exc)
-        return _model_failure(exc)
+        return _after_acting(turn, _model_failure(exc))
 
     def _calibrate(self, counted: int | None, estimated: int) -> None:
         """Take the server's count of a call's prompt as how dense the text is against the estimate.
@@ -2907,7 +2956,8 @@ class Agent:
             {"role": "assistant", "content": _text(message), "tool_calls": [*whole, cut]}
         )
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
-        self._record(cut, Result(self._cut_note(name), ok=False), turn)
+        # It never ran, so it is no action tried: it blocks no `switch_model` or hand-off.
+        self._record(cut, Result(self._cut_note(name), ok=False), turn, tried=False)
         if self._silent(turn, results, after=1):
             hooks.quiet()
             hooks.hush()
@@ -3006,15 +3056,16 @@ class Agent:
     def _wordless(turn: _Turn) -> str | None:
         """Return what to say for an answer without words, or None after asking for words once.
 
-        After an action that succeeded it is "Done."; after look-ups alone the model is asked
-        once to answer in words, then the owner hears that there is no answer.
+        After an action whose result was `ok` it is "Done."; otherwise the model is asked once to
+        answer in words, then the owner hears `_nothing_said` (an action that ran but did not
+        finish is never "Done.").
         """
         if turn.last:
             return TOO_MANY_STEPS
-        if turn.succeeded:
+        if turn.clean and not turn.uncertain:
             return "Done."
         if turn.wordless:
-            return NO_ANSWER
+            return _nothing_said(turn)
         turn.wordless = True
         turn.messages.extend(
             ({"role": "assistant", "content": ""}, {"role": "user", "content": WORDS_REMINDER})
@@ -3039,16 +3090,18 @@ class Agent:
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
-        if turn.succeeded:
+        if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply)
         if not claims_action(_report_of(reply)):
             return reply
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
-            return UNDONE
+            return MAYBE_DONE if turn.uncertain else UNDONE
         turn.nudged = True
         self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
-        if turn.tried:
+        if turn.uncertain:
+            reminder = UNCERTAIN_REMINDER
+        elif turn.tried:
             reminder = FAILED_REMINDER
         elif any(not action.startswith(NO_ACTION) for action in turn.actions):
             reminder = LOOKED_REMINDER
@@ -3137,9 +3190,16 @@ class Agent:
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
-    def _note_tried(turn: _Turn) -> None:
-        """Note that a call that could change something was tried, in the turn and the request."""
+    def _note_tried(turn: _Turn, *, ran: bool) -> None:
+        """Note that a call that could change something was tried, in the turn and the request.
+
+        When it `ran`, what a look-up read may have changed, so it may be made again: reading,
+        acting and reading again to check is no loop. A call that never ran frees nothing.
+        """
         turn.tried = True
+        if ran:
+            turn.seen -= turn.reads
+            turn.reads.clear()
         if turn.request is not None:
             turn.request.note_action()
 
@@ -3182,8 +3242,11 @@ class Agent:
                 turn.looked.append(f"{name} {asked}")
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
         if tried and not going_on and (op is None or op.side_effect):
-            self._note_tried(turn)
+            self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
+            turn.uncertain = turn.uncertain or result.uncertain
+            turn.spoiled = turn.spoiled or (op is not None and not result.ok)
             _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
+            turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)
         note = f"\n{result.note}" if result.note else ""
         cap = max(0, self._limits.tool_text_chars - len(note))
@@ -3670,6 +3733,8 @@ class Agent:
             self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
             return _REPEATED
         turn.seen.add(asked_for)
+        if not op.side_effect:
+            turn.reads.add(asked_for)
         if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD
@@ -3922,7 +3987,7 @@ class Agent:
         except UncertainOutcomeError as exc:
             self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
             log.warning("%s may or may not have gone through: %s", op.name, exc)
-            return _Failed(Result(_uncertain(op, args), ok=False))
+            return _Failed(Result(_uncertain(op, args), ok=False, uncertain=True))
         except OperationStoppedError as exc:
             self._audit.record(
                 "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]

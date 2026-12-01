@@ -30,7 +30,7 @@ from jarvis.pc.windows import WindowOps
 from jarvis.policy import Origin
 from jarvis.recording import OutputRecorder
 from jarvis.router import toolbox_section, use_tools_operation
-from jarvis.shortcuts import Shortcut
+from jarvis.shortcuts import Reach, Shortcut
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
@@ -667,7 +667,9 @@ def test_a_plain_command_runs_in_routed_mode_as_in_all_mode_without_the_model() 
         model = _Model([])
         agent, audit, _ = _routed_agent(model, ran, mode=mode, extra=[pause])
 
-        assert agent.handle("pause", NO_CONFIRM) == "Paused."
+        assert (
+            agent.handle("pause", Hooks(confirm=lambda _q: False, commands=Reach.ANY)) == "Paused."
+        )
 
         assert ran == ["pause"]
         assert model.offered == []  # no model call
