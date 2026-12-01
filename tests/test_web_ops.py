@@ -261,6 +261,10 @@ def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
         ("time_now", {"what": "year"}),
         ("reddit_read", {"post_id": "x" * 13}),
         ("web_read", {"url": "u" * 2001}),
+        ("web_read", {"result": 0}),
+        ("web_read", {"result": 9}),
+        ("web_read", {"result": "1"}),
+        ("reddit_read", {"result": 0}),
     ],
 )
 def test_bad_arguments_are_refused_before_running(name: str, args: dict[str, Any]) -> None:
@@ -662,6 +666,76 @@ def test_a_page_from_the_search_is_read() -> None:
     assert net.hosts()[-1] == "kettles.example"
 
 
+def test_a_page_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", result=1)
+
+    assert "citric acid" in result.text
+    assert net.hosts()[-1] == "kettles.example"
+
+
+def test_the_latest_search_is_the_one_its_numbers_mean() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle", count=5)
+    _run(ops, "web_search", query="kettle again", count=1)
+
+    with pytest.raises(OperationError, match=r"no result 2 in the latest web_search \(it had 1\)"):
+        _run(ops, "web_read", result=2)
+
+
+@pytest.mark.parametrize("args", [{}, {"result": 1, "url": "https://kettles.example/descale"}])
+def test_a_read_names_a_result_or_an_address_not_neither_or_both(args: dict[str, Any]) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="give either result"):
+        _run(ops, "web_read", **args)
+
+
+def test_the_question_before_a_read_by_number_names_the_site() -> None:
+    ops = _ops(Net())
+    summary = _op(ops, "web_read").spoken_summary
+    assert summary({"result": 1}) == "read a page"  # nothing searched yet
+
+    _run(ops, "web_search", query="kettle")
+
+    assert summary({"result": 1}) == "read kettles.example"
+
+
+def test_a_result_number_before_any_search_says_to_search_first() -> None:
+    net = Net()
+
+    with pytest.raises(OperationError, match="run web_search first"):
+        _run(_ops(net), "web_read", result=1)
+    assert net.seen == []
+
+
+def test_a_forgotten_search_leaves_no_numbers() -> None:
+    ops = _ops(Net())
+    _run(ops, "web_search", query="kettle")
+
+    ops.reset()
+
+    with pytest.raises(OperationError, match="run web_search first"):
+        _run(ops, "web_read", result=1)
+
+
+def test_a_result_number_opens_nothing_an_address_could_not() -> None:
+    # The number stands for an address the search returned; the checks on it are the same.
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    ops._found.listed[0] = "http://127.0.0.1:8080/admin"  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(OperationError):
+        _run(ops, "web_read", result=1)
+
+
 def test_a_page_read_again_in_the_conversation_comes_from_what_was_read() -> None:
     net = Net()
     ops = _ops(net)
@@ -876,6 +950,24 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
     assert result.origin is Origin.WEB
     assert "Post: White crust inside." in result.text
     assert "- (score 9) Citric acid, every month." in result.text
+
+
+def test_a_thread_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:
+    ops = _ops(Net())
+    _run(ops, "reddit_search", query="kettle")
+
+    assert "- (score 9) Citric acid, every month." in _run(ops, "reddit_read", result=1).text
+    with pytest.raises(OperationError, match="no result 3"):
+        _run(ops, "reddit_read", result=3)
+
+
+def test_a_thread_read_names_a_result_or_a_post_id_not_neither_or_both() -> None:
+    ops = _ops(Net())
+    _run(ops, "reddit_search", query="kettle")
+
+    for args in ({}, {"result": 1, "post_id": "abc123"}):
+        with pytest.raises(OperationError, match="give either result"):
+            _run(ops, "reddit_read", **args)
 
 
 def test_a_thread_no_search_returned_is_never_fetched() -> None:

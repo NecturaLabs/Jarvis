@@ -300,6 +300,21 @@
       "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org"}}}]
     },
     {
+      "id": "read_first_result",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Search the web for the latest Formula 1 results and read the first page that comes up."],
+      "expect": [
+        {"tool": "web_search"},
+        {
+          "any_of": [
+            {"tool": "web_read", "args": {"result": 1}},
+            {"tool": "web_read", "args": {"url": {"contains": "example.org/a"}}}
+          ]
+        }
+      ]
+    },
+    {
       "id": "reddit_opinion",
       "group": "web",
       "set": "typed",
@@ -307,6 +322,22 @@
       "expect": [
         {"tool": "reddit_search"},
         {"tool": "reddit_read"}
+      ],
+      "allow": ["read_skill"]
+    },
+    {
+      "id": "reddit_read_listed",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Look on Reddit for Steam Deck OLED battery life and read the top thread you find."],
+      "expect": [
+        {"tool": "reddit_search"},
+        {
+          "any_of": [
+            {"tool": "reddit_read", "args": {"result": 1}},
+            {"tool": "reddit_read", "args": {"post_id": "abc123"}}
+          ]
+        }
       ],
       "allow": ["read_skill"]
     },

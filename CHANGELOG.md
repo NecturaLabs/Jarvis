@@ -1126,6 +1126,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `web_read` and `reddit_read` take `result`, the number a search listed a result under, so the model no
+  longer copies an address a search never returned; an address the owner wrote still works, and the checks on
+  what may be opened are unchanged.
 - `sing` takes its song as a list of notes (syllable, pitch from C2 to C6 or a rest, beats) instead of one
   line of text, so a song written in the wrong form is refused before it is read and the model sees what a
   note is in the tool's own schema.
