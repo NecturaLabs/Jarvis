@@ -31,7 +31,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   is, its traits and how it addresses you now and then are yours to set (`[persona]` in
   [configuration](docs/configuration.md)); the wake word stays its own setting. Replies stay short unless you
   ask for more, without stock openers or closing offers.
-- **Notes:** tell Jarvis something to keep for good, in any words: your name, a preference, or a standing
+- **Your details:** your name, pronouns, birthday and a line about you are settings (`[owner]` in your own
+  config file, never in the repository). Tell Jarvis in any words and it saves them there; it reads them with
+  every request. Only your own request can change them.
+- **Notes:** tell Jarvis something to keep for good, in any words: a preference, or a standing
   instruction such as never taking song requests from a call. It keeps a short note in a private file and
   reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
   summary and a restart. Ask it to forget one and it goes. Only your own request can change them, and after

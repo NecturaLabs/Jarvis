@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Your own details are settings: `[owner]` holds your name, pronouns, birthday and a line about you, empty
+  by default and kept only in your config file. Tell Jarvis in any words and `set_owner_details` saves them
+  there; the ones set are read into every request. Only your own request can change them, and after outside
+  text Jarvis asks first, even with consent bypassed (ADR 0039).
 - `spotify.playlist_changes`, off by default: Jarvis no longer adds songs to your playlists unless you turn it
   on. While it is off, `spotify_library` offers only removing the song playing from Liked Songs, a playlist
   change is refused in code, and `jarvis spotify-login` and `jarvis doctor` leave out the playlist-changing

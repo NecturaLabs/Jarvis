@@ -159,7 +159,7 @@ class NotesStore:
         return Operation(
             "remember",  # NAME, written out for the product-rule scan
             "Keep something the owner wants remembered for good, whatever the conversation: a "
-            "fact about them (their name), a preference, or a standing instruction (never do X, "
+            "fact about them, a preference, or a standing instruction (never do X, "
             "always do Y). Call it when they tell you something like that, or ask you to remember "
             "or forget it. Your notes are listed in your instructions, numbered; after a change, "
             "use the numbers its result gives.",
@@ -171,7 +171,7 @@ class NotesStore:
                         "maxLength": MAX_NOTE,
                         "description": (
                             "The note in a short sentence about the owner, in the third person "
-                            '("The owner\'s name is Sam.").'
+                            '("The owner likes short answers.").'
                         ),
                     },
                     "remove": {

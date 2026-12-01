@@ -40,6 +40,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
+from jarvis.owner import OwnerDetails
 from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.pc.apps import AppOps
@@ -1126,6 +1127,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         *([voice_control.operation()] if voice_control is not None else []),
         (persona or PersonaStore(paths.persona_file())).operation(),
         NotesStore(paths.notes_file()).operation(),
+        OwnerDetails().operation(),
         (forgetter or Forgetter()).operation(),
         *(
             [
@@ -1575,6 +1577,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     forgetter, transcripts = Forgetter(), TranscriptSearch(transcripts_dir())
     persona = PersonaStore(paths.persona_file())  # one style for every front end
     notes = NotesStore(paths.notes_file())  # one set of notes for every front end
+    owner = OwnerDetails()  # the owner's details, read again from the config file once changed
 
     audio_authority = (
         PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
@@ -1661,7 +1664,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         audio_authorized=audio_authority.allows if audio_authority else lambda _at: False,
         names=(config.persona.name,),
         style=persona.note,
-        notes=notes.note,
+        notes=lambda: owner.note() + notes.note(),
         language=persona.language,
         limits=normal.limits,
         memory_file=remembered,

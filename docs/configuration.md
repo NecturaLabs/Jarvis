@@ -1019,6 +1019,24 @@ still goes on top until you ask Jarvis to stop, and a reply language you choose 
 language, a yes in its own words answers a confirmation question too, and after an action that did not go
 through the reply ends with Jarvis's own sentence saying so.
 
+## `[owner]`: who you are
+
+Your own details, empty by default. Set the ones you want, or tell Jarvis in any words ("call me Robin", "my
+birthday is in May") and it saves them here with `set_owner_details`. The details that are set are read into
+every request's instructions, by voice and in the chat; an edit to this file reaches the next request without a
+restart. This file is yours, in your config folder: it is never part of the repository.
+
+| Key | Default | What it does |
+|---|---|---|
+| `name` | empty | What Jarvis calls you, up to 60 characters. |
+| `pronouns` | empty | How Jarvis refers to you, up to 30 characters, such as `she/her`. |
+| `birthday` | empty | Your birthday in your own words, up to 30 characters, such as `4 May`. |
+| `about` | empty | One line you want Jarvis to know about you, up to 300 characters. |
+
+Each value is one line of printable text. Jarvis saves only this section, keeps the rest of the file and its
+comments, and changes it only on your own request: not on a request heard in PC audio or a scheduled one, and
+after it read a page or a file it asks you first, even with questions turned off (ADR 0039).
+
 ## `[sing]`: how Jarvis sings
 
 Ask Jarvis to sing, in any words: the model writes the song as notes (words or syllables, pitches and lengths)

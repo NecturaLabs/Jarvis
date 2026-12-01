@@ -663,6 +663,7 @@ def test_the_toolbox_group_names_are_the_use_tools_choices(
         "read_skill",
         "set_persona",
         "remember",
+        "set_owner_details",
         "forget_conversation",
         "search_transcripts",
         "todo_write",

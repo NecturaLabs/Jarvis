@@ -158,6 +158,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py` | Which language and espeak voice each piece of a reply uses. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: what the owner asked to keep. | Keep anything else; change a rule. |
+| `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session kept whole as JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
 | `handoff.py` | `chat_hand_off`: the owner's words to the open chat (ADR 0028). | Send words the model wrote. |
 | `announce.py` | `Hub` and `publish`: what Jarvis says on its own, to every front end. | Notify the desktop; write to disk. |
