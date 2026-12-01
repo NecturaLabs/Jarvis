@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, override
 import httpx
 import numpy as np
 import pytest
+from waiting import wait_until
 
 from jarvis import announce, cli, control, voice
 from jarvis.audio import FRAME, AudioError, MicPausedError, PausableMic
@@ -1324,10 +1325,7 @@ def test_subscribe_streams_each_announcement_until_the_client_closes() -> None:
         assert second.text == "Mail is waiting"
 
         feed.close()
-        deadline = time.monotonic() + WAIT_S
-        while hub.subscribers() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert hub.subscribers() == 0  # the service let go of it
+        assert wait_until(lambda: not hub.subscribers(), WAIT_S)  # the service let go of it
     finally:
         server.close()
 
@@ -1482,7 +1480,7 @@ def test_only_so_many_connections_are_served_at_once(
     finally:
         for sock in idle:
             sock.close()
-    deadline = time.monotonic() + WAIT_S
-    while control.send("status", server.path) != {"ok": True, "state": "idle"}:
-        assert time.monotonic() < deadline  # the room comes back once they are gone
-        time.sleep(0.05)
+    # The room comes back once they are gone.
+    assert wait_until(
+        lambda: control.send("status", server.path) == {"ok": True, "state": "idle"}, WAIT_S
+    )

@@ -18,12 +18,12 @@ import shutil
 import socket
 import tempfile
 import threading
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 from urllib.parse import urlsplit
 
 import pytest
+from waiting import settle
 
 from jarvis.config import FilesConfig
 from jarvis.pc.files import Boundary
@@ -238,7 +238,7 @@ def test_page_scripts_frames_and_redirects_reach_nothing_on_this_pc(
     browser = Browser(program, root, idle_close_s=30, proxy=lambda: _proxy(server, proxies))
     try:
         browser.open(f"http://{NAME}/")
-        time.sleep(4)  # the page's scripts try their connections
+        settle(4)  # the page's scripts try their connections: only time shows they reach nothing
         view = browser.open(f"http://{NAME}/")
         text = view.text
         with pytest.raises(BrowserError):
@@ -304,7 +304,7 @@ fetch('https://example.com/').then(() => r.textContent += ' internet')
     )
     try:
         browser.open(f"{origin}/")
-        time.sleep(4)  # the page's scripts try their connections
+        settle(4)  # the page's scripts try their connections: only time shows they reach nothing
         view = browser.open(f"{origin}/")
     finally:
         browser.close()
@@ -328,7 +328,7 @@ def test_a_download_a_page_starts_saves_nothing(root: Path, server: Server) -> N
         browser.open(f"http://{NAME}/download-page")
         with contextlib.suppress(BrowserError):  # a download opens no page
             browser.open(f"http://{NAME}/attachment")
-        time.sleep(3)  # the downloads run, or fail
+        settle(3)  # the downloads run, or fail: only time shows they save nothing
         saved = [
             path.name
             for path in root.rglob("*")

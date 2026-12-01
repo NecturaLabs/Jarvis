@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, ClassVar, override
 
 import numpy as np
 import pytest
+from waiting import settle, wait_until
 
 from jarvis import audio as audio_module
 from jarvis.audio import (
@@ -1253,14 +1254,15 @@ def test_the_status_is_followed_with_one_long_lived_command() -> None:
 
 def _status_helper(*steps: str) -> list[str]:
     """A stand-in for `voxtype status --follow`: each step is a line to print or `wait:<file>`."""
-    body = ["import os, sys, time"]
+    body = ["import os, signal, sys, time"]
     for step in steps:
         if step.startswith("wait:"):
+            # The child polls for a file the test makes: no event reaches across processes.
             body.append(f"while not os.path.exists({step[5:]!r}): time.sleep(0.005)")
         elif step.startswith("exit"):
             body.append(f"sys.exit({step[4:] or 1})")
         elif step == "sleep":
-            body.append("time.sleep(60)")
+            body.append("signal.pause()  # until the test stops it")
         else:
             body.append(f"print({step!r}, flush=True)")
     return [sys.executable, "-I", "-c", "\n".join(body)]
@@ -1283,12 +1285,7 @@ def watches() -> Iterator[Callable[..., VoxtypeWatch]]:
 
 
 def _eventually(check: Callable[[], bool]) -> bool:
-    end = time.monotonic() + 5.0
-    while time.monotonic() < end:
-        if check():
-            return True
-        threading.Event().wait(0.005)
-    return False
+    return wait_until(check)
 
 
 def test_what_the_follower_prints_is_what_dictating_and_meeting_answer(
@@ -1406,9 +1403,9 @@ def test_a_status_command_that_exits_is_started_again(
 ) -> None:
     seen = tmp_path / "seen"
     script = (
-        "import os, sys, time\n"
+        "import os, signal, sys\n"
         f"if os.path.exists({str(seen)!r}):\n"
-        f"    print({_status_line('recording')!r}, flush=True); time.sleep(60)\n"
+        f"    print({_status_line('recording')!r}, flush=True); signal.pause()\n"
         f"open({str(seen)!r}, 'w').close(); sys.exit(1)\n"
     )
 
@@ -1500,16 +1497,16 @@ def test_a_status_command_is_started_again_at_once_after_a_healthy_run_ends(
     # healthy, so the next one starts after the first wait, not the raised one.
     runs, ended, started = tmp_path / "runs", tmp_path / "ended", tmp_path / "started"
     script = (
-        "import pathlib, sys, time\n"
+        "import pathlib, signal, sys, time\n"
         f"runs = pathlib.Path({str(runs)!r})\n"
         "n = len(runs.read_text()) if runs.exists() else 0\n"
         "runs.write_text('x' * (n + 1))\n"
         "if n < 6: sys.exit(1)\n"
         "if n == 6:\n"
-        "    time.sleep(0.6)\n"
+        "    time.sleep(0.6)\n"  # a run that really lasts longer than the raised wait
         f"    pathlib.Path({str(ended)!r}).write_text(repr(time.time())); sys.exit(1)\n"
         f"pathlib.Path({str(started)!r}).write_text(repr(time.time()))\n"
-        f"print({_status_line('recording')!r}, flush=True); time.sleep(60)\n"
+        f"print({_status_line('recording')!r}, flush=True); signal.pause()\n"
     )
 
     watch = watches([sys.executable, "-I", "-c", script], retry_s=0.01, max_retry_s=0.5)
@@ -2497,20 +2494,22 @@ def test_a_stopped_singer_ends_with_every_process_it_started(tmp_path: Path, how
         _kill_recorded(pid_file)
 
 
-def _graph_script(*answers: object, then_s: float = 30.0) -> tuple[str, ...]:
+def _graph_script(*answers: object, ends: bool = False) -> tuple[str, ...]:
     """A stand-in for `pw-dump --monitor`: prints each answer, a little apart, then waits."""
+    # The child spaces its answers by real time: the reader must see them as separate reads.
     lines = "\n".join(
         f"print({json.dumps(json.dumps(answer, indent=2))}, flush=True); time.sleep(0.05)"
         for answer in answers
     )
-    return (sys.executable, "-c", f"import time\n{lines}\ntime.sleep({then_s})")
+    return (
+        sys.executable,
+        "-c",
+        f"import signal, time\n{lines}\n{'' if ends else 'signal.pause()'}",
+    )
 
 
 def _until(condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
-    end = time.monotonic() + timeout_s
-    while not condition():
-        assert time.monotonic() < end, "the condition never came true"
-        time.sleep(0.01)
+    assert wait_until(condition, timeout_s), "the condition never came true"
 
 
 def test_the_followed_graph_takes_changes_and_removals() -> None:
@@ -2532,7 +2531,7 @@ def test_the_followed_graph_takes_changes_and_removals() -> None:
 
 
 def test_a_graph_follower_that_ended_is_started_again_and_says_it_is_down() -> None:
-    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x")], then_s=0.0))
+    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x")], ends=True))
     graph.start()
     try:
         _until(lambda: graph.objects() is not None)
@@ -2558,7 +2557,7 @@ def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
     sessions = audio.sessions()
     taken = threading.Thread(target=lambda: next(sessions, None), daemon=True)
     taken.start()
-    time.sleep(0.3)  # thirty polls' worth without the graph
+    settle(0.3)  # thirty polls' worth without the graph
     audio.stop()
     graph.stop()
     taken.join(5)

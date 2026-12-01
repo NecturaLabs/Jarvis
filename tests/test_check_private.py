@@ -10,6 +10,10 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
+# The tests build and read real repositories, so they need a real git.
+pytestmark = pytest.mark.usefixtures("git")
+
+
 PRIVATE = "# mine\nKettlefield\nre:\\bmy-drive-\\d\n\n"
 
 

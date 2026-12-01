@@ -14,6 +14,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from waiting import settle, wait_until
 
 from jarvis.web import proxy as proxy_module
 from jarvis.web.proxy import EgressProxy
@@ -367,7 +368,7 @@ def test_a_slot_is_taken_before_a_thread_is_made(
     egress.start()
     try:
         with socket.create_connection(("127.0.0.1", egress.port), timeout=5):
-            time.sleep(0.2)  # the first takes the only slot, waiting for its request head
+            assert wait_until(lambda: egress.connections == 1)  # the first takes the only slot
             monkeypatch.setattr(threading, "Thread", Counted)
             answers = [
                 _ask(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n") for _ in range(30)
@@ -399,7 +400,7 @@ def test_a_request_head_sent_slowly_is_cut_at_one_deadline(
                     break
                 if time.monotonic() - started > 3:
                     break
-                time.sleep(0.1)
+                time.sleep(0.1)  # the head arrives a byte at a time: the deadline is real time
             client.settimeout(3)
             with contextlib.suppress(OSError):
                 answer = client.recv(4096)
@@ -440,10 +441,7 @@ def test_pending_connections_have_their_own_smaller_limit(
     with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as first:
         # Accept the first socket before testing the pending limit. The test proxy has 48
         # total slots, so a 503 here can only come from the separate limit.
-        deadline = time.monotonic() + 1
-        while not proxy.connections and time.monotonic() < deadline:
-            threading.Event().wait(0.005)
-        assert proxy.connections == 1
+        assert wait_until(lambda: proxy.connections == 1, 1)
         assert _ask(proxy, request).startswith(b"HTTP/1.1 503")
         first.sendall(_signed(proxy, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n"))
         with first.makefile("rb") as response:
@@ -472,8 +470,7 @@ def test_lookups_at_once_are_bounded(upstream: Upstream, monkeypatch: pytest.Mon
         held.extend(socket.create_connection(("127.0.0.1", egress.port), timeout=5) for _ in "ab")
         for client in held:
             client.sendall(_signed(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n"))
-        while len(asked) < 2:
-            time.sleep(0.01)
+        assert wait_until(lambda: len(asked) >= 2)
         third = _ask(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n")
     finally:
         release.set()
@@ -510,5 +507,5 @@ def test_a_lookup_that_ends_after_stop_dials_nothing(upstream: Upstream) -> None
         with contextlib.suppress(OSError):
             client.recv(4096)
 
-    time.sleep(0.3)
+    settle(0.3)  # the lookup's thread has ended or dialled by then
     assert dialled == []

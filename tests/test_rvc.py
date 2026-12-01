@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
+from waiting import settle, wait_until
 
 from jarvis import config, paths, rvc, voices
 from jarvis.audio import Speaker
@@ -50,6 +51,7 @@ def create_config():
 
 STAND_IN_VC = """
 import os
+import signal
 import time
 import wave
 from pathlib import Path
@@ -82,12 +84,12 @@ class VC:
             return "Status: failed\\nthe stand-in declined", (None, None)
         if pcm.startswith(b"wait"):
             (HERE / "started").touch()
-            time.sleep(60)
+            signal.pause()  # until the worker is stopped
         if pcm.startswith(b"slow"):
-            time.sleep(0.5)
+            time.sleep(0.5)  # a conversion that really takes longer than the owner waits
             return "ok", (40000, np.frombuffer(b"\\x10\\x27" * 4000, dtype=np.int16))
         if pcm.startswith(b"late"):
-            time.sleep(0.5)
+            time.sleep(0.5)  # a conversion that really outlasts its sentence's deadline
             return "ok", (40000, np.zeros(40000 * 5, dtype=np.int16))
         if pcm.startswith(b"long"):
             return "ok", (40000, np.zeros(40000 * 5, dtype=np.int16))
@@ -263,7 +265,7 @@ def test_a_late_reply_bigger_than_the_pipe_is_read_after_its_deadline_passed(
         assert speech.convert(late, SOURCE_RATE, stop.is_set) == (late, SOURCE_RATE)
         # The worker writes its 400 kB reply, far more than a pipe holds, while the owner is
         # quiet for longer than a sentence may take.
-        time.sleep(1.0)
+        settle(1.0)
         now[0] += 60  # well past the 5 s `_rvc` allows a sentence
 
         assert speech.convert(SOURCE, SOURCE_RATE, _never) == (CONVERTED, TARGET_RATE)
@@ -284,10 +286,7 @@ def test_hush_ends_a_conversion_before_anything_plays(speech: RvcSpeech, checkou
     )
     try:
         speaker.queue("Hello")
-        deadline = time.monotonic() + 10
-        while not (checkout / "started").exists():
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+        assert wait_until((checkout / "started").exists, 10)
         speaker.hush()
         speaker.wait()
     finally:
@@ -500,12 +499,13 @@ def test_idle_time_does_not_expire_an_already_warm_worker(checkout: Path, tmp_pa
         speech.warm()
         pid = speech.worker_pid
         assert pid is not None
-        deadline = time.monotonic() + 10
-        while not (checkout / "calls").exists() or list(
-            paths.runtime_dir().glob("rvc-*/source.wav")
-        ):
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+        assert wait_until(
+            lambda: (
+                (checkout / "calls").exists()
+                and not list(paths.runtime_dir().glob("rvc-*/source.wav"))
+            ),
+            10,
+        )
         now[0] += rvc.START_TIMEOUT_S + 1
 
         assert speech.convert(SOURCE, SOURCE_RATE, _never) == (CONVERTED, TARGET_RATE)

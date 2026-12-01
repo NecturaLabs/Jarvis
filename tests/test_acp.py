@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Self, cast, override
 import pytest
 from PIL import Image
 from test_pictures import claimed_png
+from waiting import settle, wait_until
 
 from jarvis import acp, acpstore, cli, t3push
 from jarvis.acp import AcpServer, StartError
@@ -170,6 +171,13 @@ class Client:
     def ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         return self.response(self.call(method, params))
 
+    def barrier(self) -> None:
+        """Return once the server has handled every line sent before this call.
+
+        It reads its lines one at a time, so the answer to a later request comes after them all.
+        """
+        self.ask("initialize", {"protocolVersion": 1})
+
     def start(self, cwd: str = "/") -> str:
         self.ask("initialize", {"protocolVersion": 1})
         answer = self.ask("session/new", {"cwd": cwd, "mcpServers": []})
@@ -221,10 +229,7 @@ def png_block(size: int = 8) -> dict[str, Any]:
 
 
 def until(check: Callable[[], bool], what: str) -> None:
-    deadline = time.monotonic() + WAIT_S
-    while not check():
-        assert time.monotonic() < deadline, f"never: {what}"
-        time.sleep(0.01)
+    assert wait_until(check, WAIT_S), f"never: {what}"
 
 
 # The handshake
@@ -451,9 +456,7 @@ def test_cancel_stops_the_request_and_the_prompt_ends_cancelled() -> None:
 
     def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
         started.set()
-        deadline = time.monotonic() + WAIT_S
-        while not hooks.cancelled() and time.monotonic() < deadline:
-            time.sleep(0.005)
+        wait_until(hooks.cancelled, WAIT_S)
         return ""
 
     with Client(FakeAgent(script)) as client:
@@ -562,7 +565,7 @@ def test_a_permission_answer_from_the_client_never_stands_for_the_owner() -> Non
                     "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}},
                 }
             )
-        time.sleep(0.2)
+        client.barrier()
 
         assert ran == []
         assert all(m.get("method") != "session/request_permission" for m in client.seen)
@@ -732,8 +735,7 @@ def test_closing_the_input_stops_a_request_in_flight() -> None:
 
     def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
         started.set()
-        while not hooks.cancelled():
-            time.sleep(0.005)
+        wait_until(hooks.cancelled, WAIT_S)
         stopped.set()
         return ""
 
@@ -762,8 +764,10 @@ def test_an_announcement_between_prompts_waits_and_leads_the_next_reply() -> Non
         feed.push("Reminder: take the bread out")
         until(lambda: bool(pending(client, session)), "the announcement arrived")
 
-        time.sleep(0.1)
-        assert client.messages.empty()  # T3 drops what arrives outside a prompt: nothing is sent
+        client.barrier()
+        # T3 drops what arrives outside a prompt: nothing is sent.
+        assert client.messages.empty()
+        assert not [m for m in client.seen if m.get("method") == "session/update"]
 
         client.response(client.prompt(session, text("hello")))
 
@@ -953,7 +957,7 @@ def test_a_line_pushed_for_a_sessions_project_no_longer_waits_for_its_next_reply
         feed.push("Reminder: tea")
         assert pusher.done.wait(WAIT_S)
 
-        time.sleep(0.1)  # the line was queued and let go again: the other test shows it stays
+        settle(0.1)  # the line was queued and let go again: the other test shows it stays
         assert pending(client, session) == []
 
 
@@ -963,7 +967,7 @@ def test_a_line_that_could_not_be_pushed_still_waits_for_the_next_reply() -> Non
         session = client.start("/work/a")
         feed.push("Reminder: tea")
         assert pusher.done.wait(WAIT_S)
-        time.sleep(0.1)
+        settle(0.1)  # a line wrongly let go would go after the push returned
 
         assert pending(client, session) == ["Jarvis: Reminder: tea"]
 
@@ -1145,7 +1149,7 @@ def test_a_hung_push_never_piles_up_threads_and_closing_does_not_wait_for_it() -
         for number in range(40):
             feed.push(f"line {number}")
         assert started.wait(WAIT_S)
-        time.sleep(0.2)
+        settle(0.2)  # a second worker, if any, starts as the other lines arrive
         workers = [t for t in threading.enumerate() if t.name == "acp-push"]
 
         assert len(workers) == 1
@@ -1173,7 +1177,7 @@ def test_the_push_queue_is_bounded_and_drops_the_oldest() -> None:
         for number in range(acp.MAX_PUSHES + 20):
             feed.push(f"line {number}")
         until(lambda: bool(seen), "the first push began")
-        time.sleep(0.2)
+        settle(0.2)  # the other lines queue behind the first, the oldest lost
         gate.set()
         until(lambda: len(seen) > 1 and seen[-1] == f"line {acp.MAX_PUSHES + 19}", "the newest ran")
 
@@ -1678,7 +1682,7 @@ def test_a_pushed_line_is_written_whole_before_a_prompt_starts_answering() -> No
         shown = client.prompt(session, text("PUSHED:ok:Reminder: tea"))
         assert inside.wait(WAIT_S)
         later = client.prompt(session, text("question"))
-        time.sleep(0.3)
+        settle(0.3)  # the question would have reached the agent by now if it were not held
 
         assert client.agent.calls == []  # it waits for the note to be written
         go.set()
@@ -2045,7 +2049,8 @@ def test_only_the_newest_sessions_are_kept(tmp_path: Path, monkeypatch: pytest.M
     with Client(KeptAgent(), store=store) as client:
         first = client.start()
         _finished(client, client.prompt(first, {"type": "text", "text": "one"}))
-        time.sleep(0.02)
+        tick = time.time()
+        wait_until(lambda: time.time() > tick)  # the second session is opened at a later time
         second = client.start()
         _finished(client, client.prompt(second, {"type": "text", "text": "two"}))
 
@@ -2280,7 +2285,7 @@ def test_closing_waits_one_deadline_for_every_thread_not_one_each(
         client.notify("session/cancel", {"sessionId": session})
         for n in range(acp.MAX_DEFERRED):
             client.prompt(session, text(f"next {n}"))
-        time.sleep(0.2)  # the prompts reach the server and wait
+        client.barrier()  # the prompts reached the server and wait
         began = time.monotonic()
         client.server.close()
         took = time.monotonic() - began
@@ -2367,7 +2372,7 @@ def test_a_session_loaded_while_the_kept_sessions_are_being_forgotten_does_not_r
         forgetting.start()
         assert marked.wait(WAIT_S)
         opening = second.call("session/load", {"sessionId": session, "cwd": "/", "mcpServers": []})
-        time.sleep(0.3)  # a load that is not held back reads the files now
+        settle(0.3)  # a load that is not held back reads the files now
         go.set()
         forgetting.join(WAIT_S)
         assert "result" in second.response(opening)

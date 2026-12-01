@@ -714,7 +714,7 @@ def test_a_command_past_its_time_is_killed_and_its_scope_still_ended(
     started = time.monotonic()
 
     ran = run_in_scope(
-        [sys.executable, "-c", "import time; time.sleep(60)"], "jarvis-shell-t", 0.3, 4000
+        [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-t", 0.3, 4000
     )
 
     assert ran.status is None
@@ -733,7 +733,7 @@ def test_a_command_ends_as_soon_as_its_request_is_stopped(monkeypatch: pytest.Mo
         pytest.raises(OperationStoppedError, match="stopped with the request"),
     ):
         run_in_scope(
-            [sys.executable, "-c", "import time; time.sleep(60)"], "jarvis-shell-s", 30, 4000
+            [sys.executable, "-c", "import signal; signal.pause()"], "jarvis-shell-s", 30, 4000
         )
 
     assert units == ["jarvis-shell-s"]  # the scope was ended all the same

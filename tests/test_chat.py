@@ -18,6 +18,7 @@ from test_pictures import claimed_png
 from textual import events
 from textual.containers import VerticalScroll
 from textual.widgets import Input, Markdown, OptionList, Static
+from waiting import wait_until
 
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
@@ -3542,10 +3543,7 @@ def test_closing_during_a_request_archives_it_once_the_agent_has_finished(tmp_pa
 
     def answer(text: str, hooks: Hooks) -> str:
         working.set()
-        for _ in range(500):
-            if hooks.cancelled():
-                break
-            time.sleep(0.01)
+        wait_until(hooks.cancelled, 5.0)
         session.memory.add(Turn(text, "(The owner stopped the request here.)", "", "", 1.0))
         working.clear()
         return ""

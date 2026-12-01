@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from waiting import wait_until
 
 from jarvis.config import FilesConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, Registry, validate_args
@@ -1060,12 +1061,13 @@ def test_a_rewrite_with_its_time_set_back_is_not_replaced_either(home: Path) -> 
     todo = home / "Documents" / "todo.md"
     op, bound = _bound_replace(home)
     old = todo.stat()
-    for _ in range(200):  # until the change time moves on, which a coarse clock may delay
+
+    def rewritten() -> bool:
         todo.write_text("- beer\n- wine\n", encoding="utf-8")
         os.utime(todo, ns=(old.st_atime_ns, old.st_mtime_ns))  # the change time cannot be set back
-        if todo.stat().st_ctime_ns != old.st_ctime_ns:
-            break
-        time.sleep(0.005)
+        return todo.stat().st_ctime_ns != old.st_ctime_ns
+
+    wait_until(rewritten, 1.0)  # until the change time moves on, which a coarse clock may delay
     now = todo.stat()
     assert now.st_ctime_ns != old.st_ctime_ns
     assert (now.st_size, now.st_ino, now.st_mtime_ns) == (old.st_size, old.st_ino, old.st_mtime_ns)

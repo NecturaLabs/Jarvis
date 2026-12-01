@@ -5,12 +5,12 @@ from __future__ import annotations
 import http.server
 import os
 import socket
-import time
 from errno import EBADF
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from test_web_browser import FakeAgentBrowser, Page
+from waiting import wait_until
 
 from jarvis.app import preview_starter
 from jarvis.config import Config, FilesConfig
@@ -224,6 +224,14 @@ def test_the_root_descriptor_closes_if_setting_up_the_server_fails(
         served.stop()
 
 
+def _free_slots(server: FolderServer) -> int:
+    """Return how many connections the running server would still take."""
+    made = server._server  # pyright: ignore[reportPrivateUsage]
+    assert made is not None
+    handler = cast("type[preview._PreviewHandler]", made.RequestHandlerClass)  # pyright: ignore[reportPrivateUsage]
+    return handler.slots._value
+
+
 def _closed_by_the_server(client: socket.socket, within: float) -> bool:
     """Return whether the server closes `client`'s connection (an empty read) within `within`."""
     client.settimeout(within)
@@ -256,13 +264,13 @@ def test_connections_past_the_cap_are_closed_at_once_and_a_slot_comes_back(
         for _ in range(3):
             held.append(socket.create_connection(("127.0.0.1", server.port)))
             held[-1].sendall(b"GET / HT")
-        time.sleep(0.3)  # let the three handler threads take their slots
+        assert wait_until(lambda: _free_slots(server) == 0)  # the three handlers took their slots
 
         with socket.create_connection(("127.0.0.1", server.port)) as over:
             assert _closed_by_the_server(over, within=3)
 
         held.pop().close()  # one slot is free again
-        time.sleep(0.3)
+        assert wait_until(lambda: _free_slots(server) == 1)
         page = _get(server.port, _from_proxy(server, b"GET / HTTP/1.0\r\n\r\n"))
         assert page.endswith(b"<h1>Built</h1>")
     finally:

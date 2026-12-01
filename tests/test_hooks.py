@@ -19,6 +19,10 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+# The hooks are bash scripts that read a real repository and make a temporary file.
+pytestmark = pytest.mark.usefixtures("shell_userland")
+
+
 TOOLS = Path(__file__).resolve().parent.parent / "tools"
 HOOKS = TOOLS / "hooks"
 PRE_COMMIT = HOOKS / "pre-commit"

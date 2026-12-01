@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/affected_replay.py`, for the maintainer: replays the diffs of the last failed CI runs through the
+  affected-test selector and reports how many of the failing test files it would have chosen.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -1126,6 +1128,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
+  the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
+  selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
+  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
+- Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
+  basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
+  installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
+  program (`host_program`).
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

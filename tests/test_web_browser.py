@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 from urllib.parse import urljoin
 
 import pytest
+from waiting import wait_until
 
 from jarvis.operations import request_scope
 from jarvis.web import browser as browser_module
@@ -437,8 +438,7 @@ def test_closing_at_exit_waits_only_so_long_behind_a_running_command(
     fake.on["get"] = stuck
     worker = threading.Thread(target=lambda: made.open("https://site.example/two"))
     worker.start()
-    while len(fake.calls) < 2:
-        time.sleep(0.01)
+    assert wait_until(lambda: len(fake.calls) >= 2)
 
     started = time.monotonic()
     made._at_exit()  # pyright: ignore[reportPrivateUsage] - what atexit runs
@@ -554,7 +554,7 @@ def test_what_the_program_writes_to_its_error_stream_is_not_kept(tmp_path: Path)
 
 
 def test_a_program_that_runs_too_long_is_stopped(tmp_path: Path) -> None:
-    slow = _python("import time\ntime.sleep(30)")
+    slow = _python("import signal\nsignal.pause()")
     started = time.monotonic()
 
     with pytest.raises(BrowserTimeoutError):

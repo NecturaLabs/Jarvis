@@ -4,7 +4,6 @@ import io
 import os
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -12,6 +11,7 @@ from typing import TYPE_CHECKING, override
 
 import numpy as np
 import pytest
+from waiting import wait_until
 
 from jarvis import azure_wake_helper, cli, config
 from jarvis.audio import (
@@ -53,12 +53,7 @@ def _fake(script: str) -> list[str]:
 
 
 def _until(check: Callable[[], bool], timeout: float = WAIT_S) -> bool:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if check():
-            return True
-        time.sleep(0.01)
-    return False
+    return wait_until(check, timeout)
 
 
 def test_the_helper_runs_only_in_a_namespace_with_no_network() -> None:
@@ -120,7 +115,7 @@ def test_the_words_right_after_the_keyword_are_handed_to_the_request() -> None:
 
 
 def test_a_helper_that_closed_its_input_is_an_audio_error() -> None:
-    script = "import os, sys, time; os.close(0); print('ready', flush=True); time.sleep(30)"
+    script = "import os, signal; os.close(0); print('ready', flush=True); signal.pause()"
     wake = AzureWake(_fake(script))  # waits for "ready", which comes after the input closed
     try:
 
@@ -234,7 +229,7 @@ def test_a_helper_that_stopped_is_an_audio_error() -> None:
 
 
 def test_a_helper_that_stops_reading_never_blocks_the_wake_loop() -> None:
-    script = "import sys, time; print('ready', flush=True); time.sleep(30)"
+    script = "import signal; print('ready', flush=True); signal.pause()"
     wake = AzureWake(_fake(script))
     done = threading.Event()
 

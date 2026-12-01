@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import io
-import time
 from typing import TYPE_CHECKING, override
 
-from jarvis.loadbar import TICK_S, LoadBar, Stage, render, stage
+from waiting import wait_until
+
+from jarvis.loadbar import LoadBar, Stage, render, stage
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -95,15 +96,18 @@ def test_on_a_terminal_it_reads_the_journal_and_clears_its_line_at_the_end() -> 
 def test_a_named_step_from_the_journal_is_drawn() -> None:
     out = _Tty()
 
+    def drawn() -> bool:
+        return "Filling the graphics card's cache" in out.getvalue()
+
     @contextlib.contextmanager
     def journal() -> Generator[Iterator[str]]:
         def lines() -> Iterator[str]:
             yield "[strata] filling the GPU's expert cache (8293 experts) ..."
-            time.sleep(TICK_S * 3)  # the bar draws meanwhile
+            wait_until(drawn)  # the journal stays open until the bar has drawn it
 
         yield lines()
 
     with LoadBar(53.0, journal, out=out):
-        time.sleep(TICK_S * 3)
+        wait_until(drawn)
 
-    assert "Filling the graphics card's cache" in out.getvalue()
+    assert drawn()
