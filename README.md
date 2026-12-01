@@ -31,6 +31,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   is, its traits and how it addresses you now and then are yours to set (`[persona]` in
   [configuration](docs/configuration.md)); the wake word stays its own setting. Replies stay short unless you
   ask for more, without stock openers or closing offers.
+- **Notes:** tell Jarvis something to keep for good, in any words: your name, a preference, or a standing
+  instruction such as never taking song requests from a call. It keeps a short note in a private file and
+  reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
+  summary and a restart. Ask it to forget one and it goes. Only your own request can change them.
 - **Voice:** Kokoro by default (`kokoro:bm_george`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.

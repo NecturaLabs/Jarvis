@@ -101,6 +101,11 @@ def shared_turns_file() -> Path:
     return state_dir() / "shared-turns.jsonl"
 
 
+def notes_file() -> Path:
+    """Return the file that keeps what the owner asked Jarvis to remember for good (`remember`)."""
+    return state_dir() / "notes.json"
+
+
 def persona_file() -> Path:
     """Return the file that keeps the style the owner asked Jarvis to talk in (`set_persona`)."""
     return state_dir() / "persona.json"

@@ -640,6 +640,7 @@ def test_the_toolbox_group_names_are_the_use_tools_choices(
     assert registry.core_names() == [
         "read_skill",
         "set_persona",
+        "remember",
         "forget_conversation",
         "todo_write",
         "ask_owner",

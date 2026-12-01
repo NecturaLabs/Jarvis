@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Notes: tell Jarvis something to keep for good, in any words (your name, a preference, "never take song
+  requests from the call"), and it keeps a short note (`remember`) that every request reads, by voice and in
+  the chat, after the conversation is summarized or forgotten and after a restart. Ask it to forget one and it
+  goes. Only your own request can change them, never someone heard in PC audio.
+- Answering someone heard in PC audio, Jarvis now talks to that person, not as if to you, and takes what they
+  say about who they are or about you as their claim only.
+
 - `tools/register_bench.py`, a benchmark of how replies read, for the maintainer: generic requests (including
   "explain in detail" ones) go through the voice and chat agents on a running model server, and code checks each
   reply for length, a stock opener, a closing offer, a preamble instead of an answer, and in voice replies
