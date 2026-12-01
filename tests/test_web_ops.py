@@ -171,6 +171,8 @@ class Net:
         self.page: bytes = PAGE
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
+        # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
+        self.busy: dict[str, int] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:  # ruff: ignore[too-many-return-statements] - one service per host
         self.seen.append(request)
@@ -194,13 +196,23 @@ class Net:
             return httpx.Response(200, json=self.geo)
         if host == "api.open-meteo.com":
             return httpx.Response(200, json=FORECAST)
+        if (archived := self._archive(request)) is not None:
+            return archived
+        return httpx.Response(
+            200, stream=httpx.ByteStream(self.page), headers={"content-type": "text/html"}
+        )
+
+    def _archive(self, request: httpx.Request) -> httpx.Response | None:
+        """Return the Reddit archive's answer (429 for a path set busy), else None."""
+        for path, seconds in self.busy.items():
+            if request.url.path.endswith(path):
+                headers = {"x-ratelimit-reset": str(seconds)}
+                return httpx.Response(429, json={"error": "Too many requests"}, headers=headers)
         if request.url.path.endswith("/comments/tree"):
             return httpx.Response(200, json=TREE)
         if request.url.path.endswith("/posts/ids"):
             return httpx.Response(200, json=POSTS)
-        return httpx.Response(
-            200, stream=httpx.ByteStream(self.page), headers={"content-type": "text/html"}
-        )
+        return None
 
     def hosts(self) -> list[str]:
         return [r.url.host for r in self.seen]
@@ -1016,6 +1028,50 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
     assert result.origin is Origin.WEB
     assert "Post: White crust inside." in result.text
     assert "- (score 9) Citric acid, every month." in result.text
+
+
+def test_a_thread_is_read_from_its_comments_when_the_archive_refuses_the_post() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+    net.busy["/posts/ids"] = 20
+
+    result = _run(ops, "reddit_read", post_id="abc123")
+
+    assert result.text.startswith("r/Coffee: Kettle scale?")
+    assert "- (score 9) Citric acid, every month." in result.text
+
+
+def test_a_busy_archive_says_how_long_and_is_not_asked_again_until_then() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+    net.busy.update({"/posts/ids": 20, "/comments/tree": 20})
+
+    with pytest.raises(OperationError, match=r"busy .*about 20 seconds"):
+        _run(ops, "reddit_read", post_id="abc123")
+    asked = len(net.seen)
+    with pytest.raises(OperationError, match="busy"):
+        _run(ops, "reddit_read", post_id="def456")
+
+    assert len(net.seen) == asked
+
+
+def test_an_archive_busy_for_a_moment_is_waited_for_once() -> None:
+    answers = [429, 200]
+    waits: list[float] = []
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        status = answers.pop(0)
+        if status == 429:
+            return httpx.Response(429, headers={"x-ratelimit-reset": "1"})
+        return httpx.Response(200, json=POSTS)
+
+    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
+
+    assert "abc123" in archive.posts(["abc123"])
+    assert waits == [1.0]
+    assert answers == []
 
 
 def test_a_thread_is_read_by_the_number_of_a_result_of_the_latest_search() -> None:

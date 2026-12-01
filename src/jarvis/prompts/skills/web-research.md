@@ -15,7 +15,17 @@ description: How to research a question on the web and Reddit and answer it with
    official name, fewer words). Answer from what an earlier reply found; read a page again only
    for a detail it lacks. By voice, answer after a few look-ups (three at most by default): a spoken answer that
    keeps searching keeps the owner waiting.
-5. For opinions and experiences ("is X worth it", "what do people think"), reddit_search, then
-   reddit_read the most relevant thread; on a tie, the one with more comments.
+5. For opinions and experiences ("is X worth it", "what do people think"), browse Reddit:
+   - reddit_search with the key words, and the subreddit when there is an obvious one (the
+     game's, the band's, the product's). Search again with other words when no title is about
+     the question.
+   - Pick by the titles the most relevant thread; on a tie, the one with more comments. It is
+     about the question itself, not a thread that only mentions the name in passing.
+   - reddit_read it, and a second thread when the first is thin or one-sided. Answer from its
+     top comments, naming the subreddit and what most people say.
+   - A reddit.com link in web_search results is read with web_read, which reads the same
+     archive.
+   - When the archive is busy or fails, don't read more threads in this request: answer from
+     the titles and snippets you have, or from the web, and say the threads could not be read.
 6. Answer from what you read, never from guesswork. Say where each fact came from, give dates
    for anything time-sensitive, and say plainly when you found no good answer.

@@ -387,6 +387,9 @@ class Found:
     )
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    # What a search listed for each post: "r/<subreddit>: <title>", for a read the archive's
+    # post look-up refuses while its comments still come.
+    post_heads: dict[str, str] = field(default_factory=dict[str, str])
     # The addresses `web_search` and the post ids `reddit_search` listed, by number, so a read may
     # name a result by its number instead of writing the address.
     listed: Numbered = field(default_factory=Numbered)
@@ -450,6 +453,7 @@ class WebOps:
             self._found.posts.clear()
             self._found.listed.clear()
             self._found.listed_posts.clear()
+            self._found.post_heads.clear()
             self._found.images.clear()
             self._found.read.clear()
             self._found.conversation += 1
@@ -848,13 +852,17 @@ class WebOps:
         for number, (post_id, sub, hit) in enumerate(found, first):
             self._remember(self._found.posts, post_id)
             post = archived.get(post_id)
+            head = (
+                f"r/{post.subreddit}: {post.title}" if post is not None else f"r/{sub}: {hit.title}"
+            )
+            self._remember_head(post_id, head)
             if post is not None:
                 line = (
-                    f"{number}. r/{post.subreddit}: {post.title} (score {post.score}, "
+                    f"{number}. {head} (score {post.score}, "
                     f"{post.comments} comments) [post_id {post_id}]"
                 )
             else:
-                line = f"{number}. r/{sub}: {hit.title} [post_id {post_id}]"
+                line = f"{number}. {head} [post_id {post_id}]"
             lines.append(f"{line}\n   {hit.snippet}" if hit.snippet else line)
         return Result(f"Reddit threads for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
@@ -872,16 +880,29 @@ class WebOps:
                 "be read. Search for it first."
             )
             raise OperationRefusedError(msg)
+        refused: RedditUnavailableError | None = None
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
+        except RedditUnavailableError as exc:  # its comments may still come (a busy look-up)
+            post, refused = None, exc
+        try:
             comments = self._reddit.top_comments(post_id, self._research.reddit_comments)
         except RedditUnavailableError as exc:
-            raise OperationError(_unavailable(exc)) from exc
-        if post is None:
+            raise OperationError(_unavailable(refused or exc)) from exc
+        with self._found.lock:
+            head = self._found.post_heads.get(post_id, "")
+        if post is None and not (comments and head):
+            if refused is not None:
+                raise OperationError(_unavailable(refused)) from refused
             msg = "the Reddit archive does not have that thread yet"
             raise OperationError(msg)
-        parts = [f"r/{post.subreddit}: {post.title} (score {post.score}, {post.comments} comments)"]
-        if post.body:
+        if post is not None:
+            parts = [
+                f"r/{post.subreddit}: {post.title} (score {post.score}, {post.comments} comments)"
+            ]
+        else:
+            parts = [head]
+        if post is not None and post.body:
             parts.append(f"Post: {post.body[:MAX_POST_BODY]}")
         if comments:
             parts.append("Top comments:")
@@ -929,6 +950,14 @@ class WebOps:
             if item in seen:
                 seen.remove(item)
             seen.append(item)
+
+    def _remember_head(self, post_id: str, head: str) -> None:
+        with self._found.lock:
+            heads = self._found.post_heads
+            heads.pop(post_id, None)
+            heads[post_id] = head
+            while len(heads) > REMEMBERED:
+                del heads[next(iter(heads))]
 
     def _knows(self, seen: deque[str], item: str) -> bool:
         with self._found.lock:

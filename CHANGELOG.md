@@ -1244,6 +1244,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Reading a Reddit thread no longer fails as "the Reddit archive gave an error" when the archive is only busy.
+  Arctic Shift limits how often it is read and answers 429; Jarvis now waits a moment once, then says how long
+  it is busy for and asks it nothing more until then, and reads a thread's comments when only its post look-up
+  is refused. The web-research skill says how to pick and read threads, and what to do when the archive is busy.
 - A chat reply no longer starts with "(answered in the chat) <data origin=...>[looked up: ...]". The model copied
   how the shared session shows an earlier reply; the mark of how a turn was answered, and an inert copy of the
   data wrapper kept inside an earlier reply, are now taken off a reply with the other copied notes, and never
