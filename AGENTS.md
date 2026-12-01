@@ -64,6 +64,8 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
 - Everything an agent runs is silent: start Jarvis, a voice or any audio test with
   `PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent` (or the process's own mute). Tests that
   need the real mic or speakers are `local` and are run with the owner.
+  Claude Code enforces this and the git rules below by a hook (`tools/hooks/agent-guard.sh`, registered in
+  `.claude/settings.json`): it refuses the commands that break them and adds the silent audio environment.
 - Open nothing on the owner's screen: run windows and terminals hidden; only if that is impossible, on
   workspace 1. Stop only processes you started, by their recorded PID.
 - The installed Jarvis runs from the main checkout's `.venv`: keep that checkout on `dev` and do topic work in a

@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A committed Claude Code hook (`.claude/settings.json`, `tools/hooks/agent-guard.sh`) turns the agent rules that
+  were only prose into checks on every Bash call: no process stopped by name, no sweeping git commands, no
+  `--no-verify`, no `jarvis` command that acts on the owner's services, and the silent audio environment added to
+  the audio commands it allows.
 - `docs/playbook/owner-runs.md`: the owner's ten-minute checks in order (voice latency, wake feedback,
   interruption, confirmation, then the hardware checks the roadmap lists as open), and a rule in CONTRIBUTING.md
   that a new feature area starts after the previous area's run is recorded or waived.
