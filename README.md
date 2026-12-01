@@ -41,7 +41,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
   Voice requests get spoken replies, with no desktop notifications.
   Tell Jarvis to be quiet, in any words, and it stops without a word. Say the wake word while it speaks
-  to stop it and ask something else.
+  or works and it stops to listen: ask something else, or say nothing and it goes on. Say the wake word
+  and wait, and it answers aloud before you ask.
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   (played again and again when you ask for it on a loop, up to five minutes),
   that Jarvis sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local

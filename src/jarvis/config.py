@@ -545,6 +545,9 @@ class AudioConfig(_Section):
     # Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off.
     follow_up_s: float = Field(default=6.0, ge=0, le=15)
     follow_up_over_audio: bool = False  # open the window while another program plays audio too
+    # Seconds of silence after a wake word at the microphone before Jarvis greets aloud ("Yes?")
+    # and goes on listening; 0, or a value not below `no_speech_timeout_s`, keeps only the chime.
+    wake_greeting_s: float = Field(default=1.5, ge=0, le=30)
     # Seconds into a request with nothing said yet after which Jarvis says what it is doing, once;
     # 0 turns it off.
     working_line_s: float = Field(default=6.0, ge=0, le=60)

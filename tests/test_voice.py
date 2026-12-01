@@ -1,6 +1,7 @@
 """The voice loop with scripted fakes: owner requests, failures, confirmation and PC audio."""
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -5408,3 +5409,96 @@ def test_a_held_job_cancelled_meanwhile_is_not_given() -> None:
 
     assert speaker.said == []
     assert runs.kept == []  # not noted as started, nor as anything else
+
+
+GREETING = CFG.model_copy(update={"wake_greeting_s": 0.4})
+
+
+def test_a_wake_word_alone_is_greeted_aloud_and_the_request_after_it_is_taken() -> None:
+    # Owner, 2026-12-01: too little was said aloud when Jarvis heard its name.
+    agent = Agent()
+    speaker = Speaker()
+    mic = Mic(WAKE, *[SILENCE] * 7, SPEECH, SPEECH, SPEECH, *[SILENCE] * 5)
+
+    _run(_loop(agent, mic, speaker, cfg=GREETING))
+
+    assert speaker.said[0] in voice.GREETINGS
+    assert [text for text, _ in agent.calls] == ["pause the music"]
+    assert mic.drained  # Jarvis's own greeting is not heard as the request
+
+
+def test_a_request_said_straight_after_the_wake_word_gets_no_greeting() -> None:
+    agent = Agent()
+    speaker = Speaker()
+
+    _run(_loop(agent, Mic(*REQUEST), speaker, cfg=GREETING))
+
+    assert len(agent.calls) == 1
+    assert not set(speaker.said) & set(voice.GREETINGS)
+
+
+def test_a_wake_word_alone_with_nothing_after_the_greeting_takes_no_request() -> None:
+    agent = Agent()
+    speaker = Speaker()
+
+    _run(_loop(agent, Mic(WAKE, *[SILENCE] * 30), speaker, cfg=GREETING))
+
+    assert agent.calls == []
+    assert len(speaker.said) == 1
+    assert speaker.said[0] in voice.GREETINGS
+
+
+@pytest.mark.parametrize("greeting_s", [0.0, 1.0])
+def test_the_greeting_is_off_at_0_or_from_the_no_speech_timeout_on(greeting_s: float) -> None:
+    speaker = Speaker()
+    cfg = CFG.model_copy(update={"wake_greeting_s": greeting_s})
+
+    _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=cfg))
+
+    assert speaker.said == []
+
+
+def test_a_greeting_is_never_the_same_twice_running() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[WAKE, *[SILENCE] * 20] * 4), speaker, cfg=GREETING))
+
+    assert len(speaker.said) == 4
+    assert all(a != b for a, b in itertools.pairwise(speaker.said))
+
+
+def test_the_wake_word_alone_while_jarvis_works_lets_the_work_go_on() -> None:
+    # Owner, 2026-12-01: spoken to while working, Jarvis stops to listen and then acts; a wake
+    # word with nothing after it no longer throws the request away.
+    working, listened = threading.Event(), threading.Event()
+
+    class Model:
+        @staticmethod
+        def is_loaded() -> bool:
+            return True
+
+        @staticmethod
+        def chat(
+            messages: list[dict[str, Any]], tools: list[dict[str, Any]], **_o: object
+        ) -> dict[str, Any]:
+            del messages, tools
+            working.set()
+            assert listened.wait(2)
+            return say("The answer.")
+
+    class HoldingSpeaker(Speaker):
+        @override
+        def resume(self) -> None:
+            super().resume()
+            listened.set()
+
+    audit = AuditLog(None)
+    agent = RealAgent(Model(), Registry([no_action_operation()]), "system", audit, {})
+    speaker = HoldingSpeaker()
+    mic = Mic(*REQUEST, until(working.is_set), WAKE, *[SILENCE] * 30)
+
+    _run(_loop(agent, mic, speaker))
+
+    assert speaker.said == ["The answer."]
+    assert [e["text"] for e in audit.events if e["event"] == "request"] == ["pause the music"]
+    assert speaker.hushed == 0
