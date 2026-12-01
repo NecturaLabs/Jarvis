@@ -297,7 +297,9 @@ and can be switched off with `todo_write = "deny"` or `ask_owner = "deny"` under
 
 - **`todo_write`** keeps the conversation's todo list: up to 20 tasks, each `pending`, `in_progress` or `completed`,
   at most one in progress. The model sends the whole list each time and keeps it current as it works on a request
-  of several steps. The list shows as a compact panel above the input: `☐` waiting, `▶` in progress (lit), `☑`
+  of several steps. A request does not end while tasks are open just because the model answered in words
+  alone: it is sent back to its next task, once after each tool call and at most five times a request, so an answer
+  that needs you, or a second answer in words, still ends it. The list shows as a compact panel above the input: `☐` waiting, `▶` in progress (lit), `☑`
   done (dim and struck through). With every task done, or in a window 24 rows tall or less, it folds to one line
   (how many are done and what is being done now); it is hidden while empty and while `/config` is open. **Ctrl+T**
   folds an open list or opens a folded one, and the choice holds until `/clear`. The list goes with the

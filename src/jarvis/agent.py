@@ -73,6 +73,8 @@ from jarvis.redact import redact
 from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.speechlang import STATUS_LINES
+from jarvis.todos import NAME as TODO_WRITE
+from jarvis.todos import Status
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 from jarvis.transcript import Index, Transcript, new_session_id
 
@@ -123,7 +125,7 @@ MAX_LOOKED = 900  # characters of them all
 CALL_IDLE_S = 300.0
 HAND_OFF = "chat_hand_off"  # `handoff.NAME`: a turn that handed the words to the chat
 _NOT_LOOK_UPS = frozenset(
-    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", "todo_write", "ask_owner"}
+    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
 _THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "high")
@@ -232,6 +234,14 @@ _VOLUME_HEARD = Result(
 QUIET_OVERRULED = wording.line(
     wording.NOT_RUN, "another action in this request failed", wording.TELL_OWNER
 )
+OPEN_TASKS_REMINDER = (
+    "System check: your todo list still has {count} open task{s} and you called no tool, so the "
+    "work stopped there. Carry on now with the next task's tool call. If you must stop (you need "
+    "the owner's answer, or it cannot be done), say what is left and why."
+)
+# How often one request is sent back to its open tasks after answering in words alone (each time
+# only after a tool call since the last): long work goes on, and a model meaning to stop is heard.
+MAX_CARRY_ON = 5
 CALL_AS_TEXT = (
     "System check: your last answer wrote a tool call as text, so it did not run and the owner "
     "got none of it. Make the call as a tool call, or answer the owner in words."
@@ -1620,6 +1630,9 @@ class _Turn:
     public: bool = False  # outside text that is not the owner's own data (web, a message, a paste)
     nudged: bool = False
     wordless: bool = False  # the model answered without words once, and was asked again
+    open_tasks: int = 0  # the tasks its todo list leaves open, as the last `todo_write` set them
+    carried_on: int = 0  # how often it answered in words with tasks open and was sent back
+    carrying_on: bool = False  # sent back, and no tool call since: another answer in words stands
     call_cut: bool = False  # the length cap cut off a call once, and the model was told
     stuck: bool = False
     cold: bool = False  # the model must load first: the next model call may wait for that too
@@ -3196,9 +3209,30 @@ class Agent:
                 self._cut(turn.stream)
                 turn.messages.append({"role": "assistant", "content": ""})
                 return self._unworded(turn, CALL_AS_TEXT)
+        if text and self._carry_on(turn, text):
+            return None
         if cut and text:
             text = f"{text} {CUT_SHORT}"
         return self._final(turn, text) if text else self._wordless(turn)
+
+    def _carry_on(self, turn: _Turn, text: str) -> bool:
+        """Send the model back to its open tasks after words alone; True when it was.
+
+        A model that writes what it will do next ("now the files") and calls nothing has ended
+        the request with its todo list still open. It is sent back once per stretch of work: an
+        answer in words right after being sent back stands, as does the last step's.
+        """
+        if not turn.open_tasks or turn.last or turn.carrying_on or turn.carried_on >= MAX_CARRY_ON:
+            return False
+        turn.carried_on += 1
+        turn.carrying_on = True
+        self._audit.record("carried_on", open_tasks=turn.open_tasks)
+        count = turn.open_tasks
+        reminder = OPEN_TASKS_REMINDER.format(count=count, s="" if count == 1 else "s")
+        turn.messages.extend(
+            ({"role": "assistant", "content": text}, {"role": "user", "content": reminder})
+        )
+        return True
 
     def _act(
         self,
@@ -3768,6 +3802,9 @@ class Agent:
         refused = op is not None and (id(call) in turn.hidden or self._routed_away(op, turn))
         going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
         turn.refused += refused
+        turn.carrying_on = False  # a call was made: words alone may be sent back again
+        if name == TODO_WRITE and result.ok:
+            turn.open_tasks = self._open_tasks(call)
         if going_on:
             # How hard to think, and in which mode, is not an action: the request still needs
             # its own tools.
@@ -4151,6 +4188,14 @@ class Agent:
             return False
         count = args.get("repeat", 1)
         return isinstance(count, int) and count > 1
+
+    def _open_tasks(self, call: dict[str, Any]) -> int:
+        """Return how many tasks a `todo_write` call that succeeded leaves not completed."""
+        try:
+            rows = objs(obj(self._arguments(obj(call.get("function")))).get("todos"))
+        except ValueError, TypeError, RecursionError:
+            return 0
+        return sum(1 for row in rows if row.get("status") != Status.COMPLETED.value)
 
     @staticmethod
     def _arguments(function: Mapping[str, Any]) -> object:
