@@ -1,6 +1,6 @@
 # ADR: Let the model route itself through tool groups, off by default until measured
 
-**Status:** accepted (2026-11-26); the default stays `all` until the benchmark below is run
+**Status:** accepted (2026-11-26); the default stays `all` until the benchmark below is run; amended 2026-12-01 (below): any future routing keeps every schema in the prompt
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -117,3 +117,14 @@ The prompt tells the model to read a listed skill before the task it covers, but
 `guides` group. A routed request loads only the group of the tool it needs, so in the router benchmark it read
 none of the 9 skills its cases expected, on voice and in the chat (#64). `read_skill` is now offered with the
 core tools whenever skills are listed; `os_skill` stays in `guides`.
+
+## Amendment (2026-12-01): any future routing keeps every schema in the prompt
+
+The measurement above (5.8 s to the first reply against 1.0 s) comes from the way this router works: loading a
+group rewrites the tool list at the head of the prompt, so the server's pinned prefix no longer matches and the
+whole prompt is read again. That cost belongs to editing the list, not to routing. If routing is tried again
+(the decision to keep `all` stands), it must leave the prompt's start byte-identical: every schema stays in
+the tools list, in the same order, and the choice is restricted at decode time (a constraint on which tool
+name the model may write, or a grammar), not by taking schemas out. No code follows from this now. Before any,
+check that Strata can restrict the choice that way for the model in use, and run the benchmark in
+[models.md](../models.md#router-benchmark) with the first-reply time as a gate.

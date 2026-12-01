@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- ADR 0022 records that any future tool routing keeps every tool schema in the prompt and restricts the choice
+  at decode time, since editing the list at the prompt's start cost 5.8 s to the first reply.
 - `docs/adr/template.md` and a docs check for the decision records: each has the common heading, a known
   status and a date, its amendments are dated sections, and the index gives its status. Records 0019, 0023,
   0032, 0033 and 0034 take the common format, their text unchanged.
