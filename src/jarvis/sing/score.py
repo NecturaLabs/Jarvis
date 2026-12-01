@@ -10,6 +10,7 @@ number of notes and the range of pitches all have caps.
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -27,6 +28,7 @@ MAX_BEATS = 8.0
 LOWEST = 36  # C2
 HIGHEST = 84  # C6
 MAX_SYLLABLE_CHARS = 24
+MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
 # What the `pitch` argument must match: a rest, or a note name from C2 to C6 (the range of LOWEST to
 # HIGHEST: C2 to B5, then C6).
@@ -266,4 +268,25 @@ def parse(notes: Sequence[Mapping[str, Any]], tempo: int = DEFAULT_TEMPO) -> Sco
             " (fewer notes, shorter ones or a faster tempo)"
         )
         raise ScoreError(msg)
+    _check_moves(score)
     return score
+
+
+def _check_moves(score: Score) -> None:
+    """Refuse a melody of `MIN_JUDGED` notes or more that sits on one pitch for most of them.
+
+    A song the model cannot recall comes out as one note droned, which sings like speech.
+
+    Raises:
+        ScoreError: more than half of the sung notes share one pitch.
+    """
+    sung = [note.midi for note in score.notes if note.kind is not Kind.REST]
+    if len(sung) < MIN_JUDGED:
+        return
+    common, count = Counter(sung).most_common(1)[0]
+    if count * 2 > len(sung):
+        msg = (
+            f"the melody barely moves: {count} of {len(sung)} notes are {note_name(common)}. "
+            "Write a melody that rises and falls, in steps and a few leaps, over about an octave"
+        )
+        raise ScoreError(msg)

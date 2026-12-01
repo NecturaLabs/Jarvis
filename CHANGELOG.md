@@ -1290,6 +1290,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A song whose melody barely moves (more than half of 12 or more notes on one pitch) is refused before it is
+  sung, and the model is told to write one that rises and falls, so a song it cannot recall no longer drones.
 - Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse
   are not said, and only the reply after the song is.
 - With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
