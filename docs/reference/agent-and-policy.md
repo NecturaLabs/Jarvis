@@ -1,0 +1,127 @@
+# Agent, policy and Spotify
+
+The detail behind [the architecture map](../architecture.md): what each module owns and must not do, in full. If it differs from the code, the code wins; please fix this page.
+
+## Agent and policy
+
+### `agent.py`
+
+**Owns.** `Agent`: one request into at most `max_steps` model calls and `max_tool_calls` tool calls within `max_seconds` (`[agent]` for speech, `[chat]` for the chat window); each answer capped at `reply_tokens` (a reply the cap ends is kept and says so); what the model copied from the way memory shows an earlier reply (its notes and its `<data origin>` wrapper, `own_words`) is taken off the reply and never streamed; the request's thinking effort, starting at `thinking` and raised only by a `think_harder` call, up to `thinking_max`, which is not counted as an action and whose repeat is not a stuck loop; with `tools = "routed"`, the tools a call is offered (the core, then the groups `use_tools` asked for in this request, in the registry's order), and a call to a tool of a group not offered when it was written is not run, and is no action tried (the model is told which group to ask for; a plain command matched in code is never refused); the reply call (`no_action`), refused by neither the cap on tool calls nor the time, so a request that used them up still gets its answer; the oldest tool results of a long request cleared to fit the context window; the remembered conversation (`memory.py`), with each request's tool calls and results where `memory_detail` is `full` (`kept_work`), condensed after a reply that made it outgrow its room by leaving out the oldest work, then by the model's summary (while the reply is spoken, never inside a request's time), and said in one line through `Hooks.condensed`, after which `context_use` shows what the next request starts from; provenance on message parts (pastes longer than `MAX_TRUSTED_PASTE` together are `paste` data while Jarvis asks first); every question's words made printable; running each call through validation, policy, the cap on actions in a window (`ratelimit.py`), confirmation and audit, with consent bypassed running `confirm` calls and the `strong` calls of an operation that has a serious check unasked, while a serious call ([ADR 0033](../adr/0033-serious-actions-and-coding-commands.md)) is always asked, refused when heard in PC audio, and declined with word to take the safest course, an operation's `hashed` arguments recorded only as a SHA-256 and a length; neighbouring calls of one model message to `concurrent` (read-only) operations decided and audited one by one, then run side by side (at most `MAX_SIDE_BY_SIDE` at once, each with the request's context), their results added and audited in the calls' order; a request stopped after the owner's yes, or while a look-up still waits for a worker, does not start that call (audited as not run), while work already running keeps its real outcome; every other call, and every action, run on its own, in order; a look-up identical to an earlier one is refused as a repeat only while no action was tried since, so a change can be read back; the check that a reply does not claim an action no tool did, nor more deeds than the actions that succeeded (`claimed_deeds`), challenged once with what ran and what failed, while a short factual answer ("Created by Valve.") is no claim; after a style or language change, a call heard in PC audio forgets what it heard; an answer without words is "Done." after an action whose result was ok and no later action that failed, ran badly or may not have gone through (a call refused as a repeat ran nothing and changes nothing), and otherwise asked for once more in words, then said to have no answer, to have run without finishing cleanly (an action that ran but did not succeed) or to be unsure it went through; an outcome that may or may not have happened (`Result.uncertain`) is remembered and shared as `uncertain`, counts as an action tried, and a claim after it is challenged with a reminder that says it is unknown, never that nothing changed; a model that fails, or runs out of time or steps, after an action says first what was done. A request heard in PC audio is given the call's own conversation throughout: its prompt, the refit when a plain command needs the model after all, the outside-text and private-text flags its calls are decided with, and the trim after the server refuses it as too long; remembered text from the owner's files or calls is noted on the request as `memory-private` (`REMEMBERED_PRIVATE`, one of `REMEMBERED_ORIGINS`), so a job it sets keeps it private. A request too long for the window on its own (the server refused it, and without the conversation it would still not fit) leaves the conversation as it was and is answered with a request to send it shorter or in parts. A request stopped by the owner (Esc in the chat, speech over a reply) is still remembered, with what it looked up and a note that it was stopped, and its audited `reply` says `stopped`. For a window that shows the reply (`Hooks.draft` without `Hooks.speak`), a request stopped before it wrote its reply says what its actions did, the newest five sentences they gave, or that it only looked things up; a voice stays quiet. A tool's `first_note` (the two lines of its skill that decide a call; set on the file tools, `web_search`, `reddit_search` and `pc_stats`) is added after the data wrapper of its first successful result in a conversation, as the agent's own text, never inside outside text and never in the system prompt, so the prompt's start stays the same; the agent offers it once per conversation (forgotten with `forget`, the idle expiry and a resumed file, so the next one carries it again) and each channel's agent keeps its own count. A tool call the reply cap cut off is never run: the model is told how much one answer holds and to send long text in parts (with `append` where the tool has it; a call that cannot be split, a song, is told to be shorter, within 80% of an answer), the cut text is not kept, a cut call is no action tried (it blocks no `switch_model` or hand-off and relaxes no `stay_quiet`), and a second cut call ends the request with that said. Thinking reaches the stream as wordless `Delta(thinking=True, thought=<characters>)` pieces, so a stop takes effect while the model still thinks; a `Hooks.progress` listener gets a `Progress` (what is being written, about how many tokens, how fast, which model call of the request it is and the sentence its last action gave) at most every 0.5 s while an answer streams. `forget` and the idle expiry, checked before every request (one from PC audio too), also reset the registry of every mode the agent worked in, so the web operations forget what searches returned. Both modes of one agent share what its searches found (`web.ops.Found`), so a request answered anew after a mode switch can still read a result found before it.
+
+**Must not.** Run an operation that policy refused, or more side effects than `boundaries.max_actions` allows. Talk to the owner except through `Hooks`.
+
+### `confirmkey.py`
+
+**Owns.** `ConfirmKey`: at most one `strong` action waiting for the key, bound to its action hash; `arm` once the question was heard, `press` from the socket, `disarm` says whether it was pressed in time. A press with nothing waiting, or under 0.3 s after `arm`, allows nothing and holds the next `arm` off for 30 s. Each press and each refused wait is audited (`confirm_key`).
+
+**Must not.** Let a press carry over to another action, or allow anything after a timeout.
+
+### `policy.py`
+
+**Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page), `OpClass`, `decide` (the decision table: outside text raises side effects to `confirm`, and file text or a shell command's output raises `outbound` operations to it; an owner's class below an operation's `lowest_class` is raised to it), `action_hash`, `is_yes`. Plain data and pure functions.
+
+**Must not.** Do I/O, or let text from outside the owner's speech raise an operation's class.
+
+### `operations.py`
+
+**Owns.** `Operation` (with its `preview` of what a write puts in, its `serious` check of which calls always need the owner's yes, and the `hashed` arguments the audit log keeps only as digests), `Registry` (with the `resets` that clear what operations remember of a conversation), `Result`, argument validation against a flat JSON schema (an array's items may be flat objects, as for `todo_write` and `ask_owner`; a string holding half a UTF-16 pair is refused), `Notice` (words that join a request and are not the owner's own), the error types; `inert` and `cut_inert`, which spell out outside text's angle brackets and size a result as the agent will send it, so a part's line saying where the next starts is never cut; `request_scope` and `current_request`, which tell an operation which request it runs in, whether it was heard in PC audio, the owner's own words of it (`Request.words`: what they typed, and what they typed into it while it ran) how much of its time is left (`Request.time_left`: the request's own limit, so time spent waiting for a yes is not counted) and whether it was cut short (`Request.cancelled`), nothing more of it can be heard (`Request.hushed`) or it makes a sound (`Request.making_sound`), how long a call waited for the owner (`Request.waited`, which the agent adds to the request's time), and whether the owner asked for it just now (`Request.owner_asked`: not PC audio and not begun by Jarvis's own note of an unanswered question); `OperationStoppedError`, for an operation stopped part way by those signals.
+
+**Must not.** Accept an unknown argument or an unknown operation.
+
+### `ratelimit.py`
+
+**Owns.** `ActionRate`: at most `boundaries.max_actions` side-effecting actions in any `actions_window_s`, counted in `actions.json` in the state folder (0600, no link followed, locked while read and written, the lock waited for 2 s at most and the clock read once it is held, so a place is dated when taken, not when the wait began; written over, then cut to length) so the voice service, the chat and `jarvis ask` share one count; a process that cannot use the file keeps its own; `full` looks without counting.
+
+**Must not.** Lift the cap: a damaged or unusable file restarts or narrows the count, never removes it. Block a request forever on the lock.
+
+### `shortcuts.py`
+
+**Owns.** Plain commands ("pause", "volume 40") that skip the model: normalising and matching a request to one call, only for words spoken to Jarvis (`Reach`: none for typed words and for a request that began over Jarvis's own speech, two words or more when heard without the wake word); a minus sign and "would you" are kept.
+
+**Must not.** Guess. A request that fits two calls, or none exactly, matches nothing. Take a new phrasing ([ADR 0013](../adr/0013-free-speech-no-new-shortcuts.md)).
+
+### `audit.py`
+
+**Owns.** `AuditLog`: append-only JSONL, mode 0600, rotated at 5 MiB with five older generations kept (`.1` to `.5`). Every Jarvis process writes it under `flock` on the open log, so the size check, the rotation and the write are one step across processes: a full log is rotated once and no event is lost to another process's write. The wait for that lock is bounded (2 s in all): an event that waited longer goes to the service log like any other write error.
+
+**Must not.** Fail the caller or stall a request on the lock; a write error goes to the service log. With `privacy` it deletes events older than `keep_days` (`expire`: older generations are filtered and a current log whose first event is that old is rotated first, never rewritten under a window that follows it; also at each rotation) and, with `audit_text = "digest"`, writes the words in an event (`TEXT_FIELDS`, a tool call's `args` strings) as a length and SHA-256 (`digest_text`) while a watcher still gets the whole event.
+
+### `app.py`
+
+**Owns.** `build`: assembles the model client, Spotify, operations, prompt, audit log and agent from the config; the `no_action` operation; `stay_quiet` (voice only), refused in a request that read outside text before it acted; `think_harder`, offered when `thinking_max` is above `thinking`; the speech-to-text vocabulary hint.
+
+**Must not.** Hold state of its own beyond the objects it returns.
+
+### `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md`
+
+**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget.
+
+**Must not.** Be the only guard: boundaries are enforced in code, not in this prompt.
+
+### `prompts/skills/*.md`, `skills.py`
+
+**Owns.** Jarvis's skills: instructions for a kind of task, the shipped ones (web research, game look-ups) and the owner's own in `~/.config/jarvis/skills/` (the folder and each file theirs alone, no link followed, size-capped, read once per process; never readable or writable through the file operations; [ADR 0024](../adr/0024-owner-skills.md)), listed by name and description in the prompt (indented under its heading, a skill's `requires:` tools decide whether a channel lists it) and read, in parts when long, through the safe `read_skill` operation, with the shipped ones' folders, limits and model facts filled in from the owner's settings.
+
+**Must not.** Read anything but the shipped skill files and the owner's skill folder, or widen what an operation may do.
+
+### `plugins.py`
+
+**Owns.** Skills from plugin marketplaces in the Claude Code format, as `plugin:skill` ([ADR 0027](../adr/0027-skill-plugins.md)): parses `marketplace.json` (folder, GitHub and https sources; pinned ones refused), reads only `skills/<name>/SKILL.md` from Jarvis's own `<data_dir>/plugins/` (no link followed, folders and files the owner's alone, size-capped, each plugin read from folders opened once, read once per process; a skill name two enabled marketplaces share is read from neither), puts the `always_on` skills of a channel in its prompt after the template between a heading and a closing line Jarvis writes, and lists the rest as `(third-party)`; `read_skill` gives a plugin skill as outside text (`plugin_skill`), under the same lines.
+
+**Must not.** Read a plugin's hooks, commands, agents, MCP servers or scripts, read any other agent's plugins, or start anything.
+
+### `pluginsync.py`
+
+**Owns.** Git for plugins and `jarvis plugins`: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvis plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvis doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
+
+**Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
+
+### `pluginheads.py`
+
+**Owns.** The record of when each plugin repository's newest commit was first seen and which the owner accepted (`<data_dir>/plugins/.seen.json`, the owner's alone, written whole under the update lock; a damaged one counts as empty), and which commit an update may move to.
+
+**Must not.** Trust a commit's own date, or a record that is not the owner's alone.
+
+### `toolgroups.py`, `router.py`
+
+**Owns.** The tool router ([ADR 0022](../adr/0022-tool-router.md)): every operation belongs to one group (`toolgroups.py`, one list of names; a test fails for an operation none names) with a one-line summary (where a group's tools differ by channel, a lead and a phrase per tool, so `ToolGroup.offering` names only what the offered tools do), and the core tools every request is offered. `Registry.groups()` and `tool_schemas(loaded)` give the groups present and the tools of the core plus the loaded groups in one fixed order. `router.py` has `use_tools`, which names the groups a request needs and changes nothing itself, and the toolbox of the system prompt (each group, its summary and tool names, and that skills are read with the core `read_skill` while Omarchy's guides need the guides group) that a routed agent has.
+
+**Must not.** Match the owner's words against a group, or run a tool.
+
+### `osskills.py`
+
+**Owns.** Omarchy's guides for agents (`/usr/share/omarchy/default/agents/skills/`): listed at start (real folders and Markdown files only, root's and writable by nobody else, each opened from `/` with no link followed; at most `MAX_CATALOG_CHARS` in all), shown in the prompt by Jarvis's own summary of each guide it knows (a crash is not diagnosed by voice; the app guide is for coding mode only), and read one file at a time, in parts, through the safe `os_skill` operation as `os_skill` origin text, each part with a read-only note after its wrapper (Jarvis's own word, which the guide's text cannot imitate) and, in part 1, a list of the file's headings.
+
+**Must not.** Read a path the model wrote, follow a link, or treat the guides' commands as something Jarvis may run.
+
+### `memory.py`
+
+**Owns.** `Conversation`: the remembered turns and a summary of older ones, measured in estimated tokens against a budget (a message's tool calls counted with their arguments); with `memory_detail = "full"` a turn keeps its work, the tool calls and results between its request and reply as the model last read them, and the oldest work goes first when room runs short (`shed_work`); a turn that drew on outside text is kept as `<data>`; the chat's conversation is saved 0600 in the state folder between sessions.
+
+**Must not.** Decide what is trusted: the agent marks outside turns and keeps side effects behind a yes while one is remembered.
+
+## Operations and Spotify
+
+### `spotify/ops.py`
+
+**Owns.** `SpotifyOps`: the fourteen `spotify_*` operations (`spotify_seek` bound to its position, `spotify_resume` to a named device, and `spotify_library`, `confirm`, to the song playing and one of the owner's own or collaborative playlists, all before the question), name matching (by spelling and by sound, `likeness`; a close hit gives way only to an item of the owner's that is more alike still; a device or playlist name said that fits two or more about equally well, such as "Bedroom 1" and "Bedroom 2" for "the bedroom", is asked about, never picked by list order), device handling, the library cache and its refresh thread (every `library_refresh_s`; after a refresh that failed or in which no part of the library loaded, a minute, then two, four and so on up to one period; with no login file it waits quietly and looks for the file once a minute; an expired login waits for the next period). A load in which every part failed is not asked again for a minute, whatever age a request allows. A song Jarvis queued is remembered for half an hour, or, once Spotify's own queue was read, only for the song's length (and a minute), so a song that has played can be queued again.
+
+**Must not.** Call Spotify except through `spotify/api.py`. Tell the model a Spotify-written string as trusted.
+
+### `spotify/api.py`
+
+**Owns.** The Web API client: playback, search, library, devices; retries, rate limits (a `Retry-After` in seconds or as a date; a wait is capped at one hour, after which the next request goes out as a probe, and is told in seconds, minutes or hours).
+
+**Must not.** Replay a request whose outcome is unknown (`UncertainOutcomeError`).
+
+### `spotify/auth.py`
+
+**Owns.** The PKCE login, the loopback-only callback, and `TokenStore` (file-locked refresh).
+
+**Must not.** Use a client secret, or listen on anything but `127.0.0.1`.
+
+### `spotify/errors.py`
+
+**Owns.** `SpotifyError` and friends, with the origin of their words.
+
+**Must not.** Mark Spotify's own text as trusted.

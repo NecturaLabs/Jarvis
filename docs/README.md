@@ -9,6 +9,7 @@ here; `tools/check_docs.py` fails when one is not.
 | Every config key, its range and what needs a restart | [configuration.md](configuration.md) |
 | The model, speech to text, voices, the wake word, latency and licences | [models.md](models.md) |
 | How the code is laid out: modules, threads, one request end to end | [architecture.md](architecture.md) |
+| Each module in full, by area: what it owns and must not do, the voice loop, threads and state files | [voice and audio](reference/voice-and-audio.md), [agent and policy](reference/agent-and-policy.md), [web tools](reference/web-tools.md), [services and CLI](reference/services-and-cli.md), [chat window](reference/chat.md), [PC operations](reference/pc-tools.md), [support and state](reference/support-and-state.md) |
 | The build plan, its design and what is built | [plan.md](plan.md) |
 | What is planned, and what Jarvis will not do | [roadmap.md](roadmap.md) |
 | What Jarvis keeps on disk and what leaves the PC | [privacy.md](privacy.md) |
@@ -24,7 +25,7 @@ here; `tools/check_docs.py` fails when one is not.
 
 ## How far to trust each kind
 
-- **Kept true with the code**: `configuration.md`, `models.md`, `architecture.md`, `privacy.md`, the status
+- **Kept true with the code**: `configuration.md`, `models.md`, `architecture.md` and `reference/`, `privacy.md`, the status
   table in `plan.md`, `roadmap.md` and the playbook. A change that makes one wrong fixes it in the same pull
   request. Where one disagrees with the code, the code wins: report it.
 - **True when written**: the ADRs, and the rest of `plan.md`. They record why, at a date. A later ADR

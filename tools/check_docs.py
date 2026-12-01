@@ -23,6 +23,8 @@ usage error). It reads only the files git tracks, never untracked ones. The rule
   9. every `docs/adr/NNNN-*.md` opens with `# ADR: <title>`, then a `**Status:**` line whose first
      word is a known status and a `**Date:**` line with an ISO date; its `## Amendment` headings
      carry a date; and the status word in `docs/adr/README.md` is the record's own
+ 10. `docs/architecture.md` stays a map: at most 25,000 bytes, and no table cell over 400
+     characters (the detail lives in `docs/reference/`)
 
 A tracked symbolic link is reported and never followed. A rule whose index file does not exist yet
 is reported as a finding, never skipped. Code fences and inline code are not read for links.
@@ -304,6 +306,32 @@ def check_architecture(tree: Tree) -> list[str]:
     return problems
 
 
+MAX_MAP_BYTES = 25_000
+MAX_MAP_CELL = 400
+
+
+def check_map_size(tree: Tree) -> list[str]:
+    """Rule 10: docs/architecture.md is at most `MAX_MAP_BYTES`, each table cell `MAX_MAP_CELL`."""
+    if ARCHITECTURE not in tree.files:
+        return []  # rule 5 reports it missing
+    text = tree.text(ARCHITECTURE)
+    where = "the rest belongs in docs/reference/"
+    problems: list[str] = []
+    size = len(text.encode())
+    if size > MAX_MAP_BYTES:
+        problems.append(f"{ARCHITECTURE}:1: {size} bytes; at most {MAX_MAP_BYTES}, {where}")
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.startswith("|"):
+            continue
+        longest = max(len(cell.strip()) for cell in line.strip().strip("|").split("|"))
+        if longest > MAX_MAP_CELL:
+            problems.append(
+                f"{ARCHITECTURE}:{number}: a table cell of {longest} characters; "
+                f"at most {MAX_MAP_CELL}, {where}"
+            )
+    return problems
+
+
 def check_tools(tree: Tree) -> list[str]:
     """Rule 6: every file under tools/ is named in tools/README.md."""
     if TOOLS_INDEX not in tree.files:
@@ -463,6 +491,7 @@ def check(root: Path, files: Iterable[str]) -> list[str]:
         *check_indexed(tree),
         *check_references(tree),
         *check_architecture(tree),
+        *check_map_size(tree),
         *check_tools(tree),
         *check_skill_mirror(tree),
         *check_agent_mirror(tree),

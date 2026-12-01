@@ -1,0 +1,257 @@
+# Voice and audio
+
+The detail behind [the architecture map](../architecture.md): what each module owns and must not do, in full. If it differs from the code, the code wins; please fix this page.
+
+## Voice pipeline
+
+### `voice.py`
+
+**Owns.** `VoiceLoop` and its `State`: wake, capture, transcribe, think, confirm, speak, follow-up; the PC-audio listener (a wake word heard there plays no chime; one that came alone is greeted aloud with a varied line, after which the request is taken without another wake word); `speakable` (a reply as words a voice can say: no Markdown marks, emoji, code fences or table rules, a dash as a pause ("to" between figures or capitalised names, "minus" in a sum), a unit sign after a number as its word, a currency sign after its figure ("50 dollars"), a web address as its site, a path or file name as its name's words, and no hash or ID) and `spoken_question`. While paused, a request in flight ends without an apology and says nothing more, no follow-up window opens and nothing heard in an open one is taken, and the PC-audio streams are closed and no new one is looked for until resume; after `jarvis hush` the request in flight carries on in silence, and a sound still being made for it (a song) is stopped (`Hooks.hushed`). A reply cut short by speaking over it, a hush or a pause is remembered and shared as only what was heard (ADR 0008). The wake word while waiting for the confirm key is a no, and what follows it is the next request. A barge-in watcher whose microphone read failed is started again at the next watch. A PC-audio stream that starts while Jarvis waits for an answer counts as PC speech. While paused, the minute timer neither returns from coding mode nor starts a model server that stopped (`cli._back_when_idle`); its first check after the resume does. While an operation makes a sound, the loop listens for the wake word as it does while speaking (`Hooks.making_sound`), so the owner can speak over a song still being made. A microphone whose capture ended is reopened (state `no-mic` meanwhile); a jump of the boot clock ahead of the monotonic one is a suspend, after which the loop listens afresh and calls `after_sleep`; with `audio.listen_when_locked` off, no request is taken at the lock screen (wake word, follow-up, spoken over a reply, PC audio). A wake word said while your Voxtype dictation runs (or spoken over a reply then) is ignored with one `wake_ignored` audit event and no chime, and dictation that starts while a request is being captured drops that request without a word (the chime has already played, as it starts with the wake word; Voxtype's recording is never touched), recorded as a `wake_ignored` event with the reason `dictation started mid-request`; a running dictation or meeting, or a status that cannot be read, keeps follow-ups off. Speech ends below `audio.vad_neg_threshold`, and a request after the wake word needs 0.15 s of speech; 320 ms from before speech is detected is kept, so a soft first sound is not cut off. A request cut short by a lost microphone or speaker ends without an apology. A request that has said nothing after `audio.working_line_s` (3 s) says what it is doing, once, from its audit events (`Hooks.recorded`, `activity.spoken_working`), never over words already on their way, after a line about the model waking up or a question asked, or while paused or hushed, and not for a scheduled request or one heard in PC audio. Between requests it takes the due reminders and scheduled requests (`due`, `JobStore.take_due`), holding them while you dictate or a meeting runs (a repeating job once, at its latest time; how late each is counts up to when it runs; the service's own notices, such as a model server it gave up on, are held the same way, and while a mode switch or an update holds the voice): a reminder is said after the chime, a scheduled request goes to the agent as your own request, one that came too late is only audited (`schedule_missed`), and none opens a follow-up window.
+
+**Must not.** Decide what an operation may do (that is `policy.py`). Touch a device directly; it uses `audio.py` objects.
+
+### `audio.py`
+
+**Owns.** The `pw-record` microphone and per-app capture (`Microphone`, `AppAudio`: each stream the apps play by its own pinned recorder, mixed; an idle stream is not recorded until it plays; `GraphWatch`: PipeWire's graph kept by one long-lived `pw-dump --monitor`, so with no stream to record it waits for the graph to change instead of starting a `pw-dump` every 2 s, and falls back to one `pw-dump` while the follower is down, starting it again after 1 s, doubling up to 30 s), `PausableMic` (lets go of the microphone for `jarvis pause`: an open reader ends with `MicPausedError`, a new one waits for `resume`; `recover` starts a capture again after it ended on its own, waiting 1 s and doubling up to 30 s; a `Microphone` with `stall_s` counts a capture that sends nothing that long as ended), whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), the wake word (LiveKit's `WakeWord`, or `AzureWake` talking to the helper), Silero VAD, `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+
+**Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled). Start the Azure helper any way but `azure_wake_command` (no network).
+
+### `azure_wake_helper.py`
+
+**Owns.** MIT. A separate program, run with its own Python, that feeds audio from standard input to an Azure custom keyword model and prints `wake`, with 1.5 s of silence put into the engine's stream first and after each keyword ([ADR 0010](../adr/0010-azure-keyword-wake-word.md)).
+
+**Must not.** Be imported by Jarvis, import Jarvis, or run with a network.
+
+### `espeak.py`
+
+**Owns.** Espeak-ng from the `piper-tts` wheel, for everything that phonemizes: `clauses` for Kokoro, and `sounds`, how a name sounds, for Spotify's name matching (kept per name). Every call holds Piper's own espeak lock.
+
+**Must not.** Call espeak without that lock: it is not safe from two threads.
+
+### `kokoro.py`
+
+**Owns.** Kokoro text to speech on ONNX Runtime, phonemized by espeak-ng (`espeak.py`); with `audio.kokoro_phoneme_map`, espeak's phonemes are rewritten first (`phonemes.py`). `timed` also gives how long each phoneme symbol lasts (the model's second output), for singing. A model file loads once per process, whichever voices use it.
+
+**Must not.** Play audio. It returns samples.
+
+### `phonemes.py`
+
+**Owns.** The table that rewrites espeak's English phonemes into the symbols Kokoro was trained on (from misaki).
+
+**Must not.** Import anything but the standard library: it is a table and two small functions.
+
+### `speechtest.py`
+
+**Owns.** `jarvis speech-test`: the cards, recording a private set (WAVs and `set.jsonl`, 0700/0600) through a capture the CLI passes in, scoring it with a transcriber (word errors, names heard, time), and comparing two scores pair by pair (exact sign and McNemar tests).
+
+**Must not.** Open the microphone or run Voxtype itself: `cli.py` passes both in. Send anything anywhere.
+
+### `levels.py`
+
+**Owns.** The sound levels of one capture (`levels`): peak, speech level, room floor, signal-to-noise ratio, how loud its first 20 ms already were, and the share of clipped samples. `voice.py` logs them as one `levels:` line before each transcription, numbers only.
+
+**Must not.** Keep or log the sound itself.
+
+### `sentences.py`
+
+**Owns.** Where a sentence of a reply ends (`sentence_end`, `split_sentences`), so speech starts before the reply is whole; every end is also one for `agent.claims_action`. `first_clause_end` finds the first comma, semicolon or colon (at least 24 characters in) of a first sentence still being written, which the reply stream speaks from at once unless that clause says something was done.
+
+**Must not.** Decide what may be spoken; the agent's reply stream does.
+
+### `replyguard.py`
+
+**Owns.** `trimmed`: drops a stock interjection before a reply's answer and a last sentence that only offers more help or hopes it helped, never the middle of a reply, a sentence with a figure or a quote, or what would leave it empty; the agent applies it in `_final` and audits what went (`reply_trimmed`). `lead_trimmed` and `may_lead` let the reply stream hold the start of an answer until its first sentence or clause ends, then speak it without the interjection, so what was said stays the start of the final reply; `is_offer` holds such a sentence back. `opener_bias` turns `OPENERS` into Strata's `logit_bias` from the served model's own `vocab.json` (none without one), which `app.strata_model` gives the model client. Its lists are of Jarvis's words, never the owner's.
+
+**Must not.** Decide what a request means; change the middle of a reply.
+
+### `models.py`
+
+**Owns.** The pinned sha256 of each model file Jarvis loads, for `jarvis doctor`.
+
+**Must not.** Download anything or fail a request over a digest.
+
+## Singing
+
+### `sing/score.py`
+
+**Owns.** The score the model writes for `sing` (a list of notes, each an object with `syllable`, `pitch` and `beats`; a trailing `-` joins syllables, `~` holds, the pitch `rest` rests, a note without a syllable is sung on "la"; the tool's schema allows only a pitch from C2 to C6 or a rest and 0.125 to 8 beats), read and checked before any sound: at most 64 notes and 30 s, pitches C2 to C6, lengths 0.125 to 8 beats, tempo 40 to 220, Latin letters only (singing is in English: a word in another script is refused, fullwidth letters are folded to plain ones); `Score.timed_words` gives the seconds each word is sung in.
+
+**Must not.** Hold a song or a phrase of its own: every song is the model's score.
+
+### `sing/psola.py`
+
+**Owns.** `PsolaSinger`, the speaking-voice singer: Kokoro says each phrase (with one more word after it, dropped, so the last word does not fall and creak), each word is split into syllables at its vowels, and Praat's overlap-add stretches each vowel's clearly voiced part to its notes and sets their pitch, with glides and a vibrato on long notes; the song is moved by whole octaves towards the voice; the source is padded so Praat's output, at most three times its input, holds the whole song. Its `Budget` is checked before each phrase is said and before each is sung.
+
+**Must not.** Play sound. Run anything but Praat in this process.
+
+### `sing/arpabet.py`
+
+**Owns.** A word's ARPAbet phones, mapped from espeak's American English IPA, for SoulX-Singer.
+
+**Must not.** Guess from the spelling.
+
+### `sing/soulx.py`
+
+**Owns.** `SoulxSinger`: before every song the runner bundle is checked against its pins (`verify`, `runner_problem`: every file of `models.SOULX_RUNNER` a regular file, not a link, with its size and sha256, hashed again only once it changed) and the model by its size, and a bundle that fails sings the speaking voice's song; the same song sung first by `PsolaSinger` is the reference clip; both scores are written as SoulX-Singer's metadata in a private folder under the runtime folder, `audiocpp_cli` runs once on the GPU (through `audio.run_audio_program`) and exits, and its song is read back, checked against the length its metadata asked for, and cut to the score with the edges of silence it was asked for taken off. A failure (an exit with an error, a sound file it cannot read, one with fewer samples than its header says, or a song more than 0.25 s off its length) or a run past 20 s or the request's time left sings the reference instead, as does a request with less than 5 s left, when the program is not started; a song stopped (the wake word over it, `jarvis hush`, a pause) is not started, or is ended at once, and its folder removed.
+
+**Must not.** Download anything, keep a process between songs, or run on the CPU.
+
+### `sing/budget.py`
+
+**Owns.** `Budget`, what making one song may spend: `stopped` (cut short, hushed, paused or stopping) and the request's `time_left`, checked by each singer between its pieces of work; `SongStoppedError` and `OutOfTimeError`.
+
+**Must not.** Hold any state of its own.
+
+### `sing/engines.py`
+
+**Owns.** Which singer `[sing] engine` makes (on the first song), the singing voice's Kokoro files, and `jarvis doctor`'s checks and notes for them, the runner bundle checked whole (`soulx.runner_problem`).
+
+**Must not.** Load anything before the first song.
+
+### `sing/ops.py`
+
+**Owns.** `SingOps`: the `sing` operation (`safe`, an action), which checks the score before any question (`prepare`), asks with the song's length and all its words when a yes is needed, renders it inside `Request.making_sound` with a `Budget` that stops once the request is cut short or hushed, and returns it as the result's `sound`; a song stopped before it was finished raises `OperationStoppedError`.
+
+**Must not.** Play sound itself: the agent's `play` hook does, and only the voice channel has one.
+
+## The voice loop
+
+`State` in `voice.py` has six values. `VoiceLoop.run` reads frames on the main thread; the state
+changes as one request moves through.
+
+| From | To | When |
+|---|---|---|
+| `IDLE` | `CAPTURE` | The wake word is heard on the microphone (`handle_wake`). |
+| `IDLE` | `TRANSCRIBE` | A request captured from PC audio is waiting (`_answer_pc`). |
+| `IDLE` | `SPEAK` or `THINK` | A reminder came due (`SPEAK`, after the chime) or a scheduled request did (`THINK`, as your own request), and you are not dictating or in a meeting (`_run_due`). |
+| `CAPTURE` | `IDLE` | No speech within `no_speech_timeout_s`, or your Voxtype dictation started meanwhile (the request is dropped without a word, one `wake_ignored` audit event). |
+| `CAPTURE` | `TRANSCRIBE` | Trailing silence, or the length cap, ends the utterance. |
+| `TRANSCRIBE` | `THINK` | Voxtype returned text. |
+| `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
+| `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
+| `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
+| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word cancels the current request and starts the next. |
+| `THINK` | `CONFIRM` | The agent asks for a spoken yes: the question is spoken (`SPEAK`), then the loop listens in `CONFIRM`. |
+| `CONFIRM` | `THINK` or `SPEAK` | The answer is in; the call runs or is dropped, and the reply is spoken. |
+| `SPEAK` | `IDLE` | The reply was spoken, or the request failed after an apology (`_serve`). |
+| `SPEAK` | `FOLLOW_UP` | The reply to your own voice was spoken and `audio.follow_up_s` is above 0, and Voxtype is not dictating or in a meeting (or its status cannot be read). |
+| `FOLLOW_UP` | `TRANSCRIBE` | Speech in the window: a request without the wake word. Unclear speech is dropped silently (`TRANSCRIBE` to `IDLE`). |
+| `FOLLOW_UP` | `CAPTURE` | The wake word in the window: a request as usual. |
+| `FOLLOW_UP` | `IDLE` | No speech in the window, Jarvis is stopping or paused (nothing heard in the window is taken once paused), or Voxtype started dictating meanwhile. Speech shorter than 0.3 s is dropped untranscribed and the window listens on for the rest of its time. |
+
+Notes. There is no separate wake state: wake detection runs on the mic frames in `IDLE`. With
+`audio.barge_in`, the `jarvis-barge-in` thread reads the mic while Jarvis works or speaks; with
+`audio.barge_in_mode = "speech"` half a second of speech over Jarvis's voice holds it as the wake word
+does (`_held_on_speech`), unless another program plays audio, and that speech starts the request.
+It uses the ordinary wake score during work and `audio.barge_in_threshold` during playback.
+While Jarvis works or speaks (not over a confirmation question), the watcher holds the speaker
+(`Speaker.hold`) and hears the request itself, holding `_hearing` so the agent waits at its next step
+(`_cancelled_once_heard`). A request is kept for `_serve` (`_barged_request`) and the speech is hushed.
+Without one within `RESUME_AFTER_S` (2 s), the speech resumes from the cut sentence (`Speaker.resume`)
+and the work goes on. At the microphone, a wake word followed by `audio.wake_greeting_s` of silence is
+greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
+another wake word. A request said at the microphone is acknowledged with a soft falling chime
+(`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word there that ends
+with no request gets one low note. The cues are rendered once, at `audio.cue_level`. Each spoken
+request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
+first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
+line played, a progress line included, and first words the answer's own. `stt_early` says the
+transcript was made early: with `audio.transcribe_early`, `capture_utterance` tells `EarlyTranscript` of each
+0.3 s pause in a request, `EarlyTranscript` transcribes the speech so far on a thread (one at a time), and the
+request uses that transcript only when it ended on the silence of that same pause; otherwise the run
+is waited out and dropped and the request is transcribed as before, so it has one transcript. A
+yes-or-no answer also waits for a run still going, and the follow-up window starts none for speech
+it would drop.
+The agent records and shares the reply once playback settles. An interruption records the sentences
+that had started playing and marks the turn as stopped.
+The loop's state stays as it was while the watcher listens.
+The loop joins the watcher before it reads a spoken answer or waits for the confirm key.
+The voice service owns `PcAudioAuthority`, the grant the owner can enable by microphone
+([ADR 0031](../adr/0031-pc-audio-authority.md)). The grant is saved privately for the
+configured sources and only applies to requests heard after it started. The request keeps its
+PC-audio origin.
+
+A stretch of speech that ends without an interruption logs the closest score heard from
+`NEAR_MISS` (0.2) up. A request the agent answers with no words, or one where the owner asked for quiet
+(`stay_quiet`, which the agent passes on through `Hooks.quiet` even when words were heard first; it also hushes what was queued, unless a song was queued in the request, which then plays in full), opens no
+follow-up window. A sentence the speaker found wake-like (`Speaker.interruptible`) is not spoken over
+while it plays and for `GUARD_TAIL_S` (1 s) after. After
+speech that was not interrupted, `_end_speaking` drains the capture so Jarvis cannot hear itself. A
+waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`. After
+`audio.working_line_s` with nothing said, the ladder can queue a working line while the loop stays
+in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
+operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
+line back. They are skipped after a waiting line, a question or a request for silence.
+Every capture has a timeout, and a failed request ends in `IDLE`.
+
+## One request, from wake word to spoken reply
+
+1. `audio.py`: `Microphone` streams 80 ms frames from `pw-record`. `WakeWord` scores each frame (or
+   `AzureWake` passes it to the Azure helper, with `audio.wake_engine = "azure"`).
+2. `voice.py`: `handle_wake` calls `capture_utterance` (Silero `Vad` finds the end of speech) and
+   `_reply` runs `audio.transcribe` (`voxtype transcribe`). Speech from the mic is tagged
+   `Origin.OWNER_SPEECH`; speech captured from PC audio is tagged `Origin.PC_AUDIO`, and the same
+   request heard on both is counted as PC audio. **Provenance is first attached here.**
+3. `agent.py`, `Agent.handle`: records a `request` audit event. A request that is not the
+   owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
+   first, a chat paste over 200 characters is wrapped as `<data origin="paste">` and marks the
+   request as untrusted.
+4. `shortcuts.match`: a plain command said to Jarvis (`Hooks.commands`, set by the voice channel; typed
+   words never match) skips the model and becomes a tool call, answered with the
+   operation's ready sentence (`Result.spoken`) or, in a window that shows the reply, its Markdown
+   layout (`Result.written`) when it has one. Anything else goes to
+   `StrataModel.chat` with the system prompt, the remembered conversation (its newest turns that fit,
+   when it is over its budget; it is summarized after the reply, not inside the request) and the tool
+   schemas.
+5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `_attempt`):
+   - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
+     argument is refused and audited.
+   - **The policy decides** here: `policy.decide` returns run, confirm, strong or deny from the
+     operation's class (the owner's override, else the default), with the rule that any side effect
+     while outside text is in the conversation needs at least a confirmation.
+   - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
+     concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
+     binds the resolved path, the folders it would make and a replaced file's size and identity),
+     or refuse it (`stop_process` refuses a PID `find_processes` did not list in this request, and
+     any request heard in PC audio: `Agent.handle` runs each request in its own `request_scope`).
+   - **The cap on actions**, in both consent modes: a side effect the policy lets through is refused
+     before any question when `ratelimit.ActionRate` has no room (`full`, which counts nothing); it
+     takes its place (`take`) only once it may run, right before `op.run` (`Agent._run_counted`), so
+     a declined action takes none. Past `boundaries.max_actions` in the window it is refused,
+     audited as `action_limit`, and the owner hears why.
+   - **The confirmation is bound to one exact action**: `action_hash` of the operation and its
+     final arguments is computed after `prepare`, before the question, and is the digest the call
+     runs and is audited under. `VoiceLoop._ask` speaks the question and listens for an answer
+     (the chat shows it, with `Operation.preview` under it);
+     `policy.is_yes` accepts only a clear yes, in English or in the language replies are in (its own
+     closed list). Anything else, a timeout or a failure is no. A
+     `strong` call instead goes to `Hooks.confirm_key`: `VoiceLoop._await_key` speaks the question,
+     arms `ConfirmKey` with the digest and waits for `jarvis confirm` through the control socket,
+     while still reading the mic so the wake word can say no. A channel without the hook (the chat,
+     `jarvis ask`) refuses the call. `boundaries.bypass_consent` skips the key only for a `strong` call
+     of an operation that judges its calls serious (`Operation.serious`) and found this one not serious
+     (ADR 0033); a serious call keeps the key.
+   - **The audit entry is written**: `tool_call` (with the verdict and digest, and an operation's
+     `hashed` arguments, such as a write's content, as a SHA-256 and a length) before the call runs,
+     then `confirmation` and `tool_result`, `tool_failed`, or `tool_stopped` for an operation stopped part way (a song still being made when the owner spoke over Jarvis or hushed it). A `confirmation` that is not a yes
+     carries a `reason` from `NoReason` (`said_no`, `no_answer`, `slept`, `mic_lost` and the rest):
+     the hook returns `Declined` with it, only `True` approves, and anything else is a no. A
+     question not heard out (hushed, paused or not played) is `not_heard` and nothing is listened
+     for. A confirm-key no that ended a wait has its reason in the `confirm_key` event before it;
+     one the key never armed for (`not_heard`, `key_held_off`, `spoken_over`) says it here. The first and last events of a
+     request are `request` and `reply`.
+6. A tool result keeps its origin. Text from outside (Spotify names) is wrapped as
+   `<data origin="...">` for the model and marks the rest of the request as untrusted. Jarvis's own
+   status text stays trusted.
+7. The reply is streamed (`StrataModel.chat` with `on_delta`): `agent._ReplyStream` passes each
+   finished sentence (`sentences.sentence_end`) of the message's text, or of a first `no_action`
+   call's `reply`, to `Hooks.speak` while the model writes on. It holds a sentence claiming an
+   action before any succeeded, and stops once a tool call follows: sentences of the text already
+   passed on play out, unless one claims an action; then, as for a `no_action` reply that is not the
+   answer, the speaker is hushed (what is playing ends, the rest is dropped).
+   `Agent._final` checks the whole reply that claims an action when no action succeeded (a tool
+   that only looks something up, `side_effect=False`, does not count; one that acted but did not
+   end cleanly, `Result.acted`, does); it challenges the model once, then speaks a plain "I didn't
+   manage that". `Agent._deliver` speaks
+   what was not streamed yet. `voice.speakable` turns each part into plain words and
+   `audio.Speaker` synthesizes each sentence while the one before plays, through one `pw-play`.

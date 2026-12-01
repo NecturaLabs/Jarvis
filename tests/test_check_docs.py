@@ -295,6 +295,57 @@ def test_a_missing_architecture_doc_is_a_finding_not_a_skip(tmp_path: Path) -> N
     assert expected in problems
 
 
+# Rule 10: the architecture map stays a map.
+
+
+def test_an_architecture_table_cell_over_400_characters_is_reported(tmp_path: Path) -> None:
+    text = (
+        GOOD["docs/architecture.md"]
+        + "\n| Module | Owns |\n|---|---|\n| `audit.py` | "
+        + "x" * 401
+        + " |\n"
+    )
+
+    problems = findings(tmp_path, {"docs/architecture.md": text})
+
+    assert only(problems) == (
+        "docs/architecture.md:7: a table cell of 401 characters; at most 400, the rest belongs in "
+        "docs/reference/"
+    )
+
+
+def test_an_architecture_table_cell_of_400_characters_is_fine(tmp_path: Path) -> None:
+    text = (
+        GOOD["docs/architecture.md"]
+        + "\n| Module | Owns |\n|---|---|\n| `audit.py` | "
+        + "x" * 400
+        + " |\n"
+    )
+
+    assert findings(tmp_path, {"docs/architecture.md": text}) == []
+
+
+def test_an_architecture_map_over_25000_bytes_is_reported(tmp_path: Path) -> None:
+    text = GOOD["docs/architecture.md"] + ("A line of prose that fills the map.\n" * 700)
+
+    problems = findings(tmp_path, {"docs/architecture.md": text})
+
+    assert only(problems) == (
+        f"docs/architecture.md:1: {len(text.encode())} bytes; at most 25000, the rest belongs in "
+        "docs/reference/"
+    )
+
+
+def test_a_long_cell_elsewhere_is_not_the_maps_rule(tmp_path: Path) -> None:
+    long_table = "| a | " + "x" * 500 + " |\n"
+    files: dict[str, str | None] = {
+        "docs/README.md": GOOD["docs/README.md"] + "[Ref](reference/a.md)\n",
+        "docs/reference/a.md": long_table,
+    }
+
+    assert findings(tmp_path, files) == []
+
+
 # Rule 6: tools named in tools/README.md.
 
 

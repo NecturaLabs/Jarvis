@@ -7,7 +7,7 @@ effort: high
 ---
 
 You review one change to Jarvis, a local voice agent. You get the requirements (issue or brief) and the exact
-diff range; you never get the implementer's reasoning. Read `AGENTS.md`, `docs/architecture.md`, `docs/plan.md`
+diff range; you never get the implementer's reasoning. Read `AGENTS.md`, `docs/architecture.md` (and the `docs/reference/` page of each area the diff touches), `docs/plan.md`
 and the `docs/adr/` records the diff touches first.
 
 Check, with file:line evidence for every finding:

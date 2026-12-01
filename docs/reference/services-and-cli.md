@@ -1,0 +1,215 @@
+# Services, CLI and front ends
+
+The detail behind [the architecture map](../architecture.md): what each module owns and must not do, in full. If it differs from the code, the code wins; please fix this page.
+
+## Services and CLI
+
+### `toolswitch.py`
+
+**Owns.** Each tool's setting for `jarvis tools` and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.CODING_ONLY` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
+
+**Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
+
+### `cli.py`
+
+**Owns.** The `jarvis` command: setup, download, update, run, ask, chat, acp, doctor, status, pause, resume, hush, confirm, start, stop, restart, logs, unload, pc-audio, consent, tools, spotify-login. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s. `SHARED_SETTINGS` lists Jarvis's own settings the chat's `/config` shows and `_set_shared` saves, the `[persona]` text ones included.
+
+**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
+
+### `cliout.py`
+
+**Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.
+
+**Must not.** Decide what a command checks or says; `cli.py` passes it the lines.
+
+### `logview.py`
+
+**Owns.** Turns the journal entries streamed by `cli.py` into the live terminal log, with local timestamps, service tags and severity.
+
+**Must not.** Journal access stays in `cli.py`.
+
+### `ramguard.py`
+
+**Owns.** Whether the model file fits in `MemAvailable` beside what runs, with the margin `strata.min_free_ram_mib`; the check the model server's unit runs before it starts (`python -I -m jarvis.ramguard`, an `ExecCondition=` that skips the start on exit 75 and fails open otherwise) and the one `start`, `restart`, a mode switch, a model load and `doctor` ask, counting the memory a running server holds as free and auditing each refusal as `ram_refused` (with the credit); in resident mode (`strata.resident_experts`) Strata fits the experts to the free memory itself, so only the margin is required ([ADR 0029](../adr/0029-refuse-a-load-that-does-not-fit.md)).
+
+**Must not.** Start, stop or load anything, or measure a load; it compares two numbers and says no.
+
+### `services.py`
+
+**Owns.** The Strata profile and the two systemd user units, rendered and written.
+
+**Must not.** Write a value with a control character into a unit, or a relative program path.
+
+### `install.sh` and `tools/get_models.py`
+
+**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. The downloader resumes partial model files and verifies their upstream release pins before publishing them.
+
+**Must not.** Run a system package manager or replace a user's existing model.
+
+### `update.py`
+
+**Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
+
+**Must not.** Cut a request, overwrite checkout edits or start stopped services.
+
+### `strataupdate.py`
+
+**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
+
+**Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
+
+### `strataguard.py`
+
+**Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) stays stopped; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.
+
+**Must not.** Run `systemctl` itself (the CLI hands it the unit), or decide whether the model fits: the unit's own memory check does.
+
+### `loadbar.py`
+
+**Owns.** The terminal's progress line while the model loads (`jarvis start`, `jarvis model`): the step Strata's journal or its engine's log (`strata.log`) names, a bar counted by the layers copied or, without that, by time against the last measured load (never full before the end), and the seconds so far. Nothing on anything but a terminal.
+
+**Must not.** Read the journal itself (the CLI hands it the lines), or guess a time no load measured.
+
+### `modes.py`
+
+**Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), and `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits), and `Switcher`, which under a lock, and only while no request is in flight in any process, writes the model server's profile and unit for the mode, restarts the server when they changed, loads the model (a load time is kept only after the server reports the model loaded), goes back when the server does not return (restarting on the old files, loading the old model again when it was in memory, and keeping its note until the server answers), audits `mode_switched` and goes back to normal after `coding.back_after_s` unused.
+
+**Must not.** Run `systemctl` itself (the CLI hands it the unit), run two model servers, or decide what counts as programming work: the model does, with `switch_model`.
+
+### `control.py`
+
+**Owns.** The control socket `jarvis run` serves in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600, same-user peers only by `SO_PEERCRED`, one JSON line each way, 1 KB and one 2 s deadline for the whole request line, each connection on its own thread with at most 32 alive at once (one more is told to retry), a `control.lock` held while serving so a second run cannot take the socket over) and `Controls`, which carries out `status`, `pause`, `resume`, `hush`, `confirm` and `apply` (`{"command": "apply", "setting": NAME}`, the way a command that saved a setting has the running service take it without a restart: `Controls.apply` runs the entry of its `live` table for NAME, one apply at a time, which reads the value from the saved config (so only the name travels over the socket) and returns it for the audit (`control` with `setting` and `bypass_consent`; a failed apply is audited too, with the error's type; a name not in the table is not copied into the log); `cli._live_settings` holds the table, today `boundaries.bypass_consent` through `Agent.set_bypass_consent`, and the reply is `applied: true`, or `applied: false` for any other name, and the command then restarts the service as before, as it does for an older service, an error or no answer in 3 s: `cli._apply_or_restart`) (and the server's own `subscribe`: it keeps the connection and writes one JSON line per announcement of `announce.HUB`, from `after` a number on request, for at most 8 clients, dropping a slow one's oldest lines and never blocking the loop; `control.subscribe` is its client) and audits each change (`control`, and `control_refused` for another user's connection or a `confirm` or `apply` from a program Jarvis started: `started_by_jarvis` follows the peer's parents and, under systemd, its control group); unloading and loading take turns, the start-up load and a wake word's load (`warm_at_start`, `prewarm`) included; after the load at start or on resume, `prime` has the model read its prompt once (`Agent.prime`, up to 60 s), and a pause or a wake word's load meanwhile waits for it; `public_state` maps the loop and the model server to the bar's states (idle, listening, thinking, speaking, paused, model loading, unavailable; a lost microphone is unavailable); `after_sleep` checks the model server after a suspend and loads the model again only if its load failed, and not while paused. A pause's unload also waits for any Jarvis process answering a request and is made holding `modes.Answering` exclusively (so no model call is cut and none begins meanwhile); `serving_pid` names the process serving the socket, from `/proc/locks`.
+
+**Must not.** Take any command outside `COMMANDS` and `apply`, apply a setting named in the request that `Controls`' `live` table does not hold, take its value from the request, answer another user, or block the loop: unloading and loading run in the background.
+
+### `recording.py`
+
+**Owns.** `voice_record` and `OutputRecorder`: on an owner-authorized request (outside text and scheduled requests are refused), keeps the PCM the speaker hands its player, speech and songs, up to five minutes in memory, and saves it as a WAV in `~/.local/state/jarvis/recordings/` (folder 0700, file 0600, an exclusive temp file linked into place) when the owner asks to stop or the voice service ends.
+
+**Must not.** Record the microphone or PC audio, or keep a recording the owner did not ask for.
+
+### `rvc.py`
+
+**Owns.** Optional speech conversion. `Speaker` passes synthesized PCM and a cancellation check to `RvcSpeech` before trimming or wake detection. The `rvc_worker.py` process in the RVC checkout’s Python environment loads one model and exchanges PCM frames over pipes. The speaker plays the converted result at its returned rate or plays the base speech on failure. Switching or stopping the speaker frees the loaded model.
+
+**Must not.** Choose the text, listen to audio devices or train models.
+
+### `voices.py`
+
+**Owns.** The voice catalogue `jarvis voice` lists: the 28 English Kokoro voices (`a*` American, `b*` British, the only ones `kokoro.py` reads with the right sounds), each with a plain name ("Heart", the one the owner hears in the list, the question and the result), its accent, gender, Kokoro's own grade (shown only by `jarvis voice`), a few words on how it sounds and the gain in dB that brings its speech to the median level (`tools/voice_loudness.py` measures it; `kokoro.py` applies it to speech and to the singer's timed speech), plus locally configured RVC voices. `female` and `male` name the default of each. `set_voice` and `VoiceControl`: the voice service's operation that switches to a listed voice on an owner-authorized request (scheduled requests are refused; with outside text in the conversation it waits for the owner's yes), loads it, saves `audio.voice`, and has the speaker use it from the next sentence.
+
+**Must not.** List a voice of another language, or a voice the voice file does not have.
+
+### `session.py`
+
+**Owns.** `Session`: the one conversation the voice service and a chat window keep with `[channels] shared` ([ADR 0035](../adr/0035-one-session-for-voice-and-chat.md)), in `~/.local/state/jarvis/conversation.json` (0600, under a lock file). The file is condensed only to the larger of the two sides' budgets (each records its own, `budgets`); a side with less room reads its own view (`memory.view_of`: its own summary in `views`, then the turns after the one it covers) and summarizes only that (`Agent._fit_view`). An agent reads it again before an owner's request when the other side wrote it since (`Agent._take_shared`, by the save's revision), and writes it back after the request once what played of a spoken reply is known (`Agent._finish`, `_push`); when the other side wrote in between, its conversation is kept and this side's new turns go after it. Each turn records how it was asked and answered (`Turn.said`, `Turn.answered`), read as "(said aloud)" or "(typed in the chat)" and "(answered aloud)" or "(answered in the chat)", a chat reply as plain words for the voice (`memory.plain_words`). The session has no idle reset; forgetting replaces it for both (`Agent._replace_shared`). The voice's turn that handed words to the chat is not kept.
+
+**Must not.** Write a request heard in PC audio, or anything of `jarvis ask` or ACP. `expire(cutoff)` deletes the file, under the lock, when it was last written before the cutoff.
+
+### `speechlang.py`
+
+**Owns.** Which language each piece of a reply is spoken in (its script, else the language `set_persona` chose) and the espeak voice that reads it, keeping the Kokoro voice; Mandarin tones and Japanese kana for Kokoro.
+
+**Must not.** Pick a voice, or speak a language Kokoro was not trained on.
+
+### `persona.py`
+
+**Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. An owner-authorized request may change it, except when scheduled; with outside text in the conversation it is an action, so it waits for the owner's yes.
+
+**Must not.** Change a tool, a rule, a class or a confirmation; claim to be a real person.
+
+### `notes.py`
+
+**Owns.** `remember` and `NotesStore`: what the owner asks Jarvis to keep for good (their name, a preference, a standing instruction), written by the model as a short note (at most 200 characters, 40 notes, the oldest going first) in `~/.local/state/jarvis/notes.json` (0600) and listed, numbered, in the system prompt of every request by voice and in the chat (with the persona's note, `Agent._follow_style`), so it outlasts the summary, a forgotten conversation and a restart. Only the owner's own request may add or remove one: never a request heard in PC audio, even under the owner's authority, nor a scheduled one; with outside text in the request or the conversation it remembers, a call is serious (ADR 0033), so it is asked about even with consent bypassed. A note is kept as one line, and each change answers with the notes as they are now numbered. Notes reach the agent apart from the style (`notes=`), so a new note does not clear a call's memory.
+
+**Must not.** Keep anything but what the owner asked; change a tool, a rule or a class.
+
+### `handoff.py`
+
+**Owns.** `chat_hand_off` ([ADR 0028](../adr/0028-voice-and-chat-as-two-channels.md)): the voice agent's tool to pass the owner's own words of the request to the open chat, and the chat window's socket it goes over (`$XDG_RUNTIME_DIR/jarvis/chat/<session>.sock`, folders 0700, socket 0600, only the voice service process itself as peer, one JSON line each way). The tool takes no arguments and sends the request's own transcript; it is offered only while a window answers on a socket, refused for PC audio, scheduled requests, a request that read outside text or already tried an action, and a hand-off ends the request with one short spoken line.
+
+**Must not.** Send words the model wrote, or anything to a window of another user.
+
+### `announce.py`
+
+**Owns.** `Hub` and `publish(text, kind)`: what the voice service says on its own (a reminder, a watch alert; kinds `reminder`, `watch`, `process`) kept in a ring of the last 50 in memory (id from 1, time, kind, text; at most 2,000 characters), and `subscribe`, a bounded queue of 100 per subscriber that drops its oldest line when full (`Subscription.take_dropped` counts them). `publish` never blocks and never raises, so the voice loop does not wait for any reader. `voice.py` publishes each reminder it says, the reply to each scheduled request (kind `schedule`) and each screen-watch line as it reads written (kind `watch`, with the PID and exact seconds the spoken line leaves out); the chat window follows the feed too and shows each as a dim `Jarvis:` line.
+
+**Must not.** Speak, notify the desktop, write to disk or reach the network; hold a line past the ring.
+
+### `t3push.py`
+
+**Owns.** `T3Push`: sends an announcement into T3 Code with T3 Code's own command line, so T3 Code shows it at once. For each project a session was opened in: `t3 thread list --project <folder> --json`, the newest thread that is not settled and whose provider is a Jarvis ACP provider (`providerInstances` of T3 Code's `settings.json` whose arguments are `acp` or `acp --coding` and whose program is named `jarvis`; `acp.t3_provider` only picks one of them), then `t3 thread send <thread> -` (a thread id must match `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`) with the words on standard input. The message is the mark `⟲ Jarvis: `, the words on one plain line (control characters dropped, at most 500 characters; a reminder on time loses its `Reminder: ` label, since the mark already says who is speaking, and a late one keeps its words: `announce.written`, which the chat window's announcement line and `jarvis acp`'s "Jarvis: <line>" use too) and a tag: a keyed hash of the announcement's number, time and words, with a key that is a private file in the state folder (made once under a regular lock file owned by the current user with mode 0600). `verified` accepts only a message with a valid tag. Two Jarvis processes send one announcement once (a claim file under a lock; a failed send gives its claim back, and one that did not answer in time keeps it, since it may have been delivered). Off unless `[acp] push_to_t3`. If the command, provider or thread is missing, the push is skipped. A command or T3 data directory lookup can report whether T3 Code appears installed without starting it.
+
+**Must not.** Start a program but `t3` with an argument list (no shell), send what is not an announcement, run `t3 thread start` or anything else, or read more of T3 Code's files than `settings.json`'s `providerInstances`.
+
+### `acp.py`
+
+**Owns.** `jarvis acp` ([ADR 0023](../adr/0023-acp-front-end.md)): Jarvis as an Agent Client Protocol agent on standard input and output, for a coding app such as T3 Code. A hand-written JSON-RPC 2.0 loop, one message a line, at most 40 MB (a longer one is answered with an error and skipped): `initialize` (version negotiation, `loadSession` on, pictures yes, audio and embedded context no, no auth), `session/new` (one `build(via="acp")` agent per session: the chat's written replies and limits, its own memory, kept after each reply in `~/.local/state/jarvis/acp-sessions/` (one `Conversation.save` file per mode used, beside its mode and effort; the newest 200), no picture-showing tools, no sound, no MCP servers), `session/set_config_option` (the session's model, one of Jarvis's modes, and its thinking effort, both offered in `session/new` each model titled by its short name (`modes.model_titles`) and described by its mode's purpose (`modes.PURPOSE`), with its starting effort; each mode its own agent, kept), `session/prompt` (text and up to four picture blocks, each at most 20 MB, checked by `jarvis.pictures`; the reply streams as `agent_message_chunk` updates from `Hooks.draft`, and while it is written `Pace` sends an `agent_thought_chunk` line from `Hooks.progress` when the work changes and every 15 s (none while the reply itself is written, since its words show that), then `end_turn`, `cancelled` or `refusal`) and the `session/cancel` notification; `session/load` reopens a kept session in a later run by its id (only ids of the form `session/new` makes; one with nothing kept opens empty under that id), replays its remembered turns as `user_message_chunk` and `agent_message_chunk` updates and goes on from them; after `session/new` and `session/load` it offers the `/clear` command (`available_commands_update`), and a prompt that is just `/clear` forgets the session's conversation and its kept files without the model (`acp_cleared`; a session opened before the chat's `/forget all` forgets what it remembered before its next request, `acp_forgotten`, and is not written back; a question that waits is declined (reason `cleared` in the audit log, not `closed`) and a stopped request ended first, refused while any other request runs; a prompt sent after a `/clear` that waits for that waits for it, and runs on the cleared session); with `chat.archive_keep = 0` nothing is kept (`cli._acp_store`), and the chat's `/forget all` deletes the kept sessions (`acpstore.forget_kept`); anything else is method not found. A request runs on its own thread so a cancel is read while it works. The serialized writer checks for cancellation and session closure before writing a chunk. Consent stays Jarvis's own: `Hooks.confirm` writes the question into the reply and ends the prompt; the next prompt's words are the answer (`is_yes`), not a request, and no answer within five minutes or a cancel is a no (audited as `no_answer`, `stopped` for a cancel and `closed` for a session or connection that closed). The client's `session/request_permission` is never sent or read. `cli.py` gives it private copies of standard input and output and points descriptors 0 and 1 elsewhere, so no program a tool starts can read or write the protocol. It follows the voice service's announcements through the control socket (`control.subscribe`, tried again every ten seconds while Jarvis is not running) and keeps each as "Jarvis: <line>" for every session: T3 Code drops message chunks that arrive outside a prompt, so the line is written first in the session's next reply, or after the reply when it came during one (never inside it), and before a pending question's answer goes on; a session keeps the latest 50. Pushes run one at a time on one worker with a queue of 8 (the oldest is dropped), so a hung `t3` holds one thread. When 32 sessions are open the oldest idle one makes room (`session/close` ends one); a deferred prompt reserves its run under the same lock that records stops, belongs to the session object it was sent to (one closed and reopened under the same id is never reached by it), and at most `MAX_DEFERRED` (3) wait per session, the next being answered as busy; closing gives every thread one shared 10 s deadline; a refused forged prompt is audited (`acp_refused`). With `[acp] push_to_t3` and the T3 command available, the line is also sent into the T3 Code thread (`t3push.py`), which comes back as a prompt that `T3Push.verified_delivery` authenticates and the session answers with the line itself, no model or tool. A BUSY turn keeps a copy that push cleanup cannot remove; a prompt that starts with the mark but has no valid tag is dropped with a fixed refusal (never given to the model, with the push off too), and a valid one is never the answer to a question that waits. When push is on but the command is missing, the ACP launcher logs a warning once at startup.
+
+**Must not.** Write anything but protocol JSON to standard output, make a second agent or load a model, speak, run an action on a client's say-so, or read or write the owner's `~/.config` for a client.
+
+### `acpstore.py`
+
+**Owns.** The folder `jarvis acp` keeps its sessions in (ADR 0023), for the server and the chat window, which deletes it on `/forget all` and so does not load the server: the session-id pattern, `locked` (an exclusive lock on the folder itself: `forget_kept` holds it from writing the time to deleting the files, and `session/load` reads the kept files under it, so a session never opens between the two and keeps turns about to be deleted), `forget_kept` (it first writes the time to the `forgotten` file, `forgotten_at`; it puts the earlier one back when the deletion fails before anything was deleted, and otherwise keeps the new one and raises `ForgetError` with how many sessions are gone; the `.bad-` (before, `.unreadable-`) copies of a conversation that could not be read are deleted too), `forget_session` and `prune` (the newest 200 sessions); both also remove the temp files a crash left from `write_atomic` (`prune` only those over an hour old, so a writer at work is never hit).
+
+**Must not.** Import the server (`acp.py`) or write a session's conversation (the server does). `expire(store, cutoff)` deletes the sessions last written before the cutoff (`privacy.keep_days`).
+
+### `todos.py`
+
+**Owns.** `todo_write` and `TodoList`: the conversation's todo list (at most 20 tasks, one in progress), offered only to the chat window and `jarvis acp` (`app.SHOWS_TODOS`), cleared by the registry's resets (a new conversation), kept by `/compact`; the window subscribes to draw it, and an ACP session to send it as its plan (`acp.Planned`).
+
+**Must not.** Reach the agent or the model, or keep a list of anything but the chat's.
+
+### `askowner.py`
+
+**Owns.** `ask_owner` ([ADR 0026](../adr/0026-ask-the-owner-never-consent.md)) and `Questions`, the one open question, its answer and its timer (`chat.ask_timeout_s`; a clock the window ticks, stopped while an action's yes or no is open, counted from when the question opened if the hold began earlier). A pick or a timeout reaches the model as a `Notice` (`Hooks.notices`) or, with `wait`, as the tool's result, and nowhere else: never the confirmation flow, never `Request.words`. A waiting call tells the request how long it waited (`Request.waited`), which the agent adds to the request's time.
+
+**Must not.** Answer a confirmation, or add what it holds to the owner's own words.
+
+### `model.py`
+
+**Owns.** `StrataModel`: the OpenAI-style chat client, plus status, load, warm and unload; each call asks for the request's current `Thinking` (Strata's `reasoning_effort` and `reasoning_budget_tokens`, with `max_tokens` raised by the cap so the reply keeps its room) or switches thinking off, and the words of the streamed thinking (`reasoning_content`) are neither passed on nor kept, only their length; the status is `loading` while a load Jarvis asked for is under way, since Strata reports only loaded or unloaded. A server that cannot be reached while its model file (the run config's `--native`) is missing raises `ModelMissingError` at once (systemd skips Strata then), which the agent speaks as such. `warm` checks the free memory again before every load it sends, not once before its retries. Each request runs on a thread of its own (`_exchange`) that the call waits on until its time limit, so a server slow to connect, or one that stalls or trickles its headers, a whole answer or a stream, ends the call at that limit; the pieces of a streamed answer are passed on on the caller's thread. A call given up on closes its response and client at once, so its thread ends at the server's next byte or httpx's read timeout.
+
+**Must not.** Generate tokens to check health. Use the network beyond Strata's URL.
+
+### `schedule.py`
+
+**Owns.** `ScheduleOps`: `schedule_add` (a reminder or a request; in seconds or minutes, or at a time of day on a day, once or repeating; a request it adds is serious when the adding request holds outside text or was heard in PC audio, ADR 0033: asked once as it is added, refused from PC audio), `schedule_list` (a read) and `schedule_cancel` (a number or all); `JobStore`, the jobs file under a lock file, and `take_due`, which looks at the file at most once a second and only when it changed or a job's time came, and moves each due job on to its next time or removes it, noting it as due in that same write (a clock set back looks at once); a job taken but not yet run (held while the owner dictates) can still be cancelled, noted as cancelled, and the voice runs one only if `begin` notes it started (unless it was cancelled, in one locked step); a file it could not read, or one of a newer version, is never written over, and a damaged one is kept aside as `.damaged`; each job keeps where its request came from (`foreign`, `outside`, from `current_request`), which the voice loop runs it with (`Agent.handle(steered_by=…)`); `Due.missed` and the late rules; `reminder_words`; `JobStore.note` and `listing`, each job's latest result (`Ran`: due, missed, started, completed, stopped, declined, failed or cancelled), kept beside the jobs while the job is listed and a day after, which `schedule_list` reads.
+
+**Must not.** Say a job, or run one; the voice loop does both. Write a systemd unit or a cron line.
+
+### `about.py`
+
+**Owns.** `AboutOps`: `about_jarvis` (what Jarvis is and how it is set up, worked out from the config and Strata's run config, and whether T3 Code is installed, by a path and folder lookup that runs nothing; plain facts first, with the voice by its plain name, then a details block of paths, a port, setting names, the licence and a link, which the model gives only if asked) and `read_jarvis_file` (one of `jarvis_files`, a fixed list of its own configuration files, or one `[section]` of it, cut to the channel's room; its `file` argument is an enum of the files set up that the boundary does not refuse, the tool is not offered when none is, a section the file lacks is answered with the sections it has, and `about_jarvis` names the same files): resolved through links, refused when the `[files]` boundary keeps it private (`Boundary.secret`), opened without following a last link, regular files only, values under secret-looking names hidden (`hide_secrets`: names glued or in the singular or plural, every assignment on a line, inline tables, JSON on one line, a flag's value, a value over several lines), returned as `file` text. Both are reads.
+
+**Must not.** Take a path from the model, read the state folder, or change a configuration file.
+
+### `calc.py`
+
+**Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded.
+
+**Must not.** Run the text, read a name it does not list, or work out a sum without a bound.
+
+### `sysinfo.py`
+
+**Owns.** `Sampler`: the CPU's busy share and temperature, memory, and the biggest graphics card's load, VRAM and temperature, read from `/proc` and `/sys`.
+
+**Must not.** Start a program or fail on a missing file; a figure it cannot read is left out.
+
+### `activity.py`
+
+**Owns.** `AuditTail` (follows the audit log) and how the chat window shows each event: its kind, words (a request and a reply whole, a step on one line), a quiet note, whether it belongs to the step above, the verbosity that shows it, and what the working line says (while the model writes, what it writes and roughly how many tokens at what speed: `progress_label`, from the agent's `Progress` hook), led by the step the request is on and its last action (`working_line`). `VOICE_VIA`, the `via` tag of the voice service's audit events.
+
+**Must not.** Write the log.
+
+### `config_migrate.py`
+
+**Owns.** The ordered steps that bring a config file from any past `schema_version` to the current one, run by `config.load` in memory; `SCHEMA_VERSION` is one more than the number of steps, and `tests/fixtures/config/v<N>.toml` keeps a file of each past version loading.
+
+**Must not.** Change what a key means without a step, or refuse a file only because it is older.
+
+### `config.py`
+
+**Owns.** `config.toml`: a validated, versioned pydantic schema. A save over a file of an older version keeps it once as `config.toml.v<N>.bak`; `jarvis update` saves the migrated file as its last step, once the restarted services answer (`finish_update`'s ready phase), so a rollback never meets it. `save(config, base=...)` writes only what the caller changed from `base`, on top of the file as it is now, with the read and the write under one lock (`.config.toml.lock` beside the file), so two commands saving at once keep each other's changes (a consent switch is never undone by a speed change).
+
+**Must not.** Accept an unknown key or a value with a control character, or save a whole snapshot over a file another command may have changed.

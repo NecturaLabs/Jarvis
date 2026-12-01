@@ -1,0 +1,47 @@
+# The chat window
+
+The detail behind [the architecture map](../architecture.md): what each module owns and must not do, in full. If it differs from the code, the code wins; please fix this page.
+
+## The chat window
+
+### `chat/app.py`
+
+**Owns.** The Textual window for `jarvis chat`, laid out like Claude Code's: typed requests to the window's own agent, its replies rendered as Markdown while they are written (`Hooks.draft`), steps shown by verbosity, a yes-or-no choice for questions about an action (with the first lines of what a write puts in under it, `Hooks.preview`), the todo panel (`TodoPanel`, Ctrl+T) and the picker for the model's own questions (`AskList`, `_AskView`: it waits behind a yes or no, its answers go to `Questions` and on to the request as `Hooks.notices`, or start one), the text pasted into the input passed on with the request so a long paste can be marked as outside data, Esc to stop a request, slash commands, the `/config` panel, the toolbar, and pictures attached as `[Image #N]` tags (Ctrl+V, a dropped file, `/image`). Words the voice service hands over (`take_handoff`, from `handoff.py`) join the running request or start one like typed words, marked "spoken"; audit events with `via` `voice` (the voice service's own work) show only with `[channels] shared` on (`Services.show_voice`, ADR 0030), and never a request heard in PC audio, its work or its reply.
+
+**Must not.** Trust log text; it shows it as plain characters (a reply's Markdown draws nothing on the terminal).
+
+### `chat/commands.py`
+
+**Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
+
+**Must not.** Run anything; the window does.
+
+### `chat/archive.py`
+
+**Owns.** `ChatArchive`: every chat conversation in `chat-archive/` under the state folder (0700; files 0600 through `write_atomic`, read back through `read_private`): the conversation as `Conversation.save` writes it, its log of the window's own audit events (`.log.jsonl`, only added to), and a small file with its name, times and request count, which is all the list and the cap read (a first-format file, with the log inside, is moved to this one when read). Written only once a request ended in it or it changed after it was kept, never while the agent works on it (the window defers to the request's worker, which archives a request the closing window stopped); listed newest first, resumed through the agent (`Agent.resume`, which keeps the provenance flags and resets what operations remember), capped at `chat.archive_keep` (0 deletes what is kept when the chat opens) and at `privacy.keep_days` since it was last written (`expire`, at each save; the one being written stays), deleted by `/forget all` (with the copies of a conversation that could not be read, `<file>.bad-<time>` or an earlier release's `<file>.unreadable-<time>`), which also forgets the conversation in the window; a delete that fails part way says how many conversations were gone (`ForgetError`) and the window says what was deleted.
+
+**Must not.** Load a conversation into the model itself, or keep more than `archive_keep`.
+
+### `chat/clipboard.py`
+
+**Owns.** `read`: what Ctrl+V pastes, from `wl-paste` with a fixed argument list (a picture type before text, then a copied file's address), within 20 MB and 3 s; a reader over either is stopped with its process group.
+
+**Must not.** Pass a media type the clipboard offered on to `wl-paste`, or read the clipboard without a key press.
+
+### `chat/settings.py`
+
+**Owns.** The `/config` screen, in the transcript's place, set as Claude Code's settings screen is: `SettingsPanel` with the sections (Chat, Mode, Voice, Listening, Safety, Tools) as tabs, a search line (typing anywhere filters every section) and `SettingList`, one line per setting (name, then only its value in an aligned column, `❯` on the selected one), and one footer for what the selected setting does, when a change applies (now, next chat, on close, or now and on close for `bypass_consent`, which the open chat's agent takes through `set_bypass_consent`) and, only while a change waits for it, that the voice service restarts when the screen closes. Enter or space turns an on-or-off setting over, opens a list of values for any other (Esc leaves it as it was), and ← → step the values; a text setting (the Persona tab: `Row.edit`) opens an input in place (Enter sends the text as `Edited`, Esc keeps the old text, and a refusal from the save is said in the footer with the field left open); a tool's setting moves on to the next stricter one. A `risky` setting asks before it is turned on (`Pending`: the same step again to the same value, or Enter; a step to another value asks about that one; Esc, moving away or another tab leaves it off) and is marked `⚠` beside its value while on. The keys that work now are the footer line's hint (`SettingsPanel.hint`).
+
+**Must not.** Save anything itself; the window and `cli` do, and audit it after the save.
+
+### `chat/history.py`
+
+**Owns.** `InputHistory`: the typed lines ↑ brings back, with what was pasted into each, kept 0600 in `chat-history` under the state folder.
+
+**Must not.** Keep more than `chat.history_size` lines.
+
+### `chat/widgets.py`
+
+**Owns.** The window's pieces: requests, replies (Textual's Markdown, set as Claude Code sets them: dashes for lists, numbers at the text's edge), steps, the multi-line input, the toolbar line (the PC's load at the left, the context meter at the right, fixed-width figures, whole items dropped to fit the width) and `footer_line` (the hint and the status that fit side by side), `PointerList` (the menus and choices, the highlighted row pointed at with `❯`), `TodoPanel` (the list as lines or one line) and `AskList` (the options of a question, number keys and space), `Chain` (calls of one tool in a row as one step that counts them and names their targets, with the newest result; every result listed with every detail; a call that asks first or a result that fails ends it and keeps its own row), and `PictureView`, a shown picture drawn by textual-image (kitty's graphics protocol, Sixel, or half cells), at most 64 cells wide and 24 rows tall.
+
+**Must not.** Choose colours other than the terminal's own, or draw on its black, which Omarchy's terminals make the background.
