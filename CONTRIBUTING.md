@@ -187,6 +187,10 @@ reviewable work in atomic commits. Contribute to the existing branch or pull req
 open a duplicate. CI must pass on a branch that is up to date with `dev`. Keep **Allow edits by maintainers**
 on so the maintainer can update it for you. Wait for the maintainer's approval before merging.
 
+A new feature area starts after the previous area's owner run in
+[docs/playbook/owner-runs.md](docs/playbook/owner-runs.md) is recorded or waived there: what is built stays
+ahead of what the owner has checked only by the area in progress.
+
 Security-sensitive areas (the policy engine, the confirmation flow, the Spotify login, the PC-operation tools
 and the web tools) get a security pass and a review before they merge; [CODEOWNERS](.github/CODEOWNERS) lists
 the paths.

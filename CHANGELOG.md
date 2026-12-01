@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `docs/playbook/owner-runs.md`: the owner's ten-minute checks in order (voice latency, wake feedback,
+  interruption, confirmation, then the hardware checks the roadmap lists as open), and a rule in CONTRIBUTING.md
+  that a new feature area starts after the previous area's run is recorded or waived.
 - The practices audit (`docs/playbook/practices-audit.md`) is now run at each release, has a result column so
   its last cell is always the date, and names the sources for voice experience, agent evaluation, coding-agent
   setup, retention and releases; the areas the 2026-12-01 audit covered carry that date.

@@ -14,6 +14,7 @@ here; `tools/check_docs.py` fails when one is not.
 | What Jarvis keeps on disk and what leaves the PC | [privacy.md](privacy.md) |
 | Why a decision was made | [adr/](adr/README.md) |
 | How to work on the project, and its traps | [playbook/](playbook/README.md) |
+| What only the owner can check on this PC, in order, and what is recorded | [playbook/owner-runs.md](playbook/owner-runs.md) |
 | When each project practice was last audited | [playbook/practices-audit.md](playbook/practices-audit.md) |
 | What Jarvis does at a lock, suspend, lost microphone or missing model drive | [playbook/session-transitions.md](playbook/session-transitions.md) |
 | The confirm key's checks with the owner, stopping a program among them | [playbook/confirm-key.md](playbook/confirm-key.md) |
