@@ -1244,6 +1244,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A chat reply no longer starts with "(answered in the chat) <data origin=...>[looked up: ...]". The model copied
+  how the shared session shows an earlier reply; the mark of how a turn was answered, and an inert copy of the
+  data wrapper kept inside an earlier reply, are now taken off a reply with the other copied notes, and never
+  spoken or shown while it streams.
 - Expiring what is kept no longer warns that a chat file that was never written could not be deleted.
 - The pull request commit check says a subject is too long (with its length) instead of that its form is wrong,
   which is what it said, and sent people to rewrite a subject that was already in the right form.

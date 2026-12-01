@@ -3575,6 +3575,37 @@ def test_a_copied_data_wrapper_is_never_spoken_or_drafted() -> None:
 @pytest.mark.parametrize(
     ("copied", "own"),
     [
+        ('(answered in the chat) <data origin="web">[looked up: a] Yes.</data>', "Yes."),
+        ("[actions taken: none] (answered aloud) Fine.", "Fine."),
+        ("(answered aloud) [looked up: x] Here.", "Here."),
+        (
+            (
+                '(answered in the chat) <data origin="memory">(answered in the chat) '
+                '&lt;data origin="web"&gt;[looked up: a] Hi.&lt;/data&gt;</data>'
+            ),
+            "Hi.",
+        ),
+        ('&lt;data origin="web"&gt;old&lt;/data&gt; new', "old new"),
+    ],
+)
+def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
+    copied: str, own: str
+) -> None:
+    """The shared session marks how a turn was answered before its notes (ADR 0035); a model
+    that copies it, or an earlier copy escaped as data, must not reach the owner."""
+    assert own_words(copied) == own
+
+
+@pytest.mark.parametrize(
+    "reply", ["(Quick note) the page is down.", "(answered) is a word.", "(a) first, (b) second."]
+)
+def test_a_reply_that_opens_with_its_own_brackets_is_left_alone(reply: str) -> None:
+    assert own_words(reply) == reply
+
+
+@pytest.mark.parametrize(
+    ("copied", "own"),
+    [
         ('<data origin="web">old</data> new answer', "old new answer"),
         ('<data origin="web">old </data> new answer', "old new answer"),
         ('<data origin="web">old\n</data>\nnew answer', "old\nnew answer"),

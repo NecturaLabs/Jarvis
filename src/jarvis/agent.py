@@ -24,6 +24,7 @@ from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import (
+    ANSWERED,
     CHARS_PER_TOKEN,
     NOTED,
     PRIVATE_ORIGINS,
@@ -382,11 +383,21 @@ _EDGES = "\"'\u201c\u201d\u2018)]"
 # notes, and the data wrapper of a reply that drew on outside text.
 _SENTENCE_STOP = re.compile(r"[.!?](?=\s|$)")
 _NOTE_OPEN = re.compile(r"\[(?:actions taken|looked up):", re.IGNORECASE)
-_NOTE_STARTS = ("[actions taken:", "[looked up:")
-_WRAPPER_OPEN = re.compile(r'<data origin="[a-z_]*">', re.IGNORECASE)
-_WRAPPER_START = re.compile(r"<(?:d(?:a(?:t(?:a)?)?)?)?$|<data\s[^>]*$", re.IGNORECASE)
+# How a turn of the shared session was answered (ADR 0035), which memory puts before the notes.
+_MARKS = tuple(f"({how})" for how in ANSWERED.values())
+_NOTE_STARTS = ("[actions taken:", "[looked up:", *_MARKS)
+# A wrapper opens as a tag, or as the same tag made inert (`memory._inert`) when an earlier copy
+# of one was kept inside a remembered reply's own data.
+_WRAPPER_OPEN = re.compile(r'(?:<|&lt;)data origin="[a-z_]*"(?:>|&gt;)', re.IGNORECASE)
+_WRAPPER_START = re.compile(
+    r"<(?:d(?:a(?:t(?:a)?)?)?)?$|<data\s[^>]*$|&(?:l(?:t(?:;(?:d(?:a(?:t(?:a)?)?)?)?)?)?)?$"
+    r"|&lt;data\s(?:(?!&gt;).)*$",
+    re.IGNORECASE,
+)
 _DATA_TAG = re.compile(
-    r"(?P<space>\s*)(?:(?P<open><data(?:\s[^>]*)?>)|</data>)(?P<after>\s*)", re.IGNORECASE
+    r"(?P<space>\s*)(?:(?P<open>(?:<data(?:\s[^>]*)?>|&lt;data(?:\s(?:(?!&gt;).)*)?&gt;))"
+    r"|</data>|&lt;/data&gt;)(?P<after>\s*)",
+    re.IGNORECASE,
 )
 # A tool call the model wrote into its text, which the server did not take as a call (Qwen's
 # XML form, or the tags round a JSON call): it never ran, so none of it is the reply.
@@ -560,6 +571,8 @@ def _copied_head(text: str, *, whole: bool) -> tuple[int, int, bool]:
         elif wrapper := _WRAPPER_OPEN.match(text, pos):
             wrappers += 1
             end = wrapper.end()
+        elif mark := next((m for m in _MARKS if text.startswith(m, pos)), None):
+            end = pos + len(mark)
         else:
             rest = text[pos:]
             starting = rest and (
@@ -597,8 +610,10 @@ def _without_closings(rest: str, wrappers: int) -> str:
 def own_words(reply: str) -> str:
     """Return a reply without what the model copied from how memory shows an earlier reply.
 
-    That is the notes before it and, round a reply that drew on outside text, the data wrapper:
-    its opening tag at the start and the closing tag that pairs with it, wherever that is.
+    That is the notes before it, the mark of how a turn of the shared session was answered and,
+    round a reply that drew on outside text, the data wrapper (or its inert copy from an earlier
+    reply kept as data): its opening tag at the start and the closing tag that pairs with it,
+    wherever that is.
     Only a reply that starts with them is changed: a tag further in is the reply's own words.
     """
     end, wrappers, _ = _copied_head(reply, whole=True)
@@ -971,7 +986,7 @@ class _ReplyStream:
         What memory's marks put round a reply is not spoken, and neither is a stock interjection
         before the answer: the same cut `_final` makes, so what is said starts the final reply.
         """
-        answer = _streamed_words(words) if words.startswith(("<", "[")) else words
+        answer = _streamed_words(words) if words.startswith(("<", "[", "(", "&")) else words
         if answer is None:
             return None  # it may yet turn out to be a note or a wrapper: wait for more
         if not self.spoken and may_lead(answer):

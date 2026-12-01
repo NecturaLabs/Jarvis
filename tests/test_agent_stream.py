@@ -308,6 +308,16 @@ def test_an_actions_note_the_model_copied_is_never_spoken() -> None:
     assert ear.heard == ["Paused.", "It was loud."]
 
 
+def test_an_answered_mark_the_model_copied_is_never_spoken_nor_shown() -> None:
+    copied = '(answered in the chat) <data origin="web">[looked up: a] Yes. She is.</data>'
+    model = ScriptedModel([_say(copied)])
+    ear = Ear(model)
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("is she american", ear.hooks()) == "Yes. She is."
+    assert ear.heard == ["Yes.", "She is."]
+
+
 def test_a_cancelled_request_stops_the_stream_and_keeps_only_what_was_said() -> None:
     reply = "First part. Second part. Third part."
     model = ScriptedModel([_call("no_action", {"reply": reply})])
