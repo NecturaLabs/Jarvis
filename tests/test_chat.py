@@ -1548,6 +1548,24 @@ def test_model_shows_the_mode_and_each_modes_model() -> None:
     _run(test, app)
 
 
+def test_a_command_meeting_a_settings_file_it_cannot_read_warns_and_the_chat_stays_open() -> None:
+    # A chat left open across an update meets a file written for newer code (an unknown section).
+    def unreadable() -> list[str]:
+        msg = "config.toml: 1 validation error for Config\nowner\n  Extra inputs are not permitted"
+        raise ConfigError(msg)
+
+    services = Services(model_report=unreadable, switch_model=lambda _to, _say, _only_if: "")
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/model")
+        await _until(pilot, lambda: _has(app, "reopen this chat"))
+        await _type(pilot, "/help")
+        await _until(pilot, lambda: _has(app, "/exit"))
+
+    _run(test, app)
+
+
 def test_the_model_menu_shows_each_models_name_and_use_whole_in_80_columns() -> None:
     longest = "Qwen3.8 Flash Next Coder 7"  # as long as a title gets (26)
     named = {"normal": "Qwen3.8 Flash Next", "coding": longest}

@@ -91,7 +91,7 @@ from jarvis.chat.widgets import (
     welcome,
     worked_line,
 )
-from jarvis.config import ChatConfig
+from jarvis.config import ChatConfig, ConfigError
 from jarvis.handoff import HandoffError, State
 from jarvis.memory import NOTED, STEERED
 from jarvis.paths import (
@@ -1614,7 +1614,17 @@ class ChatApp(App[None]):
             "/image": self._image_command,
             "/exit": lambda _a: self.exit(),
         }
-        handlers[command.name](argument.strip())
+        try:
+            handlers[command.name](argument.strip())
+        except ConfigError as exc:
+            # A command that reads the settings file meets one it cannot read: one written for
+            # a newer Jarvis while this window stayed open, or a bad edit. The chat stays open.
+            reason = str(exc).splitlines()[0]
+            self._note(
+                f"{command.name} could not read the settings ({reason}). If Jarvis was just "
+                "updated, reopen this chat; otherwise run jarvis doctor.",
+                "warn",
+            )
 
     def _help(self) -> None:
         grid = Table.grid(padding=(0, 2))
