@@ -1010,11 +1010,28 @@ def test_reddit_search_in_one_subreddit() -> None:
     assert net.seen[0].url.params["q"] == "site:reddit.com/r/Coffee kettle"
 
 
-def test_a_made_up_subreddit_name_is_refused() -> None:
+def test_a_subreddit_that_is_no_name_never_names_another_site() -> None:
     net = Net()
-    with pytest.raises(OperationError, match="not a subreddit"):
-        _run(_ops(net), "reddit_search", query="kettle", subreddit="x site:evil.example")
-    assert net.seen == []
+
+    result = _run(_ops(net), "reddit_search", query="kettle", subreddit="x site:evil.example")
+
+    assert net.seen[0].url.params["q"] == "site:reddit.com kettle x site evil example"
+    assert "is not a subreddit name, so all of Reddit was searched" in result.text
+
+
+def test_a_guessed_subreddit_too_long_for_a_name_widens_the_search_instead_of_failing() -> None:
+    # Regression: a guessed subreddit over 23 characters was refused before the tool ran, with no
+    # next step, and the model guessed six more names in one request.
+    net = Net()
+    guessed = "MapleStory private servers classic"
+
+    result = _run(_ops(net), "reddit_search", query="classic world", subreddit=guessed)
+
+    assert result.ok
+    assert net.seen[0].url.params["q"] == (
+        "site:reddit.com classic world MapleStory private servers classic"
+    )
+    assert "r/Coffee: Kettle scale?" in result.text
 
 
 def test_threads_are_still_listed_when_the_archive_is_down() -> None:

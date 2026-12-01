@@ -1331,6 +1331,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The chat shows nothing for the reply of a request Jarvis answered in silence ("be quiet"), instead of a bullet
   with nothing after it, in the remembered conversation and for a spoken request.
+- `reddit_search` no longer refuses a subreddit the model guessed from the topic: one that is not a subreddit's
+  name (too long, or a phrase) searches all of Reddit with its words added, and says so. A guessed name over
+  23 characters was refused with no next step, and the model guessed six more in one request.
 - A song whose melody barely moves (more than half of 12 or more notes on one pitch) is refused before it is
   sung, and the model is told to write one that rises and falls, so a song it cannot recall no longer drones.
 - Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse

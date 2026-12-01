@@ -58,6 +58,7 @@ NOON = 12
 WORTH_SAYING = 2  # degrees between the temperature and how it feels
 MAX_PLACE = 80
 MAX_QUERY = 200
+MAX_SUBREDDIT_WORDS = 100  # a guessed subreddit may be a phrase: its words widen the search
 MAX_URL = 2000
 MAX_POST_BODY = 600
 MAX_COMMENT = 300
@@ -827,14 +828,18 @@ class WebOps:
     def reddit_search(self, args: dict[str, Any]) -> Result:
         """Find Reddit threads about something, optionally in one subreddit.
 
-        Raises:
-            OperationError: the subreddit name is not valid, or the search failed.
+        A subreddit that is not a subreddit's name (one the model guessed from the topic) is not
+        refused, which had the model guess again and again: all of Reddit is searched with its
+        plain words added to the query, and the result says so. Only a valid name ever goes into
+        the search's `site:`, so no other site can be named through it.
         """
         query = str(args["query"])
         subreddit = str(args.get("subreddit", "")).strip().removeprefix("r/")
+        widened = ""
         if subreddit and not SUBREDDIT.fullmatch(subreddit):
-            msg = "that is not a subreddit name. Ask the owner which subreddit they mean."
-            raise OperationError(msg)
+            words = " ".join(re.findall(r"[A-Za-z0-9]+", subreddit))
+            widened = f"{subreddit!r} is not a subreddit name, so all of Reddit was searched. "
+            query, subreddit = f"{query} {words}".strip(), ""
         count = int(args.get("count", self._research.results))
         site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
         found: list[tuple[str, str, Hit]] = []
@@ -847,7 +852,7 @@ class WebOps:
             if len(found) >= count:
                 break
         if not found:
-            return Result("No Reddit threads were found.")
+            return Result(f"{widened}No Reddit threads were found.")
         with self._found.lock:
             first = self._found.listed_posts.add([post_id for post_id, _sub, _hit in found])
         try:
@@ -870,7 +875,7 @@ class WebOps:
             else:
                 line = f"{number}. {head} [post_id {post_id}]"
             lines.append(f"{line}\n   {hit.snippet}" if hit.snippet else line)
-        return Result(f"Reddit threads for {query!r}:\n" + "\n".join(lines), Origin.WEB)
+        return Result(f"{widened}Reddit threads for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def reddit_read(self, args: dict[str, Any]) -> Result:
         """Read a thread a recent reddit_search returned: the post and its top comments.
@@ -1091,7 +1096,7 @@ class WebOps:
                         "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
                         "subreddit": {
                             "type": "string",
-                            "maxLength": 23,
+                            "maxLength": MAX_SUBREDDIT_WORDS,
                             "description": "Only this subreddit, when the owner named one",
                         },
                         "count": _COUNT,
