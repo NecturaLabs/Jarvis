@@ -1,6 +1,8 @@
 """One session for the voice and the chat (ADR 0035): speaking is like dictating into the chat."""
 
+import fcntl
 import json
+import os
 import stat
 from typing import TYPE_CHECKING, Any, override
 
@@ -16,10 +18,10 @@ from jarvis.config import Config
 from jarvis.memory import Conversation, Turn, plain_words
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
-from jarvis.session import Session
+from jarvis.session import Session, SessionBusyError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 NO = Hooks(confirm=lambda _q: False)
@@ -204,3 +206,146 @@ def test_plain_words_drop_markdown_but_keep_the_words() -> None:
     reply: dict[str, Any] = {"text": "# Title\n- one\n- **two**\n| a | b |\n|---|---|"}
 
     assert plain_words(reply["text"]) == "Title. one. two. a, b"
+
+
+def test_a_turn_whose_write_failed_is_kept_and_written_with_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review: a failed save left a new revision in memory, so the next read took the file's
+    # older conversation over the turn that was never written.
+    path = tmp_path / "conversation.json"
+    model = ScriptedModel([say("One."), say("Two."), say("Three.")])
+    voice = _agent(model, path, "voice")
+    voice.handle("one", NO)
+    save = Conversation.save
+    failed: list[bool] = []
+
+    def full_disk(self: Conversation, target: Path) -> None:
+        if not failed:
+            failed.append(True)
+            raise OSError(28, "No space left on device")
+        save(self, target)
+
+    monkeypatch.setattr(Conversation, "save", full_disk)
+    voice.handle("two", NO)
+    voice.handle("three", NO)
+
+    assert [turn.request for turn in voice.memory.turns] == ["one", "two", "three"]
+    assert [turn.request for turn in _read(path)] == ["one", "two", "three"]
+
+
+def test_a_turn_not_written_while_the_file_was_busy_survives_the_other_sides_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "conversation.json"
+    voice = _agent(ScriptedModel([say("One."), say("Two."), say("Four.")]), path, "voice")
+    chat = _agent(ScriptedModel([say("Three.")]), path, "chat")
+    voice.handle("first", NO)
+    push = Session.push
+    held: list[bool] = []
+
+    def busy(self: Session, mine: Conversation, new: Sequence[Turn]) -> Conversation:
+        if self.channel == "voice" and not held:
+            held.append(True)
+            raise SessionBusyError(11, "busy")
+        return push(self, mine, new)
+
+    monkeypatch.setattr(Session, "push", busy)
+    voice.handle("second", NO)
+    chat.handle("chat question", NO)
+    voice.handle("fourth", NO)
+
+    assert [turn.request for turn in _read(path)] == ["first", "chat question", "second", "fourth"]
+
+
+def test_a_scheduled_request_is_kept_as_scheduled_not_as_said_by_the_owner(tmp_path: Path) -> None:
+    # Review: a job's words are the model's, written when it was added, not the owner's speech.
+    path = tmp_path / "conversation.json"
+    voice = _agent(ScriptedModel([say("Time to stretch.")]), path, "voice")
+    chat_model = ScriptedModel([say("A reminder ran.")])
+    chat = _agent(chat_model, path, "chat")
+
+    voice.handle("remind the owner to stretch", NO, scheduled=True)
+    chat.handle("what just happened?", NO)
+
+    seen = _said(chat_model)
+    assert "(said aloud) remind the owner to stretch" not in seen
+    assert "(a scheduled request ran) remind the owner to stretch" in seen
+
+
+def test_a_file_that_cannot_be_read_does_not_empty_the_conversation(tmp_path: Path) -> None:
+    # Review: the file set aside as unreadable left an empty conversation that was taken.
+    path = tmp_path / "conversation.json"
+    model = ScriptedModel([say("Hi, Sam."), say("Sam.")])
+    voice = _agent(model, path, "voice")
+    voice.handle("my name is Sam", NO)
+    path.chmod(0o644)  # not private: read as damaged and set aside
+    _agent(ScriptedModel([say("Hm.")]), path, "chat").handle("hello", NO)
+
+    voice.handle("what's my name?", NO)
+
+    assert "my name is Sam" in _said(model)
+    assert "my name is Sam" in [turn.request for turn in _read(path)]
+
+
+def _search() -> Operation:
+    return Operation(
+        "web_search",
+        "search",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: Result("A page's words.", Origin.WEB),
+        side_effect=False,
+    )
+
+
+def _act() -> Operation:
+    return Operation(
+        "act",
+        "act",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: Result("Done."),
+    )
+
+
+def test_a_page_read_by_voice_makes_an_action_in_the_chat_ask_first(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    voice = _agent(
+        ScriptedModel([call("web_search"), say("Found it.")]), path, "voice", [_search()]
+    )
+    chat = _agent(ScriptedModel([call("act"), say("Not done.")]), path, "chat", [_act()])
+    asked: list[str] = []
+
+    voice.handle("look it up", NO)
+    chat.handle("do what it says", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert asked
+
+
+def test_a_request_is_answered_while_the_other_side_holds_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.session.LOCK_WAIT_S", 0.05)
+    path = tmp_path / "conversation.json"
+    voice = _agent(ScriptedModel([say("Hi."), say("Again.")]), path, "voice")
+    fd = os.open(tmp_path / "conversation.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert voice.handle("hello", NO) == "Hi."
+    finally:
+        os.close(fd)
+
+    voice.handle("again", NO)
+
+    assert [turn.request for turn in _read(path)] == ["hello", "again"]
+
+
+def test_the_chats_conversation_is_carried_over_privately_and_not_left_behind() -> None:
+    chat_file = chat_memory_file()
+    chat_file.parent.mkdir(parents=True, exist_ok=True)
+    Conversation(100_000, turns=[Turn("earlier", "Earlier reply.")]).save(chat_file)
+
+    session = shared_turns(Config(), "chat", "s1")
+
+    assert session is not None
+    assert stat.S_IMODE(session.path.stat().st_mode) == 0o600
+    assert not chat_file.exists()

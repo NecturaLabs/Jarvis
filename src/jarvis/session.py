@@ -13,6 +13,12 @@ write (both answering at once), the write keeps the other's conversation and add
 turns after it, so no turn is lost; what this side condensed meanwhile is condensed again later.
 Forgetting replaces the file (`replace`). A request heard in PC audio keeps its own conversation
 in memory only (`Agent`), as before: it is never written here.
+
+A write that fails keeps the revision this side last read, so the turns it could not write are
+written with the next (`Agent._pull` keeps them over the other side's newer file). A file that is
+there but cannot be read is set aside and the conversation this side holds is written in its
+place; a side that holds none of the session yet (it has neither read nor written it) leaves the
+file to the side that does.
 """
 
 import contextlib
@@ -24,7 +30,9 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Literal
 
-from jarvis.memory import Conversation, Turn
+from jarvis.files import write_atomic
+from jarvis.memory import DAMAGED, Conversation, Turn, set_aside
+from jarvis.secretfile import read_private
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -38,6 +46,10 @@ log = logging.getLogger(__name__)
 
 class SessionBusyError(OSError):
     """The other process held the conversation's lock for longer than `LOCK_WAIT_S`."""
+
+
+class SessionUnreadableError(OSError):
+    """The file cannot be read, and this side holds none of the session to put in its place."""
 
 
 class Session:
@@ -88,16 +100,46 @@ class Session:
         with self._locked():
             self._write(mine)
 
+    def adopt(self, earlier: Path) -> None:
+        """Make the conversation saved in `earlier` the session, once, and remove `earlier`.
+
+        Nothing changes when the session already has a file. The copy is private from its first
+        byte and written under the lock, so the other side never reads it half made.
+        """
+        with self._locked():
+            if self._path.exists():
+                return
+            text = read_private(earlier)
+            if text is None:
+                return
+            write_atomic(self._path, text, mode=0o600)
+            earlier.unlink()
+
     def _newer(self, mine: Conversation) -> Conversation | None:
         shared = Conversation(mine.budget, mine.idle_s, reader=self._channel)
-        shared.load(self._path)
+        try:
+            shared.read(self._path)
+        except FileNotFoundError:
+            pass  # forgotten (`chat.resume = false`), or nothing said yet: an empty conversation
+        except DAMAGED as exc:
+            if not mine.revision:
+                msg = "the shared conversation cannot be read"
+                raise SessionUnreadableError(errno.EIO, msg) from exc
+            log.warning("the shared conversation could not be read (%s); writing this side's", exc)
+            set_aside(self._path)
+            self._write(mine)
+            return None
         if shared.revision == mine.revision:
             return None
         return shared
 
     def _write(self, conversation: Conversation) -> None:
-        conversation.revision = secrets.token_hex(8)
-        conversation.save(self._path)
+        before, conversation.revision = conversation.revision, secrets.token_hex(8)
+        try:
+            conversation.save(self._path)
+        except BaseException:
+            conversation.revision = before  # not written: the next read must not take it as read
+            raise
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[None]:

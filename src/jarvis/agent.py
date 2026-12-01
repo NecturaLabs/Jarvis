@@ -1764,7 +1764,8 @@ class Agent:
         self._mode: str = "normal"
         self._switched = False  # this request already moved to another mode
         self._spoken = False  # the request in flight was handed over from speech
-        self._noted = ""  # ... or began with Jarvis's own note of an answer
+        # ... or began with Jarvis's own note of an answer, or is a job the owner set up earlier
+        self._noted, self._scheduled = "", False
         self._ends = 0.0  # when the request in flight runs out of time
         self._shared_pictures = False  # the request in flight came with pictures
         self._shared = shared  # the conversation kept with the other channel, if any
@@ -1950,8 +1951,7 @@ class Agent:
             return False
         memory.fold(folded, summary)
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
-        self._save_memory()
-        return True
+        return self._save_memory()  # the other side's newer conversation took the fold's place
 
     def _summarize(self, folded: list[Turn]) -> str | None:
         """Ask the model for a summary of the old summary and `folded`; None when it fails."""
@@ -2039,10 +2039,17 @@ class Agent:
             return
         if theirs is None:
             return
+        unwritten = self._unwritten()  # a write that failed: they go after the other side's
         theirs.budget = self._memory.budget
-        self._memory = theirs
         self._pulled = {id(turn): turn for turn in theirs.turns}
+        for turn in unwritten:
+            theirs.add(turn)
+        self._memory = theirs
         self._audit.record("conversation_read", turns=len(theirs.turns))
+
+    def _unwritten(self) -> list[Turn]:
+        """Return the turns of this side's conversation the shared file does not have yet."""
+        return [turn for turn in self._memory.turns if id(turn) not in self._pulled]
 
     def _replace_shared(self) -> None:
         """Write this side's conversation over the shared one (forgotten, or resumed)."""
@@ -2121,32 +2128,38 @@ class Agent:
             f"({before:,} to {after:,} tokens)."
         )
 
-    def _save_memory(self) -> None:
+    def _save_memory(self) -> bool:
+        """Save the conversation; False when the shared one's other side replaced it meanwhile."""
         if self._shared is not None:
-            self._push(self._shared)
-            return
-        if self._memory_file is None:
-            return
-        try:
-            self._memory.save(self._memory_file)
-        except OSError as exc:
-            log.warning("the conversation could not be saved: %s", exc)
+            return self._push(self._shared)
+        if self._memory_file is not None:
+            try:
+                self._memory.save(self._memory_file)
+            except OSError as exc:
+                log.warning("the conversation could not be saved: %s", exc)
+        return True
 
-    def _push(self, shared: Session) -> None:
-        """Write the conversation to the shared file, with the other side's turns kept."""
+    def _push(self, shared: Session) -> bool:
+        """Write the conversation to the shared file, with the other side's turns kept.
+
+        Return False when the other side's conversation took this one's place (it wrote
+        meanwhile), so what this side changed but its new turns is gone.
+        """
         if self._settling:
-            return
-        new = [turn for turn in self._memory.turns if id(turn) not in self._pulled]
+            return True
+        new = self._unwritten()
         try:
             written = shared.push(self._memory, new)
         except OSError as exc:
             log.warning("the shared conversation could not be written: %s", exc)
-            return
-        if written is not self._memory:
-            written.budget = self._memory.budget
-            self._memory = written
-            self._audit.record("conversation_merged", turns=len(new))
+            return True
         self._pulled = {id(turn): turn for turn in written.turns}
+        if written is self._memory:
+            return True
+        written.budget = self._memory.budget
+        self._memory = written
+        self._audit.record("conversation_merged", turns=len(new))
+        return False
 
     def _remember(self, text: str, reply: str, turn: _Turn, work: list[dict[str, Any]]) -> Turn:
         """Keep a finished or stopped request, its reply and its kept `work` in the conversation.
@@ -2183,9 +2196,15 @@ class Agent:
         return self._memory.turns[-1]
 
     def _said(self) -> str:
-        """Return how the owner made the request in flight, in the shared conversation."""
-        if self._shared is None:
+        """Return how the request in flight was made, in the shared conversation.
+
+        A scheduled request is marked as one; one begun by Jarvis's own note is marked by the
+        note itself, never as words the owner said or typed.
+        """
+        if self._shared is None or self._noted:
             return ""
+        if self._scheduled:
+            return "scheduled"
         return "voice" if self._spoken else self._shared.channel
 
     def _remember_call(self, text: str, reply: str, turn: _Turn) -> None:
@@ -2271,6 +2290,7 @@ class Agent:
         foreign = origin not in TRUSTED_ORIGINS
         self._spoken = spoken
         self._noted = noted
+        self._scheduled = scheduled
         text = f"{NOTED} {text}" if noted else text
         handed_over = foreign or bool(steered_by) or scheduled or noted
         if noted and not (foreign or steered_by or scheduled):
@@ -2984,7 +3004,9 @@ class Agent:
         dropped = memory.drop_to_fit()
         memory.budget = self._memory_budget()
         self._audit.record("memory_trimmed", turns=dropped)
-        if not turn.foreign:
+        if not turn.foreign and self._shared is None:
+            # The shared conversation is written once the request is done: written now, the
+            # other side's newer one could take the trimmed one's place under the retry.
             self._save_memory()
         return True
 

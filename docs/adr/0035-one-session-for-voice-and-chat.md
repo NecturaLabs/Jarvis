@@ -33,14 +33,21 @@ with speech entering turns like typing, and facts that must outlive it kept apar
   side wrote it since (each save carries a new revision), and writes its conversation back after the request,
   under the lock. When the other side wrote in between (both answered at once), the write keeps the other's
   conversation and adds this side's new turns after it, so no turn is lost; what this side condensed meanwhile
-  is condensed again later. Claude Code's own documentation names two processes writing one transcript as a way
+  is condensed again later. A write that fails (a full disk, the lock held past 2 s) leaves the turns it could
+  not write in this side's conversation, and the next read keeps them after the other side's newer turns, so
+  they are written with the next request. A file that is there but cannot be read is set aside, and the side
+  that holds the session writes its conversation in its place; a side that holds none of it yet (a chat window
+  just opened) writes nothing over it. Claude Code's own documentation names two processes writing one transcript as a way
   to lose messages; the lock and the revision are what keep that from happening here. A single writer (the chat
   window sending its words to the voice service) was weighed and left: the chat's tools, coding mode, pictures
   and browser live in its own process.
 - **Speech is dictation into the session.** Each turn records how the owner made the request (`said`) and how
   it was answered (`answered`); the model reads "(said aloud)" or "(typed in the chat)" before a request and
   "(answered aloud)" or "(answered in the chat)" before a reply, and a reply written in the chat reaches the
-  voice's model as plain words, so it keeps to its spoken register.
+  voice's model as plain words, so it keeps to its spoken register. A scheduled request is kept as "(a
+  scheduled request ran)", since its words are the model's, written when the job was added, and a request
+  begun by Jarvis's own note carries only that note: neither reads as the owner's words. This replaces ADR
+  0030's rule that a scheduled request was never shared: in one session, what a job did is part of the talk.
 - **The session has no idle reset.** As in a chat, the conversation lasts until the owner clears it
   (`forget_conversation`, `/clear`, which clear it for both) and is condensed as it grows; `agent.memory_idle_s`
   applies only with sharing off. A chat window started with `chat.resume = false` starts a new session.
@@ -51,7 +58,9 @@ with speech entering turns like typing, and facts that must outlive it kept apar
   chat (`chat_hand_off`, ADR 0028) is not kept, since the chat keeps those words as said aloud.
 - **What must outlive a session** (the owner's name, a standing instruction) is kept apart from it, as the
   owner's notes (`remember`), read into every request's instructions.
-- The first time, the chat's saved conversation becomes the session, and the old turns file is removed.
+- The first time, the chat's saved conversation becomes the session (copied privately under the lock) and is
+  removed, with the old turns file, so no second copy of the talk outlives a clear. With sharing off later, the
+  chat starts a new conversation of its own.
 
 ## Consequences
 
@@ -59,4 +68,11 @@ with speech entering turns like typing, and facts that must outlive it kept apar
 - A long session costs both channels: its summary and newest turns fill each one's `memory_tokens`, and the
   channel with the smaller budget condenses the session for both.
 - Two requests at the same moment cost the slower one its own condensing, not its turn.
-- Clearing the conversation by voice clears what the chat window remembers too, and the other way round.
+- Clearing the conversation by voice clears what the chat window remembers too, and the other way round. A
+  request already in flight when the other side clears it is still kept, after the clear.
+- Every chat window opened while sharing is on is part of the one session, not only the first; one opened with
+  `chat.resume = false` starts a new session for all of them and the voice.
+- With no idle reset, the marks for outside text and private file text in the session (a page read, a file
+  shown) stay until the turns holding them are dropped or the session is cleared: while they last, an action
+  needs a yes where the voice used to forget them after 15 minutes. Safe, but a clear (`forget_conversation`)
+  is how to end it sooner.

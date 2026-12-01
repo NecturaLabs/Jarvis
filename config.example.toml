@@ -35,10 +35,11 @@ temperature = 0.2
 # each answer the model writes; memory_tokens is the room the conversation may take of the model's
 # context (older turns are summarized to stay within it); memory_idle_s forgets it after that long
 # without a request (0: never), only with [channels] shared off: shared, the voice and the chat keep
-# one session that lasts until you clear it. memory_detail is what later requests keep of one: "condensed" (its request, reply,
-# actions and look-ups) or "full" (also its tool calls and results; the chat's default). thinking is how hard the model thinks at the start of each request;
-# it may raise that itself for the rest of a request, up to thinking_max (set it equal to thinking
-# to never raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
+# one session that lasts until you clear it. memory_detail is what later requests keep of one:
+# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results;
+# the chat's default). thinking is how hard the model thinks at the start of each request; it may
+# raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
+# raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
 max_steps = 8
 max_tool_calls = 12

@@ -52,7 +52,9 @@ _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
 # Results that may hold the owner's own data: the turn is marked private, so text that leaves the PC
 # waits for a yes. A shell command's output can be any file the owner's user can read, and PC audio
 # heard for the owner (`pc_audio_listen`) what people said in a call.
-HOW = {"voice": "said aloud", "chat": "typed in the chat"}  # how the owner made a request
+# How a request of the shared conversation was made: by the owner aloud or in the chat, or by a job
+# the owner set up earlier, whose words the model wrote then (never the owner's own).
+HOW = {"voice": "said aloud", "chat": "typed in the chat", "scheduled": "a scheduled request ran"}
 ANSWERED = {"voice": "answered aloud", "chat": "answered in the chat"}  # how it was answered
 _MD_FENCE = re.compile(r"^[ \t]*(?:```|~~~).*$", re.MULTILINE)
 _MD_TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{2,}.*$", re.MULTILINE)
@@ -370,19 +372,30 @@ class Conversation:
         """Read a conversation saved by `save`; return whether one was read.
 
         A missing, unreadable or foreign file, or one nested too deep to read, leaves the
-        conversation empty.
+        conversation empty; a file that is there but cannot be read is set aside.
         """
         try:
-            saved = _read(path)
+            return self.read(path)
         except FileNotFoundError:
             return False
-        except (OSError, ValueError, TypeError, RecursionError) as exc:
+        except DAMAGED as exc:
             log.warning("the saved conversation could not be read: %s", exc)
-            _set_aside(path)
+            set_aside(path)
             return False
+
+    def read(self, path: Path) -> bool:
+        """Read a conversation saved by `save`; return whether it holds anything.
+
+        A missing file raises `FileNotFoundError`; one that cannot be read, is not private or is
+        not a saved conversation of this version raises one of `DAMAGED`.
+
+        Raises:
+            ValueError: the file is not a saved conversation of this version.
+        """
+        saved = _read(path)
         if saved is None:
-            _set_aside(path)
-            return False
+            msg = f"{path} is not a saved conversation of this version"
+            raise ValueError(msg)
         turns, summary, (summary_outside, summary_private), saved_at, revision = saved
         for turn in turns:
             turn.at = 0.0  # a time since an earlier boot: older than anything said since
@@ -392,7 +405,11 @@ class Conversation:
         return bool(turns or summary)
 
 
-def _set_aside(path: Path) -> None:
+# What reading a saved conversation raises when the file is there but cannot be used.
+DAMAGED = (OSError, ValueError, TypeError, RecursionError)
+
+
+def set_aside(path: Path) -> None:
     """Rename a saved conversation that cannot be read, so the next save does not replace it."""
     aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%dT%H%M%S')}")
     try:
