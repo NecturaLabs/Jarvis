@@ -4616,7 +4616,9 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
     assert pin(config.AudioConfig(), model) is None
     with caplog.at_level(logging.WARNING, logger="jarvis.cli"):
         assert pin(config.AudioConfig(transcribe_pin=True), None) is None
-    assert pin(config.AudioConfig(transcribe_pin=True), model) is None
+    pinner = pin(config.AudioConfig(transcribe_pin=True), model)
+    assert pinner is not None
+    pinner.release()  # waits for the pin, taken on its own thread
 
     assert pinned == [model]
     assert any("cannot tell" in r.getMessage() for r in caplog.records)

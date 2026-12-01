@@ -241,7 +241,9 @@ line played, a progress line included, and first words the answer's own. `stt_ea
 transcript was made early: with `audio.transcribe_early`, `capture_utterance` tells `EarlyTranscript` of each
 0.3 s pause in a request, `EarlyTranscript` transcribes the speech so far on a thread (one at a time), and the
 request uses that transcript only when it ended on the silence of that same pause; otherwise the run
-is waited out and dropped and the request is transcribed as before, so it has one transcript.
+is waited out and dropped and the request is transcribed as before, so it has one transcript. A
+yes-or-no answer also waits for a run still going, and the follow-up window starts none for speech
+it would drop.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
@@ -352,6 +354,7 @@ Threads in the `jarvis run` process:
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
 | `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript. |
+| `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
 | `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
 | Short-lived | A model prewarm on each wake (it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime, the "waking up" lines (`jarvis-waking` and a timer). |

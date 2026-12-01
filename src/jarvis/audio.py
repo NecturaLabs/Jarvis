@@ -1733,7 +1733,11 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
         if not stat.S_ISREG(info.st_mode) or size <= 0:
             log.warning("audio.transcribe_pin: %s is not a file with data", path)
             return None
-        c = libc or _c_library()
+        try:
+            c = libc or _c_library()
+        except (OSError, AttributeError) as exc:  # no C library, or one without these calls
+            log.warning("audio.transcribe_pin: cannot reach the C library: %s", exc)
+            return None
         address = c.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
         if address is None or address == _MAP_FAILED:
             log.warning(
@@ -1755,6 +1759,34 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
         os.close(fd)
     log.info("holding the speech model in memory (%d MiB)", size >> 20)
     return PinnedFile(path, size, address, c)
+
+
+class PinOnThread:
+    """Pins a file (`pin_into_memory`) on a thread of its own: a start never waits for the disk."""
+
+    def __init__(self, path: Path, pin: Callable[[Path], PinnedFile | None] | None = None) -> None:
+        """Pin `path` once `start` is called; `pin` replaces `pin_into_memory` in tests."""
+        super().__init__()
+        self._path = path
+        self._pin = pin or pin_into_memory
+        self._pinned: PinnedFile | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Start pinning the file."""
+        self._thread = threading.Thread(target=self._run, name="jarvis-speech-pin", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        self._pinned = self._pin(self._path)
+
+    def release(self) -> None:
+        """Wait for the pin to be taken, then let the file go."""
+        if self._thread is not None:
+            self._thread.join()
+        if self._pinned is not None:
+            self._pinned.release()
+            self._pinned = None
 
 
 class FileWarmer:

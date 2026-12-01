@@ -2678,3 +2678,40 @@ def test_only_a_file_with_data_is_pinned(tmp_path: Path, kind: str) -> None:
         target.write_bytes(b"")
 
     assert audio_module.pin_into_memory(target) is None
+
+
+class _UnmappableLibc(_RefusingLibc):
+    @override
+    def mmap(self, *_args: object) -> int:
+        self.calls.append("mmap")
+        return audio_module._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
+
+
+def test_a_file_that_cannot_be_mapped_is_not_locked(tmp_path: Path) -> None:
+    model = tmp_path / "model.bin"
+    model.write_bytes(b"\x01" * 100)
+    libc = _UnmappableLibc()
+
+    assert audio_module.pin_into_memory(model, libc) is None
+    assert libc.calls == ["mmap"]
+    assert libc.unmapped == []
+
+
+def test_pinning_on_a_thread_releases_what_it_pinned(tmp_path: Path) -> None:
+    released: list[bool] = []
+
+    class Pinned:
+        def __init__(self) -> None:
+            super().__init__()
+            self.times = 0
+
+        def release(self) -> None:
+            self.times += 1
+            released.append(True)
+
+    pinner = audio_module.PinOnThread(tmp_path / "model.bin", lambda _path: Pinned())  # pyright: ignore[reportArgumentType] - a stand-in with release()
+    pinner.start()
+    pinner.release()
+    pinner.release()  # once only
+
+    assert released == [True]

@@ -6132,3 +6132,64 @@ def test_an_early_run_from_a_dropped_capture_is_never_used_for_the_next_one() ->
     release.set()
 
     assert early.take(request) is None
+
+
+@pytest.mark.parametrize("reason", ["length cap", "stream ended"])
+def test_an_early_transcript_is_not_used_for_a_request_that_did_not_end_on_silence(
+    reason: str,
+) -> None:
+    early = voice.EarlyTranscript(lambda _samples: "heard only the first part")
+    start = np.concatenate([SPEECH] * 3)
+    full = np.concatenate([SPEECH] * 6)  # speech went on after the pause and was cut off
+    early.begin(0.0)
+    early.pause(start, 0.3)
+    early.settle(voice.Utterance(full, reason, 0.5))
+
+    assert early.take(full) is None
+
+
+def test_speech_that_will_be_dropped_from_the_follow_up_window_is_not_transcribed_early() -> None:
+    lengths: list[int] = []
+    dictating = [False]
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        return "pause the music"
+
+    cfg = EARLY.model_copy(update={"follow_up_s": 3.0})
+    agent = Agent()
+    mic = Mic(
+        WAKE,
+        *[SPEECH] * 3,
+        *END,
+        until(lambda: bool(agent.calls)),
+        lambda: dictating.__setitem__(0, True),  # the owner starts dictating in the window
+        *[SPEECH] * 5,
+        *END,
+    )
+
+    _run(
+        _loop(agent, mic, Speaker(), cfg=cfg, transcribe=transcribe, dictating=lambda: dictating[0])
+    )
+
+    assert len(agent.calls) == 1
+    assert len(lengths) == 1  # only the first request was transcribed
+
+
+def test_a_yes_or_no_answer_waits_for_an_early_run_still_going() -> None:
+    release = threading.Event()
+    done: list[str] = []
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        release.wait(WAIT_S)
+        done.append("early")
+        return "never taken"
+
+    early = voice.EarlyTranscript(transcribe)
+    early.begin(0.0)
+    early.pause(np.concatenate([SPEECH] * 3), 0.3)
+    threading.Timer(0.05, release.set).start()
+
+    early.wait_out()
+
+    assert done == ["early"]
