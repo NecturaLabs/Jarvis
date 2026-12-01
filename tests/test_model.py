@@ -1062,7 +1062,7 @@ def test_thinking_asks_for_its_effort_and_cap_and_keeps_the_replys_room() -> Non
     assert "chat_template_kwargs" not in body
 
 
-def test_streamed_thinking_is_passed_on_without_its_words_and_is_not_part_of_the_answer() -> None:
+def test_streamed_thinking_is_passed_on_without_its_words_and_kept_apart_from_the_answer() -> None:
     events = (
         _chunk({"reasoning_content": "The owner wants the music paused."}),
         _chunk({"content": "Paused it."}),
@@ -1080,7 +1080,8 @@ def test_streamed_thinking_is_passed_on_without_its_words_and_is_not_part_of_the
     thought = len("The owner wants the music paused.")
     assert pieces == [Delta(thinking=True, thought=thought), Delta(text="Paused it.")]
     assert reply["content"] == "Paused it."
-    assert "reasoning_content" not in reply
+    # Kept apart from the answer, for the session's transcript only (ADR 0036).
+    assert reply["reasoning_content"] == "The owner wants the music paused."
 
 
 def _bearer(token: str) -> str:

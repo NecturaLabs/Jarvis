@@ -38,6 +38,7 @@ from jarvis.memory import (
     expire_outside,
     set_aside,
 )
+from jarvis.transcript import new_session_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -126,6 +127,22 @@ class Session:
                 mine = theirs
             self._write(mine)
             return mine
+
+    def claim(self, mine: Conversation) -> bool:
+        """Give `mine` a transcript session id when it has none, and write it at once (ADR 0036).
+
+        Done under the lock, so two sides starting a conversation together agree on one id: the
+        second finds the file changed. Return False, writing nothing, when the other side wrote
+        since `mine` was read: read it again (`pull`), then claim again.
+        """
+        with self._locked():
+            theirs = self._newer(mine)
+            if theirs is not None and theirs is not mine:
+                return False
+            if not mine.session:
+                mine.session = new_session_id()
+                self._write(mine)
+            return True
 
     def replace(self, mine: Conversation) -> None:
         """Write `mine` over whatever the file holds (forgetting, a conversation resumed)."""

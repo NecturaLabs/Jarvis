@@ -44,3 +44,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted |
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
 | [0035](0035-one-session-for-voice-and-chat.md) | One session for voice and chat: one conversation file both keep, speech like dictation into the chat, no idle reset (supersedes the sharing of 0030) | accepted |
+| [0036](0036-session-transcripts.md) | Session transcripts kept whole, as Claude Code keeps them, and searchable by Jarvis | accepted; amended 2026-12-01: one session per request, no PC audio kept, tokens masked, owner-only search |
+| [0037](0037-memory-across-sessions.md) | Memory across sessions: an index of earlier sessions in the prompt, then search (claude-mem not used as is) | accepted; amended 2026-12-01: owner's own requests and words only, fixed for a conversation |

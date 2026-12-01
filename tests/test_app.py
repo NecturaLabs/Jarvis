@@ -76,6 +76,7 @@ from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
+from jarvis.transcript import Transcript
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -1648,3 +1649,23 @@ def test_the_audit_log_keeps_words_as_the_privacy_setting_says(words: str, *, ke
     log = paths.audit_file().read_text(encoding="ascii")
     assert ("remember the milk" in log) is kept
     assert ("text_sha256" in log) is not kept
+
+
+def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of the transcripts: nothing showed `build` wiring the transcript and the index.
+    ensure_api_key(strata_key_file())
+    earlier = "20261130-090000-aaaaaa"
+    Transcript(paths.transcripts_dir(), "chat").user(
+        earlier, "x", origin="owner_speech", words="plan the garden beds"
+    )
+    jarvis = build(Config(), via="chat")
+    model = ScriptedModel([say("Done.")])
+    monkeypatch.setattr(jarvis.agent, "_model", model)
+
+    jarvis.agent.handle("hello", Hooks(confirm=lambda _q: False))
+
+    assert "plan the garden beds" in str(model.seen[0][0]["content"])
+    files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}
+    assert files == {earlier, jarvis.agent.memory.session}

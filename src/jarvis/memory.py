@@ -35,6 +35,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private
 from jarvis.statefile import StateFile
+from jarvis.transcript import SESSION_ID
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,7 +71,9 @@ _MD_TABLE_ROW = re.compile(r"^[ \t]*\|(.+?)\|?[ \t]*$", re.MULTILINE)
 _MD_LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}|[-*+]|\d+[.)]|>)\s+", re.MULTILINE)
 _MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MD_EMPHASIS = re.compile(r"(\*{1,3}|`+|(?<!\w)_{1,3})(\S(?:.*?\S)?)\1(?!\w)")
-PRIVATE_ORIGINS = frozenset({Origin.FILE, Origin.SHELL, Origin.PC_AUDIO})
+# Text that stays on the PC. An earlier session's transcript (`transcript`) can also hold a page's
+# or a caller's words, so it is outside text too (`agent.OWNERS_DATA` leaves it out).
+PRIVATE_ORIGINS = frozenset({Origin.FILE, Origin.SHELL, Origin.PC_AUDIO, Origin.TRANSCRIPT})
 
 
 def tokens(text: str) -> int:
@@ -137,6 +140,7 @@ class Turn:
     work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     said: str = ""
     answered: str = ""
+    when: float = 0.0  # wall-clock time it was kept (epoch seconds); 0 for one kept before that
     # Names the turn in the shared file across both processes (`fingerprint`); not compared.
     uid: str = field(default_factory=lambda: secrets.token_hex(8), compare=False)
 
@@ -226,6 +230,7 @@ class Conversation:
     reader: str = ""  # the channel reading it: a chat reply reaches the voice as plain words
     views: dict[str, View] = field(default_factory=dict[str, View])  # each channel's own summary
     budgets: dict[str, int] = field(default_factory=dict[str, int])  # each channel's own budget
+    session: str = ""  # the session's transcript id (ADR 0036); a new one after it is forgotten
 
     def expire(self, now: float) -> bool:
         """Forget everything after a long silence; return whether something was forgotten."""
@@ -242,6 +247,7 @@ class Conversation:
         self.summary_outside = False
         self.summary_private = False
         self.views.clear()
+        self.session = ""
 
     def adopt(self, other: Conversation) -> None:
         """Take over `other`'s turns, summary and marks: a rebuilt agent remembers the talk."""
@@ -250,6 +256,7 @@ class Conversation:
         self.last, self.saved_at = other.last, other.saved_at
         self.revision, self.reader = other.revision, other.reader
         self.views, self.budgets = dict(other.views), dict(other.budgets)
+        self.session = other.session
 
     def add(self, turn: Turn) -> None:
         """Remember one finished turn."""
@@ -410,6 +417,7 @@ class Conversation:
             "turns": [asdict(turn) for turn in self.turns],
             "views": {name: asdict(view) for name, view in self.views.items()},
             "budgets": self.budgets,
+            "session": self.session,
         }
         conversation_file(path).write(data, ensure_ascii=False)
 
@@ -448,6 +456,7 @@ class Conversation:
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.revision = saved_at, 0.0, revision
         self.views, self.budgets = saved.views, saved.budgets
+        self.session = saved.session
         return bool(turns or summary)
 
 
@@ -549,6 +558,7 @@ class _Saved:
     head: tuple[list[Turn], str, tuple[bool, bool], float, str]
     views: dict[str, View]
     budgets: dict[str, int]
+    session: str = ""
 
 
 def _read(path: Path) -> _Saved | None:
@@ -577,6 +587,7 @@ def _read(path: Path) -> _Saved | None:
             work=_work(t.get("work")),
             said=channel_name(t.get("said")),
             answered=channel_name(t.get("answered")),
+            when=_when(t.get("when")),
             uid=_uid(t.get("uid")),
         )
         for t in objs(data.get("turns"))
@@ -608,7 +619,23 @@ def _read(path: Path) -> _Saved | None:
         and not isinstance(value, bool)
         and 0 < value <= MAX_SAVED_BUDGET
     }
-    return _Saved((turns, str(data.get("summary", "")), marks, saved_at, revision), views, budgets)
+    session = data.get("session")
+    return _Saved(
+        (turns, str(data.get("summary", "")), marks, saved_at, revision),
+        views,
+        budgets,
+        session if isinstance(session, str) and SESSION_ID.fullmatch(session) else "",
+    )
+
+
+LATEST_WHEN = 1e11  # epoch seconds past any real save (the year 5138)
+
+
+def _when(value: object) -> float:
+    """Return a saved turn's wall-clock time, or 0 for none or anything that is not one."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return 0.0
+    return float(value) if 0 < value < LATEST_WHEN else 0.0
 
 
 def _uid(value: object) -> str:

@@ -50,7 +50,7 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig, ConfigError, FilesConfig
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
 from jarvis.operations import Notice, Registry
-from jarvis.paths import acp_sessions_dir
+from jarvis.paths import acp_sessions_dir, transcripts_dir
 from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
@@ -3339,6 +3339,22 @@ def test_forget_all_with_the_archive_off_still_deletes_the_kept_t3_code_sessions
     _run(test, app)
     assert [p.name for p in kept.iterdir()] == [FORGOTTEN]  # no session, only when it forgot
     assert session.memory.turns == []
+
+
+def test_forget_all_deletes_the_session_transcripts() -> None:
+    folder = transcripts_dir()
+    folder.mkdir(parents=True)
+    (folder / "20261130-090000-aaaaaa.jsonl").write_text("{}\n", encoding="utf-8")
+    session = FakeSession()
+    session.memory.add(Turn("forget me", "Gone.", "", "", 1.0))
+    app = _app(session=session)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "Deleted 1 session transcript"))
+
+    _run(test, app)
+    assert list(folder.glob("*.jsonl")) == []
 
 
 def test_forget_all_with_the_archive_off_and_nothing_kept_says_so() -> None:

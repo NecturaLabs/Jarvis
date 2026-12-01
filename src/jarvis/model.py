@@ -276,6 +276,7 @@ class _Assembly:
     """An answer put together from its streamed pieces, in the shape of a whole answer."""
 
     content: str = ""
+    thinking: str = ""  # the model's thinking, kept for the transcript, never spoken or shown
     calls: dict[int, dict[str, Any]] = field(default_factory=dict[int, dict[str, Any]])
     finish_reason: str = ""
     usage: dict[str, Any] = field(default_factory=dict[str, Any])
@@ -285,6 +286,7 @@ class _Assembly:
         pieces: list[Delta] = []
         thought = delta.get("reasoning_content")
         if isinstance(thought, str) and thought:
+            self.thinking += thought
             pieces.append(Delta(thinking=True, thought=len(thought)))
         text = delta.get("content")
         if isinstance(text, str) and text:
@@ -312,6 +314,8 @@ class _Assembly:
 
     def message(self) -> dict[str, Any]:
         message: dict[str, Any] = {"role": "assistant", "content": self.content}
+        if self.thinking:
+            message["reasoning_content"] = self.thinking
         if self.calls:
             message["tool_calls"] = [self.calls[i] for i in sorted(self.calls)]
         if self.finish_reason:

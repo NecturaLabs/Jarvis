@@ -93,6 +93,7 @@ from jarvis.ratelimit import ActionRate
 from jarvis.shortcuts import Reach, Shortcut
 from jarvis.sing.ops import SingOps
 from jarvis.speechlang import STATUS_LINES
+from jarvis.transcript import Transcript
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -4397,6 +4398,24 @@ def test_the_bypass_floor_counts_what_pc_audio_carried_as_outside_text() -> None
     assert len(asked) == 1
 
 
+def test_the_bypass_floor_counts_text_read_back_from_a_transcript_as_private_and_outside() -> None:
+    # An earlier session can hold a page's or a caller's words: what a search of it gives back
+    # arms the floor alone, as file text and outside text would together.
+    counter = Counter()
+    asked: list[str] = []
+    ops = [
+        counter.op("recall", origin=Origin.TRANSCRIPT, side_effect=False),
+        counter.op("search", side_effect=False, outbound=True),
+    ]
+    calls = [_call("recall"), _call("search", call_id="c2")]
+    agent, _ = _bypassing(ScriptedModel([*calls, _say("Done.")]), ops, floor=True)
+
+    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert len(asked) == 1
+    assert "search" not in [run["op"] for run in counter.runs]
+
+
 @pytest.mark.parametrize(("steered", "asks"), [("web", True), ("file", False)])
 def test_the_bypass_floor_counts_outside_text_a_request_was_handed_with(
     steered: str, asks: bool
@@ -7073,3 +7092,45 @@ def test_an_uncertain_outcome_in_another_language_says_it_may_not_have_gone_thro
     agent, _ = _agent(model, [op], language="es")
 
     assert agent.handle("send it", NO_CONFIRM) == f"Enviado. {STATUS_LINES['es']['maybe']}"
+
+
+def test_a_request_is_kept_whole_in_the_sessions_transcript_as_it_happens() -> None:
+    page = "Citric acid, every month. " * 200  # past what the audit log keeps of a result
+    lookup = Counter().op("look_up", text=page)
+    model = ScriptedModel([_call("look_up"), _say("Use citric acid.")])
+    kept = Transcript(None, "chat")
+    registry = Registry([lookup, no_action_operation()])
+    agent = Agent(
+        model, registry, "system", AuditLog(None), {}, transcript=kept, wall=lambda: 1_796_134_000.0
+    )
+
+    agent.handle("how do I descale it", NO_CONFIRM)
+
+    kinds = [(r["type"], r.get("subtype")) for r in kept.records]
+    assert kinds == [
+        ("user", None),
+        ("assistant", None),
+        ("user", None),
+        ("assistant", None),
+        ("system", "reply"),
+    ]
+    assert {r["sessionId"] for r in kept.records} == {agent.memory.session}
+    assert kept.records[2]["message"]["content"][0]["content"].startswith(page)
+    assert kept.records[-1]["content"] == "Use citric acid."
+    assert agent.memory.turns[-1].when == pytest.approx(1_796_134_000.0)
+
+
+def test_forgetting_ends_the_transcript_and_the_next_request_starts_a_new_one() -> None:
+    model = ScriptedModel([_say("Hi."), _say("Hello.")])
+    kept = Transcript(None, "voice")
+    registry = Registry([no_action_operation()])
+    agent = Agent(model, registry, "system", AuditLog(None), {}, transcript=kept)
+
+    agent.handle("hi", NO_CONFIRM)
+    first = agent.memory.session
+    agent.forget()
+    agent.handle("hello", NO_CONFIRM)
+
+    (cleared,) = [r for r in kept.records if r.get("subtype") == "cleared"]
+    assert cleared["sessionId"] == first
+    assert agent.memory.session not in {"", first}

@@ -101,6 +101,11 @@ def acp_sessions_dir() -> Path:
     return state_dir() / "acp-sessions"
 
 
+def transcripts_dir() -> Path:
+    """Return the folder that keeps every session's transcript, as it happens (ADR 0036)."""
+    return state_dir() / "transcripts"
+
+
 def chat_archive_dir() -> Path:
     """Return the folder that keeps every chat conversation for `/resume` and reading back."""
     return state_dir() / "chat-archive"

@@ -2,6 +2,8 @@
 
 import json
 import pathlib
+import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,6 +13,7 @@ from jarvis.activity import (
     AuditTail,
     describe,
     spoken_working,
+    when_said,
     working_label,
     working_line,
 )
@@ -583,3 +586,33 @@ def test_a_request_begun_by_a_note_is_a_note_in_the_log_and_not_something_the_ow
 
     assert shown is not None
     assert (shown.kind, shown.text) == ("note", "No answer to your question after 5 minutes.")
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        (datetime(2026, 12, 1, 16, 16, tzinfo=UTC), "Today at 16:16"),
+        (datetime(2026, 11, 30, 21, 56, tzinfo=UTC), "Yesterday at 21:56"),
+        (datetime(2026, 11, 28, 9, 5, tzinfo=UTC), "Nov 28 at 09:05"),
+        (datetime(2025, 11, 28, 21, 56, tzinfo=UTC), "Nov 28, 2025 at 21:56"),
+    ],
+)
+def test_a_request_is_dated_as_discord_dates_a_message(said: datetime, shown: str) -> None:
+    now = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+
+    assert when_said(said, now, UTC) == shown
+
+
+def test_today_is_worked_out_in_the_zone_of_now_across_a_clock_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        said = datetime(2026, 3, 8, 5, 30, tzinfo=UTC)  # 00:30, before the clocks went forward
+        now = datetime(2026, 3, 9, 4, 30, tzinfo=UTC)  # 00:30 the next day, on summer time
+
+        assert when_said(said, now) == "Yesterday at 00:30"
+    finally:
+        monkeypatch.undo()
+        time.tzset()

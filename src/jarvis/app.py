@@ -40,7 +40,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
-from jarvis.paths import audit_file, spotify_token_file
+from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.pc.apps import AppOps
 from jarvis.pc.coding_shell import CodingShell
@@ -78,6 +78,7 @@ from jarvis.todos import NAME as TODO_NAME
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
+from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.voices import SET_VOICE, with_voice
 from jarvis.web import browser, browserops, preview
 from jarvis.web.arctic import ArcticShift
@@ -1030,6 +1031,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
+    transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
@@ -1087,6 +1089,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             channel,
             limits,
             refused=_own_files_refused(files_boundary(config)),
+            session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
@@ -1122,6 +1125,11 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         (persona or PersonaStore(paths.persona_file())).operation(),
         NotesStore(paths.notes_file()).operation(),
         (forgetter or Forgetter()).operation(),
+        *(
+            [(transcripts or TranscriptSearch(transcripts_dir())).operation()]
+            if config.privacy.transcripts
+            else []
+        ),
         *(
             [
                 todo_operation(todos or TodoList()),
@@ -1381,6 +1389,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
+    transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
@@ -1420,6 +1429,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         recording=recording,
         voice_control=voice_control,
         forgetter=forgetter,
+        transcripts=transcripts,
         persona=persona,
         browsers=browsers,
         found=found,
@@ -1555,7 +1565,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     shared_profile = mode is not None and not modes.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
-    forgetter = Forgetter()  # the agent is made below, after the operations
+    # Made before the agent, which is made below, after the operations.
+    forgetter, transcripts = Forgetter(), TranscriptSearch(transcripts_dir())
     persona = PersonaStore(paths.persona_file())  # one style for every front end
     notes = NotesStore(paths.notes_file())  # one set of notes for every front end
 
@@ -1594,6 +1605,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             recording=recording,
             voice_control=voice_control,
             forgetter=forgetter,
+            transcripts=transcripts,
             persona=persona,
             browsers=browsers,
             found=found,
@@ -1653,8 +1665,13 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         actions=action_rate(config),
         modes=agent_modes,
         shared=shared,
+        transcript=(
+            Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
+        ),
+        earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
     )
     forgetter.attach(agent)
+    transcripts.attach(lambda: agent.memory.session)
     if watch is not None:
         watch.attach(agent)
     return Jarvis(

@@ -762,3 +762,23 @@ def test_two_channels_interleaved_at_random_lose_and_double_nothing(tmp_path: Pa
     for name in ("voice", "chat"):
         own = [r for r in kept if r.startswith(name)]
         assert own == sorted(own, key=lambda r: int(r.split()[1]))  # each side's own order kept
+
+
+def test_two_sides_that_read_an_empty_file_agree_on_one_transcript_session(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "conversation.json"
+    voice, chat = Session(path, "voice"), Session(path, "chat")
+    said, typed = Conversation(100_000), Conversation(100_000)
+    assert voice.pull(said) is None
+    assert chat.pull(typed) is None  # both read the empty file before either wrote
+
+    assert voice.claim(said)
+    assert not chat.claim(typed)  # the voice wrote since: read the file again first
+    again = chat.pull(typed)
+
+    assert said.session
+    assert again is not None
+    assert again.session == said.session
+    assert chat.claim(again)
+    assert again.session == said.session

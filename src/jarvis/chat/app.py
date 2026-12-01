@@ -24,7 +24,7 @@ import threading
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
@@ -48,6 +48,7 @@ from jarvis.activity import (
     describe,
     full_text,
     progress_label,
+    when_said,
     working_label,
     working_line,
 )
@@ -94,8 +95,9 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig
 from jarvis.handoff import HandoffError, State
 from jarvis.memory import NOTED, STEERED
-from jarvis.paths import acp_sessions_dir
+from jarvis.paths import acp_sessions_dir, transcripts_dir
 from jarvis.pictures import PictureError, newest, pasted_path, prepare, read_file
+from jarvis.transcript import forget_all as forget_transcripts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -462,6 +464,11 @@ def _segments(request: str) -> list[tuple[str, str]]:
     return [(kind, "\n".join(lines).strip()) for kind, lines in found if "".join(lines).strip()]
 
 
+def _when(epoch: float) -> str:
+    """Return when a remembered request was made, or "earlier" for one kept without a time."""
+    return when_said(datetime.fromtimestamp(epoch, UTC)) if epoch > 0 else "earlier"
+
+
 def _joined(*parts: str) -> str:
     """Return the parts that say something, between dots."""
     return " · ".join(part for part in parts if part)
@@ -824,7 +831,7 @@ class ChatApp(App[None]):
         memory = self._session.memory if self._session is not None else None
         if memory is not None and (memory.turns or memory.summary):
             when = (
-                datetime.fromtimestamp(memory.saved_at).astimezone().strftime("%b %d, %H:%M")
+                when_said(datetime.fromtimestamp(memory.saved_at, UTC))
                 if memory.saved_at
                 else "earlier"
             )
@@ -853,7 +860,7 @@ class ChatApp(App[None]):
                 if kind == "note":  # Jarvis's own note to the model, never what the owner said
                     self._note(words)
                 else:
-                    self._mount(Request(words, "earlier"))
+                    self._mount(Request(words, _when(turn.when)))
                     self._exchanges.append(("you", words))
             self._mount(Reply(turn.reply))
             self._exchanges.append(("jarvis", turn.reply))
@@ -1413,7 +1420,7 @@ class ChatApp(App[None]):
 
         `source` is how the words came ("typed", "spoken"), shown under them.
         """
-        now = datetime.now().astimezone().strftime("%H:%M:%S")
+        now = when_said(datetime.now(UTC))
         with self._lock:
             work = self._work
             steer = (
@@ -1914,7 +1921,8 @@ class ChatApp(App[None]):
         archive = self._services.archive
         if argument != "all":
             self._note(
-                "/forget all deletes every archived conversation and the kept T3 Code sessions, "
+                "/forget all deletes every archived conversation, the session transcripts and the "
+                "kept T3 Code sessions, "
                 "and forgets this one too, as /clear does, so none of it is archived again."
                 + ("" if archive is not None else " The archive is off (chat.archive_keep is 0)."),
             )
@@ -1968,7 +1976,17 @@ class ChatApp(App[None]):
                     "error",
                 )
                 return
-        self._forget_here()
+        self._forget_here()  # first: forgetting notes the end in the transcript being deleted
+        try:
+            talks = forget_transcripts(transcripts_dir())
+        except OSError as exc:
+            self._note(
+                f"This conversation is forgotten, but not all of the session transcripts could be "
+                f"deleted ({type(exc).__name__}); their folder is {transcripts_dir()}.",
+                "error",
+            )
+            return
+        also = f" Deleted {_count(talks, 'session transcript')}." if talks else ""
         if archive is None:
             deleted = (
                 f"Deleted {t3} kept T3 Code session{'' if t3 == 1 else 's'}"
@@ -1977,12 +1995,12 @@ class ChatApp(App[None]):
             )
             self._note(
                 f"{deleted}, and this conversation is forgotten: a new conversation starts. "
-                "The archive is off (chat.archive_keep is 0)."
+                f"The archive is off (chat.archive_keep is 0).{also}"
             )
         else:
             self._note(
                 f"Deleted {gone} archived conversation{'' if gone == 1 else 's'} and forgot this "
-                "one: a new conversation starts."
+                f"one: a new conversation starts.{also}"
             )
         self._draw_toolbar()
 
@@ -2337,7 +2355,7 @@ class ChatApp(App[None]):
         if work is None:
             return True
         if not shown:  # a queued request was shown when it was typed
-            now = datetime.now().astimezone().strftime("%H:%M:%S")
+            now = when_said(datetime.now(UTC))
             count = len(pictures)
             shared = "" if not count else "a picture" if count == 1 else f"{count} pictures"
             self._mount(Request(text, _joined(source, now, shared)))

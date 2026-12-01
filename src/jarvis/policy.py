@@ -48,6 +48,7 @@ class Origin(StrEnum):
     SHELL = "shell"  # a shell command's output: anything the owner's user can read or reach
     OS_SKILL = "os_skill"  # Omarchy's guides: shipped OS text written for coding agents
     PLUGIN_SKILL = "plugin_skill"  # a plugin's skill read on request: third-party text (ADR 0027)
+    TRANSCRIPT = "transcript"  # read back from an earlier session: the owner's, a page's, anyone's
 
 
 TRUSTED_ORIGINS = frozenset({Origin.SYSTEM, Origin.OWNER_SPEECH, Origin.TOOL_STATUS})

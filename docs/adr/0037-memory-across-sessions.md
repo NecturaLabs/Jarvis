@@ -1,0 +1,66 @@
+# ADR: Memory across sessions from the transcripts, by progressive disclosure
+
+**Status:** accepted (2026-12-01); amended 2026-12-01 (below): the owner's own requests only, their own
+words only, fixed for a conversation
+**Date:** 2026-12-01
+
+## Context and problem statement
+
+The owner did not think Jarvis had a decent memory, and asked to look at claude-mem
+(github.com/thedotmack/claude-mem): use it as is, or build Jarvis's own inspired by it. Jarvis remembered one
+conversation (condensed into a summary as it grows, gone after `/clear`) and up to 40 short notes the owner asked
+for (`remember`); an earlier session was out of reach.
+
+claude-mem (Apache-2.0, read 2026-12-01) captures a coding agent's tool use through its hooks, has a second
+"observer" agent compress it into observations with a hosted model (Anthropic, OpenRouter or Gemini), keeps them in
+SQLite with FTS5 and Chroma, and gives a new session a compact index of past observations that the agent opens in
+layers through MCP tools (`search`, `timeline`, `get_observations`): progressive disclosure. It runs on Node and Bun.
+
+## Considered options
+
+- **Use claude-mem as is.** Rejected: it is a coding-agent plugin with hooks and MCP tools (AGENTS.md: Jarvis loads
+  no coding-agent plugins or MCP servers), its observer is a second agent (one agent does all the work), its
+  compression calls a hosted model (local and free only), and it needs a Node and Bun service.
+- **Our own, inspired by it.** Chosen, on the session transcripts of ADR 0036.
+
+## Decision outcome
+
+Progressive disclosure over the transcripts, with no second agent and no model call of its own:
+
+1. **An index in every request's prompt**: the newest eight earlier sessions, each by its date and the first
+   request the owner made in it (owner speech or typing only, 100 characters), wrapped as `file` data since a typed
+   request may hold pasted text (`TranscriptSearch.note`, beside the notes).
+2. **Search** (`search_transcripts`, ADR 0036): the words of a query in the requests, replies and tool results of
+   earlier sessions, newest first, with the date and the words round each match.
+3. **The notes** stay what the owner asks to keep for good, written only on the owner's own request.
+
+### Consequences
+
+- Good: Jarvis knows which earlier sessions exist and can find what was said in them, without a second agent, a
+  hosted model or a new service; outside text stays data.
+- Bad: the system prompt changes when a session ends, so the first request after it reads the prompt cold
+  (5 to 8 s, `docs/models.md`); no semantic search, only words; no condensed observations. A local-model
+  observation step can come later, written by the same agent.
+
+## Amendment (2026-12-01): the owner's own, in their own words, fixed for a conversation
+
+The audit of the first version found the index in every request's prompt (a request heard in PC audio and a
+scheduled job's included) and the search open to them, a paste or a scheduled job's words naming a session as
+the owner's, and the index changing in the middle of a conversation whenever another session file appeared.
+
+- **Owner-only.** The index goes into the prompt of the owner's own request only (`Agent._instructions`), and
+  `search_transcripts` refuses any other (ADR 0036's amendment). A request heard in PC audio, granted or not, a
+  scheduled one and one Jarvis began itself get neither.
+- **Their own words.** A session is named by the owner's own words of its first request (the record's `words`,
+  `Request.words`): a request holding a paste of any length, a scheduled job's words or a note's names none.
+  Each line is one line of printable characters, wrapped as `transcript` data. Because the list holds only words
+  the owner typed or said, it does not mark the request as holding outside or private text (the reviews asked
+  whether it should: that would put every later side effect or search behind a question).
+- **Fixed for a conversation.** The agent takes the index as its own input (`earlier`, `TranscriptSearch.index`),
+  not folded into the notes, works it out when the conversation's session changes (`Agent._follow_index`: begun,
+  forgotten or expired) and keeps it byte for byte meanwhile. A watch check's prompt never has it. It sits after the notes, at the end of the system
+  prompt, so a new one rereads only that tail.
+- **Measured, not cold.** The consequence above, that the first request after a session change reads the
+  prompt cold, does not hold. On the benchmark's voice prompt (12,599 tokens, Strata on this PC, 2026-12-01),
+  the first model call after one more session joined the index reused 12,480 tokens and took 0.62 s, against
+  0.31 s with nothing changed and 0.67 s for a warm first run.

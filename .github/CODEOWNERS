@@ -42,4 +42,5 @@
 /src/jarvis/chat/archive.py      @Nectura
 /src/jarvis/chat/settings.py     @Nectura
 /src/jarvis/memory.py            @Nectura
+/src/jarvis/transcript.py        @Nectura
 /deploy/                         @Nectura

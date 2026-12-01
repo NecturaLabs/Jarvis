@@ -434,3 +434,19 @@ def test_a_kept_file_that_is_not_there_is_no_failure(caplog: pytest.LogCaptureFi
 
     assert gone == 0
     assert "could not be deleted" not in caplog.text
+
+
+def test_session_transcripts_and_their_pictures_expire_and_are_forgotten_with_everything() -> None:
+    folder = paths.transcripts_dir()
+    old = _file(folder / "20261001-090000-aaaaaa.jsonl", 40)
+    new = _file(folder / "20261130-090000-bbbbbb.jsonl", 1)
+    picture = _file(folder / "pictures" / f"{'0' * 64}.png", 40)
+
+    privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    assert not old.exists()
+    assert not picture.exists()
+    assert new.exists()
+    assert any(folder in k.places for k in privacy.kept())
+    privacy.forget_everything()
+    assert not new.exists()

@@ -664,6 +664,7 @@ def test_the_toolbox_group_names_are_the_use_tools_choices(
         "set_persona",
         "remember",
         "forget_conversation",
+        "search_transcripts",
         "todo_write",
         "ask_owner",
         "think_harder",
