@@ -18,7 +18,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   one JSON Lines file per session in `~/.local/state/jarvis/transcripts/`, written as it happens, by voice and in
   the chat, with every request and its pictures, the model's thinking, words and tool calls, each tool's whole
   result and the reply. A request and everything after it are kept in one session, the one the conversation
-  has once it was read: also after an idle pause, or when the other channel spoke or forgot first. Jarvis
+  has once it was read: also after an idle pause, or when the other channel spoke or forgot first. Nothing heard
+  in PC audio is kept (a request heard there writes nothing; what a tool heard is kept as its length), and
+  token-shaped secrets are masked as in the audit log. Jarvis
   searches earlier sessions with the new `search_transcripts` tool. On by default
   (`privacy.transcripts`), kept for `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
 - The chat dates each request the way Discord dates a message ("Today at 16:16", "Yesterday at 21:56", "Nov 28 at

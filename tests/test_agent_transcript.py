@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from scripted_model import ScriptedModel, call, say
-from test_agent import Clock
+from test_agent import Clock, Counter
 
 from jarvis.agent import PICTURES_OFF, Agent, Hooks, Limits
 from jarvis.app import no_action_operation
@@ -260,3 +260,48 @@ def test_index_lines_are_one_printable_line_each(tmp_path: Path) -> None:
     listed = note.split("\n")[-1]
     assert "first second" in listed
     assert all(ch.isprintable() for ch in listed)
+
+
+# --- what is never kept (ADR 0036 amendment): PC audio, and secrets in a token's shape ---
+
+
+def test_a_request_heard_in_pc_audio_keeps_nothing_in_the_transcript() -> None:
+    kept = Transcript(None, "voice")
+    model = ScriptedModel([say("It is sunny.")])
+    agent = Agent(model, Registry([]), "system", AuditLog(None), {}, clock=Clock(), transcript=kept)
+
+    agent.handle("what's the weather like", NO, origin=Origin.PC_AUDIO)
+
+    assert kept.records == []
+
+
+def test_what_a_tool_heard_in_pc_audio_is_kept_as_its_length_only() -> None:
+    kept = Transcript(None, "voice")
+    heard = "the caller said their card number is 4111 1111"
+    listen = Counter().op("listen", origin=Origin.PC_AUDIO, text=heard, side_effect=False)
+    model = ScriptedModel([call("listen"), say("They gave a card number.")])
+    registry = Registry([listen, no_action_operation()])
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), transcript=kept)
+
+    agent.handle("what did they just say", NO)
+
+    (result,) = [r for r in kept.records if "toolUseResult" in r]
+    text = result["message"]["content"][0]["content"]
+    assert "4111" not in text
+    assert str(len(heard)) in text
+
+
+def test_a_token_is_masked_in_the_request_the_call_and_the_result(tmp_path: Path) -> None:
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    look = Counter().op("look", text=f"found {token} in the file", side_effect=False)
+    model = ScriptedModel([call("look", {"q": token}), say("Found it.")])
+    registry = Registry([look, no_action_operation()])
+    kept = Transcript(tmp_path, "chat")
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), transcript=kept)
+
+    agent.handle(f"where is {token} used", NO)
+
+    (path,) = tmp_path.glob("*.jsonl")
+    written = path.read_text(encoding="utf-8")
+    assert token not in written
+    assert written.count("[redacted]") >= 3

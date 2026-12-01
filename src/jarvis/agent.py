@@ -2074,7 +2074,7 @@ class Agent:
         self._take_shared(foreign=origin not in TRUSTED_ORIGINS)
         if before is not None:
             return before.session
-        session = self._bind_session()
+        session = self._bind_session(foreign=origin not in TRUSTED_ORIGINS)
         self._follow_index()
         self._read_digest = self._prompt_digest()  # what this request's first call starts with
         outside = sum(len(paste) for paste in self._outside_pastes(text, pasted))
@@ -2088,8 +2088,11 @@ class Agent:
             self._transcript.reply(session, PICTURES_OFF, seconds=0.0)
         return PICTURES_OFF
 
-    def _bind_session(self) -> str:
+    def _bind_session(self, *, foreign: bool) -> str:
         """Return the transcript session a request is kept in, "" when none is kept (ADR 0036).
+
+        A request heard in PC audio (`foreign`) keeps nothing: not its words, the model's steps
+        or the reply.
 
         Called once a request, after the conversation was expired and read again from the shared
         file, so the id is the conversation's as the request finds it. A conversation without one
@@ -2097,8 +2100,8 @@ class Agent:
         voice and the chat starting together keep one session. Every record of the request uses
         this id, even when the conversation is forgotten while it runs.
         """
-        if self._transcript is None:
-            return ""
+        if self._transcript is None or foreign:
+            return ""  # what is heard in PC audio is a stranger's speech: never kept (ADR 0036)
         shared = self._shared
         for _ in range(CLAIM_TRIES):
             if self._memory.session or shared is None:

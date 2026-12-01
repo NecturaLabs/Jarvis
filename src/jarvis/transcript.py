@@ -8,10 +8,12 @@ the line before it, a UTC `timestamp`, the `sessionId` and the `channel` that wr
 token use. A `system` record holds what the owner was given (`reply`) and when the session was
 cleared. The voice and the chat write the same session's file (ADR 0035), each line under a lock.
 
-A picture is kept once, beside the files in `pictures/`, named by its SHA-256, and the record
-names it. Everything is the owner's only (0600 files in a 0700 folder), never sent anywhere, kept
-for `privacy.keep_days` and deleted by `jarvis forget --everything` and the chat's `/forget all`.
-`search` reads them back for the `search_transcripts` tool.
+Nothing heard in PC audio is kept: a request heard there writes no record (`Agent`), and what a
+tool heard there is kept as its length only. Token-shaped secrets are masked in every record, as
+in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by its
+SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
+never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvis forget --everything` and
+the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool.
 """
 
 import contextlib
@@ -27,7 +29,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs
@@ -40,6 +42,7 @@ from jarvis.operations import (
     inert,
 )
 from jarvis.policy import OpClass, Origin
+from jarvis.redact import redact_value
 from jarvis.wording import HEARD, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
@@ -190,7 +193,12 @@ class Transcript:
     def tool_result(  # ruff: ignore[too-many-arguments] - the result's own fields
         self, session: str, call_id: str, name: str, text: str, *, ok: bool, origin: str
     ) -> None:
-        """Keep what a tool call gave back, whole, with whether it worked and where it came from."""
+        """Keep what a tool call gave back, whole, with whether it worked and where it came from.
+
+        What was heard in PC audio is a stranger's speech: only its length is kept.
+        """
+        if origin == Origin.PC_AUDIO.value:
+            text = f"[heard in PC audio, not kept: {len(text)} characters]"
         block = {
             "type": "tool_result",
             "tool_use_id": call_id,
@@ -250,7 +258,7 @@ class Transcript:
         if not SESSION_ID.fullmatch(session):
             return  # no session yet (a request before the conversation has one): nothing to file
         entry = {
-            **record,
+            **cast("dict[str, Any]", redact_value(record)),
             "uuid": str(uuid.uuid4()),
             "timestamp": self.clock().isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "sessionId": session,
