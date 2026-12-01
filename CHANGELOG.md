@@ -844,6 +844,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   153 tok/s · esc to interrupt)`, with the request's step and last action on a second dim row under an elbow.
   It never wraps: in a narrow window the rate goes first, then the tokens, then the last action, and never the
   verb, the time or how to stop.
+- A tool step in the chat reads as one call, `Web read(example.org/textual/1.0, +1 more) · 2 calls`: the name bold,
+  its target dim and unquoted, and a dot that is grey while a call waits for its result, red when the newest result
+  failed and green once done.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

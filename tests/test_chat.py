@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 from PIL import Image
 from rich.console import Console
+from rich.table import Table
 from rich.text import Text
 from test_chat_project import GH_HANGS, checkout, gone
 from test_pictures import claimed_png
@@ -25,6 +26,7 @@ from waiting import wait_until
 
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
+from jarvis.activity import Shown
 from jarvis.agent import Agent, ContextUse, Declined, Hooks, NoReason, Progress
 from jarvis.announce import Announcement
 from jarvis.app import no_action_operation
@@ -2157,6 +2159,68 @@ def test_repeated_calls_of_one_tool_show_as_one_row_that_counts_them() -> None:
         assert sum("Write file" in row for row in rows) == 1
         assert sum("Added to /x/game.js" in row for row in rows) == 1  # the newest result
         assert not any("Created /x/game.js" in row for row in rows)
+
+    _run(test, app)
+
+
+def _read_calls(*urls: str, results: bool = True) -> list[dict[str, object]]:
+    own: dict[str, object] = {"session": SESSION, "via": "chat"}
+    entries: list[dict[str, object]] = []
+    for url in urls:
+        entries.append(
+            {"event": "tool_call", "op": "web_read", "args": {"url": url}, "verdict": "run", **own}
+        )
+        if results:
+            entries.append(
+                {
+                    "event": "tool_result",
+                    "op": "web_read",
+                    "ok": True,
+                    "text": "Read 9 words",
+                    **own,
+                }
+            )
+    return entries
+
+
+def test_a_steps_dot_is_grey_while_it_runs_green_when_done_red_when_it_failed() -> None:
+    tail = FakeTail(_read_calls("https://example.org/a", results=False))
+    app = _app(tail, settings=ChatConfig(verbosity="steps"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: bool(app.query(Chain)))
+        chain = app.query_one(Chain)
+        assert chain.dot_style == "bright_black"  # called, no result yet
+        tail.entries.extend(_read_calls("https://example.org/a")[1:])
+        await _until(pilot, lambda: chain.dot_style == "green")
+        chain.add_result(Shown("", "error", "not done: gone"))
+        assert chain.dot_style == "red"  # the newest result is a failure
+
+    _run(test, app)
+
+
+def test_a_chained_step_reads_as_a_call_with_its_target_and_count() -> None:
+    urls = ("https://example.org/textual/1.0", "https://example.org/textual/upgrade")
+    app = _app(FakeTail(_read_calls(*urls)), settings=ChatConfig(verbosity="steps"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: any("2 calls" in row for row in _rows(app)))
+        rows = _rows(app)
+        head = next(row for row in rows if "2 calls" in row)
+        assert "Web read(example.org/textual/1.0, +1 more) \N{MIDDLE DOT} 2 calls" in head
+        assert '"' not in head  # an address is not quoted
+        assert any("Read 9 words \N{MIDDLE DOT} newest of 2" in row for row in rows)
+        console = Console(width=120, file=io.StringIO(), color_system="standard")
+        first = next(w for w in app.query(".entry") if "2 calls" in _words(w))
+        assert isinstance(first, Static)
+        assert isinstance(first.content, Table)
+        segments = list(console.render(first.content))
+        name = next(seg for seg in segments if "Web read" in seg.text)
+        target = next(seg for seg in segments if "example.org" in seg.text)
+        assert name.style is not None
+        assert name.style.bold
+        assert target.style is not None
+        assert target.style.dim or target.style.color is not None  # dim, beside the bold name
 
     _run(test, app)
 

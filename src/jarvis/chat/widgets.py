@@ -107,7 +107,7 @@ class Entry(Static):
         self.shown = shown
 
 
-MAX_CHAIN_TARGETS = 3  # the different targets a chain's row names before it says "and N more"
+MAX_CHAIN_TARGETS = 1  # the different targets a chain's row names before it says "+N more"
 
 
 class Chain(Vertical):
@@ -154,21 +154,40 @@ class Chain(Vertical):
                 self.mount(earlier, before=self._newest)
         self._draw()
 
+    @property
+    def dot_style(self) -> str:
+        """The step's dot: grey while a call waits for its result, red when the newest fails.
+
+        It is green when every call is done.
+        """
+        if len(self._results) < len(self._targets):
+            return "bright_black"
+        return "red" if self._results[-1].kind in {"warn", "error"} else "green"
+
     def _draw(self) -> None:
         calls = len(self._targets)
-        named = list(dict.fromkeys(t for t in self._targets if t))
-        quoted = ", ".join(f'"{t}"' for t in named[:MAX_CHAIN_TARGETS])
+        named = [_address(t) for t in dict.fromkeys(t for t in self._targets if t)]
+        shown = ", ".join(named[:MAX_CHAIN_TARGETS])
         if len(named) > MAX_CHAIN_TARGETS:
-            quoted += f" and {len(named) - MAX_CHAIN_TARGETS} more"
-        note = quoted if calls == 1 else _joined_note(quoted, f"{calls} calls")
-        self._head.update(entry_renderable(replace(self.shown, note=note)))
+            shown += f", +{len(named) - MAX_CHAIN_TARGETS} more"
+        words = Text(self.shown.text, style="bold")
+        if shown:
+            words.append(f"({shown})", style="bright_black")
+        if calls > 1:
+            words.append(f"{SEPARATOR}{calls} calls", style="bright_black")
+        self._head.update(gutter_line(DOT, self.dot_style, words))
         if self._results:
             newest = self._results[-1]
             done = len(self._results)
             if done > 1:
-                newest = replace(newest, note=_joined_note(newest.note, f"newest of {done}"))
+                newest = replace(newest, text=_joined_note(newest.text, f"newest of {done}"))
             self._newest.update(entry_renderable(newest))
             self._newest.display = True
+
+
+def _address(target: str) -> str:
+    """Return a call's target as it reads in a step: a web address without its scheme."""
+    return target.removeprefix("https://").removeprefix("http://")
 
 
 def _joined_note(*parts: str) -> str:
