@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import random
 import stat
 from typing import TYPE_CHECKING, Any, override
 
@@ -11,11 +12,20 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis import paths
 from jarvis.activity import VOICE_VIA
-from jarvis.agent import Agent, Hooks
+from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import chat_memory_file, shared_turns
 from jarvis.audit import AuditLog
 from jarvis.config import Config
-from jarvis.memory import Conversation, Turn, plain_words
+from jarvis.memory import (
+    Conversation,
+    Turn,
+    View,
+    expire_outside,
+    fingerprint,
+    plain_words,
+    shared_budget,
+    view_of,
+)
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.session import Session, SessionBusyError
@@ -482,3 +492,176 @@ def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> No
 
     assert asked == []
     assert [turn.request for turn in _read(path)] == ["do it now"]
+
+
+# Practices audit A-07: the shared file is condensed only to the larger budget; a side with less
+# room reads (and summarizes) its own view, so a spoken request never shortens what the chat reads.
+def _sized(model: ScriptedModel, path: Path, channel: str, memory_tokens: int) -> Agent:
+    session = Session(path, "voice" if channel == "voice" else "chat")
+    limits = Limits(memory_tokens=memory_tokens)
+    return Agent(model, Registry([]), "system", AuditLog(None), {}, limits=limits, shared=session)
+
+
+LONG = "word " * 120  # about 200 tokens a turn
+
+
+def test_a_spoken_request_never_shortens_what_the_chat_reads(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    chat_model = ScriptedModel([say(f"Chat {n}. {LONG}") for n in range(3)])
+    chat = _sized(chat_model, path, "chat", 4000)
+    for n in range(3):
+        chat.handle(f"chat request {n} {LONG}", NO)
+    voice_model = ScriptedModel(
+        [say(f"Voice {n}. {LONG}") for n in range(4)] + [say("A short summary.")] * 4
+    )
+    voice = _sized(voice_model, path, "voice", 1200)
+
+    for n in range(4):
+        voice.handle(f"voice request {n} {LONG}", NO)
+
+    kept = [turn.request for turn in _read(path)]
+    assert [r.split()[:3] for r in kept][:3] == [
+        ["chat", "request", "0"],
+        ["chat", "request", "1"],
+        ["chat", "request", "2"],
+    ]
+    assert len(kept) == 7  # nothing folded from the file: the chat's room holds it all
+    assert not json.loads(path.read_text())["summary"]
+
+
+def test_a_spoken_requests_memory_stays_within_its_own_budget(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    chat = _sized(ScriptedModel([say(f"Chat {n}. {LONG}") for n in range(4)]), path, "chat", 8000)
+    for n in range(4):
+        chat.handle(f"chat request {n} {LONG}", NO)
+    voice_model = ScriptedModel([say("Kept short."), say("A short summary."), say("Again.")])
+    voice = _sized(voice_model, path, "voice", 1200)
+
+    voice.handle(f"voice request {LONG}", NO)  # over its own room: its view is summarized after
+    voice.handle("and now?", NO)
+
+    saved = json.loads(path.read_text())
+    assert saved["views"]["voice"]["summary"] == "A short summary."
+    last = voice_model.seen[-1]
+    remembered = [m for m in last[1:-1] if isinstance(m.get("content"), str)]
+    assert sum(len(m["content"]) for m in remembered) / 3 <= 1200
+    assert any("A short summary." in m["content"] for m in remembered)
+
+
+def test_a_view_that_no_longer_lines_up_falls_back_to_the_files_summary() -> None:
+    conversation = Conversation(1000)
+    conversation.summary = "File summary."
+    conversation.add(Turn("a", "A."))
+    conversation.views["voice"] = View("Old view.", "not-a-turn")
+
+    seen = view_of(conversation, "voice", 500)
+
+    assert seen.summary == "File summary."
+    assert [turn.request for turn in seen.turns] == ["a"]
+    assert seen.budget == 500
+    assert not seen.views
+
+
+def test_a_view_stands_in_for_the_turns_it_covers() -> None:
+    conversation = Conversation(1000)
+    first, second = Turn("a", "A."), Turn("b", "B.")
+    conversation.add(first)
+    conversation.add(second)
+    conversation.views["voice"] = View("Voice view.", fingerprint(first), outside=True)
+
+    seen = view_of(conversation, "voice", 500)
+
+    assert seen.summary == "Voice view."
+    assert seen.summary_outside
+    assert [turn.request for turn in seen.turns] == ["b"]
+    assert not view_of(conversation, "chat", 500).summary
+
+
+def test_a_view_written_from_outside_text_keeps_the_mark_and_expires_with_it() -> None:
+    conversation = Conversation(1000)
+    conversation.add(Turn("a", "A."))
+    conversation.views["voice"] = View(
+        "From a page.", fingerprint(conversation.turns[0]), outside=True
+    )
+
+    assert conversation.holds_outside_text
+    assert expire_outside(conversation, 2.0, 1.0) == 1
+    assert not conversation.views
+    assert not conversation.holds_outside_text
+
+
+def test_views_and_budgets_survive_a_save(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    conversation = Conversation(1000)
+    conversation.add(Turn("a", "A."))
+    conversation.views["voice"] = View("Seen.", fingerprint(conversation.turns[0]), private=True)
+    conversation.budgets = {"voice": 1200, "chat": 8000}
+    conversation.save(path)
+
+    loaded = Conversation(1000)
+    loaded.read(path)
+
+    assert loaded.views == conversation.views
+    assert loaded.budgets == {"voice": 1200, "chat": 8000}
+    assert shared_budget(loaded, 500) == 8000
+
+
+def test_a_saved_view_of_an_unknown_channel_or_budget_is_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    Conversation(1000).save(path)
+    data = json.loads(path.read_text())
+    data["views"] = {"intruder": {"summary": "x", "upto": "y"}}
+    data["budgets"] = {"voice": "big", "chat": True, "other": 5}
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+
+    loaded = Conversation(1000)
+    loaded.read(path)
+
+    assert loaded.views == {}
+    assert loaded.budgets == {}
+
+
+# Practices audit A-09: interleaved pulls and pushes from two channels never lose a turn, never keep
+# one twice, and keep each side's turns in the order they were said. (Forgetting, `replace`, drops
+# turns on purpose and has its own tests.)
+def test_two_channels_interleaved_at_random_lose_and_double_nothing(tmp_path: Path) -> None:
+    rng = random.Random(20261201)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a seeded shuffle for a test, not a secret
+    path = tmp_path / "conversation.json"
+    sides = {
+        name: (Session(path, name), Conversation(10**6, reader=name)) for name in ("voice", "chat")
+    }
+    pending: dict[str, list[Turn]] = {"voice": [], "chat": []}
+    said: list[str] = []
+    for step in range(1200):
+        name = rng.choice(("voice", "chat"))
+        session, mine = sides[name]
+        action = rng.random()
+        if action < 0.4:
+            turn = Turn(f"{name} {step}", f"reply {step}")
+            mine.add(turn)
+            pending[name].append(turn)
+            said.append(turn.request)
+        elif action < 0.75:
+            mine = session.push(mine, pending[name])
+            pending[name] = []
+        else:
+            theirs = session.pull(mine)
+            if theirs is not None and theirs is not mine:
+                for turn in pending[name]:
+                    theirs.add(turn)
+                mine = theirs
+        sides[name] = (session, mine)
+    for name in ("voice", "chat"):
+        session, mine = sides[name]
+        sides[name] = (session, session.push(mine, pending[name]))
+        pending[name] = []
+    session, mine = sides["voice"]
+    final = session.pull(mine) or mine
+    kept = [turn.request for turn in final.turns]
+
+    assert len(kept) == len(set(kept))  # none twice
+    assert set(kept) == set(said)  # none lost
+    for name in ("voice", "chat"):
+        own = [r for r in kept if r.startswith(name)]
+        assert own == sorted(own, key=lambda r: int(r.split()[1]))  # each side's own order kept

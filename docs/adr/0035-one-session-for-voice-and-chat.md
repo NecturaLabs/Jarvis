@@ -66,8 +66,10 @@ with speech entering turns like typing, and facts that must outlive it kept apar
 ## Consequences
 
 - A restart of either side, an update or a voice change keeps the whole session.
-- A long session costs both channels: its summary and newest turns fill each one's `memory_tokens`, and the
-  channel with the smaller budget condenses the session for both.
+- A long session costs both channels: its summary and newest turns fill each one's `memory_tokens`. The file
+  is condensed only to the larger of the two budgets; the channel with the smaller budget reads its own view
+  (its own summary of the older turns, then the newer turns) and condenses only that, so it never folds away
+  detail the other still reads (amended 2026-12-01, practices audit A-07; see Amendments).
 - Two requests at the same moment cost the slower one its own condensing, not its turn.
 - Clearing the conversation by voice clears what the chat window remembers too, and the other way round. A
   request already in flight when the other side clears it is still kept, after the clear.
@@ -79,3 +81,13 @@ with speech entering turns like typing, and facts that must outlive it kept apar
   from the file's last save), the turns that hold such text, the turns answered while it was there, and a
   summary written from them are dropped; the other turns stay (amended 2026-12-01, practices audit A-08;
   audited as `outside_expired`).
+
+## Amendments
+
+- 2026-12-01 (practices audit A-07): the smaller budget no longer condenses the session for both. Each side
+  records its own budget in the file (`budgets`), the file is folded only past the larger, and a side with
+  less room keeps its own summary in the file (`views`, keyed by channel, naming the last turn it covers by a
+  fingerprint of the turn's reply, actions and look-ups). A request reads that view; a view whose turn the file
+  has since folded away falls back to the file's summary and is written again when it outgrows its room. A
+  view keeps the marks of what it was written from, and goes with them when they expire. When the model
+  server refuses a request as too long, the file is still trimmed to this side's room, as before.

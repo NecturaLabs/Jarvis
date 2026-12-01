@@ -32,8 +32,11 @@ from jarvis.memory import (
     Conversation,
     Turn,
     answered_calls,
+    fold_view,
     message_tokens,
+    shared_budget,
     tokens,
+    view_of,
 )
 from jarvis.model import (
     Delta,
@@ -1802,10 +1805,27 @@ class Agent:
         self._model = setup.model or self._model
         self._schemas = tokens(json.dumps(setup.registry.tool_schemas(every=True)))
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._call.budget = self._memory_budget()
+        self._set_budgets()
         self._last_used = 0
         if all(used is not setup.registry for used in self._used):
             self._used.append(setup.registry)
+
+    def _set_budgets(self) -> None:
+        """Give the conversations their budgets: a call and this side's view this side's own.
+
+        The conversation shared with the other channel is kept to the larger of the two sides'
+        budgets, so a side with less room never condenses what the other still reads; it reads
+        its own view instead (`memory.view_of`).
+        """
+        own = self._memory_budget()
+        self._call.budget = own
+        if self._shared is None:
+            self._memory.budget = own
+            return
+        channel = self._shared.channel
+        self._memory.budgets[channel] = own
+        others = {name: size for name, size in self._memory.budgets.items() if name != channel}
+        self._memory.budget = shared_budget(replace(self._memory, budgets=others), own)
 
     def _memory_budget(self) -> int:
         """Return the room for the conversation: the setting, within what the window leaves.
@@ -1826,7 +1846,7 @@ class Agent:
         """Give the model `prompt` as its instructions from the next request on."""
         self._system = prompt
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._call.budget = self._memory_budget()
+        self._set_budgets()
 
     def set_folder(self, folder: str) -> None:
         """Tell the model, from the next request on, which project folder the conversation is in.
@@ -1844,7 +1864,7 @@ class Agent:
             else ""
         )
         self._fixed = tokens(self._instructions()) + self._schemas
-        self._memory.budget = self._call.budget = self._memory_budget()
+        self._set_budgets()
 
     def _instructions(self) -> str:
         """Return the system prompt, today's date, then the project folder's and style's notes.
@@ -1870,14 +1890,14 @@ class Agent:
             self._style_seen = style
             self._styled = note
             self._fixed = tokens(self._instructions()) + self._schemas
-            self._memory.budget = self._call.budget = self._memory_budget()
+            self._set_budgets()
 
     def set_thinking(self, section: AgentConfig) -> None:
         """Think as `section` says (its effort, caps and ceiling) from the next request on."""
         fresh = Limits.of(section, self._limits.context_tokens)
         self._limits = replace(self._limits, thinking=fresh.thinking, raised=fresh.raised)
         # An answer's room includes its thinking.
-        self._memory.budget = self._call.budget = self._memory_budget()
+        self._set_budgets()
 
     def set_bypass_consent(self, *, on: bool) -> None:
         """Ask before acting again (`on` False), or stop asking, from the next decision on.
@@ -1966,9 +1986,12 @@ class Agent:
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
         return self._save_memory()  # the other side's newer conversation took the fold's place
 
-    def _summarize(self, folded: list[Turn]) -> str | None:
-        """Ask the model for a summary of the old summary and `folded`; None when it fails."""
-        memory = self._memory
+    def _summarize(self, folded: list[Turn], base: Conversation | None = None) -> str | None:
+        """Ask the model for a summary of the old summary and `folded`; None when it fails.
+
+        The old summary is `base`'s (a side's own view), else the conversation's.
+        """
+        memory = self._memory if base is None else base
         transcript = [str(m["content"]) for m in memory.summary_messages()[:1]]
         for turn in folded:
             request, reply = turn.messages(work=False)
@@ -2051,6 +2074,7 @@ class Agent:
     def _pull(self) -> None:
         if self._shared is None:
             return
+        self._set_budgets()  # this side's room, recorded in the shared file with its next write
         try:
             theirs = self._shared.pull(self._memory)
         except OSError as exc:
@@ -2062,11 +2086,11 @@ class Agent:
             self._pulled = {id(turn): turn for turn in theirs.turns}
             return
         unwritten = self._unwritten()  # a write that failed: they go after the other side's
-        theirs.budget = self._memory.budget
         self._pulled = {id(turn): turn for turn in theirs.turns}
         for turn in unwritten:
             theirs.add(turn)
         self._memory = theirs
+        self._set_budgets()
         self._audit.record("conversation_read", turns=len(theirs.turns))
 
     def _unwritten(self) -> list[Turn]:
@@ -2100,6 +2124,8 @@ class Agent:
         (`_fit_memory`). A `plain` command gets it whole, as it does not call the model.
         """
         memory = self._given(call=call)
+        if not call and self._shared is not None:
+            memory = view_of(memory, self._shared.channel, self._memory_budget())
         if plain or not memory.over_budget():
             return memory.messages()
         return memory.fitted_messages()
@@ -2114,9 +2140,12 @@ class Agent:
         if not turn.answered or turn.foreign or hooks.cancelled():
             return
         memory = self._memory
+        before, done = self._read_cost(), list[str]()
+        if self._shared is not None:
+            self._fit_view(done)
         if not memory.over_budget():
+            self._settle_fit(before, done, hooks)
             return
-        before, done = memory.cost(), list[str]()
         shed = memory.shed_work(int(memory.budget * SHED_TO))
         if shed:
             self._audit.record("memory_work_shed", turns=shed, tokens=memory.cost())
@@ -2131,8 +2160,48 @@ class Agent:
                 done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
                 if summarized and not memory.summary:
                     done.append("forgot the summary of older requests")
+        self._settle_fit(before, done, hooks)
+
+    def _settle_fit(self, before: int, done: list[str], hooks: Hooks) -> None:
+        """Save what condensing changed and tell the owner how, once something was done."""
+        if not done:
+            return
         self._save_memory()
         self._condensed(before, [what for what in done if what], hooks)
+
+    def _read_cost(self) -> int:
+        """Return what this side's next request reads of the conversation: its view when shared."""
+        if self._shared is None:
+            return self._memory.cost()
+        return view_of(self._memory, self._shared.channel, self._memory_budget()).cost()
+
+    def _fit_view(self, done: list[str]) -> None:
+        """Fold this side's own view of the shared conversation once it outgrew this side's room.
+
+        Only a side with less room than the file keeps a view; for the other the file is its
+        view, and an old view of its own goes.
+        """
+        shared, memory, own = self._shared, self._memory, self._memory_budget()
+        if shared is None:
+            return
+        if own >= memory.budget:
+            if memory.views.pop(shared.channel, None) is not None:
+                done.append("")  # saved, though there is nothing to tell
+            return
+        seen = view_of(memory, shared.channel, own)
+        seen.shed_work(int(own * SHED_TO))  # what the view leaves out of the work stays in the file
+        if not seen.over_budget():
+            return
+        folded = seen.oldest_to_fold()
+        if not folded:
+            return
+        with self._modes.answering():  # no mode switch restarts the model under the summary
+            summary = self._summarize(folded, seen)
+        if summary is None:
+            return
+        fold_view(memory, shared.channel, seen, (folded, summary))
+        self._audit.record("memory_summarized", turns=len(folded), view=shared.channel)
+        done.append("summarized the oldest requests")
 
     def _condensed(self, before: int, done: list[str], hooks: Hooks) -> None:
         """Tell the owner in one line how the conversation was condensed, and show what is left.
@@ -2141,7 +2210,7 @@ class Agent:
         conversation is condensed it shows what the next request starts from instead, so it
         falls when that line says why.
         """
-        after = self._memory.cost()
+        after = self._read_cost()
         if after >= before or not done:
             return
         self._last_used = 0
@@ -2178,8 +2247,8 @@ class Agent:
         self._pulled = {id(turn): turn for turn in written.turns}
         if written is self._memory:
             return True
-        written.budget = self._memory.budget
         self._memory = written
+        self._set_budgets()
         self._audit.record("conversation_merged", turns=len(new))
         return False
 
@@ -3026,7 +3095,7 @@ class Agent:
         if abs(ratio - self._ratio) < RATIO_STEP:
             return
         self._ratio = ratio
-        self._memory.budget = self._call.budget = self._memory_budget()
+        self._set_budgets()
 
     def _overflowed(self, turn: _Turn, counted: int | None) -> bool:
         """Make room after the server refused a request too long for its window; return if it did.
@@ -3047,13 +3116,13 @@ class Agent:
             # the estimate alone misses what the server reads denser (a long result, say).
             alone = counted * (turn.estimate - remembered) / turn.estimate
             if alone > limits.context_tokens - limits.answer_tokens - CONTEXT_MARGIN:
-                memory.budget = self._memory_budget()
+                self._set_budgets()
                 self._audit.record("request_too_long", tokens=counted)
                 return False
             over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
             memory.budget = max(0, min(memory.budget, memory.cost() - over))
         dropped = memory.drop_to_fit()
-        memory.budget = self._memory_budget()
+        self._set_budgets()
         self._audit.record("memory_trimmed", turns=dropped)
         if not turn.foreign and self._shared is None:
             # The shared conversation is written once the request is done: written now, the

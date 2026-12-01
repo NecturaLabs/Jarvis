@@ -116,6 +116,8 @@ class Session:
             if theirs is not None and theirs is not mine:
                 for turn in new:
                     theirs.add(turn)
+                if self._channel in mine.budgets:  # this side's room, for the other's condensing
+                    theirs.budgets[self._channel] = mine.budgets[self._channel]
                 mine = theirs
             self._write(mine)
             return mine

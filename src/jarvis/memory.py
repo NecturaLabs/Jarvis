@@ -13,9 +13,15 @@ repeat it, and a summary written from either: the mark ends only when the conver
 (idle expiry, "forget", the chat's /clear), never by summarizing. A turn that read one of the
 owner's files is also marked private, so what Jarvis sends off the PC needs a yes while it is
 remembered.
+
+In the conversation the voice and the chat share (ADR 0035), the file is condensed only to the
+larger of the two channels' budgets, and a channel whose budget is smaller reads its own view of
+it: its own summary of the older turns (`View`), then the turns after the ones it covers. So a
+spoken request never folds away detail the chat still reads.
 """
 
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -169,6 +175,30 @@ class Turn:
         return sum(message_tokens(m) for m in self.messages(work=work))
 
 
+def fingerprint(turn: Turn) -> str:
+    """Return what tells a turn apart in the shared file, across both processes.
+
+    Its time is not kept across processes, and its request may grow when its work is shed, so
+    the reply, actions and look-ups are what name it.
+    """
+    named = f"{turn.reply}\0{turn.actions}\0{turn.looked}"
+    return hashlib.sha256(named.encode()).hexdigest()[:16]
+
+
+@dataclass(slots=True)
+class View:
+    """One channel's own summary of the older turns of the shared conversation (ADR 0035).
+
+    It covers the file's summary and every turn up to and including the one `upto` names
+    (`fingerprint`). `outside` and `private` mark what it was written from, as a summary's marks.
+    """
+
+    summary: str
+    upto: str
+    outside: bool = False
+    private: bool = False
+
+
 @dataclass(slots=True)
 class Conversation:
     """What Jarvis remembers of the talk so far, within a token budget.
@@ -187,6 +217,8 @@ class Conversation:
     saved_at: float = 0.0  # wall-clock time of the save a loaded conversation came from
     revision: str = ""  # the save of the shared file it was read from or last wrote (ADR 0035)
     reader: str = ""  # the channel reading it: a chat reply reaches the voice as plain words
+    views: dict[str, View] = field(default_factory=dict[str, View])  # each channel's own summary
+    budgets: dict[str, int] = field(default_factory=dict[str, int])  # each channel's own budget
 
     def expire(self, now: float) -> bool:
         """Forget everything after a long silence; return whether something was forgotten."""
@@ -202,6 +234,7 @@ class Conversation:
         self.summary = ""
         self.summary_outside = False
         self.summary_private = False
+        self.views.clear()
 
     def adopt(self, other: Conversation) -> None:
         """Take over `other`'s turns, summary and marks: a rebuilt agent remembers the talk."""
@@ -209,6 +242,7 @@ class Conversation:
         self.summary_outside, self.summary_private = other.summary_outside, other.summary_private
         self.last, self.saved_at = other.last, other.saved_at
         self.revision, self.reader = other.revision, other.reader
+        self.views, self.budgets = dict(other.views), dict(other.budgets)
 
     def add(self, turn: Turn) -> None:
         """Remember one finished turn."""
@@ -231,19 +265,22 @@ class Conversation:
     @property
     def holds_outside_text(self) -> bool:
         """Whether anything remembered came from outside text."""
-        return self.summary_outside or any(turn.outside for turn in self.turns)
+        summarized = self.summary_outside or any(v.outside for v in self.views.values())
+        return summarized or any(turn.outside for turn in self.turns)
 
     def holds_outside_text_but(self, origin: str) -> bool:
         """Whether anything remembered came from outside text of another origin than `origin`.
 
         A summary of outside text counts, whatever its origin.
         """
-        return self.summary_outside or any(t.outside not in {"", origin} for t in self.turns)
+        summarized = self.summary_outside or any(v.outside for v in self.views.values())
+        return summarized or any(t.outside not in {"", origin} for t in self.turns)
 
     @property
     def holds_private_text(self) -> bool:
         """Whether anything remembered came from the owner's files."""
-        return self.summary_private or any(turn.private for turn in self.turns)
+        summarized = self.summary_private or any(v.private for v in self.views.values())
+        return summarized or any(turn.private for turn in self.turns)
 
     def summary_messages(self) -> list[dict[str, Any]]:
         """Return the summary as messages, or none when there is no summary."""
@@ -365,6 +402,8 @@ class Conversation:
             "saved_at": time.time() if at is None else at,
             "revision": self.revision,
             "turns": [asdict(turn) for turn in self.turns],
+            "views": {name: asdict(view) for name, view in self.views.items()},
+            "budgets": self.budgets,
         }
         write_atomic(path, json.dumps(data, ensure_ascii=False), mode=0o600)
 
@@ -396,13 +435,57 @@ class Conversation:
         if saved is None:
             msg = f"{path} is not a saved conversation of this version"
             raise ValueError(msg)
-        turns, summary, (summary_outside, summary_private), saved_at, revision = saved
+        turns, summary, (summary_outside, summary_private), saved_at, revision = saved.head
         for turn in turns:
             turn.at = 0.0  # a time since an earlier boot: older than anything said since
         self.turns, self.summary = turns, summary
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.revision = saved_at, 0.0, revision
+        self.views, self.budgets = saved.views, saved.budgets
         return bool(turns or summary)
+
+
+def shared_budget(conversation: Conversation, own: int) -> int:
+    """Return the budget the shared file keeps: the largest of `own` and the others' recorded."""
+    return max(own, *conversation.budgets.values()) if conversation.budgets else own
+
+
+def view_of(conversation: Conversation, channel: str, budget: int) -> Conversation:
+    """Return a copy of what `channel` reads within `budget`; `conversation` is unchanged.
+
+    Where the channel's own summary still lines up with the turns (the turn it covers up to is
+    there), it stands in for the file's summary and every turn it covers. Otherwise the copy
+    starts from the file's summary, and the channel's own is written again when it is over.
+    """
+    seen = replace(
+        conversation,
+        budget=budget,
+        turns=[replace(t) for t in conversation.turns],
+        views={},
+        budgets={},
+    )
+    own = conversation.views.get(channel)
+    if own is None:
+        return seen
+    marks = [fingerprint(turn) for turn in conversation.turns]
+    if own.upto not in marks:
+        return seen
+    del seen.turns[: marks.index(own.upto) + 1]
+    seen.summary, seen.summary_outside, seen.summary_private = own.summary, own.outside, own.private
+    return seen
+
+
+def fold_view(
+    conversation: Conversation, channel: str, seen: Conversation, fold: tuple[list[Turn], str]
+) -> None:
+    """Keep `channel`'s new summary of its view `seen`, up to the last of the turns it folded."""
+    folded, summary = fold
+    conversation.views[channel] = View(
+        summary.strip(),
+        fingerprint(folded[-1]),
+        outside=seen.summary_outside or any(turn.outside for turn in folded),
+        private=seen.summary_private or any(turn.private for turn in folded),
+    )
 
 
 def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> int:
@@ -418,8 +501,9 @@ def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> in
     summary = bool(conversation.summary) and (
         conversation.summary_outside or conversation.summary_private
     )
-    gone = len(conversation.turns) - len(kept) + summary
-    conversation.turns = kept
+    views = {name: v for name, v in conversation.views.items() if not (v.outside or v.private)}
+    gone = len(conversation.turns) - len(kept) + summary + len(conversation.views) - len(views)
+    conversation.turns, conversation.views = kept, views
     if summary:
         conversation.summary = ""
         conversation.summary_outside = conversation.summary_private = False
@@ -447,8 +531,20 @@ def origin_name(value: object) -> str:
     return text if not text or _ORIGIN_NAME.fullmatch(text) else "outside"
 
 
-def _read(path: Path) -> tuple[list[Turn], str, tuple[bool, bool], float, str] | None:
-    """Return the turns, summary, its marks, save time and revision, or None if foreign.
+@dataclass(frozen=True, slots=True)
+class _Saved:
+    """A saved conversation as read.
+
+    `head` holds its turns, summary, the summary's marks, save time and revision.
+    """
+
+    head: tuple[list[Turn], str, tuple[bool, bool], float, str]
+    views: dict[str, View]
+    budgets: dict[str, int]
+
+
+def _read(path: Path) -> _Saved | None:
+    """Return the saved conversation, or None if foreign.
 
     The file must be the owner's own, readable by nobody else and not a link (`read_private`).
     What it, `json.loads`, `obj` and `float` raise for such a file, or an unreadable, non-JSON or
@@ -487,7 +583,22 @@ def _read(path: Path) -> tuple[list[Turn], str, tuple[bool, bool], float, str] |
         turn.private = turn.private or not PRIVATE_ORIGINS.isdisjoint(origins)
     marks = (data.get("summary_outside") is True, data.get("summary_private") is True)
     saved_at, revision = float(data.get("saved_at", 0.0)), str(data.get("revision", ""))
-    return turns, str(data.get("summary", "")), marks, saved_at, revision
+    views = {
+        name: View(
+            str(view.get("summary", "")),
+            str(view.get("upto", "")),
+            outside=view.get("outside") is True,
+            private=view.get("private") is True,
+        )
+        for name, value in obj(data.get("views")).items()
+        if name in ANSWERED and (view := obj(value)).get("summary")
+    }
+    budgets = {
+        name: value
+        for name, value in obj(data.get("budgets")).items()
+        if name in ANSWERED and isinstance(value, int) and not isinstance(value, bool) and value > 0
+    }
+    return _Saved((turns, str(data.get("summary", "")), marks, saved_at, revision), views, budgets)
 
 
 def _work(value: object) -> list[dict[str, Any]]:
