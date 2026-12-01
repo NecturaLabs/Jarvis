@@ -1,7 +1,8 @@
 # ADR: Serious actions, bypass as "skip permissions", and commands for coding work
 
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
-makes a coding command serious, and git's own configuration is read-only in the sandbox
+makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
+(below): text read back from a transcript counts as outside and private
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -177,3 +178,9 @@ send words off the PC (`outbound`), not a shell command that reaches the network
 serious list and the owner's choice to turn the shell on bound instead. Under bypass a paste is the
 owner's own words, so it is not outside text either. ADRs 0015 and 0018 say bypass is the default; from
 schema 2 it is the default only of a config written before.
+
+## Amendment (2026-12-01): text read back from a transcript
+
+Text a search of the session transcripts gives back (`Origin.TRANSCRIPT`, ADR 0036) can be a page's or a
+caller's words kept in an earlier session, so the floor counts it as both outside text and the owner's private
+data: with it in the conversation, a call that sends words off the PC is asked about under bypass.

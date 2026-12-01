@@ -352,7 +352,12 @@ def _t3_facts(config: Config) -> tuple[str, str]:
 
 
 def facts(
-    config: Config, channel: str, limits: Limits, *, readable: Iterable[str] | None = None
+    config: Config,
+    channel: str,
+    limits: Limits,
+    *,
+    readable: Iterable[str] | None = None,
+    session_file: Path | None = None,
 ) -> str:
     """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
 
@@ -398,6 +403,7 @@ def facts(
             f" per request, {limits.reply_tokens} tokens per reply, {_memory(limits.memory_tokens)}"
             f" of remembered conversation, kept {_DETAIL[limits.memory_detail]}."
         ),
+        _sessions_line(config),
         t3,
     ]
     details = [
@@ -415,11 +421,28 @@ def facts(
             f" {paths.state_dir()}. Models and voices: {config.data_dir}."
         ),
         t3_details,
+        *(
+            [f"Session transcripts: {paths.transcripts_dir()}; this session's: {session_file}."]
+            if config.privacy.transcripts and session_file is not None
+            else []
+        ),
         "Readable with read_jarvis_file: "
         + ", ".join(jarvis_files(config) if readable is None else readable)
         + ".",
     ]
     return "\n".join([*plain, "Details, only if the owner asks:", *details])
+
+
+def _sessions_line(config: Config) -> str:
+    """Return what is kept of each session (ADR 0036): the transcripts, and the conversation."""
+    if not config.privacy.transcripts:
+        kept = "not kept (session transcripts are off)"
+    else:
+        kept = (
+            f"each kept whole for {config.privacy.keep_days} days in the session transcripts,"
+            " searchable with search_transcripts; nothing heard in PC audio is kept"
+        )
+    return f"Sessions: {kept}. The remembered conversation itself is condensed as it grows."
 
 
 def _read_regular(path: Path) -> bytes:
@@ -448,7 +471,7 @@ def _read_regular(path: Path) -> bytes:
 class AboutOps:
     """`about_jarvis` and `read_jarvis_file`, for one channel."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments] - what it answers from, set by name
         self,
         config: Config | Callable[[], Config],
         channel: str,
@@ -456,8 +479,11 @@ class AboutOps:
         *,
         refused: Callable[[Path], bool] = lambda _path: False,
         files: Callable[[], dict[str, Path]] | None = None,
+        session_file: Callable[[], Path | None] = lambda: None,
     ) -> None:
         """Answer for `channel` with its `limits`.
+
+        `session_file` names the session in progress's transcript, once it has one.
 
         `refused` says whether a file, resolved through its links, is one the `[files]` boundary
         never reads (a secret, a `files.deny` entry, Jarvis's own state); `files` replaces
@@ -469,10 +495,17 @@ class AboutOps:
         self._limits = limits
         self._refused = refused
         self._files = files or (lambda: jarvis_files(self._config()))
+        self._session_file = session_file
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
-        text = facts(self._config(), self._channel, self._limits, readable=self.readable())
+        text = facts(
+            self._config(),
+            self._channel,
+            self._limits,
+            readable=self.readable(),
+            session_file=self._session_file(),
+        )
         return Result(text, Origin.TOOL_STATUS)
 
     def readable(self) -> list[str]:

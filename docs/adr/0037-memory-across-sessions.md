@@ -1,6 +1,7 @@
 # ADR: Memory across sessions from the transcripts, by progressive disclosure
 
-**Status:** accepted (2026-12-01)
+**Status:** accepted (2026-12-01); amended 2026-12-01 (below): the owner's own requests only, their own
+words only, fixed for a conversation
 **Date:** 2026-12-01
 
 ## Context and problem statement
@@ -40,3 +41,20 @@ Progressive disclosure over the transcripts, with no second agent and no model c
 - Bad: the system prompt changes when a session ends, so the first request after it reads the prompt cold
   (5 to 8 s, `docs/models.md`); no semantic search, only words; no condensed observations. A local-model
   observation step can come later, written by the same agent.
+
+## Amendment (2026-12-01): the owner's own, in their own words, fixed for a conversation
+
+The audit of the first version found the index in every request's prompt (a request heard in PC audio and a
+scheduled job's included) and the search open to them, a paste or a scheduled job's words naming a session as
+the owner's, and the index changing in the middle of a conversation whenever another session file appeared.
+
+- **Owner-only.** The index goes into the prompt of the owner's own request only (`Agent._instructions`), and
+  `search_transcripts` refuses any other (ADR 0036's amendment). A request heard in PC audio, granted or not, a
+  scheduled one and one Jarvis began itself get neither.
+- **Their own words.** A session is named by the owner's own words of its first request (the record's `words`,
+  `Request.words`): never a paste that counts as outside data, a scheduled job's words or a note's. Each line is
+  one line of printable characters. The list is `transcript` data.
+- **Fixed for a conversation.** The agent takes the index as its own input (`earlier`, `TranscriptSearch.index`),
+  not folded into the notes, works it out once a conversation (`Agent._follow_index`) and keeps it byte for
+  byte until the conversation is forgotten or expires. It sits after the notes, at the end of the system
+  prompt, so a new one rereads only that tail.

@@ -1089,6 +1089,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             channel,
             limits,
             refused=_own_files_refused(files_boundary(config)),
+            session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),

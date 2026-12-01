@@ -13,7 +13,9 @@ tool heard there is kept as its length only. Token-shaped secrets are masked in 
 in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by its
 SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
 never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvis forget --everything` and
-the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool.
+the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. Not
+`transcripts.py`, which exports an account of past requests from the audit log and the chat
+archive (`jarvis archive`).
 """
 
 import contextlib
@@ -521,6 +523,11 @@ class TranscriptSearch:
     def attach(self, current: Callable[[], str]) -> None:
         """Leave out the session `current` names (the agent's own, once it is made)."""
         self._current = current
+
+    def current_file(self) -> Path | None:
+        """Return the transcript of the session in progress, None before it has one."""
+        session = self._current()
+        return self._folder / f"{session}{SUFFIX}" if SESSION_ID.fullmatch(session) else None
 
     def index(self, skip: str) -> Index:
         """Return the prompt's index of the newest earlier sessions but `skip` (`index_note`)."""

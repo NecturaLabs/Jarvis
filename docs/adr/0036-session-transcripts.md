@@ -1,6 +1,7 @@
 # ADR: Session transcripts kept whole, as Claude Code keeps them
 
-**Status:** accepted (2026-12-01)
+**Status:** accepted (2026-12-01); amended 2026-12-01 (below): one session per request, nothing heard in PC
+audio kept, tokens masked, owner-only search of `transcript` text
 **Date:** 2026-12-01
 
 ## Context and problem statement
@@ -50,3 +51,32 @@ blocks: the user's words and pictures, the model's thinking, words and tool call
   keep their own jobs.
 - Bad: more disk, and the owner's words are kept whole even with `privacy.audit_text = "digest"`;
   `privacy.transcripts = false` keeps none.
+
+## Amendment (2026-12-01): what is kept, in which session, and who may read it
+
+An audit the same day found the first version wrong in ways that matter before it runs on the owner's PC:
+
+- **One session per request.** The id was taken before the conversation was expired or read again from the
+  shared file, so after an idle pause, or after the other channel forgot, a request went into the old session
+  and its answers and reply were dropped; when the other channel spoke first, one request was split over two
+  files. The id is now settled once a request, after both (`Agent._bind_session`), and every record of it uses
+  that id. A shared conversation without one claims it under the file's lock (`Session.claim`), so the two
+  channels starting together agree. A request begun anew in another mode is kept once.
+- **Nothing heard in PC audio is kept.** `docs/privacy.md` and ADRs 0003 and 0015 promise it stays in RAM. A
+  request heard there writes no record at all, and what a tool heard there is kept as its length only.
+- **Token-shaped secrets are masked** in every record, as the audit log masks them (`redact_value`). Shell
+  output and written files stay otherwise whole: the owner asked for whole results.
+- **A request record says how it came**: the owner's own words of it apart (`words`, `Request.words`),
+  `scheduled`, the `noted` kind and how many characters were `pasted` as outside data.
+- **Search is the owner's alone** (ADR 0037's amendment): `search_transcripts` refuses a request heard in PC
+  audio, granted or not, a scheduled one and one Jarvis began itself. Its result is `Origin.TRANSCRIPT`, not
+  `file`: an earlier session can hold a page's or a caller's words, so the text counts as private and outside
+  at once, and the consent floor under bypass is armed by it alone (ADR 0033's amendment).
+- **Writes and reads that cannot hurt.** Every failure of a write is contained; text the model sent that is
+  not valid Unicode is kept escaped. A last line a crash cut off is ended before the next record, and a short
+  write is finished. Search and the index split lines at newlines only (U+2028 hid a record), read regular
+  files without following links, within a byte budget (64 MB a search, newest first), and cap what they
+  print. `/forget all` forgets the conversation before deleting, and a `cleared` record never creates a file.
+  A picture shown again is fresh for the expiry. `Turn.when` is when the request began.
+
+Bad: a search that would need more than its budget misses older sessions; unmeasured on real use.

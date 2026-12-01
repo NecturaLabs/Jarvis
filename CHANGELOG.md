@@ -21,7 +21,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   has once it was read: also after an idle pause, or when the other channel spoke or forgot first. Nothing heard
   in PC audio is kept (a request heard there writes nothing; what a tool heard is kept as its length), and
   token-shaped secrets are masked as in the audit log. A line a crash cut off never hides the next one, and a
-  search reads a bounded amount, newest first, from regular files only. Jarvis
+  search reads a bounded amount, newest first, from regular files only. Asked about itself, Jarvis says sessions are
+  kept and for how long, and names this session's file. Jarvis
   searches earlier sessions with the new `search_transcripts` tool. On by default
   (`privacy.transcripts`), kept for `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
 - The chat dates each request the way Discord dates a message ("Today at 16:16", "Yesterday at 21:56", "Nov 28 at
