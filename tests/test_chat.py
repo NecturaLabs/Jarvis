@@ -4517,6 +4517,31 @@ def test_the_project_line_is_coding_modes_alone() -> None:
     _run(test, app)
 
 
+def test_the_footer_keeps_the_model_and_effort_while_a_request_runs() -> None:
+    """Regression: the model and its effort vanished from the footer while a request ran."""
+    release = threading.Event()
+
+    def answer(_text: str, _hooks: Hooks) -> str:
+        release.wait(5)
+        return "Done."
+
+    services = Services(
+        model_choices=lambda: {"normal": ("Flash", "everyday")}, mode=lambda: "normal"
+    )
+    app = _app(session=FakeSession(answer), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: "Flash" in _plain(hints.content))
+        await _type(pilot, "think about it")
+        await _until(pilot, lambda: app.query_one("#working").display)
+        assert "Flash \N{MIDDLE DOT} effort none" in _plain(hints.content)
+        release.set()
+        await _until(pilot, lambda: not app.query_one("#working").display)
+
+    _run(test, app)
+
+
 def test_a_question_mark_is_typed_like_any_other_character() -> None:
     app = _app(session=FakeSession())
 

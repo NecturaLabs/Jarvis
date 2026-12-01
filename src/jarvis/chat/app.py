@@ -1160,20 +1160,20 @@ class ChatApp(App[None]):
         hints = self.query_one("#hints", Static)
         status = self.query_one("#status", Static)
         width = max(0, self.size.width - FOOTER_MARGIN)
+        variants = (
+            ()
+            if self._question is not None or self._ask_visible()
+            else self.query_one("#settings", SettingsPanel).hint
+            if self.query_one("#settings").display
+            else MENU_HINTS
+            if self.query_one("#menu").display
+            else self._identity()
+        )
+        hint, said = footer_line(variants or ("",), self._status, width)
+        hints.update(hint)
+        status.update(said)
         if work is None:
             working.display = False
-            variants = (
-                ()
-                if self._question is not None or self._ask_visible()
-                else self.query_one("#settings", SettingsPanel).hint
-                if self.query_one("#settings").display
-                else MENU_HINTS
-                if self.query_one("#menu").display
-                else self._identity()
-            )
-            hint, said = footer_line(variants or ("",), self._status, width)
-            hints.update(hint)
-            status.update(said)
             return
         seconds = int(self._clock() - work.started)
         frame = SPINNER[int(self._clock() / TICK_S) % len(SPINNER)]
@@ -1192,8 +1192,6 @@ class ChatApp(App[None]):
         line.append(")", style="bright_black")
         working.update(line)
         working.display = True
-        hints.update("")
-        status.update(footer_line(("",), self._status, width)[1])
 
     # Typing
 
