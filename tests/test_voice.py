@@ -5811,7 +5811,34 @@ def test_a_slow_operation_is_named_as_it_starts() -> None:
 
     _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=patient))
 
-    assert speaker.said == ["Reading a page.", "Done."]
+    assert speaker.said == ["Researching it.", "Done."]
+
+
+def test_a_research_line_names_the_first_search_of_the_request() -> None:
+    speaker = Speaker()
+    patient = CFG.model_copy(update={"working_line_s": 30.0})
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded(
+            {"event": "tool_call", "op": "web_search", "args": {"query": "kettle descaling"}}
+        )
+        hooks.recorded(
+            {"event": "tool_call", "op": "web_search", "args": {"query": "vinegar ratio"}}
+        )
+        hooks.recorded({"event": "tool_call", "op": "web_read", "args": {"result": 1}})
+        hooks.started_slow("web_read")
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=patient))
+
+    assert speaker.said == ["Researching kettle descaling.", "Done."]
+
+
+def test_the_progress_lines_leave_long_gaps_between_them() -> None:
+    # The owner (2026-12-02): "still thinking", "reading a page", "taking a while" came too close.
+    assert voice.PROGRESS_AGAIN_S[0] >= 20
+    assert voice.PROGRESS_AGAIN_S[1] >= 40
 
 
 def test_a_slow_operation_is_not_named_once_words_are_on_their_way() -> None:
