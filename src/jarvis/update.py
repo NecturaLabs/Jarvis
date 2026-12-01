@@ -729,7 +729,10 @@ SuccessExitStatus={BUSY}
         job.unlink(missing_ok=True)
         _systemctl(root, "daemon-reload")
     saved = config.load()
-    config.save(saved.model_copy(update={"update": saved.update.model_copy(update={"auto": on})}))
+    config.save(
+        saved.model_copy(update={"update": saved.update.model_copy(update={"auto": on})}),
+        base=saved,
+    )
 
 
 def command(args: Namespace, launch: Launch, before_apply: BeforeApply | None = None) -> int:

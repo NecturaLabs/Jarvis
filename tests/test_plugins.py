@@ -1697,3 +1697,26 @@ def test_a_stray_file_beside_the_skill_folders_is_passed_over_without_a_note(dat
 
     assert [s.name for s in loaded.skills] == ["tidy:style"]
     assert not any("README" in note for note in loaded.notes)
+
+
+def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config.save(Config())
+    real = config.load
+
+    def load_then_another_save(*args: object, **kwargs: object) -> Config:
+        snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        monkeypatch.setattr(config, "load", real)
+        other = real()
+        bounds = other.boundaries.model_copy(update={"bypass_consent": False})
+        config.save(other.model_copy(update={"boundaries": bounds}), base=other)
+        return snapshot
+
+    monkeypatch.setattr(config, "load", load_then_another_save)
+
+    pluginsync._save(enabled=["tidy@market"])  # pyright: ignore[reportPrivateUsage] - the save itself
+
+    saved = config.load()
+    assert not saved.boundaries.bypass_consent
+    assert saved.plugins.enabled == ["tidy@market"]

@@ -477,8 +477,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   reaching the Strata unit, the RAM check and the doctor as different places.
 - Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis
   voice` that ran while `jarvis consent ask` was saving could put consent back to bypassed. A save now writes
-  only what that command changed, and the chat's settings screen does the same. The same save is also
-  one at a time.
+  only what that command changed, and the chat's settings screen, `jarvis update --auto` and the plugin
+  commands do the same. The same save is also one at a time.
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.
