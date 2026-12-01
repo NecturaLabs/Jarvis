@@ -27,6 +27,8 @@ TESTS = Path("tests")
 TOOLS = Path("tools")
 PACKAGE = Path("src/jarvis")
 CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
+WORKFLOWS = Path(".github/workflows")
+WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
 # Tests that run with every selection, in seconds: the product rules, the docs check and the tree
 # guards read the whole tree rather than import it, and the hermetic guards, policy and operations
 # hold what no change may break. A change that reaches no test through imports still runs these.
@@ -171,6 +173,11 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
         for path, (_names, _imports, source) in graph.items()
         if _is_test(path) and any(pattern.search(source) for pattern in mentions)
     )
+    if (
+        any(path.is_relative_to(WORKFLOWS) for path in changed)
+        and (root / WORKFLOW_CHECKS).is_file()
+    ):
+        selected.add(WORKFLOW_CHECKS)
     return sorted(selected | contract, key=Path.as_posix)
 
 

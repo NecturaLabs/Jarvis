@@ -293,3 +293,16 @@ def test_null_output_ends_each_name_with_nul_and_keeps_the_count_on_stderr(
 
     assert result.stdout == "tests/test_a.py\0"
     assert result.stderr == "affected tests: 1 files chosen.\n"
+
+
+def test_a_changed_workflow_selects_the_workflow_checks(tmp_path: Path) -> None:
+    """A workflow edit alone ran none of the checks on its permissions, pins and expressions."""
+    files = {
+        ".github/workflows/weekly.yml": "on: workflow_dispatch\n",
+        "tests/test_workflows.py": "import yaml\n",
+        "tests/test_other.py": "import os\n",
+    }
+
+    selected, _ = _select(tmp_path, files, ".github/workflows/weekly.yml")
+
+    assert selected == ["tests/test_workflows.py"]
