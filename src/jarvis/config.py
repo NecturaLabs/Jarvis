@@ -24,10 +24,10 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import paths
+from jarvis import config_migrate, paths
 from jarvis.files import write_atomic
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
 MIN_SPEECH_SPEED = 0.5  # how slow Jarvis may speak: half the voice's own pace
 MAX_SPEECH_SPEED = 3.0  # how fast: three times it
@@ -1145,17 +1145,21 @@ class CodingConfig(_Section):
 class BoundariesConfig(_Section):
     """Per-operation class overrides set by the owner, and whether Jarvis asks before acting.
 
-    `bypass_consent` (the owner's choice, on by default) runs every action that would need a
-    spoken yes without asking: `confirm` actions, actions after outside or file text, and requests
-    heard in PC audio. A `strong` action still waits for the confirm key, except a `pc_shell`
-    command that is not serious; a serious action is always asked about (ADR 0033), and an
-    operation set to `deny` stays refused. Whatever the consent mode, at most `max_actions`
-    side-effecting actions run in any `actions_window_s` seconds, counted across the voice
-    service, the chat and `jarvis ask` together.
+    `bypass_consent` (the owner's choice, off by default since schema 2; a file from before keeps
+    the old default, on) runs every action that would need a spoken yes without asking: `confirm`
+    actions, actions after outside or file text, and requests heard in PC audio. With
+    `bypass_floor` at `trifecta` (the default), a call that sends words off the PC while the
+    conversation holds both outside text and file text is still asked about. A `strong` action
+    still waits for the confirm key, except a `pc_shell` command that is not serious; a serious
+    action is always asked about (ADR 0033), and an operation set to `deny` stays refused.
+    Whatever the consent mode, at most `max_actions` side-effecting actions run in any
+    `actions_window_s` seconds, counted across the voice service, the chat and `jarvis ask`
+    together.
     """
 
     classes: dict[str, OpClassName] = Field(default_factory=dict[str, OpClassName])
-    bypass_consent: bool = True
+    bypass_consent: bool = False
+    bypass_floor: Literal["trifecta", "none"] = "trifecta"
     max_actions: int = Field(default=30, ge=1, le=10000)
     actions_window_s: float = Field(default=600.0, ge=1, le=86400)
 
@@ -1335,7 +1339,8 @@ def load(path: Path | None = None) -> Config:
     """Read and validate the config; a missing file gives the defaults.
 
     Raises:
-        ConfigError: the file is not valid TOML, has an unknown schema version or fails validation.
+        ConfigError: the file is not valid TOML, has an unknown or newer schema version or fails
+            validation.
     """
     path = path or paths.config_file()
     try:
@@ -1345,29 +1350,49 @@ def load(path: Path | None = None) -> Config:
     except tomllib.TOMLDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ConfigError(msg) from exc
-    version = raw.get("schema_version", SCHEMA_VERSION)
-    if version != SCHEMA_VERSION:
-        msg = f"{path}: schema_version {version} is not supported (expected {SCHEMA_VERSION})"
-        raise ConfigError(msg)
-    _drop_retired(raw)
     try:
+        config_migrate.migrate(raw)
         cfg = Config.model_validate(raw)
-    except ValueError as exc:
+    except ValueError as exc:  # MigrationError included
         msg = f"{path}: {exc}"
         raise ConfigError(msg) from exc
     return _without_derived_url(cfg)
 
 
-# Keys older versions wrote that now live elsewhere; a saved file still holding one stays valid.
-_RETIRED = {"model": ("max_tokens",)}  # now [agent] and [chat] reply_tokens
+def pending_migration(path: Path | None = None) -> config_migrate.Migration | None:
+    """Return what loading the file changes when it is older than this release, else None.
+
+    Nothing is written: the next save writes the result (`jarvis update` saves it at once).
+
+    Raises:
+        ConfigError: the file is not valid TOML or its schema version is unknown.
+    """
+    path = path or paths.config_file()
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        done = config_migrate.migrate(raw)
+    except FileNotFoundError:
+        return None
+    except (tomllib.TOMLDecodeError, ValueError) as exc:
+        msg = f"{path}: {exc}"
+        raise ConfigError(msg) from exc
+    return done if done.pending else None
 
 
-def _drop_retired(raw: dict[str, object]) -> None:
-    for section, keys in _RETIRED.items():
-        table = raw.get(section)
-        if isinstance(table, dict):
-            for key in keys:
-                cast("dict[str, object]", table).pop(key, None)
+def backup_file(path: Path, version: int) -> Path:
+    """Where `save` keeps a file of an older schema version before writing over it."""
+    return path.with_name(f"{path.name}.v{version}.bak")
+
+
+def _keep_older(target: Path, text: str) -> None:
+    """Copy a file of an older schema version aside once, so a rollback can read it again."""
+    try:
+        version = config_migrate.file_version(tomllib.loads(text))
+    except tomllib.TOMLDecodeError, ValueError:
+        return  # `load` refuses it anyway
+    backup = backup_file(target, version)
+    if version < SCHEMA_VERSION and not backup.exists():
+        write_atomic(backup, text, 0o600)
 
 
 def _without_derived_url(cfg: Config) -> Config:
@@ -1527,6 +1552,8 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
             text = target.read_text(encoding="utf-8")
         except FileNotFoundError:
             text = ""
+        if text.strip():
+            _keep_older(target, text)
         if base is not None:
             # Checked again whole: two saves may each be valid alone and not together.
             merged = _changed(load(target), base, config)

@@ -414,13 +414,15 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert raw["weather"]["coordinates"] == []
 
 
-def test_consent_is_bypassed_unless_the_owner_turns_asking_on() -> None:
-    assert config.Config().boundaries.bypass_consent is True
+def test_a_new_config_asks_unless_the_owner_turns_asking_off() -> None:
+    # S-01: a fresh install asks first; a file from before schema 2 keeps the bypass it had.
+    assert config.Config().boundaries.bypass_consent is False
+    assert config.Config().boundaries.bypass_floor == "trifecta"
     assert (
         config.Config.model_validate(
-            {"boundaries": {"bypass_consent": False}}
+            {"boundaries": {"bypass_consent": True}}
         ).boundaries.bypass_consent
-        is False
+        is True
     )
 
 
@@ -447,7 +449,9 @@ def test_saving_the_defaults_pins_none_of_them(tmp_path: Path) -> None:
 
     config.save(config.Config(), path)
 
-    assert tomllib.loads(path.read_text(encoding="utf-8")) == {"schema_version": 1}
+    assert tomllib.loads(path.read_text(encoding="utf-8")) == {
+        "schema_version": config.SCHEMA_VERSION
+    }
 
 
 def test_saving_writes_only_what_differs_from_the_defaults(tmp_path: Path) -> None:
@@ -458,7 +462,7 @@ def test_saving_writes_only_what_differs_from_the_defaults(tmp_path: Path) -> No
 
     saved = tomllib.loads(path.read_text(encoding="utf-8"))
     assert saved == {
-        "schema_version": 1,
+        "schema_version": config.SCHEMA_VERSION,
         "audio": {"follow_up_s": 2.0, "wake_thresholds": {"a": 0.7}},
     }
     assert config.load(path) == changed
@@ -467,7 +471,7 @@ def test_saving_writes_only_what_differs_from_the_defaults(tmp_path: Path) -> No
 def test_saving_one_change_keeps_the_owners_file_as_written(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text(
-        "# my settings\nschema_version = 1\n\n[audio]\n"
+        f"# my settings\nschema_version = {config.SCHEMA_VERSION}\n\n[audio]\n"
         "follow_up_s = 6.0  # the default, kept on purpose\nbarge_in = false\n\n"
         '[boundaries.classes]\nspotify_play = "confirm"\nspotify_queue = "deny"\n',
         encoding="utf-8",
@@ -556,16 +560,19 @@ def test_two_saves_that_change_different_entries_of_one_table_keep_both(tmp_path
 
 def test_a_save_without_a_base_still_writes_the_whole_config(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    config.save(_with(config.Config(), "boundaries", bypass_consent=False), path)
+    config.save(_with(config.Config(), "boundaries", bypass_consent=True), path)
 
     config.save(config.Config(), path)
 
-    assert config.load(path).boundaries.bypass_consent is True
+    assert config.load(path).boundaries.bypass_consent is False
 
 
 def test_a_save_that_changes_nothing_leaves_the_file_as_it_is(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    path.write_text("schema_version = 1\n# mine\n[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
+    path.write_text(
+        f"schema_version = {config.SCHEMA_VERSION}\n# mine\n[audio]\nspeech_speed = 1.1\n",
+        encoding="utf-8",
+    )
     start = config.load(path)
     before = path.read_text(encoding="utf-8")
 

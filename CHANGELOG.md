@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A config file from an older release loads: `config_migrate.py` brings it up to the current
+  `schema_version` step by step, `jarvis doctor` says what that changes, and `jarvis update` (or the next
+  settings save) writes it, keeping the old file once as `config.toml.v<N>.bak` and putting it back if the
+  update rolls back. A newer file than the release reads is refused with how to recover.
+- `boundaries.bypass_floor` (`"trifecta"` by default): with consent bypassed, a call that sends words off the
+  PC while the conversation holds both outside text and the owner's own data still asks.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -1126,6 +1132,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A new install asks before acting (`boundaries.bypass_consent` defaults to `false`, schema 2), and a
+  first `jarvis setup` on a terminal asks which you want (`--consent ask|bypass`). A config from before
+  that left the key out keeps acting without asking: the migration writes `bypass_consent = true` into it.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

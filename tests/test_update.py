@@ -190,6 +190,45 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
+@pytest.mark.parametrize("owner_edit", [False, True])
+def test_a_rollback_puts_back_the_config_file_the_new_version_migrated(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    owner_edit: bool,
+) -> None:
+    # The new version writes the config at its schema in its health step (C-03); a rollback
+    # must leave a file the old version reads. A file still at the old schema is left alone.
+    remote, _local, _previous = checkout
+    _commit(remote, "new upstream")
+    old = "# mine\nschema_version = 1\n[audio]\nspeech_speed = 1.1\n"
+    target = paths.config_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(old, encoding="utf-8")
+    written = (
+        "schema_version = 1\n[audio]\nspeech_speed = 1.3\n"
+        if owner_edit
+        else (f"# mine\nschema_version = {config.SCHEMA_VERSION}\n[audio]\nspeech_speed = 1.1\n")
+    )
+    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the fixture stub
+
+    def migrate_then_fail(
+        args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
+    ) -> update.Finished:
+        if "health" in args:
+            target.write_text(written, encoding="utf-8")
+            return subprocess.CompletedProcess(args, 1, "", "")
+        return original(args, cwd=cwd, timeout=timeout, show=show)
+
+    monkeypatch.setattr(update, "_run", migrate_then_fail)
+
+    assert cli.main(["update", "--apply"]) != 0
+
+    assert _results() == ["rolled back"]
+    assert target.read_text(encoding="utf-8") == (written if owner_edit else old)
+    assert called
+
+
 def test_timer_is_opt_in_and_can_be_removed(
     checkout: tuple[Path, Path, str],
     called: list[tuple[str, ...]],

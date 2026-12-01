@@ -66,7 +66,7 @@ def _stub_systemctl(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> 
 
 # What `jarvis setup` wrote on dev (9399669). This is the unchanged local setup fixture.
 DEV_CONFIG = """\
-schema_version = 1
+schema_version = 2
 
 [strata]
 vram_reserve_mib = 12000

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, cast, override
 from zipfile import ZipFile
 
 import numpy as np
@@ -2875,6 +2875,58 @@ def test_screenshots_are_looked_for_where_omarchy_saves_them_then_in_pictures(
     )
 
 
+class _Tty(io.StringIO):
+    @override
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(("typed", "bypass"), [("y\n", True), ("n\n", False)])
+def test_a_first_setup_on_a_terminal_asks_once_whether_to_act_without_asking(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str, bypass: bool
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Tty(typed))
+
+    assert cli._setup_consent(None, current=False) is bypass  # pyright: ignore[reportPrivateUsage]
+    assert cli.SETUP_CONSENT_QUESTION in capsys.readouterr().out
+
+
+def test_setup_keeps_the_consent_of_an_install_it_finds(monkeypatch: pytest.MonkeyPatch) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(sys, "stdin", _Tty("y\n"))
+
+    assert cli._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
+
+
+def test_setup_without_a_terminal_asks_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+
+    assert cli._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize(("chosen", "bypass"), [("ask", False), ("bypass", True)])
+def test_setup_consent_flag_answers_the_question(
+    monkeypatch: pytest.MonkeyPatch, chosen: str, bypass: bool
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Tty(""))  # nothing to read: asking would decline
+
+    assert cli._setup_consent(chosen, current=not bypass) is bypass  # pyright: ignore[reportPrivateUsage]
+
+
+def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
+    path = paths.config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("schema_version = 1\n", encoding="utf-8")
+
+    notes = cli._migration_notes()  # pyright: ignore[reportPrivateUsage]
+
+    assert notes[0].startswith("note config file is at schema 1")
+    assert str(config.backup_file(path, 1)) in notes[0]
+    assert any("bypass_consent" in note for note in notes[1:])
+    config.save(config.load(), base=config.load())
+    assert cli._migration_notes() == []  # pyright: ignore[reportPrivateUsage]
+
+
 def test_consent_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2882,12 +2934,12 @@ def test_consent_toggle_saves_the_setting(
     monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["consent"]) == 0
+    assert "asks" in capsys.readouterr().out  # a new install asks first (S-01)
+    assert main(["consent", "bypass"]) == 0
+    assert config.load().boundaries.bypass_consent is True
     assert "bypassed" in capsys.readouterr().out
     assert main(["consent", "ask"]) == 0
     assert config.load().boundaries.bypass_consent is False
-    assert "asks" in capsys.readouterr().out
-    assert main(["consent", "bypass"]) == 0
-    assert config.load().boundaries.bypass_consent is True
     assert len(restarts) == 2
 
 
@@ -2923,7 +2975,7 @@ def test_the_voice_service_records_its_consent_mode_when_it_starts(
 
     assert code == 0
     assert [(e["event"], e["bypass_consent"]) for e in run.audit.events][:1] == [
-        ("service_started", True)
+        ("service_started", False)  # a new install asks first (S-01)
     ]
 
 

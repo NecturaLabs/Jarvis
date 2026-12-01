@@ -1145,7 +1145,12 @@ def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off()
 def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_treated(
     apps: list[str], heard: str
 ) -> None:
-    config = Config.model_validate({"audio": {"listen_to_pc": True, "pc_audio_apps": apps}})
+    config = Config.model_validate(
+        {
+            "audio": {"listen_to_pc": True, "pc_audio_apps": apps},
+            "boundaries": {"bypass_consent": True},
+        }
+    )
 
     prompt = system_prompt(config, "voice")
 
@@ -1153,7 +1158,7 @@ def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_t
     assert f"You also hear {heard}" in prompt
     assert "not from the owner" in prompt
     assert "pc_audio_listen" in prompt
-    assert "asks the owner before" not in prompt  # consent is bypassed by default
+    assert "asks the owner before" not in prompt  # consent is bypassed
     # A heard request has its own marker, a request to answer, and the standing permission
     # is the owner's authority ("grant" is the timed yes).
     assert "<heard>" in prompt

@@ -4163,7 +4163,11 @@ def test_the_agent_says_whether_its_model_sees_pictures() -> None:
 
 
 def _bypassing(
-    model: ScriptedModel, ops: list[Operation], overrides: dict[str, str] | None = None
+    model: ScriptedModel,
+    ops: list[Operation],
+    overrides: dict[str, str] | None = None,
+    *,
+    floor: bool = False,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     agent = Agent(
@@ -4174,8 +4178,52 @@ def _bypassing(
         overrides or {},
         clock=Clock(),
         bypass_consent=True,
+        bypass_floor=floor,
     )
     return agent, audit
+
+
+# The bypass floor (`boundaries.bypass_floor`, S-01): with consent bypassed, a call that sends words
+# off the PC while the conversation holds both outside text and file text is still asked about.
+@pytest.mark.parametrize(
+    ("floor", "reads", "asks"),
+    [
+        (True, ("read", "page"), True),
+        (True, ("page", "read"), True),
+        (True, ("read",), False),
+        (True, ("page",), False),
+        (True, (), False),
+        (False, ("read", "page"), False),
+    ],
+)
+def test_the_bypass_floor_asks_only_before_words_leave_with_outside_and_file_text(
+    floor: bool, reads: tuple[str, ...], asks: bool
+) -> None:
+    counter = Counter()
+    asked: list[str] = []
+    calls = [_call(name, call_id=f"c{n}") for n, name in enumerate([*reads, "search"])]
+    model = ScriptedModel([*calls, _say("Done.")])
+    agent, audit = _bypassing(model, _file_and_search(counter), floor=floor)
+
+    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert len(asked) == int(asks)
+    assert ("search" in [run["op"] for run in counter.runs]) is not asks
+    search = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "search")
+    # File text alone makes a search a question the bypass skips; outside text alone does not.
+    bypassed = "bypassed" if "read" in reads else None
+    assert search.get("consent") == ("kept by the floor" if asks else bypassed)
+
+
+def test_the_bypass_floor_leaves_a_call_that_sends_nothing_off_the_pc_unasked() -> None:
+    counter = Counter()
+    ops = [*_file_and_search(counter), counter.op("pause")]
+    calls = [_call("read"), _call("page", call_id="c2"), _call("pause", call_id="c3")]
+    agent, _ = _bypassing(ScriptedModel([*calls, _say("Paused.")]), ops, floor=True)
+
+    agent.handle("read, look, pause", Hooks(confirm=_never_asked))
+
+    assert [run["op"] for run in counter.runs] == ["read", "page", "pause"]
 
 
 def _never_asked(question: str) -> bool:
