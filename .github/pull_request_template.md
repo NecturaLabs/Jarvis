@@ -46,8 +46,9 @@ form, `type(scope): summary` (CONTRIBUTING.md, Commit messages). Edit this body 
 - [ ] Docs updated where affected: `README.md`, `docs/configuration.md`, `docs/models.md`, `docs/plan.md`,
       an ADR if a decision changed, and `CHANGELOG.md` (Unreleased)
 - [ ] New dependency, model or voice: licence checked and compatible with GPL-3.0-or-later
-- [ ] Prompts or tool descriptions changed: the `eval-gate` table (accuracy before and after, with its interval)
-      is pasted under Verification, or this does not apply
+- [ ] Prompts or tool descriptions changed: a table of benchmark results before and after (right first tool,
+      wrong, no tool needed, prompt tokens, with the run count and interval) is pasted under Verification, or
+      this does not apply
 - [ ] No tokens, recordings, personal data or personal paths
 - [ ] Every commit is signed off (`git commit -s`)
 - [ ] Plain wording: no filler, praise or restatement; the summary leads with what changed and why
