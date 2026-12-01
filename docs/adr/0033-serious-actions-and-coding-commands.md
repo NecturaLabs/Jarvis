@@ -156,3 +156,24 @@ default browser (`omarchy-launch-browser`) and file manager (Nautilus) beside Sp
 - A network namespace of its own (`pasta`, `slirp4netns`) would fence loopback by address, but
   needs a package this PC does not have; the port fence keeps a project's tests from reaching a
   server of their own on another port, which `browser_preview` covers for pages.
+
+## Amendment (2026-12-01): asking is the default, and a floor under bypass
+
+A new install asks before acting: `boundaries.bypass_consent` defaults to `false` from config schema 2,
+and a first `jarvis setup` on a terminal asks the owner which mode they want. The 1-to-2 migration writes
+`true` into a file that relied on the old default, so a running install keeps the owner's choice.
+
+Under bypass, `boundaries.bypass_floor = "trifecta"` (the default) still asks before a call that sends
+words off the PC (`Operation.sends_words`) while the conversation holds both outside text (web, a message,
+a picture, remembered outside text, and what PC audio carried or a request heard there, which is a
+stranger's speech) and private data (a file, a command's output, PC audio). Those three together are what
+lets an instruction in outside text carry the owner's data away; each alone stays unasked as before.
+`"none"` restores the behaviour above. The kept question is audited as `consent = "kept by the floor"`.
+
+Limits: a file or a command's output counts as the owner's data only, though it can hold text the owner
+fetched (a downloaded page, `curl` output); counting it as outside text too would ask before every search
+after a file read, which is the asking mode the owner turned off. The floor covers the operations that
+send words off the PC (`outbound`), not a shell command that reaches the network (`pc_shell`), which the
+serious list and the owner's choice to turn the shell on bound instead. Under bypass a paste is the
+owner's own words, so it is not outside text either. ADRs 0015 and 0018 say bypass is the default; from
+schema 2 it is the default only of a config written before.

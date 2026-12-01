@@ -622,6 +622,13 @@ def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
+    made["setup"].add_argument(
+        "--consent",
+        choices=["ask", "bypass"],
+        default=None,
+        help="ask (the default) or bypass: whether Jarvis asks before a risky action; a first "
+        "setup on a terminal asks you, later ones keep the setting (jarvis consent changes it)",
+    )
     made["consent"].add_argument(
         "mode",
         nargs="?",
@@ -811,8 +818,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if value is not None
     }
     audio = current.audio.model_copy(update={"source": args.mic} if args.mic is not None else {})
+    bypass = _setup_consent(args.consent, current=current.boundaries.bypass_consent)
     updated = current.model_copy(
         update={
+            "boundaries": current.boundaries.model_copy(update={"bypass_consent": bypass}),
             "spotify": spotify,
             "strata": current.strata.model_copy(update=strata_updates | role),
             "audio": audio,
@@ -834,6 +843,25 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if updated.strata.mode != "local":
         return _setup_split(args, updated, current)
     return _setup_local(args, updated, current)
+
+
+SETUP_CONSENT_QUESTION = (
+    "Jarvis asks for your yes before a risky action, or one after text from the web or a "
+    "message. Should it act without asking instead? A serious action (a restart, a dangerous "
+    "command) is asked about either way."
+)
+
+
+def _setup_consent(chosen: str | None, *, current: bool) -> bool:
+    """Return `boundaries.bypass_consent` for setup: as chosen, asked once, else as it was.
+
+    Only a first setup (no config file yet) on a terminal asks; a later one keeps the setting.
+    """
+    if chosen is not None:
+        return chosen == "bypass"
+    if paths.config_file().exists() or not sys.stdin.isatty():
+        return current
+    return _terminal_confirm(SETUP_CONSENT_QUESTION) is True
 
 
 def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
@@ -3188,11 +3216,45 @@ def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     return notes
 
 
+def _write_migrated(cfg: config.Config) -> None:
+    """Write a config file from an older release at this one's schema, once the update is ready.
+
+    The last step of an update: the version that ran before reads only its own schema, so the file
+    is written only when nothing is left to roll back. A failure leaves the old file, which this
+    version reads as well.
+    """
+    try:
+        if config.pending_migration() is not None:
+            config.save(cfg, base=cfg)
+    except (config.ConfigError, OSError, TimeoutError) as exc:
+        print(f"jarvis: the config file stays as it was: {exc}", file=sys.stderr)
+
+
+def _migration_notes() -> list[str]:
+    """Say what the next save or update writes into a config file from an older release."""
+    try:
+        done = config.pending_migration()
+    except config.ConfigError:
+        return []  # loading said so already
+    if done is None:
+        return []
+    kept = config.backup_file(paths.config_file(), done.found)
+    return [
+        (
+            f"note config file is at schema {done.found}, this release reads "
+            f"{config.SCHEMA_VERSION}: jarvis update or the next settings save writes it "
+            f"(the old file is kept as {kept})"
+        ),
+        *(f"note config migration: {note}" for note in done.notes),
+    ]
+
+
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvis doctor` runs; print nothing."""
     cfg = _load()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
+    notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
         return _backend_report(cfg, checks, wait=args.wait, no_service=args.no_service)
     if cfg.spotify.client_id:
@@ -3356,6 +3418,7 @@ def finish_update() -> int:
             if not reply or not reply.get("ok"):
                 print("jarvis: voice service did not open its control socket", file=sys.stderr)
                 return 1
+        _write_migrated(cfg)
         return 0
     if sys.argv[1] != "health":
         return 2

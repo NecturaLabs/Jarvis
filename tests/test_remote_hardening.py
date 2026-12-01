@@ -729,7 +729,8 @@ def test_a_terminal_that_refuses_termios_is_a_setup_error_not_a_traceback(
 
     monkeypatch.setattr(termios, "tcgetattr", broken)
     try:
-        assert cli.main(["setup", "--remote", TUNNEL]) == 2
+        # --consent answers setup's own first question, so the key prompt is what meets termios.
+        assert cli.main(["setup", "--remote", TUNNEL, "--consent", "ask"]) == 2
     finally:
         os.close(master)
         os.close(slave)

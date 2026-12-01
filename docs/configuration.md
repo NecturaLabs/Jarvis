@@ -19,7 +19,21 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 [`config.example.toml`](../config.example.toml) in the repository lists every key at its default, with no
 personal values: copy it to `~/.config/jarvis/config.toml` and change what you need. A missing config file
 means all defaults. An unknown key, an out-of-range value, a malformed file or a
-`schema_version` other than `1` is an error that names the file and key; `jarvis` exits with status 2.
+`schema_version` newer than this release reads is an error that names the file and key; `jarvis` exits
+with status 2.
+
+A file from an older release still loads: Jarvis brings it up to the current `schema_version` as it reads
+it (`config_migrate.py`, one step per version; a file without `schema_version`, which only a hand-written one
+lacks, counts as the current version), and
+`jarvis doctor` says what that changes. `jarvis update` writes the result as its last step, once the
+restarted services answer, so a rollback never meets a file the older version cannot read; the next
+settings save writes it too. Either keeps the old file once beside it as `config.toml.v<N>.bak` (mode
+0600). A chat window still running the older version refuses the new file until it is reopened. A key a release took out without a step is ignored with a
+warning in the log until the next version drops it.
+
+| From | To | What the step does |
+|---|---|---|
+| 1 | 2 | Asking before acting became the default. A file without `boundaries.bypass_consent` gets `bypass_consent = true` written, the default it was made with, so an update changes nothing on a running install. |
 Paths and names may not contain control characters, because they are written into systemd units.
 
 The config file names your apps, folders and accounts, so Jarvis keeps it private: every save, `jarvis setup`
@@ -64,7 +78,7 @@ with an error, and the voice service keeps the old setting until it restarts.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `schema_version` | `1` | `1` | File format version. Any other value is refused. |
+| `schema_version` | `2` | `1`, `2` | File format version. An older one is migrated (above); a newer one is refused. |
 | `data_dir` | `~/.local/share/jarvis` | path | Where the wake word, VAD and voice model files live. `jarvis setup --data-dir`. |
 
 ## Update
@@ -1144,8 +1158,8 @@ are not asked about it.
 A file's text is data, like a web page (a shell command's output counts as one): while it is in the conversation, side effects need your yes,
 and so do the operations that send words off the PC (`web_search`, `reddit_search`, and `weather` or
 `time_now` for a named place), so a file's contents cannot leave in a search without you seeing it.
-With `boundaries.bypass_consent` on (the default) none of these questions is asked, which is why the
-hidden files under home stay shut unless you open them.
+With `boundaries.bypass_consent` on, none of these questions is asked except the bypass floor's (below),
+which is why the hidden files under home stay shut unless you open them.
 
 ## `[privacy]`: what is kept, and for how long
 
@@ -1160,7 +1174,8 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
+| `bypass_consent` | `false` | `true`, `false` | A new install asks first: a first `jarvis setup` on a terminal asks you once which you want (`--consent ask` or `--consent bypass` answers it), and a config from before schema 2 that left the key out keeps `true`, the default it was made with. `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
+| `bypass_floor` | `"trifecta"` | `"trifecta"`, `"none"` | With `bypass_consent` on, `"trifecta"` still asks before a call that sends words off the PC (`web_search`, `reddit_search`, a named place for `weather`) while the conversation holds both outside text (a web page, a message, a picture, what PC audio carried) and your own data (a file, a command's output, what was heard in PC audio): the three together are what lets outside text carry your data away. The call is audited with `consent = "kept by the floor"`. `"none"` asks about nothing more than the serious actions. Text the conversation remembers from earlier requests counts as outside text whatever its kind. A file or a command's output counts only as your data, even when it holds text you fetched, and a shell command that reaches the network is not covered: the floor watches the tools that send words off the PC. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 

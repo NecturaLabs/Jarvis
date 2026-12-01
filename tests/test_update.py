@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -244,6 +245,37 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _git(local, "rev-parse", "HEAD") == previous
     assert sum(args[1:3] == ("sync", "--locked") for args in called) == 2
     assert _results() == ["rolled back"]
+
+
+@pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
+def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
+    monkeypatch: pytest.MonkeyPatch, phase: str, written: bool
+) -> None:
+    # The version that ran before reads only its own schema, and its rollback cannot put the file
+    # back: the new version writes it as the update's last step, never before (C-03).
+    old = "# mine\nschema_version = 1\n[audio]\nspeech_speed = 1.1\n"
+    target = paths.config_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(old, encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["jarvis", phase])
+
+    def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
+        return [], []
+
+    def no_profiles(_cfg: config.Config) -> tuple[None, None]:
+        return None, None
+
+    def no_units(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "essential_checks", no_checks)
+    monkeypatch.setattr(cli, "_write_mode_profiles", no_profiles)
+    monkeypatch.setattr(services, "write_units", no_units)
+
+    assert cli.finish_update() == 0
+
+    assert (target.read_text(encoding="utf-8") != old) is written
+    assert (config.pending_migration() is None) is written
 
 
 def test_timer_is_opt_in_and_can_be_removed(

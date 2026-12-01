@@ -1076,6 +1076,13 @@ def _own_words(text: str, outside: Sequence[str]) -> str:
     return text
 
 
+# The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
+# What PC audio carries is private (it stays on the PC) but is a stranger's speech, so it is outside
+# text too. A file or a command's output can hold outside text the owner fetched; the floor counts
+# it as the owner's (ADR 0033, 2026-12-01 amendment).
+OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO}
+
+
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     """Count the outside text a request was handed over with as in its conversation from the start.
 
@@ -1088,6 +1095,8 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     turn.outside = turn.outside or carried[0]
     private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
+    owners = {origin.value for origin in OWNERS_DATA} | {REMEMBERED_PRIVATE}
+    turn.public = turn.public or any(origin not in owners for origin in carried)
 
 
 def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
@@ -1313,6 +1322,7 @@ def _carried(turn: _Turn, before: _Turn | None) -> None:
     turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
     turn.untrusted = turn.untrusted or before.untrusted
     turn.private = turn.private or before.private
+    turn.public = turn.public or before.public
     turn.outside = turn.outside or before.outside
     for words in before.steered:
         turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
@@ -1566,6 +1576,7 @@ class _Turn:
     untrusted: bool = False
     outside: str = ""  # where the first outside text this request read came from
     private: bool = False  # the owner's own data (a file, a command's output) is in it
+    public: bool = False  # outside text that is not the owner's own data (web, a message, a paste)
     nudged: bool = False
     wordless: bool = False  # the model answered without words once, and was asked again
     call_cut: bool = False  # the length cap cut off a call once, and the model was told
@@ -1729,6 +1740,7 @@ class Agent:
         memory_file: Path | None = None,
         pictures: bool = False,
         bypass_consent: bool = False,
+        bypass_floor: bool = True,
         actions: ActionRate | None = None,
         modes: Modes | None = None,
         shared: Session | None = None,
@@ -1745,6 +1757,8 @@ class Agent:
         `pictures` says whether the model can see pictures (Strata's picture reader is on).
         With `bypass_consent` (`boundaries.bypass_consent`) nothing is asked: an action that
         would need a yes runs, and is audited as run with consent bypassed; `deny` still refuses.
+        `bypass_floor` (`boundaries.bypass_floor` is `trifecta`) still asks before a call that
+        sends words off the PC while the conversation holds both outside text and file text.
         `actions` caps the side-effecting actions in a window, asked or not and with consent
         bypassed too (`boundaries.max_actions`); without it this agent counts its own, 30 in 10
         minutes. With `modes`, the agent follows the mode Jarvis is in (the prompt, operations
@@ -1804,7 +1818,7 @@ class Agent:
         self._still_waiting_s = still_waiting_s
         self._pictures = pictures
         self._written = [0, 0.0]  # tokens the model wrote this request, and the milliseconds
-        self._bypass_consent = bypass_consent
+        self._bypass_consent, self._bypass_floor = bypass_consent, bypass_floor
         self._actions = actions or ActionRate(None)
         self._modes: Modes = modes or _OneMode()
         self._mode: str = "normal"
@@ -2568,13 +2582,14 @@ class Agent:
             loaded=self._kept_groups(call=foreign) if remembered else (),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
+        turn.public = foreign  # a request heard in PC audio is a stranger's words
         if pictures:
-            turn.untrusted = True
+            turn.untrusted = turn.public = True
             turn.outside = Origin.PICTURE.value
             request.saw(Origin.PICTURE.value)
             self._look_hard(turn)
         if outside:
-            turn.untrusted = True
+            turn.untrusted = turn.public = True
             turn.outside = turn.outside or Origin.PASTE.value
             request.saw(Origin.PASTE.value)
         _steered(turn, source[2])
@@ -2595,6 +2610,10 @@ class Agent:
             )
             turn.private = turn.private or (
                 bool(remembered) and self._given(call=foreign).holds_private_text
+            )
+            # Remembered outside text is not told apart by kind: the floor counts it as outside.
+            turn.public = turn.public or (
+                bool(remembered) and self._given(call=foreign).holds_outside_text
             )
             reply = self._converse(hooks, turn)
         if turn.switch:
@@ -3042,7 +3061,7 @@ class Agent:
         looks, turn.looks = turn.looks, []
         self._look_hard(turn)
         turn.messages.append({"role": "user", "content": _look_content(looks)})
-        turn.untrusted = True
+        turn.untrusted = turn.public = True
         if turn.outside in {"", Origin.PROCESS.value}:
             turn.outside = Origin.PICTURE.value
         if turn.request is not None:
@@ -3575,6 +3594,7 @@ class Agent:
             if turn.request is not None:
                 turn.request.saw(result.origin.value)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
+            turn.public = turn.public or result.origin not in OWNERS_DATA
             body = _wrapped(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
         turn.messages.append(
@@ -3998,7 +4018,10 @@ class Agent:
             # Bypassed consent is the owner's own: it never lets an ungranted caller act.
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
-        decision, consent = self._consent(decision, serious, judged=op.serious is not None)
+        floor = self._bypass_floor and turn.public and private and op.sends_words(args)
+        decision, consent = self._consent(
+            decision, serious, judged=op.serious is not None, floor=floor
+        )
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
         stopped = _REFUSALS.get(decision.verdict)
@@ -4151,14 +4174,16 @@ class Agent:
             return "its check failed"
 
     def _consent(
-        self, decision: Decision, serious: str, *, judged: bool
+        self, decision: Decision, serious: str, *, judged: bool, floor: bool = False
     ) -> tuple[Decision, dict[str, str]]:
         """Return the decision to act on, and the audit fields of a question bypassed or kept.
 
         With consent bypassed, a `confirm` verdict runs unasked, and so does a `strong` one
         (the confirm key) where the operation can tell its serious calls (`judged`, ADR 0033).
         A serious call is asked about whatever the mode, a `safe` one included, and a `strong`
-        one without a serious check keeps the key. `deny` holds.
+        one without a serious check keeps the key. `deny` holds. `floor` is a call the bypass
+        floor keeps asking about (`boundaries.bypass_floor`): words off the PC with both outside
+        text and file text in the conversation.
         """
         if serious:
             if decision.verdict is Verdict.RUN:
@@ -4172,6 +4197,8 @@ class Agent:
         )
         if not self._bypass_consent or not asks:
             return decision, {}
+        if floor:
+            return decision, {"consent": "kept by the floor"}
         bypassed = Decision(
             Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
         )
