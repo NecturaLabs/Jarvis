@@ -4048,6 +4048,54 @@ def test_a_request_that_is_all_one_long_paste_has_no_words_of_the_owners_own() -
     assert seen == [""]
 
 
+_HEAD = "https://one.example/ " + "a" * MAX_TRUSTED_PASTE
+_SHARED = " the part both pastes hold "
+_TAIL = "b" * MAX_TRUSTED_PASTE + " https://two.example/"
+
+
+@pytest.mark.parametrize(
+    ("typed", "pastes"),
+    [
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [f"{_HEAD}{_SHARED}", f"{_SHARED}{_TAIL}"],
+            id="overlap",
+        ),
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [f"{_SHARED}{_TAIL}", f"{_HEAD}{_SHARED}"],
+            id="overlap, later one first",
+        ),
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [_SHARED, f"{_HEAD}{_SHARED}{_TAIL}"],
+            id="one inside the other",
+        ),
+        pytest.param(
+            f"check {'ab' * MAX_TRUSTED_PASTE} please",
+            ["ab" * (MAX_TRUSTED_PASTE - 1)],
+            id="over itself",
+        ),
+    ],
+)
+def test_pastes_that_overlap_leave_none_of_their_text_in_the_owners_words(
+    typed: str, pastes: list[str]
+) -> None:
+    seen: list[str] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(request.words)
+
+    look = Counter().op("look", then=note, side_effect=False)
+    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), [look])
+
+    agent.handle(typed, NO_CONFIRM, pasted=pastes)
+
+    assert [words.split() for words in seen] == [["check", "please"]]
+
+
 @pytest.mark.parametrize(
     ("origin", "steered_by", "foreign", "outside"),
     [

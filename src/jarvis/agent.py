@@ -1096,12 +1096,14 @@ def _cost(message: Mapping[str, Any]) -> int:
 
 
 def _own_words(text: str, outside: Sequence[str]) -> str:
-    """Return a request without the pastes that count as outside data (`_outside_pastes`)."""
+    """Return a request without the pastes that count as outside data (`_outside_pastes`).
+
+    Each stretch a paste covers becomes a space. The pastes are all found in the request as it
+    was sent, so ones that overlap there leave nothing of one another behind.
+    """
     if list(outside) == [text]:
         return ""
-    for paste in outside:
-        text = text.replace(paste, " ")
-    return text
+    return "".join(" " if pasted else piece for piece, pasted in _stretches(text, outside))
 
 
 # The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
@@ -1128,24 +1130,31 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     turn.public = turn.public or any(origin not in owners for origin in carried)
 
 
-def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
-    """Return a request with every stretch the owner pasted wrapped as inert outside data."""
+def _stretches(text: str, pastes: Sequence[str]) -> list[tuple[str, bool]]:
+    """Split `text` into the stretches some paste covers (True) and the ones none does."""
     pasted = [False] * len(text)
     for paste in pastes:
         start = text.find(paste)
         while start >= 0:
             pasted[start : start + len(paste)] = [True] * len(paste)
             start = text.find(paste, start + 1)
-    out: list[str] = []
+    out: list[tuple[str, bool]] = []
     index = 0
     while index < len(text):
         end = index
         while end < len(text) and pasted[end] == pasted[index]:
             end += 1
-        piece = text[index:end]
-        out.append(f'<data origin="paste">{inert(piece)}</data>' if pasted[index] else piece)
+        out.append((text[index:end], pasted[index]))
         index = end
-    return "".join(out)
+    return out
+
+
+def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
+    """Return a request with every stretch the owner pasted wrapped as inert outside data."""
+    return "".join(
+        f'<data origin="paste">{inert(piece)}</data>' if pasted else piece
+        for piece, pasted in _stretches(text, pastes)
+    )
 
 
 def _with_pictures(text: str, pictures: Sequence[Picture]) -> str:

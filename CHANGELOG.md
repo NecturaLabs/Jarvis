@@ -1260,6 +1260,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Pastes whose texts overlap in a request (the shared part edited down to one copy) no longer leave the rest
+  of one paste in what counts as the owner's own words, which the index of earlier sessions lists.
 - Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by
   `jarvis forget --everything`, and those of the conversations by the chat's `/forget all` and
   `privacy.keep_days`. A state file that cannot be read (not private, not text) is set aside before anything
