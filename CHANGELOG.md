@@ -1126,6 +1126,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A queued song's result now says it is in the queue and must not be queued again in the same request,
+  so the model stops asking for the same song twice.
 - `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
   out, as is a file that is not set up), `about_jarvis` names the same ones, and asking for a section a file
   lacks answers with the sections it has.

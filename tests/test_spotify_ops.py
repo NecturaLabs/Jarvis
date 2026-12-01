@@ -1348,6 +1348,7 @@ def test_another_volume_refusal_keeps_its_error(tmp_path: Path) -> None:
 
 ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
 QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
+IN_QUEUE = "That is in the queue now. Don't queue it again in this request."
 
 
 def test_asking_for_the_same_song_twice_in_a_row_queues_it_once(tmp_path: Path) -> None:
@@ -1360,8 +1361,10 @@ def test_asking_for_the_same_song_twice_in_a_row_queues_it_once(tmp_path: Path) 
 
     assert first.ok
     assert "Low Tide" in first.text
+    assert first.note == IN_QUEUE
     assert second.ok
     assert second.text == QUEUED_LATELY
+    assert second.note == IN_QUEUE
     assert second.origin is Origin.TOOL_STATUS
     assert fake.queued == ["spotify:track:lowtide"]
 
@@ -1432,6 +1435,7 @@ def test_a_song_already_in_spotifys_queue_is_not_added_again(tmp_path: Path) -> 
 
     assert result.ok
     assert result.text == ALREADY_QUEUED
+    assert result.note == IN_QUEUE
     assert fake.queued == []
     assert len(fake.calls("GET", "/me/player/queue")) == 1
 

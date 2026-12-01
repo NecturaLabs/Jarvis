@@ -88,6 +88,13 @@
       ]
     },
     {
+      "id": "queue_one_song",
+      "group": "music",
+      "set": "typed",
+      "turns": ["Add Hurt by Johnny Cash to the queue."],
+      "expect": [{"tool": "spotify_queue", "args": {"query": {"contains": "hurt"}}}]
+    },
+    {
       "id": "like_song",
       "group": "music",
       "set": "typed",
