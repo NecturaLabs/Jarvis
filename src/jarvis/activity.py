@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, BinaryIO, cast
 
+from jarvis.jsonutil import obj
 from jarvis.memory import NOTED
 
 if TYPE_CHECKING:
@@ -647,16 +648,39 @@ def working_line(step: int, last: str) -> tuple[str, str]:
 _THINKING_LABELS = frozenset({"Thinking", "Thinking harder", "Writing"})
 
 
-def spoken_working(label: str | None) -> str:
+# Looking things up, said by purpose: a search names what it is for, and reading what it found
+# is researching it, not "reading a page" (the owner, 2026-12-02).
+_SEARCH_LABELS = frozenset({"Searching the web", "Searching Reddit"})
+_RESEARCH_LABELS = frozenset({"Reading a page", "Reading a Reddit thread"})
+_SEARCH_OPS = frozenset({"web_search", "reddit_search"})
+MAX_TOPIC_WORDS = 8
+
+
+def research_topic(entry: dict[str, object]) -> str:
+    """Return what a search event looks for, in its first few words; "" for any other event."""
+    if entry.get("event") != "tool_call" or entry.get("op") not in _SEARCH_OPS:
+        return ""
+    query = obj(entry.get("args")).get("query")
+    if not isinstance(query, str):
+        return ""
+    return " ".join(_plain(query).split()[:MAX_TOPIC_WORDS])
+
+
+def spoken_working(label: str | None, topic: str = "") -> str:
     """Return a short line to say aloud for the work in hand, from the working line's `label`.
 
     None is no event yet. A label that names a tool call's own words ("Running Brand new op")
-    says nothing worth reading aloud, so it becomes a plain "Working on it."
+    says nothing worth reading aloud, so it becomes a plain "Working on it." A search says what
+    it looks for and reading what it found is "Researching" it, by the request's `topic`.
     """
     if label is None or label in _THINKING_LABELS:
         return "Still thinking."
     if label.startswith("Running "):
         return "Working on it."
+    if label in _SEARCH_LABELS and topic:
+        return f"{label} for {topic}."
+    if label in _RESEARCH_LABELS:
+        return f"Researching {topic or 'it'}."
     return f"{label}."
 
 

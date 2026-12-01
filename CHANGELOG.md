@@ -831,6 +831,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The lines Jarvis says while a request works come further apart (20 and 60 seconds after the first, not 7 and
+  22) and say what it looks into: "Searching the web for …" and "Researching …", by the request's first search,
+  instead of "Reading a page".
 - Asked to sing a real song, Jarvis first looks its melody up online as piano letter notes and sings those
   pitches, since the model cannot recall one; with none found it says the tune is its own. It sings the whole
   song, a verse a call, unless asked for part.

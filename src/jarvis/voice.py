@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 import numpy as np
 
 from jarvis import announce, modes
-from jarvis.activity import spoken_working, working_label
+from jarvis.activity import research_topic, spoken_working, working_label
 from jarvis.agent import Declined, Hooks, NoReason
 from jarvis.audio import (
     FRAME,
@@ -312,8 +312,9 @@ END_OF_SPEECH = "end of speech"  # why a capture that ended on trailing silence 
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still loading the model."
 # After the first working line (`audio.working_line_s`), the seconds from one line to the next
-# while still nothing was said: lines at 3, 10 and 25 s by default, three at most in a request.
-PROGRESS_AGAIN_S = (7.0, 15.0)
+# while still nothing was said: lines at 3, 23 and 63 s by default, three at most in a request
+# (the owner, 2026-12-02: closer lines said nothing new).
+PROGRESS_AGAIN_S = (20.0, 40.0)
 # Said instead when the work has not changed since the last line.
 STILL_LINES = ("Still working on it.", "This one is taking a while.")
 PRESS_KEY = "Only the confirm key allows it, not a spoken yes."
@@ -902,6 +903,7 @@ class VoiceLoop:
         # the first words, so it is never queued after the answer's.
         self._words_lock = threading.Lock()
         self._work_label: str | None = None  # what the request is doing, from its audit events
+        self._work_topic = ""  # what the request's first search looked for, said while researching
         # A line about waiting was said, or a question asked: Jarvis has spoken, so the working
         # line is not.
         self._told = False
@@ -1259,6 +1261,8 @@ class VoiceLoop:
         label = working_label(entry)
         if label is not None:
             self._work_label = label
+        if not self._work_topic:
+            self._work_topic = research_topic(entry)
 
     def _say_working(self) -> None:
         """Queue progress without changing the request state or taking the microphone."""
@@ -1278,9 +1282,11 @@ class VoiceLoop:
         with self._words_lock:
             if len(self._progress) > len(PROGRESS_AGAIN_S) or not self._still_quiet():
                 return
-            line = speakable(spoken_working(self._work_label))
+            line = speakable(spoken_working(self._work_label, self._work_topic))
             if line in self._progress:
                 line = STILL_LINES[min(len(self._progress), len(STILL_LINES)) - 1]
+                if self._work_topic and line == STILL_LINES[0]:
+                    line = speakable(f"Still researching {self._work_topic}.")
             self._progress.append(line)
             self._progress_at = time.monotonic()
             self._speaker.queue(line)
@@ -2159,7 +2165,7 @@ class VoiceLoop:
             cut = self._barged_request is not None or self._silent()
             return " ".join(heard) if cut else None
 
-        self._work_label, self._told = None, False
+        self._work_label, self._work_topic, self._told = None, "", False
         self._watch_work()
         working = self._working_timer(origin, scheduled=scheduled)
         try:
