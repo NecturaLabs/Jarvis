@@ -1418,8 +1418,14 @@ def test_every_setting_says_what_it_does_in_two_lines() -> None:
     assert max(len(text) for text in about) <= 140  # two lines of the footer at 80 columns
 
 
-def test_the_lines_under_the_input_line_up_with_its_box() -> None:
-    services = Services(status=lambda: "voice inactive · model server not running", stats=_stats)
+def _row_of(app: ChatApp, y: int) -> str:
+    """Return one screen row as it is drawn, a character per cell."""
+    strips = app.screen._compositor.render_strips()  # pyright: ignore[reportPrivateUsage] - the cells as drawn
+    return "".join(segment.text for segment in strips[y])
+
+
+def test_the_input_sits_between_two_rules_in_the_transcripts_columns() -> None:
+    services = Services(status=lambda: "voice inactive", stats=_stats)
 
     async def check(size: tuple[int, int]) -> None:
         app = _app(session=FakeSession(), services=services)
@@ -1428,24 +1434,57 @@ def test_the_lines_under_the_input_line_up_with_its_box() -> None:
             toolbar = app.query_one("#toolbar", Static)
             await _until(pilot, lambda: "voice" in _plain(status.content))
             await _until(pilot, lambda: "CPU" in _plain(toolbar.content))
-            prompt = app.query_one("#prompt")
-            column = prompt.region.x + 2  # the box's border and its padding
+            await _type(pilot, "hello")
+            await _until(pilot, lambda: bool(app.query(".reply-note")))
+            _input(app).set_text("typed")
+            await pilot.pause(0.05)
+            width = size[0]
+            prompt = app.query_one("#prompt").region
+            top, line = _row_of(app, prompt.y), _row_of(app, prompt.y + 1)
+            rule = " " + "\N{BOX DRAWINGS LIGHT HORIZONTAL}" * (width - 2) + " "
+            assert top == rule, size
+            assert _row_of(app, prompt.bottom - 1) == rule, size
+            assert line.index(CHEVRON) == 1  # the transcript's mark column
+            assert line.index("typed") == 3  # its text column
+            assert line[0] == line[-1] == " "  # no side borders
+            reply = app.query_one(".reply-line").region
+            assert _row_of(app, reply.y)[1] != " "
+            content_end = app.query_one(".request").region.right - 2  # its padding
+            assert content_end == width - 3, size
             for name in ("#hints", "#toolbar"):
-                assert app.query_one(name).region.x == column, (size, name)
-            assert status.region.right == prompt.region.right  # the box's right edge
-            assert toolbar.region.right == prompt.region.right
-            line = _plain(toolbar.content).rstrip("\n")
-            assert len(line) <= toolbar.region.width  # never wraps or clips
-            assert line.endswith("k")  # the context ends the line, as the status does
+                assert app.query_one(name).region.x == 3, (size, name)
+            assert status.region.right == content_end, size
+            assert toolbar.region.right == content_end, size
+            bar = _row_of(app, toolbar.region.y)
+            assert bar[content_end - 1] == "k"  # the context ends where the content does
+            assert not bar[content_end:].strip()
+            foot = _row_of(app, status.region.y)
+            assert foot[:content_end].endswith("voice inactive")
 
     async def body() -> None:
-        for size in ((80, 24), (120, 40), (200, 60)):
+        for size in ((80, 24), (120, 40)):
             await check(size)
 
     asyncio.run(body())
 
 
-def test_the_command_menu_has_a_surface_of_its_own_in_line_with_the_input_box() -> None:
+def test_the_placeholder_is_dim_and_short() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await pilot.pause(0.05)
+        area = _input(app)
+        assert str(area.placeholder) == "Ask anything \N{MIDDLE DOT} / for commands"
+        drawn = area.render_line(0)
+        words = next(segment for segment in drawn if "anything" in segment.text)
+        assert words.style is not None
+        assert words.style.color is not None
+        assert words.style.color.number == 8  # the terminal's bright black
+
+    _run(test, app)
+
+
+def test_the_command_menu_opens_under_the_input_without_a_frame() -> None:
     entries: list[dict[str, object]] = [
         {"event": "reply", "text": f"A line of the transcript, number {n}.", "session": SESSION}
         for n in range(40)
@@ -1458,8 +1497,13 @@ def test_the_command_menu_has_a_surface_of_its_own_in_line_with_the_input_box() 
         await _until(pilot, lambda: app.query_one("#menu").display)
         await pilot.pause(0.05)
         menu, prompt = app.query_one("#menu"), app.query_one("#prompt")
-        assert (menu.region.x, menu.region.right) == (prompt.region.x, prompt.region.right)
-        assert menu.styles.border.top[0] == "round"  # a frame, so transcript lines never join it
+        assert menu.region.y == prompt.region.bottom  # right under it
+        assert (menu.region.x, menu.region.right) == (1, prompt.region.right - 2)
+        assert menu.region.height == 8  # the most it takes
+        assert menu.styles.border.top[0] in {"", "none"}
+        row = _row_of(app, menu.region.y)
+        assert row.index(CHEVRON) == 1
+        assert row.index("/") == 3
 
     _run(test, app)
 
@@ -2928,8 +2972,8 @@ def test_a_spoken_reply_from_the_log_gets_the_same_line() -> None:
     _run(test, app)
 
 
-def test_the_command_menu_is_drawn_over_the_transcript_right_above_the_input() -> None:
-    app = _app(session=FakeSession())
+def test_the_command_menu_covers_nothing_and_takes_the_toolbars_place() -> None:
+    app = _app(session=FakeSession(), services=Services(stats=_stats))
 
     async def test(pilot: Pilot[None]) -> None:
         def layout() -> tuple[object, ...]:
@@ -2942,17 +2986,17 @@ def test_the_command_menu_is_drawn_over_the_transcript_right_above_the_input() -
 
         await pilot.pause(0.05)
         before = layout()
-        _input(app).set_text("/")
-        await _until(pilot, lambda: app.query_one("#menu").display)
-        await pilot.pause(0.05)
-        menu = app.query_one("#menu").region
-        assert layout() == before  # as in Claude Code, nothing moves
-        assert menu.bottom == app.query_one("#prompt").region.y - 1  # one line above the input
-        assert app.query_one("#transcript").region.contains_region(menu)
-        for typed in ("/c", "/co", "/con", "/e", "/"):
+        for typed in ("/", "/c", "/co", "/con", "/e", "/"):
             _input(app).set_text(typed)
             await pilot.pause(0.05)
-            assert layout() == before, typed
+            menu = app.query_one("#menu").region
+            transcript = app.query_one("#transcript").region
+            prompt = app.query_one("#prompt").region
+            assert not transcript.overlaps(menu), typed
+            assert transcript.bottom <= prompt.y, typed
+            assert prompt.bottom == menu.y, typed
+            assert app.query_one("#footer").display, typed
+            assert not app.query_one("#toolbar").display, typed
         await pilot.press("escape")
         await pilot.pause(0.05)
         assert layout() == before

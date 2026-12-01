@@ -37,6 +37,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
+from textual.message import Message
 from textual.widgets import Input, OptionList, Static
 
 from jarvis import announce
@@ -141,7 +142,7 @@ RESUMED_TURNS = 12  # remembered turns shown when the window opens on an earlier
 PASTED_NAME = "pasted picture"  # what a picture from the clipboard is called
 MAX_CAPTION = 200
 SPINNER = "·✢✳✶✻✽✻✶✳✢"
-PLACEHOLDER = 'Ask anything, or try "what\'s playing?"  (/ for commands)'
+PLACEHOLDER = "Ask anything \N{MIDDLE DOT} / for commands"
 PLACEHOLDER_OFF = "Typed requests are off (see above); / for commands"
 MENU_HINTS = (
     "tab completes · enter runs · esc closes",
@@ -150,7 +151,7 @@ MENU_HINTS = (
 )
 IDENTITY_S = 30.0  # how often the footer reads the mode, the model and coding mode's project
 CI_SHOWN = {"pass": "✓ passing", "fail": "✗ failing", "running": "running"}
-FOOTER_MARGIN = 4  # the footer's margins: the input's text column, and the box's right edge
+FOOTER_MARGIN = 6  # the rows under the input: from its text column to the content's right edge
 SHORTCUTS = (
     ("enter", "send"),
     ("shift+enter", "new line (or \\ then enter)"),
@@ -480,6 +481,17 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
+class Transcript(VerticalScroll):
+    """The scrolling list of entries; it says so when its size changes, so the window can follow."""
+
+    class Resized(Message):
+        """The transcript got more or fewer rows (the command menu opened, a row appeared)."""
+
+    def on_resize(self) -> None:
+        """Tell the window, which keeps the newest entry in view while following."""
+        self.post_message(self.Resized())
+
+
 class ChatApp(App[None]):
     """Shows Jarvis's conversation and work, and takes typed requests, one at a time."""
 
@@ -492,9 +504,9 @@ class ChatApp(App[None]):
         scrollbar-color: ansi_bright_black; scrollbar-color-hover: ansi_white;
         scrollbar-color-active: ansi_white;
     }
-    #stage { width: 100%; height: 1fr; layers: transcript menu; }
+    #stage { width: 100%; height: 1fr; }
     #transcript {
-        layer: transcript; width: 100%; height: 1fr; padding: 0 0 0 1;
+        width: 100%; height: 1fr; padding: 0 0 0 1;
         scrollbar-gutter: stable;
     }
     #welcome { height: auto; margin: 1 0 0 0; }
@@ -567,35 +579,36 @@ class ChatApp(App[None]):
     }
     #ask-other:focus { border: none; background: ansi_default; }
     .panel-hint { height: auto; margin: 1 0 0 0; color: ansi_bright_black; }
-    #prompt { height: auto; margin: 1 1 0 1; padding: 0 1; border: round ansi_bright_black; }
+    #prompt {
+        height: auto; margin: 1 1 0 1; padding: 0; border: none;
+        border-top: solid ansi_bright_black; border-bottom: solid ansi_bright_black;
+    }
     #caret { width: 2; padding: 0; color: ansi_bright_black; text-style: bold; }
     #prompt:focus-within #caret { color: ansi_cyan; }
     #prompt PromptArea {
         height: auto; max-height: 12; border: none; padding: 0; background: ansi_default;
     }
     #prompt PromptArea:focus { border: none; }
-    #pictures { height: auto; margin: 0 3 0 5; color: ansi_bright_black; }
-    #menu-frame {
-        layer: menu; dock: bottom; width: 100%; height: auto; padding: 0 1;
-        background: ansi_default;
-    }
+    #prompt PromptArea .text-area--placeholder { color: ansi_bright_black; }
+    #pictures { height: auto; margin: 0 3; color: ansi_bright_black; }
     #menu {
-        width: 100%; height: auto; max-height: 10; padding: 0 1; scrollbar-size-vertical: 0;
-        border: round ansi_bright_black; background: ansi_default;
+        height: auto; max-height: 8; margin: 0 3 0 1; padding: 0; border: none;
+        scrollbar-size-vertical: 0; background: ansi_default;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
+    #menu:focus { border: none; }
     OptionList > .option-list--option-highlighted,
     OptionList:focus > .option-list--option-highlighted {
         background: ansi_default; color: ansi_default; text-style: none;
     }
     OptionList > .option-list--option-hover { background: ansi_default; }
-    #footer { height: 1; margin: 0 1 0 3; }
+    #footer { height: 1; margin: 0 3; }
     #hints { width: 1fr; color: ansi_bright_black; text-wrap: nowrap; text-overflow: ellipsis; }
     #status {
         width: auto; padding: 0 0 0 2; color: ansi_bright_black;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
-    #toolbar { height: 1; margin: 0 1 0 3; text-wrap: nowrap; text-overflow: ellipsis; }
+    #toolbar { height: 1; margin: 0 3; text-wrap: nowrap; text-overflow: ellipsis; }
     """
     BINDINGS: ClassVar = [
         Binding("ctrl+q", "quit", "Quit", priority=True),
@@ -677,10 +690,8 @@ class ChatApp(App[None]):
     @override
     def compose(self) -> ComposeResult:
         """Lay out the transcript, the working line, the panels, the input and the footer."""
-        with Vertical(id="stage"):  # the command menu is drawn over the transcript's last lines
-            yield VerticalScroll(id="transcript")
-            with Vertical(id="menu-frame"):
-                yield PointerList(id="menu")
+        with Vertical(id="stage"):
+            yield Transcript(id="transcript")
         yield Static("", id="working", markup=False)
         yield TodoPanel(id="todos")
         with Vertical(id="ask"):
@@ -701,6 +712,7 @@ class ChatApp(App[None]):
                 highlight_cursor_line=False,
                 id="input",
             )
+        yield PointerList(id="menu")  # the commands, under the input while one is typed
         yield Static("", id="pictures", markup=False)
         # Under the input, as Claude Code's status rows: the PC's load and the context, then
         # the model and its effort (and the project, in coding mode) with Jarvis's state.
@@ -902,6 +914,11 @@ class ChatApp(App[None]):
             transcript = self.query_one("#transcript", VerticalScroll)
             if self._stick and transcript.scroll_y < transcript.max_scroll_y:
                 transcript.scroll_end(animate=False)
+
+    @on(Transcript.Resized)
+    def _transcript_resized(self) -> None:
+        """The transcript shrank or grew: stay at the newest entry if that is where it was."""
+        self.call_after_refresh(self._follow_down)
 
     def _scrolled(self, scroll_y: float) -> None:
         with contextlib.suppress(NoMatches):
@@ -1157,14 +1174,14 @@ class ChatApp(App[None]):
             self._from_worker(update, *args)
 
     def _bottom(self) -> None:
-        """Show the toolbar as its setting says; the newest entry stays in view.
+        """Show the toolbar as its setting says, but not while the command menu is open.
 
-        The command menu is drawn over the transcript instead, as in Claude Code, so it moves
-        nothing.
+        The newest entry stays in view.
         """
         toolbar = self.query_one("#toolbar")
-        if toolbar.display != self._settings.toolbar:
-            toolbar.display = self._settings.toolbar
+        wanted = self._settings.toolbar and not self.query_one("#menu").display
+        if toolbar.display != wanted:
+            toolbar.display = wanted
             self.call_after_refresh(self._follow_down)
 
     def _tick(self) -> None:
@@ -1242,6 +1259,7 @@ class ChatApp(App[None]):
         if menu.display != shown:
             menu.display = shown
             self._tick()
+        self.call_after_refresh(self._follow_down)  # the transcript gave the menu its rows
 
     def _menu_choice(self) -> str | None:
         menu = self.query_one("#menu", OptionList)

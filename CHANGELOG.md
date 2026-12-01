@@ -805,6 +805,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The chat's input sits between two rules, its words on the transcript's columns, with a dim, shorter example
+  text; the command menu opens under it without a frame and covers nothing.
 - The chat's footer is laid out as Claude Code's status rows: the PC's load and the context right under the input,
   then the model and its thinking effort at the left and the voice service's and model's state at the right, both
   rows ending at the same edge. In coding mode it adds the project the chat was opened in (a git repository), the
