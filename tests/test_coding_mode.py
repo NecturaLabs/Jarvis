@@ -1286,3 +1286,26 @@ def test_the_bias_against_openers_follows_the_model_of_the_mode_jarvis_is_in(
     _process(installed, _Unit()).switch("coding", lambda _line: None)
     assert set(model.bias_of()) == {"9"}
     _process(installed, _Unit()).switch("normal", lambda _line: None)
+
+
+def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_value(
+    tmp_path: Path,
+) -> None:
+    # docs/configuration.md: the table of `[coding.chat]` and `[coding.voice]` is what a key
+    # left out gets (the channel's value only where the table says unset); a value written wins.
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'schema_version = 1\n[chat]\nmax_steps = 5\nthinking_max = "low"\n'
+        "[coding.chat]\nreply_tokens = 1000\n[coding.voice]\nmax_steps = 7\n",
+        encoding="utf-8",
+    )
+
+    cfg = modes.effective(config.load(path), "coding")
+
+    assert cfg.chat.reply_tokens == 1000  # written
+    assert cfg.chat.max_steps == 60  # left out: coding mode's own, not the chat's 5
+    assert cfg.chat.thinking == "medium"
+    assert cfg.agent.max_steps == 7
+    assert cfg.agent.max_tool_calls == 40
+    assert cfg.chat.memory_tokens == config.ChatConfig().memory_tokens  # unset: the chat's own
+    assert cfg.chat.thinking_max == "medium"  # unset: the chat's, raised to coding's thinking

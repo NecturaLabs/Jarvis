@@ -48,7 +48,11 @@ current file. The running voice service reads it once, when it starts.
 A command or the chat that saves a setting (`jarvis setup`, `consent`, `pc-audio`, `wake`, the chat's
 `/config`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
 never writes a default the file does not already hold, and takes out a key set back to its default, so a
-changed default in a later version reaches you.
+changed default in a later version reaches you. Each writes only what it changed, on top of the file as it is
+then, so two saving at once keep both changes, down to single entries of a table such as
+`boundaries.classes` (a list, such as `pc_audio_apps`, is taken whole). `consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`
+then restart a running voice service; when that restart fails the setting stays saved, the command exits
+with an error, and the voice service keeps the old setting until it restarts.
 
 ## Top level
 
@@ -369,7 +373,7 @@ and listens on `127.0.0.1`. Remote and backend setup are described below.
 | `listen` | `127.0.0.1` | loopback or private IP | Backend bind address. Set with `--listen IP`. A wildcard address is refused. |
 | `home` | `~/.local/share/strata` | path | Strata's data folder (`STRATA_DATA_DIR`). `--strata-home`. |
 | `components_parent` | `~/.local/share` | path | The `XDG_DATA_HOME` Strata runs with. `--strata-components-parent`. |
-| `run_config` | unset | path | Strata's own run config for the model: the `strata-<model>.json` that `strata launch` writes in Strata's `install` folder. The model, its engine, its flags, its tokenizer, its name and its picture reader all come from it; Jarvis sets only the limits in this table. Once set, the Strata unit starts only if the model file it names exists, and `jarvis setup` refuses a run config naming a file that is gone (mount the drive, or run `strata launch` for the model again). A model whose drive is not mounted is still known by its path, so Jarvis says the file is missing at once and keeps pictures on for when it is back. A run config with its own `--host` or `--port` is refused: Jarvis serves on `127.0.0.1` at `port`. Unset, `jarvis setup` saves the config and stops there; `jarvis doctor` fails until it is set. `--run-config`. |
+| `run_config` | unset | path | Strata's own run config for the model: the `strata-<model>.json` that `strata launch` writes in Strata's `install` folder. The model, its engine, its flags, its tokenizer, its name and its picture reader all come from it; Jarvis sets only the limits in this table. Once set, the Strata unit starts only if the model file it names exists, and `jarvis setup` refuses a run config naming a file that is gone (mount the drive, or run `strata launch` for the model again). Setup checks the usual and the coding profile and renders the units first, and saves `config.toml` only when all of them work, so a refused setup leaves the saved config as it was. A model whose drive is not mounted is still known by its path, so Jarvis says the file is missing at once and keeps pictures on for when it is back. A run config that names its model by a relative path is refused too (run `strata launch` for the model again, so it names the model by its full path). A run config with its own `--host` or `--port` is refused: Jarvis serves on `127.0.0.1` at `port`. Unset, `jarvis setup` saves the config and stops there; `jarvis doctor` fails until it is set. `--run-config`. |
 | `coding_run_config` | unset | path | Strata's run config for coding mode's own model ([`[coding]`](#coding-coding-mode)); unset: coding mode keeps `run_config`. `--coding-run-config`. |
 | `port` | `8080` | 1024 to 65535 | Strata's port on `127.0.0.1`. |
 | `context` | `49152` | 2048 to 262144 | Context window in tokens (`--max-context`); 49,152 was as fast as 24,576 beside a game and held as much VRAM ([models.md](models.md#context-size)). With `vram_reserve_mib` set, the engine's VRAM stays at its limit and a larger context takes the room from expert slots on the card instead; without it, each 1,000 tokens more costs about 0.05 GiB of VRAM ([models.md](models.md#context-size)). It holds the prompt and the tool schemas (about 5,000 tokens together), the remembered conversation (`agent.memory_tokens` or `chat.memory_tokens`), one reply and the request's tool results; when a long request outgrows it, its oldest tool results are cleared down to their start. |
@@ -712,7 +716,9 @@ while coding mode is loaded finds little VRAM free: go back to the normal mode f
 let `back_after_s` do it).
 
 `[coding.chat]` is laid over `[chat]` and `[coding.voice]` over `[agent]` while Jarvis is in coding mode. Each
-holds only what coding changes; a key you take out keeps the channel's own value, and everything else
+holds only what coding changes. A key you take out of the file takes coding mode's own value in the table
+below, not the channel's; only a key the table lists as unset (`memory_tokens`, `thinking_max`, and
+`tool_text_chars` in `[coding.voice]`) keeps the channel's own. To have the channel's value, write it. Everything else
 (`chat.resume`, `chat.verbosity`, the voice's `memory_idle_s` and so on) is never touched.
 
 | Key | `[coding.chat]` | `[coding.voice]` |
@@ -1129,7 +1135,7 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
@@ -1175,7 +1181,7 @@ spotify_queue = "deny"
 reddit_search = "deny"
 ```
 
-Without editing the file: `jarvis tools` lists every tool with its setting, and `jarvis tools NAME on|ask|key|off`
+Without editing the file: `jarvis tools` lists every tool with its setting (`run_command`, which only coding mode offers, included where `bwrap` is installed and `[coding.shell]` is on; naming it in `boundaries.classes` is valid either way), and `jarvis tools NAME on|ask|key|off`
 sets one (`default` puts it back as shipped); in `jarvis chat`, `/config` has a Tools tab where Enter or → moves a tool
 on to its next setting and ← back, from as shipped to stricter and round, never below how it ships (that takes `jarvis tools
 NAME on`). Either way the change is audited (`tool_class_changed`, with the old setting and where it was made).
