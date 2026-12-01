@@ -245,6 +245,26 @@ def _timer_faults(call: ast.Call, nodes: list[ast.AST]) -> Iterator[str]:
         yield "a timer whose .daemon is not set to True"
 
 
+def _undoes_daemon(node: ast.Assign) -> bool:
+    """Whether `x.daemon = False` is set: a thread made a daemon must stay one."""
+    return (
+        isinstance(node.value, ast.Constant)
+        and node.value.value is False
+        and any(isinstance(t, ast.Attribute) and t.attr == "daemon" for t in node.targets)
+    )
+
+
+def _defaults(tree: ast.AST, classes: Mapping[str, str]) -> list[int]:
+    """Return the lines of a default argument that is a thread class (`make=threading.Timer`)."""
+    return [
+        default.lineno
+        for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        for default in (*fn.args.defaults, *(d for d in fn.args.kw_defaults if d is not None))
+        if ast.unparse(default) in classes
+    ]
+
+
 def scan_threads(path: str, source: str, joined: Mapping[str, str]) -> list[str]:
     """Return `file:line: fault` for each thread without a name, or that can outlive the exit."""
     if "threading" not in source:
@@ -260,12 +280,20 @@ def scan_threads(path: str, source: str, joined: Mapping[str, str]) -> list[str]
                     for base in node.bases
                     if ast.unparse(base) in classes
                 )
+            elif isinstance(node, ast.Assign) and _undoes_daemon(node):
+                found.append((node.lineno, "a thread's daemon flag turned off after it was made"))
+            elif isinstance(node, ast.Assign) and ast.unparse(node.value) in classes:
+                found.append((node.lineno, "a thread class under another name, unchecked"))
             elif isinstance(node, ast.Call):
                 kind = classes.get(ast.unparse(node.func))
                 if kind == "Thread":
                     found.extend((node.lineno, f) for f in _thread_faults(path, node, joined))
                 elif kind == "Timer":
                     found.extend((node.lineno, f) for f in _timer_faults(node, nodes))
+    found.extend(
+        (line, "a thread class as a default argument, unchecked")
+        for line in _defaults(tree, classes)
+    )
     return [f"src/jarvis/{path}:{line}: {fault}" for line, fault in sorted(found)]
 
 
@@ -282,6 +310,9 @@ def scan_threads(path: str, source: str, joined: Mapping[str, str]) -> list[str]
         "from threading import Thread\nThread(target=f, daemon=True)",
         "from threading import Thread as Worker\nWorker(target=f, daemon=True)",
         'import threading\nclass Worker(threading.Thread):\n    name = "x"',
+        'import threading\nmake = threading.Thread\nmake(target=f, name="x", daemon=True)',
+        "import threading\ndef go(make=threading.Timer):\n    pass",
+        'import threading\nt = threading.Thread(target=f, name="x", daemon=True)\nt.daemon = False',
     ],
 )
 def test_a_thread_without_a_name_or_that_may_outlive_the_exit_is_flagged(source: str) -> None:

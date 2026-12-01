@@ -200,7 +200,7 @@ Where one lock is held while another is taken; take them in this order.
 | Held first | Then taken | Where |
 |---|---|---|
 | `Agent._answering` | Every lock a request takes, `VoiceLoop._hearing` (the `cancelled` hook) and `Answering._own` among them | `Agent.handle`, `Agent.prime_if_changed` |
-| `Controls._model_turn` | `_Loads._lock`, `Answering._own`, and `Agent._answering` only without waiting | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
+| `Controls._model_turn` | `_Loads._lock`, `Answering._own`, `Agent._answering` only without waiting, and `AuditLog._lock` (the `prompt_primed` record of `prime` and `prime_if_changed`) | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
 | `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
 | `Controls._applying` | `AuditLog._lock` | `Controls.apply` |
@@ -212,7 +212,7 @@ Where one lock is held while another is taken; take them in this order.
 | `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `cli._load_voice` |
 | `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
 | `_Session.lock` | `AcpServer._write_lock`, `AcpServer._threads_lock`, `AuditLog._lock` | `AcpServer._cancel`, `_evict_idle`, `_prompt`, `_answered_here`, `_show`, `_clear` |
-| `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) | `_CodingFirst.ready` |
+| `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) and `AuditLog._lock` (the model switch's records, `modes.switch_model`) | `_CodingFirst.ready` |
 | `Browser._lock` | `EgressProxy._lock`, `_IN_USE_LOCK` | The browser's commands, `Browser._shut` |
 | `WebOps._finding_home` | `OpenMeteo._lock` | `WebOps._home_point` |
 
