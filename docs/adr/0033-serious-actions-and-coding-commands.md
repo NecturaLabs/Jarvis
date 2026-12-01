@@ -2,7 +2,8 @@
 
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
-(below): what a transcript search finds counts as outside and private
+(below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
+from off the PC makes a coding command serious
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -184,3 +185,18 @@ schema 2 it is the default only of a config written before.
 Text a search of the session transcripts gives back (`Origin.TRANSCRIPT`, ADR 0036) can be a page's or a
 caller's words kept in an earlier session, so the floor counts it as both outside text and the owner's private
 data: with it in the conversation, a call that sends words off the PC is asked about under bypass.
+
+## Amendment (2026-12-02): only text from off the PC makes a coding command serious
+
+The owner chose, on 2026-12-02, that a coding command is asked about only for outside text from off the PC.
+Before, any outside text made every later `run_command` serious, including the project's own files and the
+output of the command before (`bun test`). A coding session reads both all the time, so every command was
+asked about even with consent bypassed. Now a command is serious when the request, or the conversation it
+remembers, holds a web or Reddit page, a message, a paste, a picture, a song's details, PC audio, an earlier
+session read back, or a summary of any outside text. The PC's own text does not count: the owner's files,
+command output, a process listing, a skill (`policy.ON_THE_PC`). A remembered conversation holding only such
+text marks the request `memory-own`, which every other guard treats as it treated `memory` before. A turn
+that read the PC's own text and then text from off it is remembered by the second. The risk accepted is that
+of a file or a program's output written to steer the model (a cloned repository's README, a dependency's
+install output), which may now get a command run unasked; the serious list still asks for the commands that
+do the most harm.

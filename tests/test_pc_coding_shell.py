@@ -8,7 +8,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.config import CodingShellConfig, FilesConfig
-from jarvis.operations import OperationError, OperationRefusedError, Result, request_scope
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_LISTING,
+    REMEMBERED_OWN,
+    REMEMBERED_PRIVATE,
+    OperationError,
+    OperationRefusedError,
+    Result,
+    request_scope,
+)
 from jarvis.pc.coding_shell import (
     FENCE,
     FENCED,
@@ -366,3 +375,49 @@ def test_a_command_in_a_write_root_itself_is_told_to_use_a_project_folder_inside
     assert "outside" not in str(refused.value)
     assert "project's own folder inside it" in str(refused.value)
     assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [
+        {Origin.FILE.value},
+        {Origin.SHELL.value},
+        {Origin.PROCESS.value, Origin.PLUGIN_SKILL.value, Origin.OS_SKILL.value},
+        {REMEMBERED_OWN, REMEMBERED_PRIVATE},
+        {REMEMBERED_LISTING},
+    ],
+)
+def test_the_owners_own_text_does_not_make_a_command_serious(home: Path, origins: set[str]) -> None:
+    # The owner (2026-12-02): only text from off the PC makes a command ask first; their files,
+    # command output and skills do not, so a coding session is not asked about every bun test.
+    op = _shell(home, FakeRunner()).operations()[0]
+    assert op.serious is not None
+
+    with request_scope(foreign=False, words="run the tests") as request:
+        for origin in origins:
+            request.saw(origin)
+        assert not op.serious({"command": "bun test"})
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        Origin.WEB.value,
+        Origin.PASTE.value,
+        Origin.PICTURE.value,
+        Origin.SPOTIFY.value,
+        Origin.TRANSCRIPT.value,
+        Origin.PC_AUDIO.value,
+        REMEMBERED,
+    ],
+)
+def test_text_from_off_the_pc_makes_a_command_serious_beside_the_owners_own(
+    home: Path, origin: str
+) -> None:
+    op = _shell(home, FakeRunner()).operations()[0]
+    assert op.serious is not None
+
+    with request_scope(foreign=False, words="run the tests") as request:
+        request.saw(Origin.FILE.value)
+        request.saw(origin)
+        assert op.serious({"command": "bun test"}) == OUTSIDE_TEXT

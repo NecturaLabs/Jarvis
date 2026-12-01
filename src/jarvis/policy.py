@@ -52,6 +52,12 @@ class Origin(StrEnum):
 
 
 TRUSTED_ORIGINS = frozenset({Origin.SYSTEM, Origin.OWNER_SPEECH, Origin.TOOL_STATUS})
+# Outside text from this PC itself: the owner's files, command output, program listings and the
+# skills they installed. Text from off the PC (a page, a message, a paste, a picture, PC audio, a
+# song's details, an earlier session read back) is not among them.
+ON_THE_PC = frozenset(
+    {Origin.FILE, Origin.SHELL, Origin.PROCESS, Origin.OS_SKILL, Origin.PLUGIN_SKILL}
+)
 
 
 class Classified(Protocol):

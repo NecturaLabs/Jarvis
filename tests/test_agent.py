@@ -74,6 +74,7 @@ from jarvis.model import (
 )
 from jarvis.operations import (
     REMEMBERED_LISTING,
+    REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
     Lyric,
     Operation,
@@ -7322,3 +7323,48 @@ def test_words_alone_end_the_request_when_every_task_is_done_or_none_was_listed(
     agent, audit = _agent(plain, [todo_operation(TodoList())])
     assert agent.handle("hi", NO_CONFIRM) == "Hello."
     assert "carried_on" not in _events(audit)
+
+
+def test_a_remembered_file_alone_marks_the_request_as_holding_the_owners_own_text() -> None:
+    # The owner (2026-12-02): every coding command was asked about after Jarvis read its own
+    # project's files or test output. Their own text is marked apart from text from off the PC.
+    counter = Counter()
+    seen: list[set[str]] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(set(request.outside))
+
+    read = counter.op("read", origin=Origin.FILE, text="const floors = 10", side_effect=False)
+    look = counter.op("look", then=note, side_effect=False)
+    model = ScriptedModel([_call("read"), _say("Ten floors."), _call("look"), _say("Done.")])
+    agent, _ = _agent(model, [read, look], limits=Limits())
+    agent.handle("how many floors", NO_CONFIRM)
+
+    agent.handle("look later", NO_CONFIRM)
+
+    assert seen == [{REMEMBERED_OWN, REMEMBERED_PRIVATE}]
+
+
+def test_a_page_read_after_a_file_marks_the_remembered_turn_as_from_off_the_pc() -> None:
+    counter = Counter()
+    seen: list[set[str]] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(set(request.outside))
+
+    read = counter.op("read", origin=Origin.FILE, text="const floors = 10", side_effect=False)
+    page = counter.op("page", origin=Origin.WEB, text="Floors are ten apart.", side_effect=False)
+    look = counter.op("look", then=note, side_effect=False)
+    model = ScriptedModel(
+        [_call("read"), _call("page", call_id="c2"), _say("Ten."), _call("look"), _say("Done.")]
+    )
+    agent, _ = _agent(model, [read, page, look], limits=Limits())
+    agent.handle("how many floors", NO_CONFIRM)
+
+    agent.handle("look later", NO_CONFIRM)
+
+    assert seen == [{"memory", REMEMBERED_PRIVATE}]

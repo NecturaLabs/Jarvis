@@ -282,13 +282,13 @@ class Conversation:
         summarized = self.summary_outside or any(v.outside for v in self.views.values())
         return summarized or any(turn.outside for turn in self.turns)
 
-    def holds_outside_text_but(self, origin: str) -> bool:
-        """Whether anything remembered came from outside text of another origin than `origin`.
+    def holds_outside_text_but(self, *origins: str) -> bool:
+        """Whether anything remembered came from outside text of an origin not among `origins`.
 
-        A summary of outside text counts, whatever its origin.
+        A summary of outside text counts, whatever its origin: it no longer says which it was.
         """
         summarized = self.summary_outside or any(v.outside for v in self.views.values())
-        return summarized or any(t.outside not in {"", origin} for t in self.turns)
+        return summarized or any(t.outside not in {"", *origins} for t in self.turns)
 
     @property
     def holds_private_text(self) -> bool:

@@ -54,6 +54,7 @@ from jarvis.model import (
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
+    REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
     UNASKED_ARG,
     ArgumentError,
@@ -67,7 +68,15 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.pictures import PICTURE_TOKENS, Picture
-from jarvis.policy import TRUSTED_ORIGINS, Decision, Origin, Verdict, action_hash, decide
+from jarvis.policy import (
+    ON_THE_PC,
+    TRUSTED_ORIGINS,
+    Decision,
+    Origin,
+    Verdict,
+    action_hash,
+    decide,
+)
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
 from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
@@ -1122,6 +1131,7 @@ def _own_words(text: str, outside: Sequence[str]) -> str:
 # it as the owner's (ADR 0033, 2026-12-01 amendment). Text read back from a transcript may be a
 # page's or a caller's words kept in an earlier session, so it is both (ADR 0037).
 OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
+_ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
 
 
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
@@ -2945,8 +2955,12 @@ class Agent:
         can still be stopped; a summary of outside text counts in full, whatever its origin.
         """
         memory = self._given(call=call)
-        if memory.holds_outside_text_but(Origin.PROCESS.value):
+        if memory.holds_outside_text_but(*_ON_THE_PC):
             request.saw(REMEMBERED)
+        elif memory.holds_outside_text_but(Origin.PROCESS.value):
+            # Only the PC's own text (files, command output, skills): marked apart, so a command
+            # is not asked about for it (`coding_shell.serious`); every other guard counts it.
+            request.saw(REMEMBERED_OWN)
         elif memory.holds_outside_text:
             request.saw(REMEMBERED_LISTING)
         if memory.holds_private_text:
@@ -3313,7 +3327,7 @@ class Agent:
         self._look_hard(turn)
         turn.messages.append({"role": "user", "content": _look_content(looks)})
         turn.untrusted = turn.public = True
-        if turn.outside in {"", Origin.PROCESS.value}:
+        if turn.outside in {"", Origin.PROCESS.value} or turn.outside in _ON_THE_PC:
             turn.outside = Origin.PICTURE.value
         if turn.request is not None:
             turn.request.saw(Origin.PICTURE.value)
@@ -3847,8 +3861,11 @@ class Agent:
         body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:
             turn.untrusted = True
-            # A process listing is remembered as such only when nothing else outside came in.
-            if turn.outside in {"", Origin.PROCESS.value}:
+            # A process listing is remembered as such only when nothing else outside came in,
+            # and text from the PC itself only when nothing came in from off it.
+            if turn.outside in {"", Origin.PROCESS.value} or (
+                turn.outside in _ON_THE_PC and result.origin not in ON_THE_PC
+            ):
                 turn.outside = result.origin.value
             if turn.request is not None:
                 turn.request.saw(result.origin.value)

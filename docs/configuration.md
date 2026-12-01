@@ -720,7 +720,10 @@ the served model on the backend.
 In coding mode, in the chat and in T3 Code (`jarvis acp`), Jarvis has `run_command`: one shell
 command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
 build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
-([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). It needs `bwrap` (the `bubblewrap`
+([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). A command is serious, and asked about, when text
+from off this PC is in the request or the conversation it remembers: a web or Reddit page, a message, a paste,
+a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
+from the PC itself does not count: your files, a command's output, a process listing, a skill. It needs `bwrap` (the `bubblewrap`
 package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
 When it asks first, the question reads the command out character by character, as `pc_shell`'s does; one too
 long to read out is shown as written, and the question says so.

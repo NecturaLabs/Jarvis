@@ -40,6 +40,9 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
 from jarvis.operations import (
+    REMEMBERED_LISTING,
+    REMEMBERED_OWN,
+    REMEMBERED_PRIVATE,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -61,7 +64,7 @@ from jarvis.pc.shell import (
     run_in_scope,
     spelled,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import ON_THE_PC, OpClass, Origin
 
 if TYPE_CHECKING:
     from jarvis.config import CodingShellConfig
@@ -80,7 +83,13 @@ PYTHON = "/usr/bin/python3"
 NET_PORTS = (53, 80, 443)  # the TCP ports a command may connect to: DNS, HTTP and HTTPS
 LANDLOCK_ABI = 6  # network rules (4) and scoping of abstract sockets and signals (6)
 FENCED = 126  # the exit status when the fence could not be put up: nothing ran
-OUTSIDE_TEXT = "outside text came into this request"
+OUTSIDE_TEXT = "text from off this PC came into this request or the conversation it remembers"
+# Outside text that does not make a command serious: the PC's own (the owner's files, command
+# output, listings, skills), now or remembered (the owner's choice, 2026-12-02, ADR 0033).
+OWN_TEXT = frozenset(
+    {origin.value for origin in ON_THE_PC}
+    | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
+)
 # What in a git folder can make git run a program: read-only inside the sandbox.
 GIT_FILES = ("config", "config.worktree")
 GIT_FOLDERS = ("hooks", "info")
@@ -281,11 +290,12 @@ class CodingShell:
     def serious(args: dict[str, Any]) -> str:
         """Return why this command is serious (`jarvis.pc.serious`), or "".
 
-        A command in a request that outside text came into is serious whatever it says: the
-        text may have asked for it.
+        A command in a request that text from off the PC came into, or whose remembered
+        conversation holds such text, is serious whatever it says: the text may have asked for
+        it. The PC's own text (the owner's files, command output, skills) does not count.
         """
         request = current_request()
-        if request is not None and request.outside:
+        if request is not None and request.outside - OWN_TEXT:
             return OUTSIDE_TEXT
         return serious_command(str(args.get("command", "")))
 
