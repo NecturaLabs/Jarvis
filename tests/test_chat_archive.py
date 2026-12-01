@@ -451,3 +451,118 @@ def test_a_damaged_conversation_is_set_aside_and_not_listed(tmp_path: Path) -> N
 
     assert ChatArchive(folder, keep=10).listed() == []
     assert [p.read_text() for p in folder.glob("*.json.bad-*")] == ["{cut"]
+
+
+def _left(folder: Path, conversation: str, meta: str | None, *, age_days: float = 1) -> list[Path]:
+    """The three files of a conversation, `meta` its meta file's text, last written long ago."""
+    folder.mkdir(mode=0o700, exist_ok=True)
+    texts = {
+        ".json": meta,
+        ".memory.json": '{"version": 1}',
+        ".log.jsonl": '{"event": "request", "text": "precious"}\n',
+    }
+    made: list[Path] = []
+    then = (datetime.now(UTC) - timedelta(days=age_days)).timestamp()
+    for suffix, text in texts.items():
+        if text is not None:
+            path = folder / f"{conversation}{suffix}"
+            path.write_text(text, encoding="utf-8")
+            path.chmod(0o600)
+            os.utime(path, (then, then))
+            made.append(path)
+    return made
+
+
+_NOT_LISTED = {
+    "newer": '{"version": 3, "id": "20261125-214403-abcdef"}',
+    "damaged": "{cut",
+    "no times": '{"version": 2, "name": "x"}',
+    "not private": '{"version": 2}',
+}
+
+
+def _skipped(folder: Path, how: str, *, age_days: float = 1) -> list[Path]:
+    made = _left(folder, "20261125-214403-abcdef", _NOT_LISTED[how], age_days=age_days)
+    if how == "not private":
+        made[0].chmod(0o644)
+    return made
+
+
+@pytest.mark.parametrize("how", list(_NOT_LISTED))
+def test_a_save_keeps_the_memory_and_log_of_a_conversation_it_cannot_list(
+    tmp_path: Path, how: str
+) -> None:
+    folder = tmp_path / "a"
+    _, memory, log = _skipped(folder, how)
+    archive = ChatArchive(folder, keep=1)
+
+    archive.save(_talk(archive, "one"))
+    archive.save(_talk(archive, "two"))  # a damaged one is set aside by now
+
+    assert memory.exists()
+    assert log.exists()
+    assert [p.name for p in folder.glob("20261125-214403-abcdef.json*")]
+
+
+def test_the_cap_deletes_the_set_aside_copies_of_a_conversation_it_retires(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "a"
+    archive = ChatArchive(folder, keep=1)
+    archive.save(_talk(archive, "old"))
+    old = archive.current
+    copy = folder / f"{old}.memory.json.bad-20261125T000000Z"
+    copy.write_text("{", encoding="utf-8")
+    archive.start()
+
+    archive.save(_talk(archive, "new"))
+
+    assert not list(folder.glob(f"{old}*"))
+
+
+@pytest.mark.parametrize("how", list(_NOT_LISTED))
+def test_a_conversation_it_cannot_list_goes_once_its_files_are_past_the_days_kept(
+    tmp_path: Path, how: str
+) -> None:
+    folder = tmp_path / "a"
+    _skipped(folder, how, age_days=31)
+
+    ChatArchive(folder, keep=10, keep_days=30).expire()
+
+    assert list(folder.iterdir()) == []
+
+
+def test_a_conversation_it_cannot_list_stays_while_any_of_its_files_is_recent(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "a"
+    meta, memory, log = _skipped(folder, "newer", age_days=31)
+    os.utime(log)
+
+    ChatArchive(folder, keep=10, keep_days=30).expire()
+
+    assert meta.exists()
+    assert memory.exists()
+    assert log.exists()
+
+
+@pytest.mark.parametrize("held", [{}, {"log": []}], ids=["no log", "an empty log"])
+def test_an_entry_without_a_version_never_overwrites_the_log(
+    tmp_path: Path, held: dict[str, object]
+) -> None:
+    folder, conversation = tmp_path / "a", "20261126-000000-abcdef"
+    meta = {
+        "id": conversation,
+        "name": "hello",
+        "created": "2026-11-26T00:00:00+00:00",
+        "updated": "2026-11-26T00:00:00+00:00",
+        "requests": 1,
+        **held,
+    }
+    *_, log = _left(folder, conversation, json.dumps(meta))
+    before = log.read_text(encoding="utf-8")
+
+    (listed,) = ChatArchive(folder, keep=10).listed()
+
+    assert log.read_text(encoding="utf-8") == before
+    assert listed.requests == (0 if held else 1)

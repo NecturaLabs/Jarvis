@@ -28,11 +28,11 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `statefile.py`
 
-**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version. Must not hold what a file means.
+**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files, the typed history, the shown pictures and the output recordings (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures and the output recordings (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `jsonutil.py`
 
@@ -135,7 +135,10 @@ chat saves its own in `chat-conversation.json`. Session transcripts are in `tran
 Jarvis's own JSON state files go through `statefile.StateFile`: owner-only, never through a link, size-capped,
 written atomically with mode 0600 and a `version`. A file without one is read as version 1; a damaged one, or
 one a newer Jarvis wrote, is set aside as `<name>.bad-<UTC time>` (the newest three kept) and Jarvis starts
-from the default, except where the table says it is kept in place.
+from the default, except where the table says it is kept in place. One that cannot be read (not private, a link,
+not text) stays until Jarvis writes or removes it, and is set aside first; when it cannot be moved, the write
+fails. `jarvis forget --everything` deletes a file's copies with it, and `/forget all` and `privacy.keep_days`
+those of the conversations.
 
 | File (state folder) | Module | Version | Newer or unreadable file |
 |---|---|---|---|
@@ -146,10 +149,15 @@ from the default, except where the table says it is kept in place.
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
-| `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | kept in place; the grant is off |
+| `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
 
 Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines), the
 token and key files (`secretfile.py`), the files Strata writes or reads (`strata-ready.json`, the run
 configs), and the plugins' `.seen.json` in the data folder, which reads anything but its exact shape as empty.
+Nor two small lists that processes share by locking the file itself and rewriting it in place, which the atomic
+replace `StateFile` writes with would break: `actions.json` (when the latest actions ran, `ratelimit.py`) and
+`t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
+yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
+its own action count, so the cap never lifts. `jarvis forget --everything` deletes both.

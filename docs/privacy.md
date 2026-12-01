@@ -37,7 +37,14 @@ or `jarvis acp`), and the audit log and the chat archive drop it again as they r
 checked at those moments, not continuously: a log left alone, with Jarvis not started, is not trimmed until
 the next start, and a file may outlast its days by as long as Jarvis was off. Every event in the audit log
 expires the same way, the update, Strata update and plugin status events included. Notes, reminders,
-the persona and your settings stay until you remove them. `privacy.audit_text = "digest"` makes the audit
+the persona and your settings stay until you remove them.
+
+A state file Jarvis cannot use (damaged, not text, not private or from a newer version) is set aside beside it as
+`<file>.bad-<time>` (mode 0600, the newest three). `jarvis forget --everything` deletes these copies with their
+files; `/forget all` and `keep_days` also delete the conversations' copies, and `keep_days` an archived
+conversation that cannot be listed once all its files are that old.
+
+`privacy.audit_text = "digest"` makes the audit
 log keep only the length and SHA-256 of the words in it (requests, replies, a tool call's text arguments
 and results), the way what `write_file` puts in a file already is; it then has no words for `jarvis archive` or
 the chat's activity lines to show. The remembered conversation, the chat archive, the session transcripts and the notes still hold
@@ -170,7 +177,8 @@ from ever running.
 - `jarvis forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
   conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login (run
-  `jarvis spotify-login` again) and what is in the model server's log. It lists them, asks you to type
+  `jarvis spotify-login` again) and what is in the model server's log, with every set-aside copy
+  (`<file>.bad-<time>`) of these. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvis run`, a chat window, a request
   being answered (a `jarvis ask`, a `jarvis acp` request) or the model server runs: stop them first with
   `jarvis stop`. A `jarvis acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code

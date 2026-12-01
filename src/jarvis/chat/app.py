@@ -94,8 +94,15 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig
 from jarvis.handoff import HandoffError, State
 from jarvis.memory import NOTED, STEERED
-from jarvis.paths import acp_sessions_dir, transcripts_dir
+from jarvis.paths import (
+    acp_sessions_dir,
+    chat_conversation_file,
+    conversation_file,
+    state_dir,
+    transcripts_dir,
+)
 from jarvis.pictures import PictureError, newest, pasted_path, prepare, read_file
+from jarvis.statefile import set_aside_copies
 from jarvis.transcript import forget_all as forget_transcripts
 
 if TYPE_CHECKING:
@@ -1960,6 +1967,7 @@ class ChatApp(App[None]):
                 )
                 return
         self._forget_here()  # first: forgetting notes the end in the transcript being deleted
+        self._delete_set_aside_conversations()
         try:
             talks = forget_transcripts(transcripts_dir())
         except OSError as exc:
@@ -1986,6 +1994,19 @@ class ChatApp(App[None]):
                 f"one: a new conversation starts.{also}"
             )
         self._draw_toolbar()
+
+    def _delete_set_aside_conversations(self) -> None:
+        """Delete the copies of the voice's and the chat's conversation that were set aside."""
+        try:
+            for saved in (conversation_file(), chat_conversation_file()):
+                for copy in set_aside_copies(saved):
+                    copy.unlink(missing_ok=True)
+        except OSError as exc:
+            self._note(
+                f"A conversation set aside earlier could not be deleted ({type(exc).__name__}); "
+                f"its folder is {state_dir()}.",
+                "error",
+            )
 
     def _format_command(self, argument: str) -> None:
         """Show how replies are written, or set it for the requests from now on."""

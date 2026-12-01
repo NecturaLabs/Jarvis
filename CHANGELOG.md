@@ -1260,6 +1260,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by
+  `jarvis forget --everything`, and those of the conversations by the chat's `/forget all` and
+  `privacy.keep_days`. A state file that cannot be read (not private, not text) is set aside before anything
+  replaces or removes it, and two processes setting one aside at once lose nothing. A kept T3 Code session
+  whose settings file was set aside now expires. The chat archive no longer deletes the memory and log of a
+  conversation it cannot list, and an entry without a version no longer empties its log. A damaged list of
+  announcements pushed to T3 Code no longer stops a push.
 - When the Reddit archive fails (an error, no answer, an unreadable answer), Jarvis now leaves that look-up alone
   for 30 seconds, as it already did when the archive said it was busy, instead of telling the model not to retry
   and asking again for the next thread. Two reads at once share one short wait, an answer without its data is no

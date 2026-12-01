@@ -450,3 +450,53 @@ def test_session_transcripts_and_their_pictures_expire_and_are_forgotten_with_ev
     assert any(folder in k.places for k in privacy.kept())
     privacy.forget_everything()
     assert not new.exists()
+
+
+# --- the copies set aside of a state file -----------------------------------------------------
+
+
+def _state_files() -> tuple[Path, ...]:
+    return (
+        paths.conversation_file(),
+        paths.chat_conversation_file(),
+        paths.notes_file(),
+        paths.schedule_file(),
+        paths.persona_file(),
+        paths.workspace_ledger_file(),
+        paths.actions_file(),
+        paths.audio_authority_file(),
+        paths.t3_pushed_file(),
+    )
+
+
+def test_forgetting_lists_and_deletes_the_copies_set_aside_of_every_kept_file() -> None:
+    names = [f"{path.name}.bad-20261101T000000Z-1" for path in _state_files()]
+    names += ["conversation.json.unreadable-20261101T000000", "schedule.json.damaged"]
+    copies = [_file(paths.state_dir() / name, 1) for name in names]
+
+    listed = {place for item in privacy.present() for place in item.places}
+    _, failed = privacy.forget_everything()
+
+    assert set(copies) <= listed
+    assert failed == []
+    assert not [copy for copy in copies if copy.exists()]
+
+
+def test_a_set_aside_conversation_expires_with_the_days_kept() -> None:
+    state = paths.state_dir()
+    old = [
+        _file(state / "conversation.json.bad-20261101T000000Z", 40),
+        _file(state / "conversation.json.unreadable-20261101T000000", 40),
+        _file(state / "chat-conversation.json.bad-20261101T000000Z", 40),
+    ]
+    stay = [
+        _file(state / "conversation.json.bad-20261220T000000Z", 10),
+        _file(state / "notes.json.bad-20261101T000000Z", 40),  # notes are never expired
+        _file(state / "schedule.json.damaged", 40),
+        _file(state / "persona.json.bad-20261101T000000Z", 40),
+    ]
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 3
+
+    assert not [path for path in old if path.exists()]
+    assert all(path.exists() for path in stay)

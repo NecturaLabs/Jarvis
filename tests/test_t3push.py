@@ -517,3 +517,17 @@ def test_a_run_of_the_real_program_that_times_out_says_so(monkeypatch: pytest.Mo
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     assert t3push.run_t3(["t3", "thread", "send", "t-1", "-"], "words") == Ran(t3push.TIMED_OUT, "")
+
+
+@pytest.mark.parametrize(
+    "held", ["5", "{cut", "\xff", "[" * 100_000], ids=["a number", "cut", "bytes", "too deep"]
+)
+def test_a_damaged_list_of_pushed_tags_starts_again_and_the_push_goes_out(held: str) -> None:
+    tags = paths.t3_pushed_file()
+    tags.parent.mkdir(parents=True, exist_ok=True)
+    tags.write_bytes(held.encode("latin-1"))
+    runner = Runner([thread("t-1")])
+
+    assert pusher(runner).push(item(), ["/p"]) == {"/p"}
+
+    assert json.loads(tags.read_text(encoding="utf-8")) == ["1-1000@/p"]

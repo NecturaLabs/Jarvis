@@ -315,7 +315,7 @@ def _remember(folders: frozenset[str]) -> None:
     if folders:
         _unproven().write({"engines": sorted(folders)}, indent=1, sort_keys=True)
     else:
-        _unproven_file().unlink(missing_ok=True)
+        _unproven().remove()
 
 
 def update(cfg: Config, launch: Launch) -> Result:

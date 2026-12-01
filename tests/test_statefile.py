@@ -1,10 +1,13 @@
 """Private JSON state files: one reader and writer, with versions and a place for bad files."""
 
+import functools
 import json
 import logging
 import operator
 import os
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -233,12 +236,13 @@ def test_a_file_that_cannot_be_moved_aside_is_logged_and_replaced_by_the_next_wr
 
     path = tmp_path / "notes.json"
     _put(path, "garbage")
-    monkeypatch.setattr(os, "link", refuse)
     state = _state(path)
 
-    with caplog.at_level(logging.WARNING):
+    with monkeypatch.context() as patched, caplog.at_level(logging.WARNING):
+        patched.setattr(os, "replace", refuse)
         assert state.read() is None
     assert any("could not be set aside" in r.getMessage() for r in caplog.records)
+    assert not _aside(path)  # no empty copy is left behind
 
     state.write({"colour": "red"})
     assert state.read() == {"colour": "red", "version": 3}
@@ -256,3 +260,193 @@ def test_a_link_set_aside_stays_a_link_and_its_target_is_untouched(tmp_path: Pat
     assert kept.is_symlink()
     assert not path.exists()
     assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+def _unreadable(path: Path, how: str) -> bytes:
+    """Put a file at `path` that cannot be read in the way `how` names; return its bytes."""
+    kept = '{"version": 3, "colour": "kept"}'
+    if how == "not UTF-8":
+        path.write_bytes(b'{"version": 3, "colour": "k\xffpt"}')
+        path.chmod(0o600)
+    elif how == "UTF-16":
+        path.write_bytes(kept.encode("utf-16"))
+        path.chmod(0o600)
+    else:
+        _put(path, kept, mode={"no permission": 0o000, "readable by others": 0o644}[how])
+    path.chmod(0o600 if how in {"not UTF-8", "UTF-16"} else stat.S_IMODE(path.stat().st_mode))
+    mode = stat.S_IMODE(path.stat().st_mode)
+    path.chmod(0o600)
+    data = path.read_bytes()
+    path.chmod(mode)
+    return data
+
+
+_UNREADABLE = ["not UTF-8", "UTF-16", "no permission", "readable by others"]
+
+
+@pytest.mark.parametrize("how", _UNREADABLE)
+def test_a_file_that_cannot_be_read_is_set_aside_before_it_is_written_over(
+    tmp_path: Path, how: str
+) -> None:
+    path = tmp_path / "notes.json"
+    data = _unreadable(path, how)
+    state = _state(path)
+    assert state.read() is None
+    assert path.exists()  # a read moves nothing
+
+    state.write({"colour": "red"})
+
+    (kept,) = _aside(path)
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert kept.read_bytes() == data
+    assert state.read() == {"colour": "red", "version": 3}
+
+
+@pytest.mark.parametrize("how", _UNREADABLE)
+def test_a_file_that_cannot_be_read_is_set_aside_before_it_is_removed(
+    tmp_path: Path, how: str
+) -> None:
+    path = tmp_path / "notes.json"
+    data = _unreadable(path, how)
+
+    _state(path).remove()
+
+    assert not path.exists()
+    (kept,) = _aside(path)
+    assert kept.read_bytes() == data
+
+
+def test_a_file_that_can_be_read_is_written_over_and_removed_without_a_copy(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "notes.json"
+    state = _state(path)
+    state.remove()  # nothing there: nothing to do
+    state.write({"colour": "red"})
+    state.write({"colour": "blue"})
+    state.remove()
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_link_in_the_way_of_a_write_is_moved_aside_and_its_target_untouched(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "elsewhere.json"
+    _put(target, '{"version": 3, "colour": "theirs"}')
+    path = tmp_path / "notes.json"
+    path.symlink_to(target)
+
+    _state(path).write({"colour": "red"})
+
+    assert not path.is_symlink()
+    (kept,) = _aside(path)
+    assert kept.is_symlink()
+    assert "theirs" in target.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("action", ["write", "remove"])
+def test_a_file_that_cannot_be_read_or_moved_is_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    def not_moved(_state: StateFile) -> None:
+        return None
+
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 3, "colour": "kept"}', mode=0o644)
+    state = _state(path)
+    change = (
+        functools.partial(state.write, {"colour": "red"}) if action == "write" else state.remove
+    )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(statefile.StateFile, "set_aside", not_moved)
+        with pytest.raises(OSError, match="not replaced"):
+            change()
+
+    assert "kept" in path.read_text(encoding="utf-8")
+
+
+def test_a_second_set_aside_of_the_same_file_is_quiet_and_keeps_the_copy(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, "garbage")
+    first, second = _state(path), _state(path)  # two processes that both found it damaged
+
+    assert first.set_aside() is not None
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert second.set_aside() is None
+
+    assert not caplog.records
+    assert [p.read_text(encoding="utf-8") for p in _aside(path)] == ["garbage"]
+
+
+def test_a_file_written_while_the_old_one_is_set_aside_is_not_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, "garbage")
+    narrow = statefile._narrow  # pyright: ignore[reportPrivateUsage] - the step to slip into
+
+    def another_process_writes(moved: Path) -> None:
+        _state(path).write({"colour": "new"})
+        narrow(moved)
+
+    monkeypatch.setattr(statefile, "_narrow", another_process_writes)
+
+    _state(path).set_aside()
+
+    kept = [p.read_text(encoding="utf-8") for p in tmp_path.glob("notes.json*")]
+    assert "garbage" in kept
+    assert any('"new"' in text for text in kept)
+
+
+def test_set_asides_at_once_neither_raise_nor_lose_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    for _round in range(20):
+        _put(path, "garbage")
+        start = threading.Barrier(4)
+
+        def move(start: threading.Barrier) -> Path | None:
+            start.wait(timeout=5)
+            return _state(path).set_aside()
+
+        with ThreadPoolExecutor(4) as pool:
+            moved = [m for m in pool.map(move, [start] * 4) if m is not None]
+        assert len(moved) == 1
+        assert moved[0].read_text(encoding="utf-8") == "garbage"
+        moved[0].unlink()
+        assert list(tmp_path.iterdir()) == []
+
+
+def test_every_copy_set_aside_is_found_under_this_name_and_the_earlier_ones(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "notes.json"
+    names = [
+        "notes.json.bad-20261201T000000Z",
+        "notes.json.unreadable-20261130T000000",
+        "notes.json.damaged",
+    ]
+    for name in (*names, "notes.json", "notes.json.lock", "other.json.bad-1"):
+        _put(tmp_path / name, "{}")
+
+    assert sorted(p.name for p in statefile.set_aside_copies(path)) == sorted(names)
+    assert statefile.set_aside_copies(tmp_path / "none" / "x.json") == []
+
+
+def test_the_warnings_say_where_an_unreadable_file_goes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, '{"version": 3}', mode=0o644)
+
+    with caplog.at_level(logging.WARNING):
+        _state(path).read()
+        _state(path).write({})
+
+    said = [r.getMessage() for r in caplog.records]
+    assert "set aside before anything replaces it" in said[0]
+    assert said[-1].startswith("the file holding the test notes was kept as notes.json.bad-")

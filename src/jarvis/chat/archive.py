@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis.acpstore import ForgetError
 from jarvis.files import write_atomic
 from jarvis.jsonutil import objs
-from jarvis.statefile import BAD_MARK, NewerStateError, StateFile
+from jarvis.statefile import BAD_MARK, NewerStateError, StateFile, set_aside_copies
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -83,7 +83,13 @@ def _append(path: Path, text: str) -> None:
         handle.write(text.encode("utf-8"))
 
 
-ORPHAN_AFTER_S = 3600.0  # a file no listed conversation owns is deleted once it is this old
+ORPHAN_AFTER_S = 3600.0  # a file no conversation's meta data owns is deleted once it is this old
+
+
+def _is_meta(path: Path) -> bool:
+    """Whether `path` is a conversation's meta data, or a copy of it set aside."""
+    rest = path.name.partition(".")[2]
+    return rest == "json" or rest.startswith(tuple(f"json{mark}" for mark in SET_ASIDE))
 
 
 class ChatArchive:
@@ -249,16 +255,22 @@ class ChatArchive:
     def _upgrade(self, conversation_id: str, data: dict[str, Any]) -> dict[str, Any]:
         """Move a first-format conversation's log into its own file; return its new meta data.
 
+        Meta data with no log in it (it has no version, so it reads as the first format) leaves
+        the log file as it is.
+
         Raises:
             OSError: the log or the meta data could not be written; the first-format file stays.
         """
         entries = objs(data.get("log"))
         upgraded = {key: value for key, value in data.items() if key != "log"}
-        upgraded["requests"] = sum(e.get("event") == "request" for e in entries)
+        if "log" in data:
+            upgraded["requests"] = sum(e.get("event") == "request" for e in entries)
+        log_file = self._log(conversation_id)
         try:
             # Written whole or not at all, and before the meta data lets go of the entries: a
             # move that was cut short is made again from the first-format file.
-            write_atomic(self._log(conversation_id), _lines(entries), mode=0o600)
+            if entries or not log_file.exists():
+                write_atomic(log_file, _lines(entries), mode=0o600)
             self._meta_file(conversation_id).write(upgraded, ensure_ascii=False)
         except OSError as exc:
             log.warning("an archived conversation could not be moved to the new format: %s", exc)
@@ -359,51 +371,76 @@ class ChatArchive:
 
         The conversation being written stays. A copy set aside because it could not be read
         (`<file>.bad-<time>` or, from an earlier release, `.unreadable-`) goes once it is that
-        old by the time its file says. With no `keep_days` nothing is deleted.
+        old by the time its file says, and so do the files of a conversation that cannot be
+        listed, once all of them are (those are not counted). With no `keep_days` nothing is
+        deleted.
         """
         with self._lock:
             return self._expire(self._listed())
 
     def _expire(self, listed: list[Archived]) -> int:
-        """Delete the listed conversations (and set-aside copies) past `keep_days`."""
+        """Delete the listed conversations past `keep_days`, and what else is that old."""
         if not self._keep_days or not self._folder.is_dir():
             return 0
         now = self._clock()
-        cutoff = now - timedelta(days=self._keep_days)
+        kept_for = timedelta(days=self._keep_days)
         gone = 0
         for old in listed:
-            if old.updated < cutoff and old.id != self.current:
+            if old.updated < now - kept_for and old.id != self.current:
                 self._delete(old.id)
                 gone += 1
+
+        def past(path: Path) -> bool:
+            return now - datetime.fromtimestamp(path.lstat().st_mtime, UTC) > kept_for
+
         for path in (p for mark in SET_ASIDE for p in self._folder.glob(f"*.json{mark}*")):
             with contextlib.suppress(OSError):
-                aged = now - datetime.fromtimestamp(path.stat().st_mtime, UTC)
-                if aged > timedelta(days=self._keep_days):
+                if past(path):
                     path.unlink(missing_ok=True)
+        # One that cannot be listed (damaged, not private, a newer Jarvis's) goes by its files.
+        spared = {kept.id for kept in listed} | {self.current}
+        for conversation_id, files in self._files().items():
+            with contextlib.suppress(OSError):
+                if conversation_id not in spared and all(past(path) for path in files):
+                    for path in files:
+                        path.unlink(missing_ok=True)
         return gone
 
+    def _files(self) -> dict[str, list[Path]]:
+        """Return the archive's files, set-aside copies too, by the conversation each is of."""
+        found: dict[str, list[Path]] = {}
+        for path in self._folder.glob("*"):
+            conversation_id, _, rest = path.name.partition(".")
+            if conversation_id and rest.startswith(("json", "memory.json", "log.jsonl")):
+                found.setdefault(conversation_id, []).append(path)
+        return found
+
     def _delete(self, conversation_id: str) -> None:
+        """Delete a conversation's files, and the copies of them that were set aside."""
         for path in (
             self._meta(conversation_id),
             self._memory(conversation_id),
             self._log(conversation_id),
         ):
-            path.unlink(missing_ok=True)
+            for found in (path, *set_aside_copies(path)):
+                found.unlink(missing_ok=True)
 
     def _prune(self) -> None:
-        """Delete the conversations past the cap or the days kept, and unlisted files.
+        """Delete the conversations past the cap or the days kept, and files nothing owns.
 
-        A write cut short leaves the unlisted files.
+        A write cut short leaves a conversation file or a log with no meta data. A conversation
+        that has meta data, listed or not (set aside, or a newer Jarvis's), keeps its files.
         """
         listed = self._listed()
         for old in listed[self._keep :]:
             self._delete(old.id)
         self._expire(listed[: self._keep])
-        known = {kept.id for kept in listed} | {self.current}
         old_enough = time.time() - ORPHAN_AFTER_S  # another window may be writing its own now
-        for suffix in (MEMORY_SUFFIX, LOG_SUFFIX):
-            for path in self._folder.glob(f"*{suffix}"):
-                with contextlib.suppress(OSError):
-                    orphan = path.name.removesuffix(suffix) not in known
-                    if orphan and path.stat().st_mtime < old_enough:
-                        path.unlink(missing_ok=True)
+        for conversation_id, files in self._files().items():
+            if conversation_id == self.current or any(map(_is_meta, files)):
+                continue
+            for path in files:
+                if path.name.endswith((MEMORY_SUFFIX, LOG_SUFFIX)):
+                    with contextlib.suppress(OSError):
+                        if path.stat().st_mtime < old_enough:
+                            path.unlink(missing_ok=True)

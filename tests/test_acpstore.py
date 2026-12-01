@@ -202,3 +202,33 @@ def test_expire_leaves_a_session_written_exactly_at_the_cutoff(tmp_path: Path) -
 
 def test_expire_of_a_folder_that_is_not_there_is_nothing(tmp_path: Path) -> None:
     assert acpstore.expire(tmp_path / "none", time.time()) == 0
+
+
+def test_expire_deletes_a_session_whose_meta_file_was_set_aside(tmp_path: Path) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    day = 86400.0
+    old, used = "jarvis-0123456789ab", "jarvis-ba9876543210"
+    _temp(store, f"{old}.json.bad-20261001T000000Z", 40 * day)
+    _temp(store, f"{old}.chat.memory.json", 40 * day)
+    _temp(store, f"{used}.json.bad-20261001T000000Z", 40 * day)
+    _temp(store, f"{used}.chat.memory.json", 10 * day)  # its newest file says when it was used
+
+    assert acpstore.expire(store, time.time() - 30 * day) == 1
+
+    assert sorted(p.name.split(".", 1)[0] for p in store.iterdir()) == [used, used]
+
+
+def test_prune_counts_a_session_with_no_meta_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    orphan, kept = "jarvis-0123456789ab", "jarvis-ba9876543210"
+    _temp(store, f"{orphan}.chat.memory.json", 100.0)
+    _session(store, kept, 10.0)
+    monkeypatch.setattr(acpstore, "MAX_KEPT", 1)
+
+    acpstore.prune(store)
+
+    assert sorted(p.name for p in store.iterdir()) == [f"{kept}.chat.memory.json", f"{kept}.json"]

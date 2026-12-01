@@ -49,7 +49,7 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig, ConfigError, FilesConfig
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
 from jarvis.operations import Notice, Registry
-from jarvis.paths import acp_sessions_dir, transcripts_dir
+from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
 from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
@@ -3370,6 +3370,41 @@ def test_forget_all_deletes_the_session_transcripts() -> None:
 
     _run(test, app)
     assert list(folder.glob("*.jsonl")) == []
+
+
+def test_forget_all_deletes_the_conversations_set_aside_earlier() -> None:
+    state = state_dir()
+    state.mkdir(parents=True)
+    gone = [
+        state / "conversation.json.bad-20261101T000000Z",
+        state / "conversation.json.unreadable-20261101T000000",
+        state / "chat-conversation.json.bad-20261101T000000Z",
+    ]
+    notes = state / "notes.json.bad-20261101T000000Z"  # not a conversation: it stays
+    for path in (*gone, notes):
+        path.write_text("{", encoding="utf-8")
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "No T3 Code sessions were kept"))
+
+    _run(test, app)
+    assert not [path for path in gone if path.exists()]
+    assert notes.exists()
+
+
+def test_forget_all_says_when_a_set_aside_conversation_cannot_be_deleted() -> None:
+    stuck = state_dir() / "conversation.json.bad-20261101T000000Z"
+    stuck.mkdir(parents=True)  # a folder: it cannot be unlinked
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "set aside earlier could not be deleted"))
+        assert _has(app, "No T3 Code sessions were kept")
+
+    _run(test, app)
 
 
 def test_forget_all_with_the_archive_off_and_nothing_kept_says_so() -> None:

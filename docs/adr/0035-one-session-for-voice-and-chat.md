@@ -1,6 +1,6 @@
 # ADR: One session for voice and chat, speech like dictation into the chat
 
-**Status:** accepted (2026-12-01)
+**Status:** accepted (2026-12-01); amended 2026-12-01 (below): set-aside copies go with their conversation
 **Date:** 2026-12-01
 **Supersedes:** how [ADR 0030](0030-one-conversation-across-voice-and-chat.md) shared the conversation (its
 copied turns and the idle limit on them); what ADR 0030 decided about answering each request the way it was
@@ -102,3 +102,12 @@ The conversation file, like every JSON state file of Jarvis's, is now read and w
 0600 instead of `<file>.unreadable-<time>`, and only the newest three are kept. A file without a `version` is
 read as version 1. `/forget all` and `privacy.keep_days` delete both names, so copies an earlier release set
 aside still go.
+
+## Amendment (2026-12-01): set-aside copies go with their conversation
+
+The amendment above says `/forget all` and `privacy.keep_days` delete both names. They deleted neither name of
+the shared conversation or of the chat's own one, and `jarvis forget --everything` did not list any copy. Now
+`jarvis forget --everything` deletes every set-aside copy of a file it deletes (`statefile.set_aside_copies`),
+`/forget all` deletes the copies of both conversations, and `privacy.keep_days` deletes a copy once the file it
+was is that old. A file that cannot be read (not text, or not private) is now set aside before a write replaces
+it, as a damaged one is.
