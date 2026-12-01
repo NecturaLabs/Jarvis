@@ -1,15 +1,12 @@
-# CodeQL static analysis of the Python code. It is a committed workflow, not the repository's default
-# setup, so OpenSSF Scorecard's SAST check finds it (it looks for github/codeql-action in a workflow);
-# the default setup must stay off while this one runs, or each commit is analysed twice.
+# CodeQL static analysis of the Python code and the workflows. It is a committed workflow, not the
+# repository's default setup, so OpenSSF Scorecard's SAST check finds it (it looks for
+# github/codeql-action in a workflow). GitHub refuses the results of a committed workflow while the
+# default setup is on, so it runs by hand only until the owner switches the repository to the advanced
+# setup (Settings, Code security, CodeQL); then add the push, pull_request and schedule triggers:
+#   push: {branches: [main, dev]}, pull_request: {branches: [main, dev]}, schedule: weekly.
 name: CodeQL
 
 on:
-  push:
-    branches: [main, dev]
-  pull_request:
-    branches: [main, dev]
-  schedule:
-    - cron: "37 3 * * 1"
   workflow_dispatch:
 
 permissions: {}
@@ -20,8 +17,12 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze Python
+    name: Analyze ${{ matrix.language }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions] # the default setup analysed both
     timeout-minutes: 30
     permissions:
       contents: read
@@ -32,8 +33,8 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
-          languages: python
+          languages: ${{ matrix.language }}
           build-mode: none
       - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
-          category: "/language:python"
+          category: "/language:${{ matrix.language }}"

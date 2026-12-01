@@ -8,9 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- A CodeQL workflow analyses the Python code on every push and pull request and each week, as a committed
-  workflow so OpenSSF Scorecard's SAST check finds it (the repository's CodeQL default setup is to be turned
-  off, or each commit is analysed twice).
+- A committed CodeQL workflow for the Python code and the workflows, so OpenSSF Scorecard's SAST check finds
+  it. GitHub refuses its results while the repository's CodeQL default setup is on, so it runs by hand until
+  that is switched to advanced; then it gets its push, pull request and weekly triggers.
 - CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
   three times, each in a random order, printing the seed of a round that fails.
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through

@@ -108,8 +108,9 @@ branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `
 the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
 when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
 a random order, and prints the seed of a round that fails. Rerun `tools/install-hooks.sh` after updating to refresh
-the installed hooks. CodeQL analyses the Python code on every push and pull request and each week
-(`.github/workflows/codeql.yml`); its findings are in the repository's Security tab.
+the installed hooks. A committed CodeQL workflow (`.github/workflows/codeql.yml`) analyses the Python code and
+the workflows; it runs by hand until the repository's CodeQL default setup is switched to advanced, after which
+it runs on every push, pull request and week. Its findings are in the repository's Security tab.
 
 Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
 `tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses
