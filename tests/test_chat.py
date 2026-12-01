@@ -5038,6 +5038,102 @@ def test_the_footer_keeps_the_model_and_effort_while_a_request_runs() -> None:
     _run(test, app)
 
 
+def test_the_footer_shows_the_effort_the_current_mode_starts_at() -> None:
+    """Regression: the footer showed the chat's own effort in coding mode, whose effort differs."""
+    asked: list[tuple[str, str]] = []
+
+    def effort(mode: str, chat: ChatConfig) -> str:
+        asked.append((mode, chat.thinking))
+        return "high" if mode == "coding" else chat.thinking
+
+    services = Services(mode=lambda: "coding", effort=effort)
+    app = _app(session=FakeSession(), settings=ChatConfig(thinking="low"), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: "effort high" in _plain(hints.content))
+        assert "effort low" not in _plain(hints.content)
+
+    _run(test, app)
+    assert asked[0] == ("coding", "low")
+
+
+def test_a_new_effort_shows_in_the_footer_at_once() -> None:
+    services = Services(mode=lambda: "normal", effort=lambda _mode, chat: chat.thinking)
+    app = _app(session=FakeSession(), settings=ChatConfig(thinking="low"), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: "effort low" in _plain(hints.content))
+        await _type(pilot, "/effort medium")
+        # Well inside the half minute between the footer's own reads.
+        await _until(pilot, lambda: "effort medium" in _plain(hints.content))
+
+    _run(test, app)
+
+
+def test_a_mode_switch_shows_in_the_footer_at_once_and_drops_the_project() -> None:
+    mode = ["coding"]
+
+    def switch(to: str, _say: Callable[[str], None], _only_if: Callable[[], bool]) -> str:
+        mode[0] = to
+        return f"Now in {to} mode."
+
+    services = Services(
+        model_report=list,
+        switch_model=switch,
+        model_choices=lambda: {"normal": ("Flash", "everyday"), "coding": ("Coder", "code")},
+        mode=lambda: mode[0],
+        project=lambda: Project("jarvis"),
+        effort=lambda m, _chat: "high" if m == "coding" else "none",
+    )
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: "jarvis" in _plain(hints.content))
+        assert "Coder \N{MIDDLE DOT} effort high" in _plain(hints.content)
+        await _type(pilot, "/model normal")
+        await _until(pilot, lambda: "Flash" in _plain(hints.content))
+        assert "effort none" in _plain(hints.content)
+        assert "jarvis" not in _plain(hints.content)
+
+    _run(test, app)
+
+
+def test_a_footer_read_overtaken_by_a_newer_one_shows_nothing() -> None:
+    """A slow read begun before a switch must not put the old mode back once it ends."""
+    first = threading.Event()
+    calls: list[str] = []
+
+    def mode() -> str:
+        calls.append("mode")
+        if len(calls) == 1:
+            first.wait(5)  # the read begun at start, still running when the mode changes
+            return "coding"
+        return "normal"
+
+    services = Services(
+        mode=mode,
+        model_choices=lambda: {"normal": ("Flash", "everyday"), "coding": ("Coder", "code")},
+        project=lambda: Project("jarvis"),
+    )
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        hints = app.query_one("#hints", Static)
+        await _until(pilot, lambda: len(calls) == 1)
+        await _type(pilot, "/effort low")  # a new effort reads the footer again at once
+        await _until(pilot, lambda: "Flash" in _plain(hints.content))
+        first.set()
+        await _identity_read(pilot, app)
+        assert "Flash" in _plain(hints.content)
+        assert "Coder" not in _plain(hints.content)
+        assert "jarvis" not in _plain(hints.content)
+
+    _run(test, app)
+
+
 async def _identity_read(pilot: Pilot[None], app: ChatApp) -> None:
     """Wait until the footer's mode, model, project and service state have been read, and shown."""
     await _until(

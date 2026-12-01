@@ -783,8 +783,9 @@ def footer_items(model: str, effort: str, project: Project | None, status: str) 
     items: list[FooterItem] = []
     if model:
         items.append(FooterItem(Text(model), Text(model), MODEL))
-    long = Text(f"effort {effort}", style="bright_black")
-    items.append(FooterItem(long, Text(effort, style="bright_black"), EFFORT))
+    if effort:  # "" until the effort is read, or when it cannot be
+        long = Text(f"effort {effort}", style="bright_black")
+        items.append(FooterItem(long, Text(effort, style="bright_black"), EFFORT))
     if project is not None:
         if project.name:
             name = Text(project.name, style="bright_black")

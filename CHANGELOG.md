@@ -836,7 +836,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   mode it adds the project the chat was opened in (a git repository), the
   CI state of the branch checked out there on GitHub (its newest commit's runs, with `gh`) and its test count.
   "? for shortcuts" and the `?` panel are gone: `/help` lists the keys with the commands. The model
-  and effort stay in place while a request runs. The project's
+  and effort stay in place while a request runs. The effort is the one the mode Jarvis is in starts a request
+  at (coding mode's own when it sets one), and a mode switch, `/effort` or a changed setting shows at once;
+  the project shows in coding mode only. The project's
   commands get no input and no prompts, share one 10 s deadline, and end with the window, which does not wait
   for them; one that fails leaves only its own part out. `chat.project_line = false` turns the
   project part and its `git` and GitHub calls off.

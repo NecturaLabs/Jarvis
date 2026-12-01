@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from jarvis.agent import Agent
     from jarvis.audio import Converter
 
 
@@ -1022,6 +1023,29 @@ def test_acp_sets_a_sessions_effort_raising_the_ceiling_with_it(
     session.set_effort("none")
 
     assert acp.agent.thinking == [("high", "high"), ("none", "low")]
+
+
+class _InMode:
+    """An agent in normal mode at `effort`, for the chat footer's effort."""
+
+    def __init__(self, effort: str) -> None:
+        super().__init__()
+        self.effort = effort
+
+    def thinking_effort(self, mode: str) -> str | None:
+        return self.effort if mode == "normal" else None
+
+
+def test_the_chat_footer_shows_the_agents_effort_or_the_other_modes_from_its_config() -> None:
+    config.save(
+        config.Config(coding=config.CodingConfig(chat=config.CodingChatConfig(thinking="high")))
+    )
+    effort = cli.shown_effort(cast("Agent", _InMode("medium")))
+    chat = config.ChatConfig(thinking="low")
+
+    assert effort("normal", chat) == "medium"  # the agent's own: an /effort there included
+    assert effort("coding", chat) == "high"  # coding mode's own effort wins over the chat's
+    assert cli.shown_effort(None)("normal", chat) == "low"
 
 
 def test_acp_coding_keeps_the_chosen_effort_on_the_agent_made_for_a_new_model(

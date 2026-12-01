@@ -6218,6 +6218,15 @@ def test_the_thinking_effort_can_change_between_requests() -> None:
     assert model.thinking == [None, Thinking("medium", 300), None]
 
 
+def test_the_effort_the_next_request_starts_at_is_known_for_the_mode_the_agent_is_in() -> None:
+    agent, _ = _agent(ScriptedModel([]), [])
+
+    assert agent.thinking_effort("normal") == "none"
+    agent.set_thinking(ChatConfig(thinking="medium"))
+    assert agent.thinking_effort("normal") == "medium"
+    assert agent.thinking_effort("coding") is None  # another mode's is in its config
+
+
 # --- how much of a request later requests keep (memory_detail) ---------------------------------
 
 FULL = Limits(memory_detail="full")

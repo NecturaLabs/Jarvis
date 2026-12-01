@@ -2007,6 +2007,17 @@ class Agent:
             self._fixed = tokens(self._instructions()) + self._schemas
             self._set_budgets()
 
+    def thinking_effort(self, mode: str) -> str | None:
+        """Return the effort the next request starts at in `mode`, or None when not in it now.
+
+        In the mode it is in, it is this agent's own (`set_thinking` included); another mode's is
+        known only from its config, so None says to work it out there.
+        """
+        if mode != self._mode:
+            return None
+        thinking = self._limits.thinking
+        return "none" if thinking is None else thinking.effort
+
     def set_thinking(self, section: AgentConfig) -> None:
         """Think as `section` says (its effort, caps and ceiling) from the next request on."""
         fresh = Limits.of(section, self._limits.context_tokens)

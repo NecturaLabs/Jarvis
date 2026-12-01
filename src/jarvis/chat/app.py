@@ -275,6 +275,8 @@ class Services:
     # each mode's model name and purpose, as the /model menu lists them
     model_choices: Callable[[], dict[str, tuple[str, str]]] | None = None
     mode: Callable[[], str] = lambda: ""  # the mode Jarvis is in, for the footer
+    # The effort the next request in a mode starts at, with the chat's settings (slow: off-thread)
+    effort: Callable[[str, ChatConfig], str] | None = None
     # coding mode's project, CI state and tests, read off the window's thread (`chat.project`)
     project: Callable[[], Project | None] | None = None
     close_project: Callable[[], None] = lambda: None  # ends that reading: the window is closing
@@ -714,6 +716,8 @@ class ChatApp(App[None]):
         self._stats: Stats | None = None
         self._who: tuple[str, str] = ("", "")  # the mode Jarvis is in and its model's name
         self._project: Project | None = None
+        self._effort = ""  # the effort the next request starts at, as last read ("" for unknown)
+        self._identity_read = 0  # counts the footer's reads: an older read's result is dropped
         self._quit_armed = float("-inf")
         self._exchanges: list[tuple[str, str]] = []  # ("you" or "jarvis", words), for /export
         self._history = self._services.history
@@ -1141,12 +1145,19 @@ class ChatApp(App[None]):
                 self._draw_toolbar()
 
     def _refresh_identity(self) -> None:
-        self.run_worker(self._read_identity, thread=True, group="identity", exclusive=True)
+        """Read the footer's identity again now: a mode switch, a new effort or setting shows."""
+        self._identity_read += 1
+        read = self._identity_read
+        self.run_worker(
+            lambda: self._read_identity(read), thread=True, group="identity", exclusive=True
+        )
 
-    def _read_identity(self) -> None:
-        """Read the mode, its model's name and, in coding mode, the project (slow: off-thread).
+    def _read_identity(self, read: int) -> None:
+        """Read the mode, its model's name, its effort and, in coding mode, the project.
 
-        The model is shown before the project is read, and what cannot be read stays as it was.
+        Slow, so off the window's thread. The model is shown before the project is read, and what
+        cannot be read stays as it was. A read that a newer one overtook (a switch while it ran)
+        shows nothing.
         """
         known, named = self._who
         try:
@@ -1160,7 +1171,8 @@ class ChatApp(App[None]):
         except Exception:
             log.info("the models could not be read for the footer", exc_info=True)
             name = named if mode == known else ""
-        self._from_worker(self._set_who, (mode, name))
+        effort = self._read_effort(mode)
+        self._from_worker(self._set_who, read, (mode, name), effort)
         project = None
         wanted = mode == "coding" and self._settings.project_line
         if wanted and self._services.project is not None:
@@ -1169,13 +1181,30 @@ class ChatApp(App[None]):
             except Exception:
                 log.info("the project could not be read for the footer", exc_info=True)
                 return
-        self._from_worker(self._set_project, project)
+        self._from_worker(self._set_project, read, project)
 
-    def _set_who(self, who: tuple[str, str]) -> None:
-        self._who = who
+    def _read_effort(self, mode: str) -> str:
+        """Return the effort the next request in `mode` starts at ("" when it cannot be read)."""
+        effort = self._services.effort
+        if effort is None:
+            return self._settings.thinking
+        try:
+            return effort(mode, self._settings)
+        except Exception:
+            log.info("the effort could not be read for the footer", exc_info=True)
+            return ""
+
+    def _set_who(self, read: int, who: tuple[str, str], effort: str) -> None:
+        if read != self._identity_read:
+            return  # a newer read is on its way
+        self._who, self._effort = who, effort
+        if who[0] != "coding":
+            self._project = None  # the project is coding mode's alone
         self._tick()
 
-    def _set_project(self, project: Project | None) -> None:
+    def _set_project(self, read: int, project: Project | None) -> None:
+        if read != self._identity_read:
+            return
         self._project = project
         self._tick()
 
@@ -1183,7 +1212,8 @@ class ChatApp(App[None]):
         """Return the footer's items: the model, its effort, the project and the services."""
         mode, name = self._who
         model = name or (f"{mode} mode" if mode else "")
-        return footer_items(model, self._settings.thinking, self._project, self._status)
+        project = self._project if mode == "coding" else None
+        return footer_items(model, self._effort, project, self._status)
 
     def _read_stats(self) -> None:
         sample = self._services.stats
@@ -1928,6 +1958,7 @@ class ChatApp(App[None]):
                 self._from_worker(self._note, "Stopped." if stopped else line)
             finally:
                 self._finish(work)
+                self._from_worker(self._refresh_identity)  # the new mode and its effort, at once
 
         self.run_worker(run, thread=True, group="request")
 
@@ -2419,12 +2450,12 @@ class ChatApp(App[None]):
 
     def _save_settings(self) -> None:
         save = self._services.save_settings
-        if save is None:
-            return
-        try:
-            save(self._settings)
-        except Exception as exc:  # ruff: ignore[blind-except] - the change still holds for now
-            self.notify(f"Couldn't save the setting: {type(exc).__name__}", severity="warning")
+        if save is not None:
+            try:
+                save(self._settings)
+            except Exception as exc:  # ruff: ignore[blind-except] - the change still holds for now
+                self.notify(f"Couldn't save the setting: {type(exc).__name__}", severity="warning")
+        self._refresh_identity()  # an effort or project setting shows at once
 
     # A request
 

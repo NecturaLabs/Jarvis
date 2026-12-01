@@ -1741,6 +1741,23 @@ def _acp_models(cfg: config.Config, *, coding_first: bool) -> list[acp.ModelChoi
     return sorted(choices, key=lambda choice: choice.id != "coding") if coding_first else choices
 
 
+def shown_effort(agent: Agent | None) -> Callable[[str, config.ChatConfig], str]:
+    """Return how the chat's footer learns the effort the next request in a mode starts at.
+
+    The agent's own while it is in that mode (an `/effort` there included); else the mode's
+    effective config with the chat's settings `chat`, as the agent is built when it switches.
+    """
+
+    def effort(mode: str, chat: config.ChatConfig) -> str:
+        own = agent.thinking_effort(mode) if agent is not None else None
+        if own is not None:
+            return own
+        known: modes.Mode = "coding" if mode == "coding" else "normal"
+        return modes.effective(config.load().model_copy(update={"chat": chat}), known).chat.thinking
+
+    return effort
+
+
 def _model_choices() -> dict[str, tuple[str, str]]:
     """Return each mode's model name and purpose for the chat's `/model` menu.
 
@@ -2011,6 +2028,7 @@ def _run_chat_window() -> int:
         ),
         model_choices=_model_choices,
         mode=lambda: str(modes.current()),
+        effort=shown_effort(agent),
         project=project_line.read,
         close_project=project_line.close,
         shared=_shared_settings,
