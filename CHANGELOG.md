@@ -16,7 +16,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   picks up around a wake is saved with it.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
-  same for the whole conversation, and `search_transcripts` finds what was said in them. Neither reaches a request
+  same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
+  given a session's tag it reads that session's requests and replies, newest first, as much as the channel's
+  tool-result room holds. Neither reaches a request
   heard in PC audio, a scheduled one or one Jarvis began itself; what a search finds counts as private and outside
   text at once (`transcript`). Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a
   coding-agent plugin with a second agent and a hosted model).
@@ -37,6 +39,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that is switched to advanced; then it gets its push, pull request and weekly triggers.
 - CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
   three times, each in a random order, printing the seed of a round that fails.
+- A test (`tests/test_guards.py`) holds the `reportPrivateUsage` suppressions in `tests/` to a ceiling that only
+  falls: it fails when there are more, when there are fewer and the ceiling was not lowered with them, and when a
+  file or the project's pyright settings switch the rule off.
+- Every thread and timer Jarvis starts has a name, so a stack dump says what each one does; the same test file
+  fails on one without a name, or on a thread that is neither a daemon nor listed there as always joined.
+- The [support and state reference](docs/reference/support-and-state.md#threads-and-processes) lists every
+  thread, every lock with what it guards, and the order in which two locks are taken.
+- A weekly workflow (Development mode) runs the tests with Python's development mode on, where resources left
+  open and other faults that stay quiet by default are reported. A change to a workflow file now also runs
+  `tests/test_workflows.py` before a commit (`tools/affected_tests.py`).
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
@@ -824,7 +836,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
   the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
   selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
-  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
+  selection (product rules, docs check, tree guards, hermetic guards, policy, operations) and prints how many
+  files it chose.
 - Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
   basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
   installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real

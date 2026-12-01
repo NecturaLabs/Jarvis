@@ -1153,7 +1153,7 @@ class VoiceLoop:
 
         `spoken` is speech that held it, the start of the request; else the wake word's lead.
         """
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         chiming = threading.Thread(target=self._chime, name="jarvis-chime", daemon=True)
         chiming.start()
         started = time.perf_counter()
@@ -1802,7 +1802,7 @@ class VoiceLoop:
             self._end_clip(wake.outcome, wake_at)
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
         # change what Whisper hears even at full level over the first words.
@@ -1899,7 +1899,8 @@ class VoiceLoop:
             self._pc_wake_at, wake_at
         )
 
-    def _note_pc_wake(self, wake_at: float) -> None:
+    def note_pc_wake(self, wake_at: float) -> None:
+        """Note PC audio held the wake word at `wake_at`: a microphone wake then is not kept."""
         self._pc_wake_at = wake_at
         self._pc_woke.set()
         mic = self._mic_wake
@@ -1920,7 +1921,7 @@ class VoiceLoop:
         if detection is None:
             return
         clips.heard(wake_at, detection)
-        # Asked once it is held: a PC wake noted after this drops it itself (`_note_pc_wake`).
+        # Asked once it is held: a PC wake noted after this drops it itself (`note_pc_wake`).
         if self._heard_on_pc(wake_at):
             self._drop_clip(wake_at)
 
@@ -2549,7 +2550,7 @@ class VoiceLoop:
             if not pc.wake.heard(frame):
                 continue
             wake_at = self._clock()
-            self._note_pc_wake(wake_at)
+            self.note_pc_wake(wake_at)
             log.info("wake word in PC audio")
             mic = self._mic_wake
             if (
@@ -2606,7 +2607,7 @@ class VoiceLoop:
         barge: bool = False,
         prompted: bool = False,
     ) -> None:
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
         tap, lead = (tapped, 0) if prompted else _with_lead(pc.wake, tapped)
@@ -2657,7 +2658,7 @@ class VoiceLoop:
                 capture.blocked = True
                 return
             if pc.wake.heard(frame):
-                self._note_pc_wake(self._clock())
+                self.note_pc_wake(self._clock())
             yield frame
 
     def _queue_pc(self, request: _PcRequest) -> bool:
@@ -2733,7 +2734,9 @@ class VoiceLoop:
         log.info("listening for the wake word")
         if self._pc is not None:
             log.info("also listening to PC audio")
-            threading.Thread(target=self._watch_pc, args=(should_stop,), daemon=True).start()
+            threading.Thread(
+                target=self._watch_pc, args=(should_stop,), name="jarvis-pc-listen", daemon=True
+            ).start()
         while True:
             try:
                 self._listen(should_stop)

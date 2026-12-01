@@ -752,7 +752,9 @@ class Microphone:
             self._ended = ended
             msg = f"could not start {cmd[0]}: {exc}"
             raise AudioError(msg) from exc
-        thread = threading.Thread(target=self._read, args=(proc.stdout, ended), daemon=True)
+        thread = threading.Thread(
+            target=self._read, args=(proc.stdout, ended), name="jarvis-capture-read", daemon=True
+        )
         # A stop() sees the process with its own reader thread or neither.
         with self._stop_lock:
             self._ended = ended

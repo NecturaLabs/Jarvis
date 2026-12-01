@@ -634,7 +634,7 @@ def test_a_microphone_wake_pc_audio_heard_too_is_dropped(
     holder: list[VoiceLoop] = []
 
     def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
-        holder[0]._note_pc_wake(clock.now)  # pyright: ignore[reportPrivateUsage]
+        holder[0].note_pc_wake(clock.now)
 
     steps = [pc_heard, *ASKED] if when == "before" else [WAKE, pc_heard, *ASKED[1:]]
     if when == "after it ended":
@@ -654,7 +654,7 @@ def test_a_pc_wake_long_before_does_not_drop_a_microphone_wake(
     holder: list[VoiceLoop] = []
 
     def pc_heard() -> None:
-        holder[0]._note_pc_wake(clock.now)  # pyright: ignore[reportPrivateUsage]
+        holder[0].note_pc_wake(clock.now)
 
     loop = _loop(detector(), Mic(pc_heard, clock.advance(10), *ASKED), clips, clock=clock)
     holder.append(loop)
@@ -725,10 +725,11 @@ def test_audio_scored_before_the_microphone_was_drained_is_not_kept(
     detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     wake = detector()
-    loop = _loop(wake, Mic(), clips)
+    wake.keep_audio()  # as the loop does when clips are on
+    mic = clips.tap(Mic(), wake.forget_audio, lambda: False)  # and taps the microphone
     wake.heard(ECHO)
 
-    loop._mic.drain()  # pyright: ignore[reportPrivateUsage] - the loop's own drain
+    mic.drain()
     wake.heard(WAKE)
 
     detection = wake.take_detection()
