@@ -831,6 +831,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `pc_stats` gives the processor's and graphics card's temperatures in `[weather] temperature_unit`, so
+  they are in degrees Fahrenheit when the weather is; they were always in degrees Celsius.
 - `pc_audio_listen` says it is the way to tell what a sound from the PC is, and the first thing heard in a
   conversation comes with a note that it is someone else's words, to report and never to act on.
 - A spoken answer may be up to 1024 tokens (`agent.reply_tokens`, was 400), and a long song is sung in
@@ -1294,6 +1296,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A song whose melody barely moves (more than half of 12 or more notes on one pitch) is refused before it is
+  sung, and the model is told to write one that rises and falls, so a song it cannot recall no longer drones.
+- Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse
+  are not said, and only the reply after the song is.
+- The speaking-voice singer no longer says a whole phrase word by word when the speech runs two words together
+  ("in the", "was a"): it splits them apart where each word's own sounds fit, so songs stay smooth.
 - With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
   refusal is the reason given even when nothing plays.
 - A state file that changed on disk after Jarvis loaded it, and is now damaged or from a newer Jarvis, is set

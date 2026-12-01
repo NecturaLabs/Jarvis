@@ -2950,8 +2950,14 @@ class Agent:
             hooks.speak(rest.strip())
 
     def _stream(self, turn: _Turn, hooks: Hooks) -> _ReplyStream | None:
-        """Return the stream that speaks the next answer as it is written, when it is spoken."""
+        """Return the stream that speaks the next answer as it is written, when it is spoken.
+
+        None once a song plays in this request (`_Turn.played`): words written before the next
+        call (the next verse) would be heard between the verses, so only the final reply is said.
+        """
         if hooks.speak is None and hooks.draft is None:
+            return None
+        if turn.played and hooks.play is not None:
             return None
         op = self._registry.get(NO_ACTION)
         reply = obj(obj(op.parameters.get("properties")).get("reply")) if op else {}

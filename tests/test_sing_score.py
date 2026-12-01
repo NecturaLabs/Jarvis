@@ -163,17 +163,23 @@ def test_fullwidth_latin_letters_are_folded_to_plain_ones() -> None:
     assert [n.text for n in score.notes] == ["la", "Hi"]
 
 
+def _scale(count: int, beats: str) -> str:
+    """Return `count` notes up and down a scale, each `beats` long: a melody that moves."""
+    steps = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "B4", "A4", "G4", "F4", "E4", "D4"]
+    return ", ".join(f"la {steps[n % len(steps)]} {beats}" for n in range(count))
+
+
 def test_more_than_the_most_notes_is_refused() -> None:
-    tune(", ".join(["la C4 0.25"] * MAX_NOTES), 200)
+    tune(_scale(MAX_NOTES, "0.25"), 200)
     with pytest.raises(ScoreError, match="too many notes"):
-        tune(", ".join(["la C4 0.25"] * (MAX_NOTES + 1)), 200)
+        tune(_scale(MAX_NOTES + 1, "0.25"), 200)
 
 
 def test_a_song_longer_than_the_cap_is_refused() -> None:
     beats = int(MAX_SECONDS)  # at 60 a minute, one second a beat
-    tune(", ".join(["la C4 1"] * beats), 60)
+    tune(_scale(beats, "1"), 60)
     with pytest.raises(ScoreError, match="would last"):
-        tune(", ".join(["la C4 1"] * (beats + 1)), 60)
+        tune(_scale(beats + 1, "1"), 60)
 
 
 @pytest.mark.parametrize("tempo", [39, 221])
@@ -237,3 +243,24 @@ def test_the_rows_of_a_text_tune_are_what_the_tool_takes() -> None:
         {"pitch": "D4", "beats": 1.0},
         {"pitch": "rest", "beats": 2.0},
     ]
+
+
+def test_a_melody_that_barely_moves_is_refused_with_what_to_change() -> None:
+    # A song the model could not recall came out as one note droned: 7 of 12 on A4.
+    drone = ", ".join(
+        ["la A4 0.5"] * 7 + ["la B4 0.5", "la A4 0.5"][:1] + ["la G4 0.5"] * 2 + ["la B4 1"] * 2
+    )
+
+    with pytest.raises(ScoreError, match="barely moves"):
+        tune(drone)
+
+
+def test_a_short_phrase_or_a_moving_melody_on_one_repeated_note_is_kept() -> None:
+    assert tune("la A4 1, la A4 1, la A4 1, la G4 1")  # too short to judge
+    assert tune(TUNE)
+    assert tune(
+        ", ".join(
+            ["la A4 0.5"] * 6
+            + ["la C5 0.5", "la B4 0.5", "la G4 0.5", "la E4 0.5", "la F4 0.5", "la D4 0.5"]
+        )
+    )
