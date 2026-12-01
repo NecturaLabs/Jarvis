@@ -184,7 +184,7 @@ Detail: [The chat window](reference/chat.md).
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept chat conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
-| `chat/project.py` | `project`: coding mode's footer line, the repository's CI state and test count. | Run anything but `git` and `gh` with fixed arguments. |
+| `chat/project.py` | `project`: coding mode's footer line, the checked-out branch's CI state and the test count. | Run anything but `git` and `gh` with fixed arguments. |
 | `chat/settings.py` | The `/config` screen. | Save anything itself. |
 | `chat/history.py` | `InputHistory`: typed lines ↑ brings back. | Keep more than `chat.history_size`. |
 | `chat/widgets.py` | The window's pieces: requests, replies, steps. | Draw outside the terminal's colours. |

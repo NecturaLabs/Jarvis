@@ -807,9 +807,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The chat's footer is laid out as Claude Code's status rows: the PC's load and the context right under the input,
   then the model and its thinking effort at the left and the voice service's and model's state at the right, both
-  rows ending at the same edge. In coding mode it adds the project the chat was opened in (a git repository), its
-  newest commit's CI state (with `gh`) and its test count. "? for shortcuts" and the `?` panel are gone: `/help`
-  lists the keys with the commands.
+  rows ending at the same edge. In coding mode it adds the project the chat was opened in (a git repository), the
+  CI state of the branch checked out there on GitHub (its newest commit's runs, with `gh`) and its test count.
+  "? for shortcuts" and the `?` panel are gone: `/help` lists the keys with the commands.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

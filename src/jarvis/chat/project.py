@@ -3,8 +3,9 @@
 Only in coding mode, and only for a git repository the chat's working folder is in. The tests
 are counted by their declarations with `git grep -c` (no runner is started), as
 coding-agent status lines count them; the CI state is that of the newest commit's GitHub Actions
-runs, read with `gh run list` when `gh` is installed. Both run with fixed arguments, a timeout and
-no shell, off the window's thread; anything that fails leaves its part out.
+runs of the branch checked out, in the GitHub repository `origin` names, read with `gh run list`
+when `gh` is installed. All run with fixed arguments, a timeout and no shell, off the window's
+thread; anything that fails leaves its part out.
 """
 
 import json
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jarvis.jsonutil import objs
 
@@ -28,7 +30,10 @@ TEST_PATTERNS = (
     (r"^func Test[A-Z_]", (":(glob)**/*_test.go",)),
 )
 FAILED = frozenset({"failure", "timed_out", "startup_failure", "action_required"})
+GITHUB_HOSTS = frozenset({"github.com", "ssh.github.com"})
 _COUNT = re.compile(r":(\d+)$")
+_SCP = re.compile(r"(?:[^/@]+@)?([^/:]+):(.+)")  # git's short form of an SSH address
+_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")  # an owner and a repository
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,12 +91,44 @@ def ci_state(runs: object) -> str:
     return "pass" if any(r.get("conclusion") == "success" for r in mine) else ""
 
 
-def ci(root: Path) -> str:
-    """Return the repository's CI state, "" when `gh` is missing or cannot tell."""
-    gh = shutil.which("gh")
-    if gh is None:
+def _address(remote: str) -> tuple[str, str]:
+    """Return a remote address's host and path, in either of git's ways of writing it."""
+    if "://" in remote:
+        parts = urlsplit(remote)  # ValueError on a host that cannot be one
+        return parts.hostname or "", parts.path
+    short = _SCP.fullmatch(remote)
+    return (short.group(1).lower(), short.group(2)) if short else ("", "")
+
+
+def github_repository(remote: str) -> str:
+    """Return the `owner/name` of a remote address on GitHub, "" for any other."""
+    try:
+        host, path = _address(remote)
+    except ValueError:
         return ""
-    args = [gh, "run", "list", "--limit", "10", "--json", "headSha,status,conclusion"]
+    slug = path.strip("/").removesuffix(".git")
+    return slug if host in GITHUB_HOSTS and _SLUG.fullmatch(slug) else ""
+
+
+def _line(args: list[str], cwd: Path) -> str:
+    """Return the one line a command prints, "" when it fails."""
+    return (_run(args, cwd) or "").removesuffix("\n")
+
+
+def ci(root: Path) -> str:
+    """Return the CI state of the branch checked out, "" when `gh` cannot tell.
+
+    "" too without `gh`, on a detached head, or when `origin` is no GitHub repository.
+    """
+    gh, git = shutil.which("gh"), shutil.which("git")
+    if gh is None or git is None:
+        return ""
+    slug = github_repository(_line([git, "remote", "get-url", "origin"], root))
+    branch = _line([git, "branch", "--show-current"], root)
+    if not slug or not branch:
+        return ""
+    args = [gh, "run", "list", "-R", slug, "-b", branch, "-L", "10"]
+    args += ["--json", "headSha,status,conclusion"]
     out = _run(args, root)
     try:
         return ci_state(json.loads(out)) if out else ""
