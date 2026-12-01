@@ -1,0 +1,163 @@
+"""The one conversation the voice service and the chat window keep together (`[channels] shared`).
+
+Speaking to Jarvis is like dictating into its chat: one session, one transcript (ADR 0035). Both
+the voice service and the chat window keep that conversation in one private file
+(`~/.local/state/jarvis/conversation.json`, 0600, with a lock file beside it): every request the
+owner makes of either, its reply, the work behind it and the summary of older turns. Before an
+owner's request, an agent reads the file again when the other wrote it since (`pull`); after, it
+writes its conversation back (`push`). Each turn says how it was asked and answered ("said aloud",
+"typed in the chat"), and a chat reply reaches the voice's model as plain words.
+
+Each save carries a new revision. When the other side wrote between this side's read and its
+write (both answering at once), the write keeps the other's conversation and adds this side's new
+turns after it, so no turn is lost; what this side condensed meanwhile is condensed again later.
+Forgetting replaces the file (`replace`). A request heard in PC audio keeps its own conversation
+in memory only (`Agent`), as before: it is never written here.
+
+A write that fails keeps the revision this side last read, so the turns it could not write are
+written with the next (`Agent._pull` keeps them over the other side's newer file). A file that is
+there but cannot be read is set aside and the conversation this side holds is written in its
+place; a side that holds none of the session yet (it has neither read nor written it) has nothing
+to put back and goes on as if the file were new.
+"""
+
+import contextlib
+import errno
+import fcntl
+import json
+import logging
+import os
+import secrets
+import time
+from typing import TYPE_CHECKING, Literal
+
+from jarvis.files import write_atomic
+from jarvis.jsonutil import obj
+from jarvis.memory import DAMAGED, Conversation, Turn, set_aside
+from jarvis.secretfile import read_private
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Sequence
+    from pathlib import Path
+
+type Channel = Literal["voice", "chat"]
+
+LOCK_WAIT_S = 2.0  # how long a request waits for the other process to finish with the file
+log = logging.getLogger(__name__)
+
+
+class SessionBusyError(OSError):
+    """The other process held the conversation's lock for longer than `LOCK_WAIT_S`."""
+
+
+class Session:
+    """One channel's hold on the conversation file the voice and the chat share."""
+
+    def __init__(self, path: Path, channel: Channel) -> None:
+        """Share the conversation in `path` as `channel`."""
+        super().__init__()
+        self._path = path
+        self._channel: Channel = channel
+
+    @property
+    def channel(self) -> Channel:
+        """The channel this side answers in."""
+        return self._channel
+
+    @property
+    def path(self) -> Path:
+        """The shared conversation's file."""
+        return self._path
+
+    def pull(self, mine: Conversation) -> Conversation | None:
+        """Return the shared conversation when it changed since `mine` was read or written.
+
+        None means `mine` is current. A missing file is an empty conversation: the other side
+        forgot it, or nothing was said yet. `mine` itself means the file could not be read and
+        `mine` was written in its place, all of it.
+        """
+        with self._locked():
+            return self._newer(mine)
+
+    def push(self, mine: Conversation, new: Sequence[Turn]) -> Conversation:
+        """Write `mine` and return what was written.
+
+        When the other side wrote since `mine` was read, its conversation is kept and `new` (the
+        turns this side added since) go after it, in their order.
+        """
+        with self._locked():
+            theirs = self._newer(mine)
+            if theirs is not None and theirs is not mine:
+                for turn in new:
+                    theirs.add(turn)
+                mine = theirs
+            self._write(mine)
+            return mine
+
+    def replace(self, mine: Conversation) -> None:
+        """Write `mine` over whatever the file holds (forgetting, a conversation resumed)."""
+        with self._locked():
+            self._write(mine)
+
+    def adopt(self, earlier: Path) -> None:
+        """Make the conversation saved in `earlier` the session, once, and remove `earlier`.
+
+        Nothing changes when the session already has a file. The copy is private from its first
+        byte and written under the lock, so the other side never reads it half made, and it gets
+        a revision of its own: a side that has read nothing yet must take it as new.
+        """
+        with self._locked():
+            if self._path.exists():
+                return
+            text = read_private(earlier)
+            if text is None:
+                return
+            data = obj(json.loads(text))
+            data["revision"] = secrets.token_hex(8)
+            write_atomic(self._path, json.dumps(data, ensure_ascii=False), mode=0o600)
+            earlier.unlink()
+
+    def _newer(self, mine: Conversation) -> Conversation | None:
+        shared = Conversation(mine.budget, mine.idle_s, reader=self._channel)
+        try:
+            shared.read(self._path)
+        except FileNotFoundError:
+            pass  # forgotten (`chat.resume = false`), or nothing said yet: an empty conversation
+        except DAMAGED as exc:
+            log.warning("the shared conversation could not be read (%s); writing this side's", exc)
+            set_aside(self._path)
+            if not mine.revision:  # nothing of the session to put back: as if it were new
+                return None
+            self._write(mine)
+            return mine
+        if shared.revision == mine.revision:
+            return None
+        return shared
+
+    def _write(self, conversation: Conversation) -> None:
+        before, conversation.revision = conversation.revision, secrets.token_hex(8)
+        try:
+            conversation.save(self._path)
+        except BaseException:
+            conversation.revision = before  # not written: the next read must not take it as read
+            raise
+
+    @contextlib.contextmanager
+    def _locked(self) -> Generator[None]:
+        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = self._path.with_name(f"{self._path.name}.lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            deadline = time.monotonic() + LOCK_WAIT_S
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        msg = "the shared conversation is busy"
+                        raise SessionBusyError(errno.EWOULDBLOCK, msg) from None
+                    time.sleep(0.02)
+            yield
+        finally:
+            os.close(fd)

@@ -990,7 +990,9 @@ def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no
     )
     assert not [line for line in acp_lines if line.startswith("  name it, don't describe it")]
     assert acp._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation per session
-    assert chat._memory_file == app_module.chat_memory_file()  # pyright: ignore[reportPrivateUsage] - the chat's own
+    assert chat._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation with the voice
+    assert chat._shared is not None  # pyright: ignore[reportPrivateUsage] - ADR 0035
+    assert chat._shared.path == paths.conversation_file()  # pyright: ignore[reportPrivateUsage] - ADR 0035
     assert not {"sing", "show_image", "image_search"} & set(names)
     assert {"show_image", "image_search"} <= set(chat._registry.names())  # pyright: ignore[reportPrivateUsage] - the chat keeps them
 

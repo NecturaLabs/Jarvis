@@ -105,8 +105,10 @@ request within `RESUME_AFTER_S` (2 s, LiveKit Agents' `false_interruption_timeou
 `no_speech_timeout_s` when shorter), or speech too short to keep, the speech goes on
 (`Speaker.resume`): the sentence that was cut is said again from its start, and a song goes on from where
 it stopped. A confirmation question spoken over still ends at once and counts as no. Dictation that
-starts during the hold takes what was said, and Jarvis says nothing more of that request. A wake word
-while Jarvis works without speaking still cancels the request at once.
+starts during the hold takes what was said, and Jarvis says nothing more of that request. Since
+2026-12-01 a wake word while Jarvis works without speaking is held the same way (the owner: spoken to while
+it works, it should stop to listen, then act): a request stops the work and is answered; without one the
+work goes on, where it used to be cancelled at once.
 
 When a request said over the reply stops it, Jarvis remembers only the reply's sentences that began to
 play, with the note that the owner stopped it there, in its conversation and in the shared file. The

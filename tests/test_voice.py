@@ -1,6 +1,7 @@
 """The voice loop with scripted fakes: owner requests, failures, confirmation and PC audio."""
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -25,12 +26,13 @@ from jarvis.audio import FRAME, AudioError, PausableMic
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.confirmkey import MIN_PRESS_S, NOTHING_WAITING, STRAY_HOLD_S, ConfirmKey
+from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import OpClass, Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
-from jarvis.shared import SharedTurns
+from jarvis.session import Session
 from jarvis.shortcuts import Reach
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
@@ -1864,9 +1866,16 @@ def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_o
     assert speaker.said == ["Once upon a time.", "Okay."]
 
 
+def _shared_turns(path: Path) -> list[Turn]:
+    """Return the turns of the one conversation as the chat window would read them."""
+    conversation = Conversation(100_000)
+    conversation.load(path)
+    return conversation.turns
+
+
 def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) -> None:
     whole = "First point. Second point. Third point."
-    path = tmp_path / "shared.jsonl"
+    path = tmp_path / "conversation.json"
     audit = AuditLog(None)
     model = ScriptedModel([say(whole), say("Okay.")])
     agent = RealAgent(
@@ -1875,14 +1884,13 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
         "system",
         audit,
         {},
-        shared=SharedTurns(path, "voice"),
+        shared=Session(path, "voice"),
     )
     speaker = Playing()
-    chat = SharedTurns(path, "chat")
     while_playing: list[str] = []
 
     def interrupt() -> None:
-        while_playing.extend(turn.reply for turn in chat.take())
+        while_playing.extend(turn.reply for turn in _shared_turns(path))
         speaker.heard.append("First point.")
 
     mic = Mic(
@@ -1897,7 +1905,7 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
 
     cut = f"First point. {STOPPED}"
     assert while_playing == []
-    assert [turn.reply for turn in chat.take()] == [cut, "Okay."]
+    assert [turn.reply for turn in _shared_turns(path)] == [cut, "Okay."]
     assert [e["text"] for e in audit.events if e["event"] == "reply"] == [whole, "Okay."]
     assert [e["heard"] for e in audit.events if e["event"] == "reply_cut"] == ["First point."]
     assert any(cut in str(message.get("content")) for message in model.seen[1])
@@ -5229,7 +5237,7 @@ def test_a_barge_in_watcher_that_died_is_started_again() -> None:
 def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Path) -> None:
     # ADR 0008: only what the owner heard is kept. A `jarvis hush` cuts the reply as speaking
     # over it does (VB-4).
-    path = tmp_path / "shared.jsonl"
+    path = tmp_path / "conversation.json"
     model = ScriptedModel([say("First point. Second point. Third point."), say("Okay.")])
     agent = RealAgent(
         model,
@@ -5237,10 +5245,9 @@ def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Pat
         "system",
         AuditLog(None),
         {},
-        shared=SharedTurns(path, "voice"),
+        shared=Session(path, "voice"),
     )
     speaker = Playing()
-    chat = SharedTurns(path, "chat")
     loops: list[VoiceLoop] = []
 
     def hush_key() -> None:
@@ -5251,7 +5258,7 @@ def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Pat
     loops.append(_loop(agent, mic, speaker))
     _run(loops[0])
 
-    assert [turn.reply for turn in chat.take()] == [f"First point. {STOPPED}"]
+    assert [turn.reply for turn in _shared_turns(path)] == [f"First point. {STOPPED}"]
 
 
 class CountingPcAudio:
@@ -5408,3 +5415,126 @@ def test_a_held_job_cancelled_meanwhile_is_not_given() -> None:
 
     assert speaker.said == []
     assert runs.kept == []  # not noted as started, nor as anything else
+
+
+GREETING = CFG.model_copy(update={"wake_greeting_s": 0.4})
+
+
+def test_a_wake_word_alone_is_greeted_aloud_and_the_request_after_it_is_taken() -> None:
+    # Owner, 2026-12-01: too little was said aloud when Jarvis heard its name.
+    agent = Agent()
+    speaker = Speaker()
+    mic = Mic(WAKE, *[SILENCE] * 7, SPEECH, SPEECH, SPEECH, *[SILENCE] * 5)
+
+    _run(_loop(agent, mic, speaker, cfg=GREETING))
+
+    assert speaker.said[0] in voice.GREETINGS
+    assert [text for text, _ in agent.calls] == ["pause the music"]
+    # Jarvis's own greeting is drained before the request is heard: once more than a request
+    # without one (after the reply, and as the loop goes back to waiting).
+    assert mic.drained == 3
+
+
+def test_a_request_said_straight_after_the_wake_word_gets_no_greeting() -> None:
+    agent = Agent()
+    speaker = Speaker()
+
+    _run(_loop(agent, Mic(*REQUEST), speaker, cfg=GREETING))
+
+    assert len(agent.calls) == 1
+    assert not set(speaker.said) & set(voice.GREETINGS)
+
+
+def test_a_wake_word_alone_with_nothing_after_the_greeting_takes_no_request() -> None:
+    agent = Agent()
+    speaker = Speaker()
+
+    _run(_loop(agent, Mic(WAKE, *[SILENCE] * 30), speaker, cfg=GREETING))
+
+    assert agent.calls == []
+    assert len(speaker.said) == 1
+    assert speaker.said[0] in voice.GREETINGS
+
+
+@pytest.mark.parametrize("greeting_s", [0.0, 1.0])
+def test_the_greeting_is_off_at_0_or_from_the_no_speech_timeout_on(greeting_s: float) -> None:
+    speaker = Speaker()
+    cfg = CFG.model_copy(update={"wake_greeting_s": greeting_s})
+
+    _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=cfg))
+
+    assert speaker.said == []
+
+
+def test_a_greeting_is_never_the_same_twice_running() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[WAKE, *[SILENCE] * 20] * 4), speaker, cfg=GREETING))
+
+    assert len(speaker.said) == 4
+    assert all(a != b for a, b in itertools.pairwise(speaker.said))
+
+
+def test_the_wake_word_alone_while_jarvis_works_lets_the_work_go_on() -> None:
+    # Owner, 2026-12-01: spoken to while working, Jarvis stops to listen and then acts; a wake
+    # word with nothing after it no longer throws the request away.
+    working, listened = threading.Event(), threading.Event()
+
+    class Model:
+        @staticmethod
+        def is_loaded() -> bool:
+            return True
+
+        @staticmethod
+        def chat(
+            messages: list[dict[str, Any]], tools: list[dict[str, Any]], **_o: object
+        ) -> dict[str, Any]:
+            del messages, tools
+            working.set()
+            assert listened.wait(2)
+            return say("The answer.")
+
+    class HoldingSpeaker(Speaker):
+        @override
+        def resume(self) -> None:
+            super().resume()
+            listened.set()
+
+    audit = AuditLog(None)
+    agent = RealAgent(Model(), Registry([no_action_operation()]), "system", audit, {})
+    speaker = HoldingSpeaker()
+    mic = Mic(*REQUEST, until(working.is_set), WAKE, *[SILENCE] * 30)
+
+    _run(_loop(agent, mic, speaker))
+
+    assert speaker.said == ["The answer."]
+    assert [e["text"] for e in audit.events if e["event"] == "request"] == ["pause the music"]
+    assert speaker.hushed == 0
+
+
+def test_a_wake_word_pc_audio_said_too_is_not_greeted_at_the_microphone() -> None:
+    clock = Clock()
+    holder: list[VoiceLoop] = []
+    speaker = Speaker()
+
+    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
+        holder[0]._note_pc_wake(clock.now)  # pyright: ignore[reportPrivateUsage]
+
+    mic = Mic(pc_heard, WAKE, *[SILENCE] * 30)
+    loop = _loop(Agent(), mic, speaker, cfg=GREETING, clock=clock)
+    holder.append(loop)
+
+    _run(loop)
+
+    assert speaker.said == []
+
+
+def test_a_wake_word_said_over_the_greeting_starts_the_request() -> None:
+    agent = Agent()
+    speaker = Playing()
+    mic = Mic(WAKE, *[SILENCE] * 7, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, cfg=GREETING))
+
+    assert speaker.said[0] in voice.GREETINGS
+    assert [text for text, _ in agent.calls] == ["pause the music"]

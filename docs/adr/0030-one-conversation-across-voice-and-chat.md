@@ -1,6 +1,7 @@
 # ADR: One conversation across voice and chat, each answered the way it was asked
 
-**Status:** accepted (2026-11-28)
+**Status:** accepted (2026-11-28); how it shares the conversation (copied turns, the idle limit on them) is
+superseded by [ADR 0035](0035-one-session-for-voice-and-chat.md) (2026-12-01): one conversation file both keep
 **Date:** 2026-11-28
 **Amends:** [ADR 0028](0028-voice-and-chat-as-two-channels.md) (its "spoken requests stay the voice agent's
 own" part)
