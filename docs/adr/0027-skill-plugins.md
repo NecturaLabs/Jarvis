@@ -101,8 +101,9 @@ instructions at the next update without a delay or a look.
 - **Which commit.** An update moves to the newest commit seen that has waited long enough, which may be older
   than the remote's newest: a head seen later never restarts an earlier one's wait. With none, the
   repository is **held**: nothing is downloaded, the installed text stays in use, the update is audited as
-  `held` with the commit and when one will be allowed, and `jarvis doctor` says so. A first download (nothing
-  installed yet) is not held, since there is no earlier text to keep using.
+  `held` with the commit and when one will be allowed, and `jarvis doctor` says so. A first download is held
+  too, except a first install: a marketplace downloaded in the same run, or `jarvis plugins install` together
+  with its marketplace (see "A new plugin repository waits too" below).
 - **Review.** `jarvis plugins review [NAME]` clones the waiting commit beside the installed copy, shows the
   changes to the skill files only (`skills/<name>/SKILL.md`, the files the loader reads) with the names of
   the other files that changed, and removes the clone. It also shows the marketplace file's changes and the

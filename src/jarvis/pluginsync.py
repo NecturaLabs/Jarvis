@@ -324,47 +324,71 @@ def _partial(destination: Path) -> Path:
     return destination.parent / f".{destination.name}.partial"
 
 
+@dataclass(slots=True)
+class _Clone:
+    """A shallow clone in `partial` whose newest commit is `tip`, and how much history it holds.
+
+    The history held is counted once for the clone, so however many commits are asked about the
+    clone is deepened at most up to `MAX_DEPTH` commits in all.
+    """
+
+    git: Git
+    partial: Path
+    tip: str
+    abort_when: Callable[[], bool]
+    depth: int = FETCH_DEPTH
+
+    def ensure_on_branch(self, commit: str) -> None:
+        """Check that `commit` is the clone's newest commit or one before it.
+
+        The clone holds the newest `FETCH_DEPTH` commits, so a commit further back is not there
+        yet: the history is deepened by `DEEPEN_STEP` commits at a time, up to `MAX_DEPTH`, until
+        the commit is found or the whole history is. One in the history that is no ancestor of the
+        newest commit, or not in the whole history (it was pushed away), is off the branch.
+
+        Raises:
+            OffBranchError: `commit` is not on the branch.
+            PluginError: Git failed, `merge-base` failed for another reason than saying `commit` is
+                no ancestor, or `commit` is further back than `MAX_DEPTH` commits and cannot be
+                told.
+        """
+        git = self.git
+        while git.run(self.partial, "cat-file", "-e", commit, local=True)[0]:  # not held yet
+            if git.read(self.partial, "rev-parse", "--is-shallow-repository") != "true":
+                msg = f"{commit[:12]} is not in the repository's history (it was pushed away)"
+                raise OffBranchError(msg)
+            if self.depth >= MAX_DEPTH:
+                msg = (
+                    f"{commit[:12]} is further back than {MAX_DEPTH} commits, so it cannot be "
+                    "shown to be on the branch"
+                )
+                raise PluginError(msg)
+            git.read(
+                self.partial,
+                *("fetch", "--deepen", str(DEEPEN_STEP), "--no-tags", "--no-recurse-submodules"),
+                "--quiet",
+                timeout=CLONE_S,
+                abort_when=self.abort_when,
+            )
+            self.depth += DEEPEN_STEP
+        code = git.run(self.partial, "merge-base", "--is-ancestor", commit, self.tip, local=True)[0]
+        if code == 1:
+            msg = f"{commit[:12]} is not on the branch"
+            raise OffBranchError(msg)
+        if code:
+            msg = f"git merge-base failed for {commit[:12]} (exit {code})"
+            raise PluginError(msg)
+
+
 def ensure_on_branch(
     git: Git, partial: Path, commit: str, tip: str, abort_when: Callable[[], bool]
 ) -> None:
     """Check that `commit` is the newest commit `tip` of the clone in `partial` or one before it.
 
-    The clone holds the newest `FETCH_DEPTH` commits, so a commit further back is not there yet:
-    the history is deepened by `DEEPEN_STEP` commits at a time, up to `MAX_DEPTH`, until the commit
-    is found or the whole history is. A commit that is in the history but is no ancestor of `tip`,
-    or that is not in the whole history (it was pushed away), is off the branch.
-
-    Raises:
-        OffBranchError: `commit` is not on the branch.
-        PluginError: Git failed, `merge-base` failed for another reason than saying `commit` is no
-            ancestor, or `commit` is further back than `MAX_DEPTH` commits and cannot be told.
+    See `_Clone.ensure_on_branch`, which says what it raises; this asks about one commit of a
+    clone not asked about before.
     """
-    depth = FETCH_DEPTH
-    while git.run(partial, "cat-file", "-e", commit, local=True)[0]:  # not in the history yet
-        if git.read(partial, "rev-parse", "--is-shallow-repository") != "true":
-            msg = f"{commit[:12]} is not in the repository's history (it was pushed away)"
-            raise OffBranchError(msg)
-        if depth >= MAX_DEPTH:
-            msg = (
-                f"{commit[:12]} is further back than {MAX_DEPTH} commits, so it cannot be "
-                "shown to be on the branch"
-            )
-            raise PluginError(msg)
-        git.read(
-            partial,
-            *("fetch", "--deepen", str(DEEPEN_STEP), "--no-tags", "--no-recurse-submodules"),
-            "--quiet",
-            timeout=CLONE_S,
-            abort_when=abort_when,
-        )
-        depth += DEEPEN_STEP
-    code = git.run(partial, "merge-base", "--is-ancestor", commit, tip, local=True)[0]
-    if code == 1:
-        msg = f"{commit[:12]} is not on the branch"
-        raise OffBranchError(msg)
-    if code:
-        msg = f"git merge-base failed for {commit[:12]} (exit {code})"
-        raise PluginError(msg)
+    _Clone(git, partial, tip, abort_when).ensure_on_branch(commit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,10 +413,11 @@ def _pick(
     """
     dropped: list[tuple[str, str]] = []
     failures: list[PluginError] = []
+    clone = _Clone(git, partial, tip, abort_when)  # one count of history for every commit asked
     for commit in commits:
         try:
             if commit != tip:
-                ensure_on_branch(git, partial, commit, tip, abort_when)
+                clone.ensure_on_branch(commit)
         except OffBranchError as error:
             dropped.append((commit, str(error)))
         except PluginError as error:
@@ -772,16 +797,18 @@ def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from wh
     url: str,
     *,
     follow: Follow | None = None,
+    update: bool = False,
     hold_first: bool = False,
     check: Callable[[Path], None] | None = None,
 ) -> Change:
-    """Download a repository when it is missing, else (with `follow`) move it to the newest.
+    """Download a repository when it is missing, else (with `update`) move it to the newest.
 
-    With `follow` and `hold_first`, a repository never downloaded is downloaded only after its wait.
+    `follow` is needed for `update` and `hold_first`. With `hold_first`, a repository never
+    downloaded is downloaded only after its wait, whether or not the run updates.
     """
     try:
         if folder.exists() or folder.is_symlink():
-            if follow is None:
+            if not update or follow is None:
                 return Change(name, "current", after=git.head(folder)[0])
             return _refresh(git, name, folder, url, check, follow)
         if follow is not None and hold_first:
@@ -851,10 +878,8 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
     root = plugins.plugins_root(data_dir)
     with _locked():
         plugins.recover_folders(root)
-        follow = (
-            Follow(pluginheads.load(root), settings.cooldown_days * pluginheads.DAY_S, clock, audit)
-            if update
-            else None
+        follow = Follow(
+            pluginheads.load(root), settings.cooldown_days * pluginheads.DAY_S, clock, audit
         )
         urls: set[str] = set()
         installed_now: set[str] = set()  # the marketplaces downloaded in this run
@@ -866,6 +891,7 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
                 wanted.folder,
                 wanted.url,
                 follow=follow,
+                update=update,
                 # A plugin repository never downloaded waits, unless its marketplace is new here.
                 hold_first=not wanted.market and wanted.spec not in installed_now,
                 check=_is_marketplace if wanted.market else None,
@@ -875,9 +901,8 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
             changes.append(change)
             if not change.repeat:
                 audit.record("plugin", **change.audit())
-        if follow is not None:
-            follow.heads.keep_only(urls)
-            _save_heads(root, follow.heads)
+        follow.heads.keep_only(urls)
+        _save_heads(root, follow.heads)
     return changes
 
 

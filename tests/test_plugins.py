@@ -2861,3 +2861,44 @@ def test_install_downloads_a_source_when_it_installs_the_marketplace_too(
 
     assert "far@market is enabled: 1 skills (far:deep)" in capsys.readouterr().out
     assert own_folder(data).is_dir()
+
+
+def test_one_run_never_deepens_a_clone_past_the_cap_however_many_commits_are_ready(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    for head in (B, C, D):
+        git.publish(URL, market_files(NEW, (f"{head[:1]}.txt", "x")), head)
+        update(git, data, waiting)  # three heads, all seen on the first day
+    busy(git, pluginsync.MAX_DEPTH + 100)  # all of them are now beyond the deepest fetch
+    git.publish(URL, market_files(NEW, ("tip.txt", "x")), "e" * 40)
+    waiting.days = WAIT
+    git.calls.clear()
+
+    change = update(git, data, waiting)
+
+    assert change.action == "failed"
+    assert f"further back than {pluginsync.MAX_DEPTH} commits" in change.error
+    deepenings = [c for c, _ in git.calls if "--deepen" in c]
+    assert (
+        len(deepenings) == (pluginsync.MAX_DEPTH - pluginsync.FETCH_DEPTH) // pluginsync.DEEPEN_STEP
+    )
+    assert sum("clone" in c for c, _ in git.calls) == 1
+
+
+def test_a_plugin_repository_never_downloaded_is_held_whether_or_not_the_run_updates(
+    git: FakeGit, data: Path, clock: Clock
+) -> None:
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), A)
+    run_sync(git, data, update=False, clock=clock)  # the marketplace, with only `tidy` enabled
+
+    changes = run_sync(git, data, update=False, clock=clock, enabled=BOTH, cooldown_days=WAIT)
+
+    assert [(c.name, c.action) for c in changes] == [
+        ("acme/market", "current"),
+        ("far@market", "held"),
+    ]
+    assert not own_folder(data).exists()
+    clock.days = WAIT
+    (_, far) = run_sync(git, data, update=False, clock=clock, enabled=BOTH, cooldown_days=WAIT)
+    assert (far.action, far.after) == ("downloaded", D)
