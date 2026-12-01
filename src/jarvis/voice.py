@@ -631,6 +631,7 @@ class VoiceLoop:
         keys: ConfirmKey | None = None,
         due: Callable[[], Sequence[Due]] = tuple,
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
+        still_due: Callable[[Job], bool] = lambda _job: True,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
@@ -658,7 +659,8 @@ class VoiceLoop:
         `strong` action waits for (`jarvis confirm`); without it such an action is refused.
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
-        owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`).
+        owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`); one
+        that `still_due` says was cancelled meanwhile is not run (`JobStore.still_due`).
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
@@ -686,7 +688,7 @@ class VoiceLoop:
         self._reopen = reopen
         self._locked = locked
         self._keys = keys
-        self._due, self._ran = due, ran
+        self._due, self._ran, self._still_due = due, ran, still_due
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
         self._screens = None if watching is None else _Screens(watching)
@@ -1793,6 +1795,14 @@ class VoiceLoop:
     def _finished(self, outcome: Outcome) -> None:
         self._outcome = outcome
 
+    def _wanted(self, job: Job) -> bool:
+        """Whether a job taken to run was not cancelled since (yes when the store cannot say)."""
+        try:
+            return self._still_due(job)
+        except Exception:
+            log.exception("could not read whether job %d was cancelled", job.id)
+            return True
+
     def _note_run(self, job: Job, outcome: Outcome) -> None:
         """Keep how a job's run went; a store that cannot be written never stops the loop."""
         try:
@@ -1834,6 +1844,9 @@ class VoiceLoop:
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
+        if not self._wanted(job):
+            log.info("job %d was cancelled after it came due: not done", job.id)
+            return
         fields = {
             "id": job.id,
             "action": job.action,

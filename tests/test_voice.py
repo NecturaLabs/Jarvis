@@ -348,6 +348,7 @@ def _loop(
     after_sleep: Callable[[], None] = lambda: None,
     due: Callable[[], Sequence[Due]] = tuple,
     ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
+    still_due: Callable[[Job], bool] = lambda _job: True,
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
@@ -376,6 +377,7 @@ def _loop(
         after_sleep=after_sleep,
         due=due,
         ran=ran,
+        still_due=still_due,
         watching=watching,
         notices=notices,
     )
@@ -5352,3 +5354,23 @@ def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.M
     loop.run(stop.is_set)
 
     assert runs.kept == [(3, "started"), (3, "stopped")]
+
+
+def test_a_held_job_cancelled_meanwhile_is_not_given() -> None:
+    speaker = Speaker()
+    dictating = threading.Event()
+    dictating.set()
+    takes = [[Due(_job(5, "remind", "stretch"), 0.0)]]
+
+    def due() -> list[Due]:
+        return takes.pop(0) if takes else []
+
+    mic = Mic(*[SILENCE] * 3, dictating.clear, *[SILENCE] * 3)
+
+    _run(
+        _loop(
+            Agent(), mic, speaker, dictating=dictating.is_set, due=due, still_due=lambda _j: False
+        )
+    )
+
+    assert speaker.said == []

@@ -2302,6 +2302,7 @@ def cmd_run(_args: argparse.Namespace) -> int:  # ruff: ignore[too-many-locals,t
         keys=keys,
         due=jobs.take_due,
         ran=jobs.note,
+        still_due=jobs.still_due,
         schedule_ready=jobs.may_be_due,
         watching=jarvis.watch,
         notices=notices.take,
