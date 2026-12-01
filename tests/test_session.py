@@ -280,12 +280,13 @@ def test_a_file_that_cannot_be_read_does_not_empty_the_conversation(tmp_path: Pa
     voice = _agent(model, path, "voice")
     voice.handle("my name is Sam", NO)
     path.chmod(0o644)  # not private: read as damaged and set aside
-    _agent(ScriptedModel([say("Hm.")]), path, "chat").handle("hello", NO)
+    chat_model = ScriptedModel([say("Sam.")])
 
-    voice.handle("what's my name?", NO)
+    voice.handle("what's my name?", NO)  # the side holding the session writes it back
+    _agent(chat_model, path, "chat").handle("and my name?", NO)
 
     assert "my name is Sam" in _said(model)
-    assert "my name is Sam" in [turn.request for turn in _read(path)]
+    assert "my name is Sam" in _said(chat_model)
 
 
 def _search() -> Operation:
@@ -349,3 +350,45 @@ def test_the_chats_conversation_is_carried_over_privately_and_not_left_behind() 
     assert session is not None
     assert stat.S_IMODE(session.path.stat().st_mode) == 0o600
     assert not chat_file.exists()
+
+
+def test_an_agent_on_the_carried_over_conversation_remembers_it() -> None:
+    # Review: the chat's file had no revision, like a fresh agent, so it was never read and the
+    # first write replaced it.
+    chat_file = chat_memory_file()
+    chat_file.parent.mkdir(parents=True, exist_ok=True)
+    Conversation(100_000, turns=[Turn("my name is Sam", "Hi, Sam.")]).save(chat_file)
+    session = shared_turns(Config(), VOICE_VIA, "")
+    assert session is not None
+    model = ScriptedModel([say("Sam.")])
+    agent = Agent(model, Registry([]), "system", AuditLog(None), {}, shared=session)
+
+    agent.handle("what's my name?", NO)
+
+    assert "my name is Sam" in _said(model)
+    assert [turn.request for turn in _read(session.path)] == ["my name is Sam", "what's my name?"]
+
+
+def test_a_damaged_file_is_set_aside_by_a_side_that_holds_none_of_it(tmp_path: Path) -> None:
+    # Review: neither side had read the session (both just started), so neither wrote again.
+    path = tmp_path / "conversation.json"
+    path.write_text("{not json", encoding="utf-8")
+    path.chmod(0o600)
+
+    _agent(ScriptedModel([say("Hi.")]), path, "voice").handle("hello", NO)
+
+    assert [turn.request for turn in _read(path)] == ["hello"]
+    assert list(tmp_path.glob("conversation.json.unreadable-*"))
+
+
+def test_the_old_turns_file_goes_even_when_the_chats_file_cannot_be_carried_over() -> None:
+    chat_file = chat_memory_file()
+    chat_file.parent.mkdir(parents=True, exist_ok=True)
+    chat_file.write_text("{}", encoding="utf-8")
+    chat_file.chmod(0o644)  # not private: not carried over
+    old = paths.shared_turns_file()
+    old.write_text("{}\n", encoding="utf-8")
+
+    shared_turns(Config(), "chat", "s1")
+
+    assert not old.exists()

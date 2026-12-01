@@ -1234,13 +1234,16 @@ def _start_shared_conversation(session: Session) -> None:
     """Carry the chat's saved conversation over once, and remove the old turns file."""
     try:
         session.adopt(chat_memory_file())
-        for old in (
-            paths.shared_turns_file(),
-            paths.shared_turns_file().with_suffix(".jsonl.lock"),
-        ):
-            old.unlink(missing_ok=True)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         log.warning("the chat's conversation could not be carried over: %s", exc)
+    for old in (
+        paths.shared_turns_file(),
+        paths.shared_turns_file().with_suffix(".jsonl.lock"),
+    ):
+        try:
+            old.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("the old turns file could not be removed: %s", exc)
 
 
 # Tools that show the owner a picture in the chat window, which `jarvis acp` has no place for.

@@ -17,13 +17,14 @@ in memory only (`Agent`), as before: it is never written here.
 A write that fails keeps the revision this side last read, so the turns it could not write are
 written with the next (`Agent._pull` keeps them over the other side's newer file). A file that is
 there but cannot be read is set aside and the conversation this side holds is written in its
-place; a side that holds none of the session yet (it has neither read nor written it) leaves the
-file to the side that does.
+place; a side that holds none of the session yet (it has neither read nor written it) has nothing
+to put back and goes on as if the file were new.
 """
 
 import contextlib
 import errno
 import fcntl
+import json
 import logging
 import os
 import secrets
@@ -31,6 +32,7 @@ import time
 from typing import TYPE_CHECKING, Literal
 
 from jarvis.files import write_atomic
+from jarvis.jsonutil import obj
 from jarvis.memory import DAMAGED, Conversation, Turn, set_aside
 from jarvis.secretfile import read_private
 
@@ -46,10 +48,6 @@ log = logging.getLogger(__name__)
 
 class SessionBusyError(OSError):
     """The other process held the conversation's lock for longer than `LOCK_WAIT_S`."""
-
-
-class SessionUnreadableError(OSError):
-    """The file cannot be read, and this side holds none of the session to put in its place."""
 
 
 class Session:
@@ -75,7 +73,8 @@ class Session:
         """Return the shared conversation when it changed since `mine` was read or written.
 
         None means `mine` is current. A missing file is an empty conversation: the other side
-        forgot it, or nothing was said yet.
+        forgot it, or nothing was said yet. `mine` itself means the file could not be read and
+        `mine` was written in its place, all of it.
         """
         with self._locked():
             return self._newer(mine)
@@ -88,7 +87,7 @@ class Session:
         """
         with self._locked():
             theirs = self._newer(mine)
-            if theirs is not None:
+            if theirs is not None and theirs is not mine:
                 for turn in new:
                     theirs.add(turn)
                 mine = theirs
@@ -104,7 +103,8 @@ class Session:
         """Make the conversation saved in `earlier` the session, once, and remove `earlier`.
 
         Nothing changes when the session already has a file. The copy is private from its first
-        byte and written under the lock, so the other side never reads it half made.
+        byte and written under the lock, so the other side never reads it half made, and it gets
+        a revision of its own: a side that has read nothing yet must take it as new.
         """
         with self._locked():
             if self._path.exists():
@@ -112,7 +112,9 @@ class Session:
             text = read_private(earlier)
             if text is None:
                 return
-            write_atomic(self._path, text, mode=0o600)
+            data = obj(json.loads(text))
+            data["revision"] = secrets.token_hex(8)
+            write_atomic(self._path, json.dumps(data, ensure_ascii=False), mode=0o600)
             earlier.unlink()
 
     def _newer(self, mine: Conversation) -> Conversation | None:
@@ -122,13 +124,12 @@ class Session:
         except FileNotFoundError:
             pass  # forgotten (`chat.resume = false`), or nothing said yet: an empty conversation
         except DAMAGED as exc:
-            if not mine.revision:
-                msg = "the shared conversation cannot be read"
-                raise SessionUnreadableError(errno.EIO, msg) from exc
             log.warning("the shared conversation could not be read (%s); writing this side's", exc)
             set_aside(self._path)
+            if not mine.revision:  # nothing of the session to put back: as if it were new
+                return None
             self._write(mine)
-            return None
+            return mine
         if shared.revision == mine.revision:
             return None
         return shared

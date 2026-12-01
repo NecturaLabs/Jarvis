@@ -2039,6 +2039,9 @@ class Agent:
             return
         if theirs is None:
             return
+        if theirs is self._memory:  # the file could not be read: this side's was written over it
+            self._pulled = {id(turn): turn for turn in theirs.turns}
+            return
         unwritten = self._unwritten()  # a write that failed: they go after the other side's
         theirs.budget = self._memory.budget
         self._pulled = {id(turn): turn for turn in theirs.turns}

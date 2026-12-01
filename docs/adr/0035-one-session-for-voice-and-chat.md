@@ -35,9 +35,10 @@ with speech entering turns like typing, and facts that must outlive it kept apar
   conversation and adds this side's new turns after it, so no turn is lost; what this side condensed meanwhile
   is condensed again later. A write that fails (a full disk, the lock held past 2 s) leaves the turns it could
   not write in this side's conversation, and the next read keeps them after the other side's newer turns, so
-  they are written with the next request. A file that is there but cannot be read is set aside, and the side
-  that holds the session writes its conversation in its place; a side that holds none of it yet (a chat window
-  just opened) writes nothing over it. Claude Code's own documentation names two processes writing one transcript as a way
+  they are written with the next request. A file that is there but cannot be read is set aside (kept beside it as
+  `.unreadable-<time>`), and the side that holds the session writes its conversation in its place; a side that
+  holds none of it yet (one just started) goes on as if the session were new, so saving never stalls. When that
+  side answers first, the session goes on from it. Claude Code's own documentation names two processes writing one transcript as a way
   to lose messages; the lock and the revision are what keep that from happening here. A single writer (the chat
   window sending its words to the voice service) was weighed and left: the chat's tools, coding mode, pictures
   and browser live in its own process.
