@@ -459,6 +459,8 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
         raise ArgumentError(f"{name} is too long: at most {most} characters")
     if "enum" in spec and text not in spec["enum"]:
         raise ArgumentError(f"{name} must be one of {spec['enum']}")
+    if "pattern" in spec and not re.search(spec["pattern"], text):
+        raise ArgumentError(f"{name} must match the pattern {spec['pattern']}")
     return text
 
 
@@ -468,6 +470,21 @@ def _check_integer(name: str, spec: dict[str, Any], value: object) -> int:
     if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
         raise ArgumentError(f"{name} must be an integer")
     number = int(value)
+    low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
+    if not low <= number <= high:
+        raise ArgumentError(f"{name} must be between {low} and {high}")
+    return number
+
+
+def _check_number(name: str, spec: dict[str, Any], value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ArgumentError(f"{name} must be a number")
+    try:
+        number = float(value)
+    except OverflowError:  # an integer too large for a float
+        raise ArgumentError(f"{name} must be a number") from None
+    if not math.isfinite(number):
+        raise ArgumentError(f"{name} must be a number")
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
     if not low <= number <= high:
         raise ArgumentError(f"{name} must be between {low} and {high}")
@@ -486,7 +503,7 @@ def _check_array(name: str, spec: dict[str, Any], value: object) -> list[object]
     item_spec: dict[str, Any] = spec.get("items", {})
     if item_spec.get("type") not in {"string", "integer", "boolean", "object"}:
         raise ArgumentError(f"{name} has an unsupported type")
-    return [_check_value(name, item_spec, item) for item in items]
+    return [_check_value(f"{name}[{n}]", item_spec, item) for n, item in enumerate(items, 1)]
 
 
 def _check_object(name: str, spec: dict[str, Any], value: object) -> dict[str, object]:
@@ -511,6 +528,8 @@ def _check_value(name: str, spec: dict[str, Any], value: object) -> object:
         return _check_string(name, spec, value)
     if kind == "integer":
         return _check_integer(name, spec, value)
+    if kind == "number":
+        return _check_number(name, spec, value)
     if kind == "boolean":
         if not isinstance(value, bool):
             raise ArgumentError(f"{name} must be true or false")
