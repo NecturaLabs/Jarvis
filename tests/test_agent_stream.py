@@ -24,7 +24,7 @@ from jarvis.agent import (
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
-from jarvis.operations import Operation, Registry, UncertainOutcomeError
+from jarvis.operations import Lyric, Operation, Registry, Result, Sound, UncertainOutcomeError
 from jarvis.replyguard import trimmed
 from jarvis.sentences import first_clause_end, sentence_end, split_sentences
 from jarvis.shortcuts import Reach, Shortcut
@@ -240,6 +240,40 @@ def test_words_before_a_tool_call_stop_but_what_was_said_plays_to_its_end() -> N
     assert ear.hushes == 0
     assert counter.runs == [{"op": "pause"}]
     assert "spoken_before_tool_call" in _events(audit)
+
+
+def test_once_a_song_plays_words_written_before_the_next_verse_are_not_said() -> None:
+    # A long song goes a verse to a sing call: a line said between verses breaks the song.
+    song = Sound(b"\x01\x00" * 2400, 24000, (Lyric(0.0, 0.1, "la"),))
+    played: list[object] = []
+    sing = Operation(
+        "sing",
+        "Sing.",
+        {
+            "type": "object",
+            "properties": {"verse": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+        lambda _args: Result("Sung.", sound=song),
+    )
+    first = _call("sing", {"verse": 1})
+    first["content"] = "Here it comes. Listen."
+    second = _call("sing", {"verse": 2})
+    second["content"] = "And now the second verse. Here we go."
+    model = ScriptedModel([first, second, _say("That was it.")])
+    ear = Ear(model)
+    agent, _ = _agent(model, [sing])
+    hooks = ear.hooks()
+
+    def play(sound: object) -> None:
+        played.append(sound)
+        ear.heard.append("<song>")
+
+    reply = agent.handle("sing me a long song", replace(hooks, play=play))
+
+    assert reply == "That was it."
+    # The line before the first verse is heard; nothing between the verses is.
+    assert ear.heard == ["Here it comes.", "<song>", "<song>", "That was it."], ear.heard
 
 
 def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() -> None:
