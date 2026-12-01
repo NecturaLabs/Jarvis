@@ -42,6 +42,7 @@ temperature = 0.2
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
 max_steps = 8
+max_lookups = 3
 max_tool_calls = 12
 max_seconds = 90.0
 reply_tokens = 400
@@ -63,6 +64,7 @@ tools = "all"
 # chat on its last conversation (/clear starts a new one).
 [chat]
 max_steps = 30
+max_lookups = 0
 max_tool_calls = 40
 max_seconds = 600.0
 reply_tokens = 2048
@@ -193,7 +195,8 @@ listen_when_locked = true
 follow_up_s = 6.0
 follow_up_over_audio = false
 wake_greeting_s = 1.5
-working_line_s = 6.0
+working_line_s = 3.0
+heard_cue = true
 wake_engine = "livekit"
 azure_keyword_model = ""
 azure_python = ""

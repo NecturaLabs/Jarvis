@@ -163,6 +163,9 @@ class AgentConfig(_Section):
     """
 
     max_steps: int = Field(default=8, ge=1, le=100)  # model calls in one request
+    # Look-ups (searches, page reads) in one request before the model must answer from what it
+    # found: a spoken answer that keeps searching keeps the owner waiting. 0: no cap.
+    max_lookups: int = Field(default=3, ge=0, le=100)
     max_tool_calls: int = Field(default=12, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
     reply_tokens: int = Field(default=400, ge=64, le=8192)
@@ -192,6 +195,7 @@ class ChatConfig(AgentConfig):
     """The same limits for typed requests in `jarvis chat`, with room for longer, written work."""
 
     max_steps: int = Field(default=30, ge=1, le=100)
+    max_lookups: int = Field(default=0, ge=0, le=100)  # written research may read on
     max_tool_calls: int = Field(default=40, ge=1, le=200)
     max_seconds: float = Field(default=600.0, ge=10, le=3600)
     reply_tokens: int = Field(default=2048, ge=64, le=8192)
@@ -551,7 +555,9 @@ class AudioConfig(_Section):
     wake_greeting_s: float = Field(default=1.5, ge=0, le=30)
     # Seconds into a request with nothing said yet after which Jarvis says what it is doing, once;
     # 0 turns it off.
-    working_line_s: float = Field(default=6.0, ge=0, le=60)
+    working_line_s: float = Field(default=3.0, ge=0, le=60)
+    # A soft falling chime once a request said at the microphone is taken, before it is answered.
+    heard_cue: bool = True
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file
     azure_python: str = ""  # the Python with the Speech SDK; empty: <data_dir>/azure-wake/venv
@@ -752,6 +758,10 @@ class ChannelsConfig(_Section):
     # One session: the voice and the chat keep one conversation file, with no idle reset, and the
     # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
     shared: bool = True
+    # Seconds the shared session may go unused before the turns that hold outside text (a page, a
+    # search, a file) and a summary written from them are dropped, so their mark stops asking for
+    # a yes; the owner's own turns stay. 0 keeps them until the session is cleared.
+    outside_idle_s: float = Field(default=900.0, ge=0, le=86400)
 
 
 class FormatConfig(_Section):

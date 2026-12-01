@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
+  says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
   your request without another wake word (`audio.wake_greeting_s`, 1.5 s; 0 turns it off).
 - Notes: tell Jarvis something to keep for good, in any words (your name, a preference, "never take song
@@ -31,7 +33,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Add local RVC v1 and v2 models to the voice catalogue and select them with `jarvis voice` or
   by spoken request. Jarvis keeps the selected model loaded between sentences and uses the base
   Kokoro or Piper voice when conversion fails.
-- After six seconds of silence on a voice request, Jarvis can give one progress update, such as
+- After three seconds of silence on a voice request (`audio.working_line_s`), Jarvis can give one progress update, such as
   "Searching the web" or "Still thinking." Set `audio.working_line_s` to change the delay or use
   0 to turn it off. Jarvis skips the update after it starts replying, asks a question, says the
   model is waking, or is asked to stay quiet. Scheduled and PC-audio requests skip it too.
@@ -473,6 +475,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   hanging the chat's settings screen when the other one never ends.
 - When the model's answer reached its length limit before a call's arguments came, it is told to make the call
   again with less before it, not to send long text in parts.
+- The page preview's redirect for a folder named without its slash percent-encodes the address it sends back,
+  so nothing in the request reaches the reply's header as it came.
 - A caller's plain command heard in PC audio that needs the model after all is now answered from the call's
   own conversation, never from yours, and a caller's request too long for the window trims the call's
   conversation, not yours.
@@ -1122,6 +1126,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
+  instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
+- When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them
+  again at the next wake word, while you are still talking, so the request does not wait for that read.
+- After 15 minutes without a request by voice or in the chat (`channels.outside_idle_s`), the session drops
+  the turns that came from a page, a search or your files, or were answered while such text was in it, so
+  their mark stops making actions ask first; the rest of the talk stays.
 - The wake word while Jarvis works now stops it to listen, as it does over a reply: ask something else and
   the work stops; say nothing and the work goes on, where it used to be thrown away.
 - The voice and the chat window are one session now, like dictating into a chat: one conversation that both

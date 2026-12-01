@@ -358,6 +358,12 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             "",
         ),
         "memory_expired": ("note", "Started a new conversation after a long pause", False, ""),
+        "outside_expired": (
+            "note",
+            "After a long pause, forgot what came from pages and files; kept your own words",
+            False,
+            "",
+        ),
         "memory_cleared": ("detail", "the conversation was cleared", True, ""),
         "conversation_read": (
             "detail",
@@ -368,6 +374,12 @@ def _simple(entry: dict[str, object]) -> _Line | None:
         "conversation_merged": (
             "detail",
             f"added {entry.get('turns', '?')} turns after the other channel's newer talk",
+            True,
+            "",
+        ),
+        "lookups_capped": (
+            "detail",
+            f"looked up {entry.get('lookups', '?')} things; answered from what was found",
             True,
             "",
         ),

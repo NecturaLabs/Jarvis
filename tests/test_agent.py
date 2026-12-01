@@ -2689,6 +2689,29 @@ def test_the_last_step_answers_from_what_was_found_instead_of_giving_up() -> Non
     assert len(counter.runs) == 2
 
 
+@pytest.mark.parametrize("cap", [2, 0])
+def test_after_enough_look_ups_the_model_answers_from_what_it_found(cap: int) -> None:
+    # Practices audit V-07: spoken research ran to the step limit, 20 s and more.
+    counter = Counter()
+    replies = [
+        _call("search", {"q": "a"}, "c1"),
+        _call("search", {"q": "b"}, "c2"),
+        _call("search", {"q": "c"}, "c3"),
+        _say("The Fairy Wand."),
+    ]
+    model = ScriptedModel(replies)
+    search = counter.op("search", side_effect=False, origin=Origin.WEB)
+    reads = counter.op("read_file", side_effect=False, origin=Origin.FILE)  # not a look-up
+    agent, audit = _agent(model, [search, reads], limits=Limits(max_steps=8, max_lookups=cap))
+
+    agent.handle("which wand", NO_CONFIRM)
+
+    assert [run["q"] for run in counter.runs] == (["a", "b"] if cap else ["a", "b", "c"])
+    assert (model.required[2] == "no_action") is bool(cap)
+    capped = [e["lookups"] for e in audit.events if e["event"] == "lookups_capped"]
+    assert capped == ([2] if cap else [])
+
+
 def test_the_last_step_answers_through_the_reply_call_it_is_given() -> None:
     counter = Counter()
     replies = [

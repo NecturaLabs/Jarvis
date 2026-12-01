@@ -111,8 +111,9 @@ class Speaker:
 
     chimes: int = 0
 
-    def chime(self) -> None:
-        self.chimes += 1
+    def chime(self, kind: str = "listening") -> None:
+        if kind == "listening":
+            self.chimes += 1
 
 
 @dataclass

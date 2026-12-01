@@ -26,7 +26,7 @@ import time
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self, cast, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, Self, cast, runtime_checkable
 
 import numpy as np
 import onnxruntime as ort
@@ -35,6 +35,15 @@ from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
 
 log = logging.getLogger(__name__)
+
+type Cue = Literal["listening", "heard"]
+# The notes of each cue: frequency (Hz), seconds and level. "listening" rises after the wake word;
+# "heard" falls, softer, once a request is taken (the owner, 2026-12-01: silence after a request
+# made it seem unheard).
+CUES: dict[Cue, tuple[tuple[float, float, float], ...]] = {
+    "listening": ((880.0, 0.06, 0.25), (1320.0, 0.09, 0.25)),
+    "heard": ((1320.0, 0.05, 0.16), (990.0, 0.08, 0.16)),
+}
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -2927,14 +2936,17 @@ class Speaker:
         finally:
             self._chime = None
 
-    def chime(self) -> None:
-        """Play a short two-note chime (about 0.15 s) that says "I'm listening"."""
+    def chime(self, kind: Cue = "listening") -> None:
+        """Play a short two-note chime (about 0.15 s): "I'm listening", rising, or "heard", falling.
+
+        "heard" is softer: it says the request was taken while the answer is worked out.
+        """
         rate = 24000
         notes: list[NDArray[np.float64]] = []
-        for freq, seconds in ((880.0, 0.06), (1320.0, 0.09)):
+        for freq, seconds, level in CUES[kind]:
             t = np.arange(int(rate * seconds)) / rate
             fade = np.minimum(1.0, np.minimum(t, t[::-1]) / 0.01)
-            notes.append(0.25 * np.sin(2 * np.pi * freq * t) * fade)
+            notes.append(level * np.sin(2 * np.pi * freq * t) * fade)
         pcm = (np.concatenate(notes) * 32767).astype(np.int16).tobytes()
         self._play(pcm, rate)
 

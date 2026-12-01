@@ -33,11 +33,11 @@ from typing import TYPE_CHECKING, Literal
 
 from jarvis.files import write_atomic
 from jarvis.jsonutil import obj
-from jarvis.memory import DAMAGED, Conversation, Turn, set_aside
+from jarvis.memory import DAMAGED, Conversation, Turn, expire_outside, set_aside
 from jarvis.secretfile import read_private
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
 type Channel = Literal["voice", "chat"]
@@ -53,11 +53,37 @@ class SessionBusyError(OSError):
 class Session:
     """One channel's hold on the conversation file the voice and the chat share."""
 
-    def __init__(self, path: Path, channel: Channel) -> None:
-        """Share the conversation in `path` as `channel`."""
+    def __init__(
+        self,
+        path: Path,
+        channel: Channel,
+        *,
+        outside_idle_s: float = 0.0,
+        wall: Callable[[], float] = time.time,
+    ) -> None:
+        """Share the conversation in `path` as `channel`.
+
+        `outside_idle_s` is how long the session may go unused, by either side, before what
+        outside or private text marks in it is dropped (`memory.expire_outside`); 0 keeps it
+        until cleared. Either side's last write says when it was last used, on the `wall` clock,
+        since the two run in separate processes.
+        """
         super().__init__()
         self._path = path
         self._channel: Channel = channel
+        self._outside_idle_s = outside_idle_s
+        self._wall = wall
+
+    def expire_outside(self, conversation: Conversation) -> int:
+        """Drop what outside or private text marks once the session went unused long enough.
+
+        Return how much went (`memory.expire_outside`). `conversation` must be the one read or
+        written last: its save time is the session's last use.
+        """
+        if not conversation.saved_at:
+            return 0
+        idle = self._wall() - conversation.saved_at
+        return expire_outside(conversation, idle, self._outside_idle_s)
 
     @property
     def channel(self) -> Channel:
@@ -135,11 +161,13 @@ class Session:
         return shared
 
     def _write(self, conversation: Conversation) -> None:
-        before, conversation.revision = conversation.revision, secrets.token_hex(8)
+        before = conversation.revision, conversation.saved_at
+        conversation.revision, conversation.saved_at = secrets.token_hex(8), self._wall()
         try:
-            conversation.save(self._path)
+            conversation.save(self._path, at=conversation.saved_at)
         except BaseException:
-            conversation.revision = before  # not written: the next read must not take it as read
+            # Not written: the next read must not take it as read.
+            conversation.revision, conversation.saved_at = before
             raise
 
     @contextlib.contextmanager

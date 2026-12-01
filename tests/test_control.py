@@ -1200,6 +1200,21 @@ def test_a_wake_word_loads_the_model_only_when_it_is_not_in(state: str, loads: i
     assert model.loads == loads
 
 
+@pytest.mark.parametrize(("state", "reads"), [("loaded", 1), ("unloaded", 0)])
+def test_a_wake_word_has_a_loaded_model_read_instructions_that_changed(
+    state: str, reads: int
+) -> None:
+    # Practices audit V-04: read while the request is being said, not at its start.
+    read: list[None] = []
+    controls = control.Controls(
+        Loop(), Mic(), Model(state), prime_if_changed=lambda: read.append(None)
+    )
+
+    controls.prewarm()
+
+    assert len(read) == reads
+
+
 def test_a_wake_word_heard_as_a_pause_came_loads_nothing() -> None:
     model, later = Model("unloaded"), Later()
     controls = control.Controls(Loop(), Mic(), model, background=later)

@@ -286,6 +286,17 @@ def test_a_directory_without_its_slash_redirects_and_serves_html(
     assert page.endswith(b"Directory")
 
 
+def test_a_redirect_location_is_percent_encoded(home: Path, served: FolderServer) -> None:
+    # Code scanning: the Location header was built from the request path as it came.
+    (home / "Documents" / "site" / 'a"b').mkdir()
+    (home / "Documents" / "site" / 'a"b' / "index.html").write_text("Quoted", encoding="utf-8")
+
+    reply = _get(served.port, _from_proxy(served, b'GET /a"b?x=<1> HTTP/1.0\r\n\r\n'))
+
+    assert reply.startswith(b"HTTP/1.0 308")
+    assert b"Location: /a%22b/?x=%3C1%3E\r\n" in reply
+
+
 def test_preview_file_opens_cannot_acquire_a_controlling_terminal(
     served: FolderServer,
     monkeypatch: pytest.MonkeyPatch,

@@ -389,7 +389,7 @@ from it, none measured under load yet:
 | Request | What happens | Cost |
 |---|---|---|
 | Plain command spoken to Jarvis: "pause", "next song", "volume 40", "what's playing" | Matched in code, run through the same policy, confirmation and audit as a model call, answered from the operation's own sentence. No model, no load wait. | about 0.3 s |
-| Anything else the model answers (a chat reply is one model call: `no_action` carries the reply) | One prompt read of about 2,900 tokens (2,100 before the web tools), then generation; a call after a tool result reads only the new part | about 4.5 s of prompt reading at about 640 tokens/s, plus generation; the first sentence is spoken once it is written ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)) |
+| Anything else the model answers (a chat reply is one model call: `no_action` carries the reply) | One prompt read of about 10,000 to 13,000 tokens by voice (the instructions, the owner's notes and about 70 tool schemas; measured in the audit log, 2026-11-30), mostly reused from the model server's cache when the start of the prompt is unchanged, then generation; a call after a tool result reads only the new part | under 1 s when the cache holds the prompt; 5 to 8 s when it must read it all again (after a persona or voice change, or a start whose warm-up missed), plus generation; the first sentence is spoken once it is written ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)) |
 | Model not loaded | Cold load | about 107 s with a game running; Jarvis says "One moment, waking up". The request gets 180 s more (270 s in all instead of 90 s), and so does its first model call, which waits for the load (`model.request_timeout_s` plus 180 s); later calls keep `model.request_timeout_s` |
 
 Memory while loaded, idle: about 38 GB of RAM and 7.3 GiB of VRAM at an 8,192-token context, no GPU or CPU
@@ -458,13 +458,16 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
 - **The model** loads when `jarvis run` starts and on `jarvis resume`, and at the wake word when it is not in
   memory (after `jarvis unload` or the idle unload).
 - **The prompt.** A model just loaded has read nothing, so the first request would read the whole system
-  prompt and tool list: about 6,000 tokens, 2.0 to 4.3 s in Strata's log over four starts (2026-11-23 to
-  2026-11-25). After a load at start or on resume, Jarvis sends one call that starts like a request's first
+  prompt and tool list: about 10,000 tokens by 2026-11-30 (2.0 to 4.3 s in Strata's log at about 6,000 tokens over
+  four starts, 2026-11-23 to 2026-11-25; 5 to 8 s at today's size). After a load at start or on resume, Jarvis sends one call that starts like a request's first
   (the same prompt, tools and thinking effort), asks for one token and drops it. Strata keeps what it read
   (`strata_prefix`), so the first request reads only its own words. The audit log records the call as
   `prompt_primed`, with the seconds it took. A load at the wake word is not followed by one: the request
-  that started it reads the prompt itself. This is the only time Jarvis generates without a request, once
-  per load; health checks still never generate.
+  that started it reads the prompt itself. When the instructions changed since the model last read them (a
+  style or a note the owner set), the wake word's prewarm sends the same call while the request is being said
+  (`Agent.prime_if_changed`), so the request reads only its own words. These are the only times Jarvis
+  generates without a request: once per load, and once per change of the instructions; health checks still
+  never generate.
   On 2026-11-28, an isolated Strata run with the routed voice prompt and fixture tools read 3,904
   prompt tokens in 3,342 ms to prime the model. Its first request reused 3,890 of 3,914 prompt tokens
   and read the remaining 24 in 197 ms. The test called the startup warm-up path with audio off.

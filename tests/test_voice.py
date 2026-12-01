@@ -221,6 +221,7 @@ class Speaker:
     sound_times: list[int] = field(default_factory=list[int])
     queued_in_order: list[str] = field(default_factory=list[str])  # words, and "sound: <words>"
     chimes: int = 0
+    heard_cues: int = 0
     broken: bool = False
     during_chime: Callable[[], object] = lambda: None
     busy: bool = False
@@ -273,7 +274,10 @@ class Speaker:
         heard, self.heard = self.heard, []
         return heard
 
-    def chime(self) -> None:
+    def chime(self, kind: str = "listening") -> None:
+        if kind == "heard":
+            self.heard_cues += 1
+            return
         self.chimes += 1
         self.during_chime()
 
@@ -5538,3 +5542,48 @@ def test_a_wake_word_said_over_the_greeting_starts_the_request() -> None:
 
     assert speaker.said[0] in voice.GREETINGS
     assert [text for text, _ in agent.calls] == ["pause the music"]
+
+
+def test_a_request_said_at_the_microphone_is_acknowledged_before_it_is_made_out() -> None:
+    # Owner, 2026-12-01: silence after a request made it seem Jarvis had not heard.
+    speaker = Speaker()
+    played: list[bool] = []
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        # The cue plays on its own thread, started before the words are made out.
+        until(lambda: speaker.heard_cues == 1)()
+        played.append(True)
+        return "pause the music"
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, transcribe=transcribe))
+
+    assert played == [True]
+    assert speaker.heard_cues == 1
+
+
+def test_a_request_heard_in_pc_audio_gets_no_heard_cue() -> None:
+    speaker = Speaker()
+    agent = Agent()
+
+    _run(_loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST)))
+
+    assert speaker.heard_cues == 0
+
+
+def test_the_heard_cue_can_be_turned_off() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"heard_cue": False})))
+
+    assert speaker.heard_cues == 0
+
+
+def test_speech_in_the_follow_up_window_gets_no_heard_cue() -> None:
+    # Review: noise in the window chimed "taken", then was dropped without a word.
+    speaker = Speaker()
+    agent = Agent()
+
+    _run(_follow_loop(agent, Mic(*REQUEST, *FOLLOW_UP_REQUEST), speaker))
+
+    assert len(agent.calls) == 2
+    assert speaker.heard_cues == 1  # the first request only
