@@ -156,6 +156,13 @@ class CodingShell:
         try:
             path = self._boundary.writable(raw)
         except FileRefusalError as exc:
+            if self._a_write_root(raw):
+                msg = (
+                    "that is a folder projects go in, not a project: a command runs in a "
+                    "project's own folder inside it. Make that folder first (write_file a "
+                    "file into it), then run the command there."
+                )
+                raise OperationError(msg, note=exc.note) from exc
             error = (
                 OperationRefusedError if isinstance(exc, OperationRefusedError) else OperationError
             )
@@ -164,6 +171,14 @@ class CodingShell:
             msg = "that is not a folder. Make the project folder first."
             raise OperationError(msg)
         return path
+
+    def _a_write_root(self, raw: str) -> bool:
+        """Whether `raw` names a write root itself, a folder projects are made in."""
+        try:
+            path = self._boundary.readable(raw, folder=True)
+        except FileRefusalError:
+            return False
+        return path in self._boundary.write_roots
 
     def command_line(self, command: str, folder: Path, unit: str) -> list[str]:
         """Return the argument list that runs `command` in `folder`'s sandbox, in scope `unit`."""

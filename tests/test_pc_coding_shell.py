@@ -350,3 +350,19 @@ def test_real_git_config_and_hooks_cannot_be_changed_in_the_sandbox(tmp_path: Pa
     for planted in ("CONFIG-WRITTEN", "HOOK-WRITTEN", "GIT-MOVED"):
         assert planted not in result.text
     assert "fsmonitor" not in (project / ".git" / "config").read_text(encoding="utf-8")
+
+
+def test_a_command_in_a_write_root_itself_is_told_to_use_a_project_folder_inside_it(
+    home: Path,
+) -> None:
+    # Regression: run_command in the projects folder itself (to make a project with mkdir) was
+    # refused as "outside the folders that may be written to", which it is not, and the model
+    # gave up on commands (no linting, no tests) for the rest of the work.
+    runner = FakeRunner()
+
+    with pytest.raises(OperationError) as refused:
+        _run(_shell(home, runner), "mkdir game", str(home / "Projects"))
+
+    assert "outside" not in str(refused.value)
+    assert "project's own folder inside it" in str(refused.value)
+    assert runner.calls == []
