@@ -119,8 +119,9 @@ instructions at the next update without a delay or a look.
   the new one (the earlier limit of 100 commits ahead is now 1000). A commit that is in no history of the
   repository (it was force-pushed away) or is no ancestor of the newest commit is forgotten and audited as
   `dropped`; every ready commit is tried against the one clone, newest first, and the first on the branch is
-  used. A commit further back than 1000 commits, or a `merge-base` that fails for any other reason, fails
-  that repository's update and is not dropped, so a busy repository is never silently skipped. A commit that
+  used. A commit further back than 1000 commits, or a `merge-base` that fails for any other reason, is not
+  dropped and does not block an older ready commit; if none is used the repository's update fails, so a busy
+  repository is never silently skipped. A commit that
   was seen and then replaced is never installed. Git answers these questions from the clone alone and never
   fetches the object asked about.
 - **Audit.** Every `updated` event names the files that changed between the two commits (up to 100 names and
@@ -129,13 +130,18 @@ instructions at the next update without a delay or a look.
   check.
 - **What stays the same.** Only enabled plugins are fetched, every operation still passes the policy in code,
   and the size limits are as before.
-- **A new plugin repository waits too.** When an update of an already installed marketplace names a plugin
-  repository for a plugin that it did not name there before (a new plugin, or the same plugin moved to
-  another repository), the repository is noted and its first download is held for the same wait, from when
-  Jarvis first saw its newest commit. `jarvis plugins review PLUGIN@MARKETPLACE` shows its skill text as a
-  change from nothing, and `--accept` with the commit id takes it at the next update. The update audits the
-  repositories newly named (`new_sources`). A plugin repository whose marketplace was installed in the same
-  run, and one the owner installs with `jarvis plugins install`, is a first install and is not held.
+- **A new plugin repository waits too.** The first download of a plugin repository that Jarvis has never
+  downloaded (its folder is not there) waits for the same wait, from when Jarvis first saw its newest commit,
+  whenever its marketplace was installed before this run: an update that points a plugin at another
+  repository, a new plugin, or one the owner enables later. Nothing is recorded for this: it is worked out
+  from the folders present, so a crash, a failed save or a marketplace that renames itself and back cannot
+  lose the hold. `jarvis plugins review PLUGIN@MARKETPLACE` shows the repository's skill text as a change
+  from nothing, and `--accept` with the commit id takes it at the next update. The update audits the
+  repositories a marketplace newly names (`new_sources`). Only a first install is not held: a repository
+  whose marketplace is downloaded in the same run, or which `jarvis plugins install` finds with its
+  marketplace. `jarvis plugins install` of a plugin whose repository would wait enables the plugin and says
+  that the repository waits and that `jarvis plugins review` takes it, instead of downloading it. A
+  repository whose first download failed in the run that installed its marketplace is held the next time.
 - **A revert is not a removal.** A malicious commit that upstream reverts with a new commit, rather than a
   force-push, is still taken once its own wait ends, and the revert after it; a revert that should keep a
   commit out has to be a force-push (which is never installed), or the owner has to review the repository.

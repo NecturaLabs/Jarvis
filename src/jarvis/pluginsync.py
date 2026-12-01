@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from jarvis import config, paths, pluginheads, plugins
 from jarvis.audit import AuditLog, last_event
@@ -134,7 +134,7 @@ class Change:
                 what = "new commit" if self.before else "first download of"
                 return (
                     f"{self.name}: {what} {self.after[:12]} is held until "
-                    f"{_when(self.until)}; `jarvis plugins review` shows what changed"
+                    f"{_when(self.until)}; `jarvis plugins review {self.name}` shows what changed"
                 )
             case "failed":
                 return f"{self.name}: failed ({self.error})"
@@ -381,16 +381,26 @@ class Fetched:
 def _pick(
     git: Git, partial: Path, commits: tuple[str, ...], tip: str, abort_when: Callable[[], bool]
 ) -> tuple[str, list[tuple[str, str]]]:
-    """Return the first of `commits` that is on the branch (or ""), and each one found off it."""
+    """Return the first of `commits` that is on the branch (or ""), and each one found off it.
+
+    A commit that cannot be told to be on the branch is passed over without being reported as off
+    it, so an older one can still be used; with none used, its failure is raised as a
+    `PluginError`.
+    """
     dropped: list[tuple[str, str]] = []
+    failures: list[PluginError] = []
     for commit in commits:
         try:
             if commit != tip:
                 ensure_on_branch(git, partial, commit, tip, abort_when)
         except OffBranchError as error:
             dropped.append((commit, str(error)))
+        except PluginError as error:
+            failures.append(error)
         else:
             return commit, dropped
+    if failures:
+        raise failures[0]
     return "", dropped
 
 
@@ -644,8 +654,7 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
 
     See `_await_ready` for which commit that is. The commit is cloned into a new folder beside the
     old one, checked, and only then swapped in, so what is read is always the old copy whole or the
-    new one whole. A marketplace that now names a plugin repository it did not name before makes
-    that repository's first download wait too (`Heads.fresh`).
+    new one whole.
 
     Raises:
         PluginError: the remote or the clone failed, or the commit does not build on the old one.
@@ -666,7 +675,6 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
         shutil.rmtree(partial, ignore_errors=True)
         raise
     follow.heads.moved(url, got)
-    follow.heads.fresh.update(delta.new_sources)
     if after == before:
         return Change(name, "current", before, before)
     return Change(
@@ -681,7 +689,7 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
 
 
 def _first(git: Git, name: str, folder: Path, url: str, follow: Follow) -> Change:
-    """Download a plugin repository a marketplace update newly named, once its wait has passed.
+    """Download a plugin repository for the first time, once its wait has passed.
 
     The remote or the clone failing raises `PluginError`.
 
@@ -700,7 +708,6 @@ def _first(git: Git, name: str, folder: Path, url: str, follow: Follow) -> Chang
         shutil.rmtree(partial, ignore_errors=True)
         raise
     follow.heads.moved(url, got)
-    follow.heads.fresh.discard(url)
     return Change(name, "downloaded", after=got)
 
 
@@ -765,29 +772,42 @@ def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from wh
     url: str,
     *,
     follow: Follow | None = None,
+    hold_first: bool = False,
     check: Callable[[Path], None] | None = None,
 ) -> Change:
     """Download a repository when it is missing, else (with `follow`) move it to the newest.
 
-    With `follow`, a repository a marketplace update newly named is downloaded only after its wait.
+    With `follow` and `hold_first`, a repository never downloaded is downloaded only after its wait.
     """
     try:
         if folder.exists() or folder.is_symlink():
             if follow is None:
                 return Change(name, "current", after=git.head(folder)[0])
             return _refresh(git, name, folder, url, check, follow)
-        if follow is not None and url in follow.heads.fresh:
+        if follow is not None and hold_first:
             return _first(git, name, folder, url, follow)
         return Change(name, "downloaded", after=_clone(git, url, folder, check))
     except (PluginError, OSError) as error:
         return Change(name, "failed", error=plugins.tidy(str(error), 200))
 
 
-def _wanted(settings: config.PluginsConfig, root: Path) -> Iterable[tuple[str, Path, str, bool]]:
-    """Yield each repository the settings call for: name, folder, address, is it a marketplace."""
+class Wanted(NamedTuple):
+    """A repository the settings call for."""
+
+    name: str  # what `jarvis plugins` calls it: the marketplace's setting, or `plugin@marketplace`
+    folder: Path
+    url: str
+    market: bool  # a marketplace, else a plugin in a repository of its own
+    spec: str  # the setting of the marketplace it is, or comes from
+
+
+def _wanted(settings: config.PluginsConfig, root: Path) -> Iterable[Wanted]:
+    """Yield each repository the settings call for."""
     for spec in settings.marketplaces:
         url = plugins.address(spec)
-        yield spec, root.joinpath(*plugins.marketplace_parts(spec)), url, True
+        yield Wanted(
+            spec, root.joinpath(*plugins.marketplace_parts(spec)), url, market=True, spec=spec
+        )
     seen: set[str] = set()
     for spec in settings.marketplaces:
         try:
@@ -800,7 +820,7 @@ def _wanted(settings: config.PluginsConfig, root: Path) -> Iterable[tuple[str, P
             if entry is not None and entry.source.url and entry.source.url not in seen:
                 seen.add(entry.source.url)
                 folder = root.joinpath(*plugins.plugin_parts(spec, entry.source))
-                yield ref, folder, entry.source.url, False
+                yield Wanted(ref, folder, entry.source.url, market=False, spec=spec)
 
 
 def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run Git, the log, whether to update
@@ -815,7 +835,9 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
     """Download what the enabled plugins call for that is missing and, with `update`, update it.
 
     An update takes a repository's newest commit only after `settings.cooldown_days` since `clock`
-    first saw it, or once the owner accepted it; until then the repository is held.
+    first saw it, or once the owner accepted it; until then the repository is held. So is the first
+    download of a plugin repository when its marketplace was already installed: what is held is
+    worked out from the folders present, so no record has to survive a crash.
 
     Nothing is done, and nothing fetched, while no plugin is enabled.
 
@@ -835,16 +857,24 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
             else None
         )
         urls: set[str] = set()
-        for name, folder, url, market in _wanted(settings, root):
-            urls.add(url)
+        installed_now: set[str] = set()  # the marketplaces downloaded in this run
+        for wanted in _wanted(settings, root):
+            urls.add(wanted.url)
             change = _bring(
-                git, name, folder, url, follow=follow, check=_is_marketplace if market else None
+                git,
+                wanted.name,
+                wanted.folder,
+                wanted.url,
+                follow=follow,
+                # A plugin repository never downloaded waits, unless its marketplace is new here.
+                hold_first=not wanted.market and wanted.spec not in installed_now,
+                check=_is_marketplace if wanted.market else None,
             )
+            if wanted.market and change.action == "downloaded":
+                installed_now.add(wanted.spec)
             changes.append(change)
             if not change.repeat:
                 audit.record("plugin", **change.audit())
-            if follow is not None:
-                _save_heads(root, follow.heads)  # a source named by an update is not forgotten
         if follow is not None:
             follow.heads.keep_only(urls)
             _save_heads(root, follow.heads)
@@ -1141,10 +1171,12 @@ def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, 
             pluginheads.load(root), cfg.plugins.cooldown_days * pluginheads.DAY_S, clock, audit
         )
         known: list[str] = []
-        for name, folder, url, _market in _wanted(cfg.plugins, root):
+        for wanted in _wanted(cfg.plugins, root):
+            name, folder = wanted.name, wanted.folder
             known.append(name)
-            if (only is None or only == name) and (folder.is_dir() or url in follow.heads.fresh):
-                row = _review_one(git, name, folder, url, follow, accept=accept)
+            # A plugin repository not downloaded yet is reviewed too: it waits like an update.
+            if (only is None or only == name) and (folder.is_dir() or not wanted.market):
+                row = _review_one(git, name, folder, wanted.url, follow, accept=accept)
                 rows.append(row)
                 if row.get("accepted"):
                     audit.record(
@@ -1299,28 +1331,49 @@ def _find(
 
 def _fetch_for(
     cfg: config.Config, ref: str, git: Git, audit: AuditLog
-) -> tuple[str, plugins.Marketplace, plugins.Entry, list[str]]:
+) -> tuple[str, plugins.Marketplace, plugins.Entry, list[str], Change | None]:
     """Download what installing `ref` needs: its marketplace and, if apart, its repository.
+
+    A plugin repository not downloaded before, of a marketplace that was installed before this
+    command, waits like an update (see `sync`); the last answer is then the held change, and
+    nothing of that repository is downloaded.
 
     Raises:
         PluginError: it could not be found or downloaded.
     """
+    waiting: Change | None = None
+    root = plugins.plugins_root(cfg.data_dir)
     with _locked():
         spec, market, entry, fetched = _find(cfg, ref, git, audit)
         if entry.source.url:
-            folder = plugins.plugins_root(cfg.data_dir).joinpath(
-                *plugins.plugin_parts(spec, entry.source)
+            folder = root.joinpath(*plugins.plugin_parts(spec, entry.source))
+            hold = not folder.exists() and spec not in fetched
+            follow = (
+                Follow(
+                    pluginheads.load(root),
+                    cfg.plugins.cooldown_days * pluginheads.DAY_S,
+                    time.time,
+                    audit,
+                )
+                if hold
+                else None
             )
-            change = _bring(git, ref, folder, entry.source.url)
+            change = _bring(git, ref, folder, entry.source.url, follow=follow, hold_first=hold)
             if change.action == "failed":
                 raise PluginError(change.error)
+            if follow is not None:
+                _save_heads(root, follow.heads)
+            if change.action == "held":
+                waiting = change
+                if not change.repeat:
+                    audit.record("plugin", **change.audit())
         audit.record("plugin", name=ref, result="installed")
-    return spec, market, entry, fetched
+    return spec, market, entry, fetched, waiting
 
 
 def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
     try:
-        spec, market, entry, fetched = _fetch_for(
+        spec, market, entry, fetched, waiting = _fetch_for(
             cfg, ref, Git(launch), AuditLog(paths.audit_file())
         )
     except PluginError as error:
@@ -1339,6 +1392,11 @@ def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
         if s.name.startswith(f"{entry.name}:")
     ]
     print(f"{ref} is enabled: {len(held)} skills ({', '.join(held) or 'none'}).")
+    if waiting is not None:
+        print(
+            f"{waiting.line()}. `jarvis plugins review {ref} --accept COMMIT` takes it at once, "
+            "or the next update does when the wait is over."
+        )
     ignored = plugins.ignored_parts(
         plugins.plugins_root(cfg.data_dir), plugins.plugin_parts(spec, entry.source)
     )
@@ -1440,7 +1498,8 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
                 f"{last.get('error', 'unknown')}"
             )
     root = plugins.plugins_root(cfg.data_dir)
-    for name, _folder, _url, _market in _wanted(cfg.plugins, root):
+    for wanted in _wanted(cfg.plugins, root):
+        name = wanted.name
         last = last_event(paths.audit_file(), "plugin", name=name)
         if last and last.get("result") == "held":
             notes.append(

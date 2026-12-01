@@ -2738,16 +2738,126 @@ def test_a_first_install_of_a_source_is_not_held(git: FakeGit, data: Path, clock
     ]
 
 
-def test_a_source_the_owner_enables_later_is_not_held_when_nothing_was_repointed(
+def test_a_source_never_downloaded_is_held_whatever_the_marketplace_diff_says(
     git: FakeGit, data: Path, clock: Clock
 ) -> None:
     git.publish(ELSEWHERE, FAR_FILES, D)
-    git.publish(URL, repointed(), A)
+    git.publish(URL, repointed(), A)  # the marketplace named it before the owner enabled it
     run_sync(git, data, update=False, clock=clock)  # the marketplace, with only `tidy` enabled
 
     changes = run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=WAIT)
 
     assert [(c.name, c.action) for c in changes] == [
         ("acme/market", "current"),
-        ("far@market", "downloaded"),
+        ("far@market", "held"),
     ]
+    assert not own_folder(data).exists()
+
+
+def test_a_marketplace_that_renames_itself_and_back_cannot_skip_the_wait(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    named = {
+        ".claude-plugin/marketplace.json": market_json(
+            entry(), entry("far", {"source": "url", "url": ELSEWHERE}), name="other"
+        )
+    }
+    git.publish(
+        URL, {**repointed(), **named}, B
+    )  # `far` moves, and the marketplace takes a new name
+    update(git, data, waiting)
+    accept(git, data, waiting, B)
+    sync_both(git, data, waiting)  # the marketplace is B: `far@market` no longer resolves
+    git.publish(URL, repointed(), C)  # a later commit takes the name back
+    sync_both(git, data, waiting)
+    accept(git, data, waiting, C)
+
+    changes = sync_both(git, data, waiting)
+
+    assert [(c.name, c.action) for c in changes] == [
+        ("acme/market", "updated"),
+        ("far@market", "held"),
+    ]
+    assert not own_folder(data).exists()
+
+
+def test_a_hold_survives_a_marketplace_swap_whose_record_could_not_be_saved(
+    git: FakeGit, data: Path, waiting: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), B)
+    update(git, data, waiting)
+    accept(git, data, waiting, B)
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(pluginheads, "save", full)
+        with pytest.raises(pluginsync.PluginError, match="could not record"):
+            sync_both(git, data, waiting)  # the marketplace was swapped before the save failed
+
+    changes = sync_both(git, data, waiting)
+
+    assert [(c.name, c.action) for c in changes] == [
+        ("acme/market", "current"),
+        ("far@market", "held"),
+    ]
+    assert not own_folder(data).exists()
+
+
+def test_when_the_newest_ready_commit_cannot_be_judged_an_older_ready_one_is_used_and_kept_in_mind(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    waiting.days = 1
+    git.publish(URL, market_files(NEW, NEWER), C)
+    update(git, data, waiting)
+    waiting.days = 3
+    git.publish(URL, market_files(NEW, NEWER, ("README.md", "d")), D)  # C is no longer the tip
+    update(git, data, waiting)
+    git.merge_base_fails.add(C)  # something other than "not an ancestor" is wrong with C
+    waiting.days = 9  # B and C are ready, D is not
+
+    change = update(git, data, waiting)
+
+    assert (change.action, change.after) == ("updated", B)
+    assert "dropped" not in [r["result"] for r in audit_rows()]
+    assert C in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+
+
+def test_install_does_not_download_a_source_the_installed_marketplace_newly_names(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT, enabled=[])))
+    cli_git.publish(ELSEWHERE, FAR_FILES, D)
+    cli_git.publish(URL, repointed(), A)
+    assert cli.main(["plugins", "install", "tidy@market"]) == 0  # installs the marketplace
+    capsys.readouterr()
+
+    assert cli.main(["plugins", "install", "far@market"]) == 0
+
+    out = capsys.readouterr().out
+    assert "far@market is enabled" in out
+    assert f"first download of {D[:12]} is held until" in out
+    assert "jarvis plugins review far@market" in out
+    assert config.load().plugins.enabled == ["tidy@market", "far@market"]
+    assert not own_folder(data).exists()
+    assert cli.main(["plugins", "review", "far@market", "--accept", D[:32]]) == 0
+    assert cli.main(["plugins", "update"]) == 0
+    assert own_folder(data).is_dir()
+
+
+def test_install_downloads_a_source_when_it_installs_the_marketplace_too(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT, enabled=[])))
+    cli_git.publish(ELSEWHERE, FAR_FILES, D)
+    cli_git.publish(URL, repointed(), A)
+
+    assert cli.main(["plugins", "install", "far@market"]) == 0
+
+    assert "far@market is enabled: 1 skills (far:deep)" in capsys.readouterr().out
+    assert own_folder(data).is_dir()

@@ -98,9 +98,6 @@ class Heads:
     # What the last update said about a held repository (its newest commit and when one may be
     # used), so a poll that finds the same thing is not audited again.
     held: dict[str, tuple[str, float]] = field(default_factory=dict[str, tuple[str, float]])
-    # Plugin repositories an updated marketplace named that it did not before, not yet downloaded:
-    # their first download waits like an update.
-    fresh: set[str] = field(default_factory=set[str])
     changed: bool = False
 
     @classmethod
@@ -114,12 +111,6 @@ class Heads:
         if not isinstance(table, dict) or len(cast("dict[str, Any]", table)) > MAX_URLS:
             return cls()
         heads = cls()
-        fresh = cast("dict[str, Any]", raw).get("fresh", [])
-        if not isinstance(fresh, list) or not all(
-            isinstance(url, str) and len(url) <= MAX_ADDRESS for url in cast("list[object]", fresh)
-        ):
-            return cls()
-        heads.fresh = set(cast("list[str]", fresh)[:MAX_URLS])
         for url, row in cast("dict[object, object]", table).items():
             if not isinstance(url, str) or len(url) > MAX_ADDRESS or not _fill(heads, url, row):
                 return cls()
@@ -136,7 +127,7 @@ class Heads:
             if url in self.held:
                 row["held"] = list(self.held[url])
             urls[url] = row
-        return json.dumps({"urls": urls, "fresh": sorted(self.fresh)}, indent=1) + "\n"
+        return json.dumps({"urls": urls}, indent=1) + "\n"
 
     def see(self, url: str, commit: str, now: float) -> None:
         """Record `commit` as seen at `now`; one seen before keeps its first time.
@@ -223,9 +214,6 @@ class Heads:
         """Forget every repository not in `urls`."""
         for url in [url for url in self.seen if url not in urls]:
             self.clear(url)
-        if not self.fresh <= urls:
-            self.fresh &= urls
-            self.changed = True
 
 
 def load(root: Path) -> Heads:
