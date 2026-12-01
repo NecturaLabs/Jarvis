@@ -1,15 +1,15 @@
-# 0019. How Jarvis installs and updates from a release branch
+# ADR: How Jarvis installs and updates from a release branch
 
-Status: accepted (2026-11-26)  
-Date: 2026-11-26
+**Status:** accepted (2026-11-26)
+**Date:** 2026-11-26
 
-## Context
+## Context and problem statement
 
 Jarvis needs native audio tools, a local Strata model and several downloadable voice assets.
 The voice service runs from a Git checkout's `.venv`. Replacing that environment while Jarvis
 is answering can interrupt a request. A checkout may also contain a user's changes.
 
-## Decision
+## Decision outcome
 
 Ship a Bash installer with the release branch. The installer checks prerequisites, uses system
 Python with the uv lockfile, verifies the model assets it downloads by size and SHA-256, and asks

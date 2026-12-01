@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `docs/adr/template.md` and a docs check for the decision records: each has the common heading, a known
+  status and a date, its amendments are dated sections, and the index gives its status. Records 0019, 0023,
+  0032, 0033 and 0034 take the common format, their text unchanged.
+- `tests/test_docs_facts.py` fails when a default the docs quote (every key table in
+  `docs/configuration.md`, and the figures other documents say in a sentence) differs from the shipped one.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

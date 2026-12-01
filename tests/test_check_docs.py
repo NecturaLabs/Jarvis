@@ -6,12 +6,17 @@ from pathlib import Path
 import check_docs as cd
 import pytest
 
+ADR = (
+    "# ADR: First\n\n**Status:** accepted\n**Date:** 2026-11-20\n\n"
+    "## Context and problem statement\n"
+)
+
 GOOD: dict[str, str] = {
     "AGENTS.md": "# Agents\n",
     "docs/README.md": "[Plan](plan.md) [Architecture](architecture.md) [ADRs](adr/README.md)\n",
     "docs/plan.md": "# Plan\n",
-    "docs/adr/README.md": "# ADRs\n\n- [0001](0001-first.md)\n",
-    "docs/adr/0001-first.md": "# First\n",
+    "docs/adr/README.md": "# ADRs\n\n| [0001](0001-first.md) | First | accepted |\n",
+    "docs/adr/0001-first.md": ADR,
     "docs/architecture.md": "# Architecture\n\n`audit.py` and `spotify/auth.py`.\n",
     "src/jarvis/__init__.py": "",
     "src/jarvis/audit.py": "",
@@ -88,7 +93,7 @@ def test_a_missing_docs_index_is_a_finding_not_a_skip(tmp_path: Path) -> None:
 
 
 def test_an_adr_missing_from_the_adr_index_is_reported(tmp_path: Path) -> None:
-    problems = findings(tmp_path, {"docs/adr/0002-second.md": "# Second\n"})
+    problems = findings(tmp_path, {"docs/adr/0002-second.md": ADR})
     assert only(problems) == "docs/adr/0002-second.md:1: not linked from docs/adr/README.md"
 
 
@@ -362,6 +367,71 @@ def test_an_agent_without_a_codex_mirror_is_reported_both_ways(tmp_path: Path) -
 def test_a_codex_mirror_that_differs_is_reported(tmp_path: Path, toml: str) -> None:
     problems = findings(tmp_path, {".claude/agents/r.md": AGENT_MD, ".codex/agents/r.toml": toml})
     assert only(problems).startswith(".codex/agents/r.toml:1: ")
+
+
+# Rule 9: the common ADR format.
+
+
+def adr_findings(tmp_path: Path, record: str, index_status: str = "accepted") -> list[str]:
+    index = f"# ADRs\n\n| [0001](0001-first.md) | First | {index_status} |\n"
+    return findings(tmp_path, {"docs/adr/0001-first.md": record, "docs/adr/README.md": index})
+
+
+def test_the_template_is_not_a_record(tmp_path: Path) -> None:
+    assert findings(tmp_path, {"docs/adr/template.md": "# ADR: <the decision>\n"}) == []
+
+
+def test_a_record_without_the_common_title_is_reported(tmp_path: Path) -> None:
+    problems = adr_findings(tmp_path, ADR.replace("# ADR: First", "# 0001. First"))
+    assert (
+        only(problems) == "docs/adr/0001-first.md:1: the first line must be `# ADR: <the decision>`"
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        (ADR.replace("**Status:** accepted", "Status: accepted"), "no `**Status:**` line"),
+        (ADR.replace("**Date:** 2026-11-20", "Date: 2026-11-20"), "no `**Date:** YYYY-MM-DD` line"),
+        (ADR.replace("**Date:** 2026-11-20", "**Date:** 20 Nov 2026"), "no `**Date:** YYYY-MM-DD`"),
+        (ADR.replace("accepted", "approved"), "status must start with one of: proposed, accepted"),
+        (ADR.replace("accepted", ""), "status must start with one of: proposed, accepted"),
+    ],
+)
+def test_a_record_without_a_status_and_a_date_is_reported(
+    tmp_path: Path, record: str, expected: str
+) -> None:
+    problems = adr_findings(tmp_path, record)
+    assert expected in only(problems)
+    assert only(problems).startswith("docs/adr/0001-first.md:")
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["accepted (2026-11-26); amended by ADR 0002", "accepted; amended 2026-12-01"],
+)
+def test_a_status_may_go_on_after_its_word(tmp_path: Path, status: str) -> None:
+    record = ADR.replace("**Status:** accepted", f"**Status:** {status}")
+    assert adr_findings(tmp_path, record) == []
+
+
+def test_an_amendment_heading_needs_its_date(tmp_path: Path) -> None:
+    dated = ADR + "\n## Amendment (2026-12-01): a grant waits\n"
+    assert adr_findings(tmp_path, dated) == []
+    undated = ADR + "\n## Amendment: a grant waits\n"
+    problem = only(adr_findings(tmp_path, undated))
+    assert problem == (
+        "docs/adr/0001-first.md:8: write an amendment as `## Amendment (YYYY-MM-DD): what changed`"
+    )
+    assert only(adr_findings(tmp_path, ADR + "\n## Amendments\n")).endswith("what changed`")
+
+
+def test_the_index_must_give_the_records_own_status(tmp_path: Path) -> None:
+    problems = adr_findings(tmp_path, ADR, index_status="proposed")
+    assert only(problems) == (
+        "docs/adr/README.md:3: 0001 is `proposed` here but `accepted` in its record"
+    )
+    assert adr_findings(tmp_path, ADR, index_status="accepted, amended by 0002") == []
 
 
 # Symbolic links are never followed: a tracked link could point at a private file.

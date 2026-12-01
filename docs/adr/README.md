@@ -1,7 +1,11 @@
 # Decisions
 
-Each record states one consequential decision, the options weighed and why this one won. A record is not
-edited once accepted; a later decision supersedes it with a new record that links back.
+Each record states one consequential decision, the options weighed and why this one won. Copy
+[template.md](template.md) for a new one. A record's decision text is not edited once accepted. A change to
+it is either a new record that links back (`Supersedes` or `Amends`), or a dated section added at the end of
+the record, `## Amendment (YYYY-MM-DD): what changed`, with the Status line saying it was amended. A status is
+`proposed`, `accepted`, `rejected`, `deprecated` or `superseded`. `tools/check_docs.py` checks every record's
+heading, status and date, its amendment headings, and that this table gives the status the record does.
 
 | Record | Decision | Status |
 |---|---|---|

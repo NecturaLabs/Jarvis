@@ -20,6 +20,9 @@ usage error). It reads only the files git tracks, never untracked ones. The rule
      and the other way round
   8. every `.claude/agents/<name>.md` has a `.codex/agents/<name>.toml` with the same name,
      description and instructions, and the other way round
+  9. every `docs/adr/NNNN-*.md` opens with `# ADR: <title>`, then a `**Status:**` line whose first
+     word is a known status and a `**Date:**` line with an ISO date; its `## Amendment` headings
+     carry a date; and the status word in `docs/adr/README.md` is the record's own
 
 A tracked symbolic link is reported and never followed. A rule whose index file does not exist yet
 is reported as a finding, never skipped. Code fences and inline code are not read for links.
@@ -67,6 +70,10 @@ ADR_INDEX: Final = "docs/adr/README.md"
 ARCHITECTURE: Final = "docs/architecture.md"
 TOOLS_INDEX: Final = "tools/README.md"
 ADR_DIR: Final = "docs/adr/"
+# The words a record's Status line may start with.
+ADR_STATUSES: Final = ("proposed", "accepted", "rejected", "deprecated", "superseded")
+# The header (title, status, date) is in the first lines of a record.
+ADR_HEADER_LINES: Final = 12
 MODULE_ROOT: Final = "src/jarvis/"
 
 # A backticked text that starts with one of these is a path from the repository root.
@@ -85,6 +92,12 @@ ROOT_PREFIXES: Final = (
 TOP_LEVEL_DOCUMENT: Final = re.compile(r"[A-Z][A-Z0-9_]*\.md")
 
 _ADR_FILE: Final = re.compile(r"docs/adr/\d{4}-[^/]+\.md")
+_ADR_TITLE: Final = re.compile(r"# ADR: \S")
+_ADR_STATUS: Final = re.compile(r"\*\*Status:\*\* *(\S*)")
+_ADR_DATE: Final = re.compile(r"\*\*Date:\*\* \d{4}-\d{2}-\d{2}$")
+_ADR_AMENDMENT: Final = re.compile(r"## Amendments?\b")
+_ADR_AMENDMENT_DATED: Final = re.compile(r"## Amendment \(\d{4}-\d{2}-\d{2}\): \S")
+_ADR_INDEX_ROW: Final = re.compile(r"\|\s*\[(\d{4})\]\([^)]*\)\s*\|.*\|\s*([^|]*?)\s*\|\s*$")
 _SCHEME: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INLINE_LINK: Final = re.compile(r"\]\(\s*(?:<([^>]*)>|([^)\s]*))")
 _LINK_DEFINITION: Final = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]*)>|(\S+))")
@@ -378,6 +391,64 @@ def check_agent_mirror(tree: Tree) -> list[str]:
     return problems
 
 
+def _status_word(status: str) -> str:
+    """The first word of a status (`accepted; amended ...` is `accepted`)."""
+    return re.split(r"[^a-z]", status.lower(), maxsplit=1)[0]
+
+
+def _adr_header_problems(name: str, text: str) -> tuple[list[str], str | None]:
+    """The findings in a record's own text, and its status word when it has a valid one."""
+    lines = text.splitlines()
+    problems: list[str] = []
+    if not lines or not _ADR_TITLE.match(lines[0]):
+        problems.append(f"{name}:1: the first line must be `# ADR: <the decision>`")
+    status_word: str | None = None
+    header = lines[:ADR_HEADER_LINES]
+    status = next(
+        ((n, m) for n, line in enumerate(header, 1) if (m := _ADR_STATUS.match(line))), None
+    )
+    if status is None:
+        problems.append(f"{name}:1: no `**Status:**` line in the first {ADR_HEADER_LINES} lines")
+    else:
+        status_word = _status_word(status[1][1])
+        if status_word not in ADR_STATUSES:
+            wanted = ", ".join(ADR_STATUSES)
+            problems.append(f"{name}:{status[0]}: status must start with one of: {wanted}")
+            status_word = None
+    if not any(_ADR_DATE.match(line) for line in header):
+        problems.append(
+            f"{name}:1: no `**Date:** YYYY-MM-DD` line in the first {ADR_HEADER_LINES} lines"
+        )
+    problems.extend(
+        f"{name}:{number}: write an amendment as `## Amendment (YYYY-MM-DD): what changed`"
+        for number, line in prose_lines(text)
+        if _ADR_AMENDMENT.match(line) and not _ADR_AMENDMENT_DATED.match(line)
+    )
+    return problems, status_word
+
+
+def check_adr_format(tree: Tree) -> list[str]:
+    """Rule 9: every numbered ADR has the common heading, status and date, and the index agrees."""
+    problems: list[str] = []
+    statuses: dict[str, str] = {}
+    for name in sorted(tree.files):
+        if _is_adr(name):
+            found, word = _adr_header_problems(name, tree.text(name))
+            problems.extend(found)
+            if word is not None:
+                statuses[posixpath.basename(name)[:4]] = word
+    if ADR_INDEX not in tree.files:
+        return problems
+    for number, line in enumerate(tree.text(ADR_INDEX).splitlines(), 1):
+        row = _ADR_INDEX_ROW.match(line)
+        if row and row[1] in statuses and _status_word(row[2]) != statuses[row[1]]:
+            problems.append(
+                f"{ADR_INDEX}:{number}: {row[1]} is `{_status_word(row[2])}` here "
+                f"but `{statuses[row[1]]}` in its record"
+            )
+    return problems
+
+
 def check(root: Path, files: Iterable[str]) -> list[str]:
     """Every finding for the tracked `files` of the repository at `root`.
 
@@ -395,6 +466,7 @@ def check(root: Path, files: Iterable[str]) -> list[str]:
         *check_tools(tree),
         *check_skill_mirror(tree),
         *check_agent_mirror(tree),
+        *check_adr_format(tree),
     ]
 
 
