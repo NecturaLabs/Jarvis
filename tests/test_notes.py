@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
+from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.notes import MAX_NOTE, MAX_NOTES, NotesStore, notes_note
 from jarvis.operations import (
@@ -265,3 +265,29 @@ def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
         os.close(fd)
     assert store.notes() == []
     assert _run(store, {"note": "The owner's name is Sam."}).ok
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_request_that_changes_the_notes_has_the_model_read_the_new_prompt_after_it(
+    tmp_path: Path, changed: bool
+) -> None:
+    # Practices audit V-04: the next request read the whole prompt again while the owner waited.
+    store = NotesStore(tmp_path / "notes.json")
+    first = call("remember", {"note": "The owner's name is Sam."}) if changed else say("Hi.")
+    model = ScriptedModel([first, say("Got it."), say("")] if changed else [first])
+    agent = Agent(
+        model,
+        Registry([store.operation()]),
+        "You are Jarvis.",
+        AuditLog(tmp_path / "audit.jsonl"),
+        {},
+        notes=store.note,
+        prime_on_change=True,
+    )
+
+    agent.handle("my name is Sam" if changed else "hello", Hooks(confirm=lambda _q: False))
+
+    primed = [seen for seen in model.seen if seen[-1]["content"] == PRIME_WORDS]
+    assert len(primed) == (1 if changed else 0)
+    if changed:
+        assert "1. The owner's name is Sam." in str(primed[0][0]["content"])

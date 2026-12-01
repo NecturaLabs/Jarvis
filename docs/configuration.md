@@ -182,6 +182,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. |
+| `max_lookups` | `3` | 0 to 100 | Look-ups (a search, a page or thread read) in one request before the model must answer from what it found, as on its last step: a spoken answer that keeps searching keeps you waiting. 0: no cap. The chat's default is 0. |
 | `max_tool_calls` | `12` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent asking you and waiting for your yes or the confirm key does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
 | `reply_tokens` | `400` | 64 to 8192 | Most tokens the model writes in one answer. The prompt asks for replies that fit; a reply the cap ends anyway is kept and says it was cut short. An explicit request to repeat words aloud uses a phrase and a count. The expanded text must fit the spoken reply's character limit. One `write_file` call limits both `content` and `find` to about half the reply budget at three characters per token, up to 20,000 characters per field. The coding prompt gives the limit. New files above it are written in parts ending at line breaks. For an edit, use a unique passage within the limit. A tool call the cap cuts off anyway is not run: the model is told how much one answer holds and writes the text in parts; a second cut call ends the request and says so. |
@@ -230,10 +231,11 @@ until it ends; the chat's status line says so.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `shared` | `true` | true or false | One session for the voice service and the chat window ([ADR 0035](adr/0035-one-session-for-voice-and-chat.md)): one conversation file both keep, with no idle reset, and the chat shows spoken requests and replies. Each channel still answers the way it was asked. `false`: the two are kept apart ([ADR 0028](adr/0028-voice-and-chat-as-two-channels.md)). Takes effect when the voice service and the window start again (`jarvis restart`, reopen the chat). |
+| `outside_idle_s` | `900` | 0 to 86400 | Seconds the shared session may go unused before the turns that hold outside text (a page, a search, a picture) or your files' text, and a summary written from them, are dropped, so their mark stops making actions ask for a yes; your own turns stay. 0 keeps them until you clear the session. |
 
 ## `[chat]`: the same for typed requests in `jarvis chat`
 
-The same keys as `[agent]`, with room for longer written work: `max_steps` `30`, `max_tool_calls` `40`,
+The same keys as `[agent]`, with room for longer written work: `max_steps` `30`, `max_lookups` `0`, `max_tool_calls` `40`,
 `max_seconds` `600.0`, `reply_tokens` `2048`, `tool_text_chars` `8000` (a read page fills it),
 `memory_tokens` unset (as much as the window leaves beside the prompt, the tools, a reply, two tool results and the raised thinking's room: with the default 49,152-token window, at least 5,000 tokens, which a test holds; less when a thinking cap is larger, more with a larger `strata.context`; set a number to cap it), `memory_detail` `full`, `memory_idle_s` `0.0` (never forget), `thinking` `none`, `thinking_tokens` `512`, `thinking_max` `high` and `thinking_raised_tokens` `1024`, `browser` `true` (the headless browser tools, `browser_screenshot` too, when agent-browser is installed), plus:
 

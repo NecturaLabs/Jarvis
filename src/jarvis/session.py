@@ -53,11 +53,16 @@ class SessionBusyError(OSError):
 class Session:
     """One channel's hold on the conversation file the voice and the chat share."""
 
-    def __init__(self, path: Path, channel: Channel) -> None:
-        """Share the conversation in `path` as `channel`."""
+    def __init__(self, path: Path, channel: Channel, *, outside_idle_s: float = 0.0) -> None:
+        """Share the conversation in `path` as `channel`.
+
+        `outside_idle_s` is how long the session may go unused before what outside or private
+        text marks in it is dropped (`Conversation.expire_outside`); 0 keeps it until cleared.
+        """
         super().__init__()
         self._path = path
         self._channel: Channel = channel
+        self.outside_idle_s = outside_idle_s
 
     @property
     def channel(self) -> Channel:

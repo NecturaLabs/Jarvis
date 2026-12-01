@@ -392,3 +392,61 @@ def test_the_old_turns_file_goes_even_when_the_chats_file_cannot_be_carried_over
     shared_turns(Config(), "chat", "s1")
 
     assert not old.exists()
+
+
+def _page() -> Operation:
+    return Operation(
+        "web_read",
+        "read a page",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda _args: Result("A page's words.", Origin.WEB),
+        side_effect=False,
+    )
+
+
+def _timed_voice(path: Path, model: ScriptedModel, clock: list[float]) -> Agent:
+    session = Session(path, "voice", outside_idle_s=900)
+    return Agent(
+        model,
+        Registry([_page(), _act()]),
+        "system",
+        AuditLog(None),
+        {},
+        shared=session,
+        clock=lambda: clock[0],
+    )
+
+
+def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps_the_owner(
+    tmp_path: Path,
+) -> None:
+    # Audit A-08: with no idle reset, one page read made every later action ask for a yes.
+    path = tmp_path / "conversation.json"
+    clock = [1000.0]
+    model = ScriptedModel(
+        [say("Hi, Sam."), call("web_read"), say("Read it."), call("act"), say("Done.")]
+    )
+    voice = _timed_voice(path, model, clock)
+    asked: list[str] = []
+    voice.handle("my name is Sam", NO)
+    voice.handle("read that page", NO)
+
+    clock[0] += 901
+    voice.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert asked == []
+    assert [turn.request for turn in _read(path)] == ["my name is Sam", "do it"]
+
+
+def test_within_the_pause_the_outside_mark_still_asks_for_a_yes(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    clock = [1000.0]
+    model = ScriptedModel([call("web_read"), say("Read it."), call("act"), say("Not done.")])
+    voice = _timed_voice(path, model, clock)
+    asked: list[str] = []
+    voice.handle("read that page", NO)
+
+    clock[0] += 899
+    voice.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert asked

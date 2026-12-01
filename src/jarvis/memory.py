@@ -405,6 +405,26 @@ class Conversation:
         return bool(turns or summary)
 
 
+def expire_outside(conversation: Conversation, now: float, idle_s: float) -> int:
+    """Drop what outside or private text marks after `idle_s` unused; return how much went.
+
+    The owner's own turns stay; a turn that holds outside or private file text goes, and so does
+    a summary written from such text. Counts the turns dropped, and the summary as one.
+    """
+    if idle_s <= 0 or not conversation.last or now - conversation.last <= idle_s:
+        return 0
+    kept = [turn for turn in conversation.turns if not (turn.outside or turn.private)]
+    summary = bool(conversation.summary) and (
+        conversation.summary_outside or conversation.summary_private
+    )
+    gone = len(conversation.turns) - len(kept) + summary
+    conversation.turns = kept
+    if summary:
+        conversation.summary = ""
+        conversation.summary_outside = conversation.summary_private = False
+    return gone
+
+
 # What reading a saved conversation raises when the file is there but cannot be used.
 DAMAGED = (OSError, ValueError, TypeError, RecursionError)
 
