@@ -10,7 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
-  same for the whole conversation, and `search_transcripts` finds what was said in them. Neither reaches a request
+  same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
+  given a session's tag it reads that session's requests and replies whole. Neither reaches a request
   heard in PC audio, a scheduled one or one Jarvis began itself; what a search finds counts as private and outside
   text at once (`transcript`). Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a
   coding-agent plugin with a second agent and a hosted model).

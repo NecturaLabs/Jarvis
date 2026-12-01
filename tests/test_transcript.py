@@ -6,10 +6,17 @@ import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
+
+import pytest
 
 from jarvis import transcript
-from jarvis.operations import request_scope, validate_args
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    request_scope,
+    validate_args,
+)
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.transcript import (
@@ -23,9 +30,6 @@ from jarvis.transcript import (
     search,
     sessions,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 NOW = datetime(2026, 12, 1, 14, 6, 23, 650000, tzinfo=UTC)
 SESSION = "20261201-140446-b4766b"
@@ -227,7 +231,7 @@ def test_the_index_names_earlier_sessions_by_their_first_request_as_data(tmp_pat
     index = finder.index(SESSION)
 
     assert index.text.count("- ") == 1
-    assert "Dec 1: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in index.text
+    assert "Dec 1 [aaaaaa]: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in index.text
     assert '<data origin="transcript">' in index.text
     assert "now" not in index.text
     assert index.sessions == {"20261130-090000-aaaaaa"}
@@ -327,3 +331,114 @@ def test_a_cleared_session_that_has_no_file_makes_none(tmp_path: Path) -> None:
     _transcript(tmp_path).cleared(SESSION)
 
     assert list(tmp_path.iterdir()) == []
+
+
+# --- the third layer: one session's exchanges, by its tag (ADR 0037, step 6) ---
+
+EARLIER = "20261130-090000-aaaaaa"
+OTHER = "20261129-090000-cccccc"
+
+
+def _exchange(kept: Transcript, session: str, asked: str, answer: str) -> None:
+    kept.user(session, asked, origin="owner_speech", words=asked)
+    kept.assistant(session, {"content": "", "tool_calls": []}, step=1, seconds=0.1, mode="normal")
+    kept.tool_result(session, "c1", "web_read", f"page text about {asked}", ok=True, origin="web")
+    kept.reply(session, answer, seconds=1)
+
+
+def _search(folder: Path, args: dict[str, Any], current: str = SESSION) -> str:
+    finder = TranscriptSearch(folder)
+    finder.attach(lambda: current)
+    op = finder.operation()
+    with request_scope(foreign=False, words="what did we say"):
+        result = op.run(validate_args(op, args))
+    assert result.origin is Origin.TRANSCRIPT
+    return result.text
+
+
+def test_the_index_and_every_hit_name_the_session_by_its_tag(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    _exchange(kept, EARLIER, "plan a trip to the coast", "Leave on Friday morning.")
+
+    assert "Dec 1 [aaaaaa]: plan a trip to the coast" in index_note(tmp_path, skip="").text
+    assert "[aaaaaa]" in _search(tmp_path, {"query": "friday"})
+
+
+def test_a_session_tag_returns_that_sessions_exchanges_whole(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    long_reply = "Leave on Friday morning. " + "Pack light. " * 100  # past a hit's 320 characters
+    _exchange(kept, EARLIER, "plan a trip to the coast", long_reply)
+    _exchange(kept, EARLIER, "and the hotel?", "The one by the harbour.")
+    _exchange(kept, OTHER, "the hotel for the mountains", "The lodge.")
+
+    whole = _search(tmp_path, {"session": "aaaaaa"})
+    hotel = _search(tmp_path, {"session": "aaaaaa", "query": "hotel"})
+
+    assert long_reply.strip() in whole
+    assert whole.index("plan a trip to the coast") < whole.index("and the hotel?")
+    assert "page text about" not in whole  # the request and the reply given, not the tools'
+    assert "lodge" not in whole
+    assert "harbour" in hotel
+    assert "plan a trip" not in hotel
+
+
+def test_an_exchange_says_when_its_reply_was_cut_off_and_what_was_heard(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    _exchange(kept, EARLIER, "tell me about tides", "Tides follow the moon, twice a day.")
+    kept.heard(EARLIER, "Tides follow the moon")
+
+    text = _search(tmp_path, {"session": "aaaaaa"})
+
+    assert "Tides follow the moon, twice a day." in text
+    assert "cut off" in text
+    assert "heard: Tides follow the moon" in text
+
+
+def test_a_session_selector_reads_no_other_session_and_never_the_current_one(
+    tmp_path: Path,
+) -> None:
+    kept = _transcript(tmp_path)
+    _exchange(kept, SESSION, "what is happening now", "Now.")
+
+    assert "No earlier session" in _search(tmp_path, {"session": "b4766b"})
+    assert "No earlier session" in _search(tmp_path, {"session": "dddddd"})
+
+
+def test_a_session_tag_must_be_six_hex_digits() -> None:
+    op = TranscriptSearch(Path("unused")).operation()
+
+    for bad in ("../x", "AAAAAA", "aaaaa", "aaaaaaa", "*"):
+        with pytest.raises(ValueError, match="session"):
+            validate_args(op, {"session": bad})
+
+
+def test_a_search_needs_words_or_a_session(tmp_path: Path) -> None:
+    finder = TranscriptSearch(tmp_path)
+    op = finder.operation()
+
+    with request_scope(foreign=False, words="search"), pytest.raises(OperationError):
+        op.run(validate_args(op, {}))
+
+
+def test_the_exchanges_a_session_gives_are_capped_newest_kept(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    for n in range(40):
+        _exchange(kept, EARLIER, f"question {n:02d}", f"answer {n:02d} " + "x" * 600)
+
+    text = _search(tmp_path, {"session": "aaaaaa"})
+
+    assert len(text) <= transcript.EXCHANGE_CHARS + 400
+    assert "question 39" in text
+    assert "question 00" not in text
+    assert "left out" in text
+
+
+def test_a_session_selector_is_the_owners_own_like_the_search(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    _exchange(kept, EARLIER, "plan a trip to the coast", "Friday.")
+    op = TranscriptSearch(tmp_path).operation()
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError):
+        op.run(validate_args(op, {"session": "aaaaaa"}))
+    with request_scope(foreign=False, scheduled=True), pytest.raises(OperationRefusedError):
+        op.run(validate_args(op, {"session": "aaaaaa"}))

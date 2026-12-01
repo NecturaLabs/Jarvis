@@ -74,6 +74,14 @@ _EXTENSIONS = {
 }
 
 
+TAG = "[0-9a-f]{6}"  # a session's last six hex digits, as the index and hits name it
+
+
+def tag(session: str) -> str:
+    """Return the short tag the index and search name `session` by: its six random hex digits."""
+    return session[-6:]
+
+
 def new_session_id(now: datetime | None = None) -> str:
     """Return a new session's id: its UTC start and six random hex digits, sortable by time."""
     return f"{(now or datetime.now(UTC)):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
@@ -558,6 +566,100 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
     return hits
 
 
+REQUEST_CHARS = 2_000  # of one request, as a session's exchanges show it
+REPLY_CHARS = 4_000  # of one reply
+EXCHANGE_CHARS = 8_000  # of all the exchanges one call gives
+
+
+@dataclass(slots=True)
+class Exchange:
+    """One request of a session and what the owner was given for it, as kept."""
+
+    when: str
+    request: str
+    reply: str = ""
+    heard: str | None = None  # what of a cut-off reply was heard
+    said: list[str] = field(default_factory=list[str])  # every text, tool results too, to match
+
+    def shown(self) -> str:
+        """Return it as a search result: when, the request and the reply, each capped."""
+        when = self.when[:16].replace("T", " ")
+        lines = [f"[{when} UTC] Asked: {_capped(self.request, REQUEST_CHARS)}"]
+        if self.reply:
+            lines.append(f"Answered: {_capped(self.reply, REPLY_CHARS)}")
+        if self.heard is not None:
+            lines.append(f"(cut off; heard: {_capped(self.heard, REPLY_CHARS)})")
+        return "\n".join(lines)
+
+
+def _capped(text: str, most: int) -> str:
+    text = text.strip()
+    return text if len(text) <= most else f"{text[:most]}... [cut]"
+
+
+def _exchanges(lines: Sequence[str]) -> list[Exchange]:
+    """Return a session's exchanges in order: each request with its reply and the texts between."""
+    found: list[Exchange] = []
+    for line in lines:
+        try:
+            record = obj(json.loads(line))
+        except ValueError, RecursionError:
+            continue
+        kind, subtype = record.get("type"), record.get("subtype")
+        texts = [text for _, text in _texts(record)]
+        if kind == "user" and "toolUseResult" not in record and "message" in record:
+            if record.get("steering") and found:
+                found[-1].request += f"\n(added while it ran) {' '.join(texts)}"
+                found[-1].said.extend(texts)
+                continue
+            when = one_line(str(record.get("timestamp", "")))[:32]
+            found.append(Exchange(when, " ".join(texts), said=list(texts)))
+        elif not found:
+            continue
+        elif kind == "system" and subtype == "reply":
+            found[-1].reply = str(record.get("content", ""))
+            found[-1].said.append(found[-1].reply)
+        elif kind == "system" and subtype == "reply_cut":
+            found[-1].heard = str(record.get("content", ""))
+        else:
+            found[-1].said.extend(texts)
+    return found
+
+
+def session_exchanges(folder: Path, short: str, query: str = "", *, skip: str = "") -> str | None:
+    """Return the exchanges of the earlier session tagged `short` that say `query`, or None.
+
+    Every word of `query` (any case) must be in the exchange: its request, its reply or a tool's
+    result in it; with no query, every exchange counts. The newest are kept within
+    `EXCHANGE_CHARS`, shown oldest first. None when no earlier session has that tag (`skip`, the
+    session in progress, never counts).
+    """
+    matching = [p for p in sessions(folder, strict=True) if tag(p.stem) == short and p.stem != skip]
+    if not matching:
+        return None
+    words = [w.casefold() for w in query.split() if w]
+    lines, _ = _read(matching[0], SEARCH_BYTES, tail=True)
+    chosen = [
+        exchange
+        for exchange in _exchanges(lines)
+        if all(any(w in text.casefold() for text in exchange.said) for w in words)
+    ]
+    shown: list[str] = []
+    used = 0
+    for exchange in reversed(chosen):
+        text = exchange.shown()
+        if shown and used + len(text) > EXCHANGE_CHARS:
+            break
+        shown.append(text)
+        used += len(text) + 2
+    left = len(chosen) - len(shown)
+    head = f"Session [{short}]" + (f", the exchanges mentioning {query!r}" if words else "")
+    if not chosen:
+        return f"{head}: none."
+    note = f"\n({left} older exchanges left out: search with words to find them.)" if left else ""
+    return f"{head}, oldest first:\n\n" + "\n\n".join(reversed(shown)) + note
+
+
 SEARCH_NAME = "search_transcripts"
 MAX_QUERY = 200
 HITS = 8  # results a search gives
@@ -597,19 +699,25 @@ class TranscriptSearch:
         return Operation(
             "search_transcripts",  # SEARCH_NAME, written out for the product-rule scan
             "Search earlier sessions (voice and chat) for words the owner asked, you answered or "
-            "a tool found, when they refer to a past conversation this one lacks.",
+            "a tool found, when they refer to a past conversation this one lacks. `session`: a "
+            "[tag] from the index or a hit, to read that session's exchanges.",
             {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
+                    "session": {"type": "string", "pattern": TAG},
                 },
-                "required": ["query"],
+                "required": [],
                 "additionalProperties": False,
             },
             self._run,
             default_class=OpClass.SAFE,
             side_effect=False,
-            spoken_summary=lambda args: f"look through earlier sessions for {args['query']}",
+            spoken_summary=lambda args: (
+                f"look through earlier sessions for {args['query']}"
+                if args.get("query")
+                else "read back an earlier session"
+            ),
         )
 
     def _run(self, args: dict[str, Any]) -> Result:
@@ -619,8 +727,17 @@ class TranscriptSearch:
             if request is not None:
                 because = HEARD if request.foreign else SCHEDULED if request.scheduled else ""
             raise OperationRefusedError(owner_only("search earlier sessions", because))
-        query = " ".join(str(args["query"]).split())
+        query = " ".join(str(args.get("query", "")).split())
+        short = str(args.get("session", ""))
+        if not query and not short:
+            msg = "give the words to look for, or an earlier session's tag"
+            raise OperationError(msg)
         try:
+            if short:
+                text = session_exchanges(self._folder, short, query, skip=self._current())
+                return Result(
+                    text or f"No earlier session has the tag [{short}].", Origin.TRANSCRIPT
+                )
             found = search(self._folder, query, limit=HITS, skip=self._current())
         except OSError as exc:
             msg = "the transcripts could not be read"
@@ -629,7 +746,8 @@ class TranscriptSearch:
             return Result(f"No earlier session searched mentions {query!r}.")
         lines = [f"Earlier sessions mentioning {query!r}, newest first:"]
         lines.extend(
-            f"- {hit.when[:16].replace('T', ' ')} UTC, {hit.kind}: {hit.text}" for hit in found
+            f"- {hit.when[:16].replace('T', ' ')} UTC [{tag(hit.session)}], {hit.kind}: {hit.text}"
+            for hit in found
         )
         return Result("\n".join(lines), Origin.TRANSCRIPT)
 
@@ -697,13 +815,14 @@ def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> Index:
             day = datetime.fromisoformat(when).astimezone(zone)
         except ValueError:
             continue
-        listed.append(f"- {day:%b} {day.day}: {words}")
+        listed.append(f"- {day:%b} {day.day} [{tag(path.stem)}]: {words}")
         named.add(path.stem)
     if not listed:
         return Index()
     text = (
-        "\n\nEarlier sessions, newest first, each by the first thing the owner asked in it; "
-        "search_transcripts finds what was said in them:\n"
+        "\n\nEarlier sessions, newest first, each by its [tag] and the first thing the owner "
+        "asked in it; search_transcripts finds what was said in them, and with a tag reads "
+        "that session:\n"
         f'<data origin="transcript">{inert(chr(10).join(listed))}</data>'
     )
     return Index(text, frozenset(named))
