@@ -1343,6 +1343,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   chat or run `jarvis doctor`.
 - A coding request in the chat no longer stops halfway when the model writes what it will do next and calls no
   tool: with tasks still open on its todo list, it is sent back to the next one.
+- `run_command` in the folder projects go in, rather than a project inside it, is no longer refused as outside the
+  folders Jarvis may write: it says to make the project's own folder first and run the command there.
 - A song whose melody barely moves (more than half of 12 or more notes on one pitch) is refused before it is
   sung, and the model is told to write one that rises and falls, so a song it cannot recall no longer drones.
 - Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse
