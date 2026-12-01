@@ -2695,6 +2695,8 @@ class VoiceLoop:
             if frame is None:
                 answered.set()
                 return
+            if pc.wake.heard(frame):  # a microphone wake now is its echo (`_heard_on_pc`)
+                self.note_pc_wake(self._clock())
             if answered.is_set():
                 early.append(frame)
                 break

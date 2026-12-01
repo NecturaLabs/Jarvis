@@ -11,7 +11,7 @@ from jarvis.pc import stats
 from jarvis.pc.processes import Usage
 from jarvis.pc.stats import Disk, StatsOps
 from jarvis.policy import OpClass, Origin
-from jarvis.sysinfo import Sampler, Specs
+from jarvis.sysinfo import Sampler, Specs, in_unit
 
 GIB = 1024**3
 
@@ -523,6 +523,31 @@ def test_a_temperature_is_never_said_without_its_scale(tmp_path: Path) -> None:
         assert "degrees " not in said.replace("degrees Celsius", "")
         assert "°" not in said
         assert "%" not in said
+
+
+def test_temperatures_are_given_in_the_owners_unit(tmp_path: Path) -> None:
+    proc, sys = _tree(tmp_path)
+    (sys / "class/hwmon/hwmon7/temp1_input").write_text("93000\n", encoding="utf-8")
+    ops = StatsOps(Sampler(proc, sys), proc=proc, wait=_Ticks(proc), disks=list, unit="fahrenheit")
+    (op,) = ops.operations()
+
+    result = op.run(validate_args(op, {"about": "cpu", "programs": False}))
+
+    # 93 °C is hot whatever the unit, and is said as 199 °F (199.4 rounded).
+    assert result.text.startswith("Worth a look: the CPU is hot at 199 degrees Fahrenheit.")
+    assert "CPU: 12 percent busy, 199 degrees Fahrenheit." in result.text
+    assert "Celsius" not in result.text
+    assert result.spoken == (
+        "The CPU is hot at 199 degrees Fahrenheit. The CPU is at 12 percent and 199 degrees "
+        "Fahrenheit."
+    )
+    assert "- **CPU**: 12% busy, 199 °F" in result.written
+
+
+def test_a_temperature_in_celsius_is_unchanged_by_the_unit_helper() -> None:
+    assert in_unit(54.0, "celsius") == pytest.approx(54.0)
+    assert in_unit(100.0, "fahrenheit") == pytest.approx(212.0)
+    assert in_unit(-40.0, "fahrenheit") == pytest.approx(-40.0)
 
 
 def test_the_shortcut_for_a_part_passes_it_on() -> None:

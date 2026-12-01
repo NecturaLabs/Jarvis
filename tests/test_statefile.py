@@ -449,3 +449,16 @@ def test_the_warnings_say_where_an_unreadable_file_goes(
     said = [r.getMessage() for r in caplog.records]
     assert "set aside before anything replaces it" in said[0]
     assert said[-1].startswith("the file holding the test notes was kept as notes.json.bad-")
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"version": 9}', "[]"])
+def test_a_damaged_or_newer_file_nothing_read_is_set_aside_before_it_is_written_over(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "notes.json"
+    _put(path, text)
+
+    _state(path).write({"colour": "new"})
+
+    assert [p.read_text(encoding="utf-8") for p in _aside(path)] == [text]
+    assert '"new"' in path.read_text(encoding="utf-8")

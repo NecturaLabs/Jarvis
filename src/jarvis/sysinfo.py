@@ -9,6 +9,9 @@ import contextlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+type TemperatureUnit = Literal["celsius", "fahrenheit"]
 
 GIB = 1024**3
 KIB = 1024
@@ -16,6 +19,11 @@ MILLI = 1000.0
 _CPU_SENSORS = ("k10temp", "coretemp", "zenpower")
 _CPU_LABELS = ("Tctl", "Tdie", "Package id 0")
 _GPU_LABELS = ("junction", "edge")
+
+
+def in_unit(celsius: float, unit: TemperatureUnit) -> float:
+    """Return a temperature read in degrees Celsius in the owner's `unit` (`[weather]`)."""
+    return celsius * 9 / 5 + 32 if unit == "fahrenheit" else celsius
 
 
 @dataclass(frozen=True, slots=True)

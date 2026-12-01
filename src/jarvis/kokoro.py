@@ -174,6 +174,11 @@ class Kokoro:
                 out.extend([self._vocab[ch] for ch in chunk] for chunk in _chunks(known))
         return [ids for ids in out if ids]
 
+    def symbols(self, text: str) -> tuple[str, ...]:
+        """Return the phoneme symbols `text` is said with, making no sound (`tokens`)."""
+        names = {index: symbol for symbol, index in self._vocab.items()}
+        return tuple(names[i] for ids in self.tokens(text) for i in ids)
+
     def _feed(self, ids: list[int], speed: float) -> dict[str, Any]:
         style = self._style[min(len(ids), len(self._style)) - 1]
         return {

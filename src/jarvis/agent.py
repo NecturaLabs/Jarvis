@@ -100,7 +100,7 @@ PRIME_WORDS = "Hello."  # what stands in for a request then; the model's answer 
 MAX_CALLS_PER_TURN = 12
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
-REPLY_TOKENS = 400
+REPLY_TOKENS = 1024
 MEMORY_TOKENS = 3000  # `Limits`' own default; `[agent] memory_tokens` sets speech's (8,000)
 MEMORY_IDLE_S = 300.0
 CONTEXT_TOKENS = 24576
@@ -2961,8 +2961,14 @@ class Agent:
             hooks.speak(rest.strip())
 
     def _stream(self, turn: _Turn, hooks: Hooks) -> _ReplyStream | None:
-        """Return the stream that speaks the next answer as it is written, when it is spoken."""
+        """Return the stream that speaks the next answer as it is written, when it is spoken.
+
+        None once a song plays in this request (`_Turn.played`): words written before the next
+        call (the next verse) would be heard between the verses, so only the final reply is said.
+        """
         if hooks.speak is None and hooks.draft is None:
+            return None
+        if turn.played and hooks.play is not None:
             return None
         op = self._registry.get(NO_ACTION)
         reply = obj(obj(op.parameters.get("properties")).get("reply")) if op else {}
@@ -3529,6 +3535,11 @@ class Agent:
                     f"{part} characters: the first part as usual, then each next one with "
                     f"{key} append."
                 )
+        if op is not None and op.in_parts:
+            return (
+                f"{note} Send it in parts: {op.in_parts}, each call at most about {part} "
+                "characters."
+            )
         whole = chars * WHOLE_SHARE // 100 // 100 * 100  # all of it must fit in the one answer
         if type(content_limit) is int:
             whole = min(whole, content_limit)  # the tool's own limit on its text, when smaller

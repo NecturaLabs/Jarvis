@@ -46,7 +46,8 @@ shared conversation.
   the file's `epoch`). Older rows share a fixed file identity, which the first write carries forward
   so it preserves existing read positions.
 - **The chat window shows spoken requests and their replies** (marked "by voice" and "spoken"), and the calls
-  the voice made for them, but never a request heard in PC audio, its work or its reply, as it shows `jarvis ask` and ACP work. Only the voice service and a chat window share;
+  the voice made for them, as it shows `jarvis ask` and ACP work; a request heard in PC audio shows too, marked
+  "PC audio", with its work and reply (amended 2026-12-01, below). Only the voice service and a chat window share;
   `jarvis ask`, ACP sessions and speech tests keep their own conversation.
 - **`chat_hand_off` stays**: it still routes spoken words to the chat's own work. The voice does not share the
   hand-off turn; the chat shares the words it was handed, marked "(said aloud)".
@@ -67,3 +68,11 @@ shared conversation.
   earlier turns when it restarts (amended 2026-12-01; before, a new window with no saved conversation took the
   chat rows written before it, another window's among them).
 - The voice's tool list, prompt and policy are unchanged; the hand-off's rules (ADR 0028) still hold.
+
+## Amendment (2026-12-01): the chat window shows requests heard in PC audio
+
+The window used to hide a request heard in PC audio, its work and its reply. With the audio grant on, the owner
+runs Jarvis through PC audio, and a window that showed nothing of it looked stuck. The window now shows them like
+any spoken request, marked "PC audio". Showing them changes nothing else: such a request still keeps its own
+conversation, joins neither the shared conversation nor a session transcript, and the chat's archive keeps only
+the window's own session. `/export`, which saves what the window shows when the owner asks, labels it "PC audio".

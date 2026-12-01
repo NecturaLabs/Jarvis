@@ -326,6 +326,7 @@ def test_with_playlist_changes_off_a_playlist_change_is_refused_in_code(tmp_path
 
     with pytest.raises(OperationError, match="switched off"):
         library.prepare(asked)
+    assert fake.requests == []  # refused before Spotify is asked anything
     bound = {**asked, "uri": "spotify:track:lowtide", "name": "Low Tide", "playlist_id": "p1"}
     with pytest.raises(OperationError, match="switched off"):
         library.run(bound)

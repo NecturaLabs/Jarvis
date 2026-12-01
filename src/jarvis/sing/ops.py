@@ -131,13 +131,14 @@ def _summary(args: dict[str, Any]) -> str:
 
 
 DESCRIPTION = (
-    "Sing to the owner when they ask you to sing, however they put it. You write the song "
-    "yourself as notes: a melody you know or make up, and its words, at most "
-    f"{MAX_SECONDS:g} seconds and {MAX_NOTES} notes. It plays in your voice after what you have "
-    "said; afterwards say a few words at most, and never the lyrics again. To sing it over "
-    "and over, write it once and set times. Singing is in English: write every word in Latin "
-    "letters as it sounds, never in another script."
+    "Sing to the owner when they ask you to sing. You write the song yourself as notes: a melody "
+    f"you know or make up, and its words, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes a "
+    "call; a longer song goes a verse a call, sung in order. It plays in your voice after what "
+    "you have said; afterwards say a few words at most, and never the lyrics again. To sing it "
+    "over and over, write it once and set times. Sing in English, every word in Latin letters as "
+    "it sounds."
 )
+VERSES = "one verse in each call, sung one after the other"
 NOTES = (
     "The notes in order. A syllable ending in '-' has its word go on in the next note (hap-, py); "
     "'~' as the syllable holds the sound before it on to a new pitch. Numbers in the lyrics are "
@@ -270,5 +271,6 @@ class SingOps:
                 self._sing,
                 spoken_summary=_summary,
                 prepare=_checked,
+                in_parts=VERSES,
             )
         ]

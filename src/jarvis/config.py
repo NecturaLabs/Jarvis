@@ -169,7 +169,7 @@ class AgentConfig(_Section):
     max_lookups: int = Field(default=3, ge=0, le=100)
     max_tool_calls: int = Field(default=12, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
-    reply_tokens: int = Field(default=400, ge=64, le=8192)
+    reply_tokens: int = Field(default=1024, ge=64, le=8192)
     tool_text_chars: int = Field(default=3000, ge=500, le=50000)  # of one tool result
     # Speech is short-term memory: a talk goes on over several requests ("the next ten answers"),
     # and Strata keeps the remembered start between requests, so more of it costs little. After a

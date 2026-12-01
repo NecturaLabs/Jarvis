@@ -122,3 +122,11 @@ CPU singer instead of leaving the owner without a song.
 - [ADR 0013](0013-free-speech-no-new-shortcuts.md): no hardcoded phrasings
 - `src/jarvis/sing/`, `src/jarvis/audio.py` (`Speaker.queue_sound`, `run_singer`), `tools/get_singer.py`,
   `docs/models.md` (Singing), `docs/configuration.md` (`[sing]`)
+
+## Amendment (2026-12-01): a long song goes in verses
+
+Songs by voice kept running past the cap: a cut `sing` call told to be shorter was cut again, and the owner
+heard that the answer was too long. The default `agent.reply_tokens` is now 1024, room for about 60 notes,
+and a song longer than one answer is sung in parts: the tool's description says one verse to a call, and a
+cut `sing` call is told to send it that way (`Operation.in_parts`), each verse at most half an answer. The
+verses play in order, each after the one before.

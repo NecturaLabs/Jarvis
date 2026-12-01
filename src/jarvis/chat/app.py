@@ -3,7 +3,7 @@
 Typed requests go to the window's own agent; its replies are rendered as Markdown as they are
 written. What other Jarvis processes do (`jarvis ask`, other windows) is read from the shared audit
 log and shown too, and with `[channels] shared` on (ADR 0030) the voice service's spoken requests
-and replies as well, never one heard in PC audio; off, the voice's work is left out (`VOICE_VIA`).
+and replies as well, PC audio's marked so; off, the voice's work is left out (`VOICE_VIA`).
 How much of the work in between shows is the verbosity: by default only requests and replies,
 with a working line that says what Jarvis is doing; `steps` adds each tool call and its result,
 `everything` the model calls and other details.
@@ -679,7 +679,6 @@ class ChatApp(App[None]):
         super().__init__()
         self.theme = "ansi-dark"
         self._tail = tail
-        self._overheard = False  # the voice's request in flight was heard in PC audio
         self._session = session
         self._unavailable = unavailable
         self._name = name
@@ -719,7 +718,7 @@ class ChatApp(App[None]):
         self._effort = ""  # the effort the next request starts at, as last read ("" for unknown)
         self._identity_read = 0  # counts the footer's reads: an older read's result is dropped
         self._quit_armed = float("-inf")
-        self._exchanges: list[tuple[str, str]] = []  # ("you" or "jarvis", words), for /export
+        self._exchanges: list[tuple[str, str]] = []  # ("you", "pc" or "jarvis", words), for /export
         self._history = self._services.history
         self._stick = True  # follow new entries down until the owner scrolls up
         self._below = 0  # the entries that came while the owner read further up
@@ -1010,24 +1009,11 @@ class ChatApp(App[None]):
             self._show_log()
 
     def _new_entries(self) -> list[dict[str, object]]:
-        """Return what the log gained; the voice agent's work only with `[channels] shared` on.
-
-        Never a request heard in PC audio, nor its reply and work: those are other people's
-        words (a call, a video), which the shared conversation leaves out too.
-        """
+        """Return what the log gained; the voice agent's work only with `[channels] shared` on."""
         entries = self._tail.read()
         if not self._services.show_voice:
             return [entry for entry in entries if entry.get("via") != VOICE_VIA]
-        kept: list[dict[str, object]] = []
-        for entry in entries:
-            if entry.get("via") == VOICE_VIA:
-                if entry.get("event") == "request":
-                    self._overheard = entry.get("origin") == "pc_audio"
-                if self._overheard:
-                    self._overheard = entry.get("event") != "reply"
-                    continue
-            kept.append(entry)
-        return kept
+        return entries
 
     def _show_log(self) -> None:
         self._follow_down()  # a reply's Markdown grows after it is mounted
@@ -1053,7 +1039,7 @@ class ChatApp(App[None]):
         if shown.kind in {"you", "pc"}:
             pc = shown.kind == "pc"  # the request itself says "PC audio"
             self._mount(Request(shown.text, _joined("" if pc else shown.note, shown.time), pc=pc))
-            self._exchanges.append(("you", shown.text))
+            self._exchanges.append(("pc" if pc else "you", shown.text))
         elif shown.kind != "jarvis":
             self._mount(Entry(shown))
         elif shown.text:  # a request answered in silence (`stay_quiet`) has no reply to show
@@ -2238,7 +2224,8 @@ class ChatApp(App[None]):
         path = folder / f"jarvis-chat-{stamp}.md"
         parts = [f"# {self._name} chat, {stamp}\n"]
         for who, words in self._exchanges:
-            parts.append(f"**You:** {words}\n" if who == "you" else f"{words}\n")
+            label = {"you": "**You:** ", "pc": "**PC audio:** "}.get(who, "")
+            parts.append(f"{label}{words}\n")
         try:
             folder.mkdir(parents=True, exist_ok=True)
             with path.open("x", encoding="utf-8") as handle:
