@@ -1092,6 +1092,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The voice and the chat window are one session now, like dictating into a chat: one conversation that both
+  keep (`~/.local/state/jarvis/conversation.json`), with each request marked as said aloud or typed. It
+  survives a restart, an update or a voice change, has no idle reset, and clearing it by voice or with
+  `/clear` clears it for both. The chat's saved conversation becomes the session the first time; the old turns
+  file goes (ADR 0035, supersedes how ADR 0030 shared).
 - What `about_jarvis` tells the model is plain words first (the voice by its name, seconds in words, no setting
   names or commands), with the paths, the port, the setting names, the licence and the link kept in a short block
   marked to give only if you ask.

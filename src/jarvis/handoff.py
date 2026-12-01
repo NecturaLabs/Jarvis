@@ -1,7 +1,7 @@
 """Handing a spoken instruction to an open chat window, over a local owner-only socket.
 
 The voice service and the chat are two configurations: a spoken request is the voice agent's own
-(with `[channels] shared` on it shows in the chat and joins its conversation, ADR 0030). When the
+(with `[channels] shared` on it shows in the chat and joins the one session, ADR 0035). When the
 owner asks, in speech, for something to be done in or added to the chat's own work, the voice agent
 calls `chat_hand_off` and the words go to the window as the owner's own input: it joins the
 request that is running (steering) or starts a new one, and marks the words as spoken.

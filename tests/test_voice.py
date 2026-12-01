@@ -25,12 +25,13 @@ from jarvis.audio import FRAME, AudioError, PausableMic
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.confirmkey import MIN_PRESS_S, NOTHING_WAITING, STRAY_HOLD_S, ConfirmKey
+from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import OpClass, Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
-from jarvis.shared import SharedTurns
+from jarvis.session import Session
 from jarvis.shortcuts import Reach
 from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
@@ -1864,9 +1865,16 @@ def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_o
     assert speaker.said == ["Once upon a time.", "Okay."]
 
 
+def _shared_turns(path: Path) -> list[Turn]:
+    """Return the turns of the one conversation as the chat window would read them."""
+    conversation = Conversation(100_000)
+    conversation.load(path)
+    return conversation.turns
+
+
 def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) -> None:
     whole = "First point. Second point. Third point."
-    path = tmp_path / "shared.jsonl"
+    path = tmp_path / "conversation.json"
     audit = AuditLog(None)
     model = ScriptedModel([say(whole), say("Okay.")])
     agent = RealAgent(
@@ -1875,14 +1883,13 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
         "system",
         audit,
         {},
-        shared=SharedTurns(path, "voice"),
+        shared=Session(path, "voice"),
     )
     speaker = Playing()
-    chat = SharedTurns(path, "chat")
     while_playing: list[str] = []
 
     def interrupt() -> None:
-        while_playing.extend(turn.reply for turn in chat.take())
+        while_playing.extend(turn.reply for turn in _shared_turns(path))
         speaker.heard.append("First point.")
 
     mic = Mic(
@@ -1897,7 +1904,7 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
 
     cut = f"First point. {STOPPED}"
     assert while_playing == []
-    assert [turn.reply for turn in chat.take()] == [cut, "Okay."]
+    assert [turn.reply for turn in _shared_turns(path)] == [cut, "Okay."]
     assert [e["text"] for e in audit.events if e["event"] == "reply"] == [whole, "Okay."]
     assert [e["heard"] for e in audit.events if e["event"] == "reply_cut"] == ["First point."]
     assert any(cut in str(message.get("content")) for message in model.seen[1])
@@ -5229,7 +5236,7 @@ def test_a_barge_in_watcher_that_died_is_started_again() -> None:
 def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Path) -> None:
     # ADR 0008: only what the owner heard is kept. A `jarvis hush` cuts the reply as speaking
     # over it does (VB-4).
-    path = tmp_path / "shared.jsonl"
+    path = tmp_path / "conversation.json"
     model = ScriptedModel([say("First point. Second point. Third point."), say("Okay.")])
     agent = RealAgent(
         model,
@@ -5237,10 +5244,9 @@ def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Pat
         "system",
         AuditLog(None),
         {},
-        shared=SharedTurns(path, "voice"),
+        shared=Session(path, "voice"),
     )
     speaker = Playing()
-    chat = SharedTurns(path, "chat")
     loops: list[VoiceLoop] = []
 
     def hush_key() -> None:
@@ -5251,7 +5257,7 @@ def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Pat
     loops.append(_loop(agent, mic, speaker))
     _run(loops[0])
 
-    assert [turn.reply for turn in chat.take()] == [f"First point. {STOPPED}"]
+    assert [turn.reply for turn in _shared_turns(path)] == [f"First point. {STOPPED}"]
 
 
 class CountingPcAudio:

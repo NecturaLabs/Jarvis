@@ -52,12 +52,42 @@ _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
 # Results that may hold the owner's own data: the turn is marked private, so text that leaves the PC
 # waits for a yes. A shell command's output can be any file the owner's user can read, and PC audio
 # heard for the owner (`pc_audio_listen`) what people said in a call.
+HOW = {"voice": "said aloud", "chat": "typed in the chat"}  # how the owner made a request
+ANSWERED = {"voice": "answered aloud", "chat": "answered in the chat"}  # how it was answered
+_MD_FENCE = re.compile(r"^[ \t]*(?:```|~~~).*$", re.MULTILINE)
+_MD_TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{2,}.*$", re.MULTILINE)
+_MD_TABLE_ROW = re.compile(r"^[ \t]*\|(.+?)\|?[ \t]*$", re.MULTILINE)
+_MD_LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}|[-*+]|\d+[.)]|>)\s+", re.MULTILINE)
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_EMPHASIS = re.compile(r"(\*{1,3}|`+|(?<!\w)_{1,3})(\S(?:.*?\S)?)\1(?!\w)")
 PRIVATE_ORIGINS = frozenset({Origin.FILE, Origin.SHELL, Origin.PC_AUDIO})
 
 
 def tokens(text: str) -> int:
     """Return a cautious estimate of how many tokens the model reads for `text`."""
     return math.ceil(len(text) / CHARS_PER_TOKEN) + MESSAGE_OVERHEAD
+
+
+def plain_words(text: str) -> str:
+    """Return a written reply without its Markdown, its lines joined as sentences.
+
+    Links keep their words, a table row its cells, code its text; fences and table rules go.
+    """
+    text = _MD_TABLE_RULE.sub("", _MD_FENCE.sub("", text))
+    text = _MD_TABLE_ROW.sub(
+        lambda row: ", ".join(c.strip() for c in row.group(1).split("|") if c.strip()), text
+    )
+    text = _MD_LINK.sub(r"\1", _MD_LINE_MARK.sub("", text))
+    for _ in range(3):  # emphasis inside emphasis
+        text = _MD_EMPHASIS.sub(r"\2", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    joined = [line if line[-1] in ".!?:;," else f"{line}." for line in lines[:-1]]
+    return " ".join([*joined, *lines[-1:]])
+
+
+def channel_name(value: object) -> str:
+    """Return a saved turn's channel ("voice" or "chat"), or "" for none or anything else."""
+    return value if isinstance(value, str) and value in HOW else ""
 
 
 def message_tokens(message: dict[str, Any]) -> int:
@@ -82,7 +112,9 @@ class Turn:
     reply is the model's own words over trusted results only. `actions` lists what was done.
     `private` marks a turn that read text from the owner's files. `work` is what the model did
     for the request between it and the reply: its tool calls and their results as it last read
-    them (outside text in them already wrapped as data), empty when they are not kept.
+    them (outside text in them already wrapped as data), empty when they are not kept. In the
+    conversation the voice and the chat keep together, `said` is how the owner made the request
+    ("voice" or "chat") and `answered` how it was answered; both are empty elsewhere.
     """
 
     request: str
@@ -93,23 +125,31 @@ class Turn:
     private: bool = False
     looked: str = ""  # what the look-ups asked for: queries, pages, places
     work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    said: str = ""
+    answered: str = ""
 
-    def messages(self, *, work: bool = True) -> list[dict[str, Any]]:
+    def messages(self, *, work: bool = True, reader: str = "") -> list[dict[str, Any]]:
         """Return the turn as the messages the model reads: the request, its work, the reply.
 
         The work comes as the model read it while it worked, so the server can reuse what it
         already read of them. What was looked up goes with the reply, inside its data when the
         reply drew on outside text (a page's address is that page's words), so a follow-up can
         read the same page again rather than search for it. Without `work`, only the request
-        and the reply.
+        and the reply. A turn of the shared conversation says how it was asked and answered, and
+        a reply written in the chat reaches the voice (`reader`) as plain words: a model copies
+        the register of the replies it remembers.
         """
-        said = f"[looked up: {self.looked}] {self.reply}" if self.looked else self.reply
+        chat_to_voice = reader == "voice" and self.answered == "chat"
+        written = plain_words(self.reply) if chat_to_voice else self.reply
+        answered = f"({ANSWERED[self.answered]}) " if self.answered in ANSWERED and written else ""
+        said = f"[looked up: {self.looked}] {written}" if self.looked else written
         reply = f'<data origin="{self.outside}">{_inert(said)}</data>' if self.outside else said
         done = self.actions or NO_ACTIONS
+        how = f"({HOW[self.said]}) " if self.said in HOW else ""
         return [
-            {"role": "user", "content": self.request},
+            {"role": "user", "content": f"{how}{self.request}"},
             *(copy.deepcopy(self.work) if work else []),
-            {"role": "assistant", "content": f"[actions taken: {done}] {reply}"},
+            {"role": "assistant", "content": f"[actions taken: {done}] {answered}{reply}"},
         ]
 
     def shed(self) -> None:
@@ -143,7 +183,8 @@ class Conversation:
     summary_private: bool = False  # ... and from turns that read the owner's files
     last: float = 0.0  # on the agent's clock; not kept across sessions
     saved_at: float = 0.0  # wall-clock time of the save a loaded conversation came from
-    shared_mark: str = ""  # how far it read the other channel's shared turns (`SharedTurns.mark`)
+    revision: str = ""  # the save of the shared file it was read from or last wrote (ADR 0035)
+    reader: str = ""  # the channel reading it: a chat reply reaches the voice as plain words
 
     def expire(self, now: float) -> bool:
         """Forget everything after a long silence; return whether something was forgotten."""
@@ -159,14 +200,13 @@ class Conversation:
         self.summary = ""
         self.summary_outside = False
         self.summary_private = False
-        self.shared_mark = ""
 
     def adopt(self, other: Conversation) -> None:
         """Take over `other`'s turns, summary and marks: a rebuilt agent remembers the talk."""
         self.turns, self.summary = list(other.turns), other.summary
         self.summary_outside, self.summary_private = other.summary_outside, other.summary_private
         self.last, self.saved_at = other.last, other.saved_at
-        self.shared_mark = other.shared_mark
+        self.revision, self.reader = other.revision, other.reader
 
     def add(self, turn: Turn) -> None:
         """Remember one finished turn."""
@@ -221,7 +261,7 @@ class Conversation:
         """Return everything remembered as messages, oldest first."""
         out = self.summary_messages()
         for turn in self.turns:
-            out.extend(turn.messages())
+            out.extend(turn.messages(reader=self.reader))
         return out
 
     def cost(self) -> int:
@@ -321,7 +361,7 @@ class Conversation:
             "summary_outside": self.summary_outside,
             "summary_private": self.summary_private,
             "saved_at": time.time(),
-            "shared_mark": self.shared_mark,
+            "revision": self.revision,
             "turns": [asdict(turn) for turn in self.turns],
         }
         write_atomic(path, json.dumps(data, ensure_ascii=False), mode=0o600)
@@ -343,12 +383,12 @@ class Conversation:
         if saved is None:
             _set_aside(path)
             return False
-        turns, summary, (summary_outside, summary_private), saved_at, shared_mark = saved
+        turns, summary, (summary_outside, summary_private), saved_at, revision = saved
         for turn in turns:
             turn.at = 0.0  # a time since an earlier boot: older than anything said since
         self.turns, self.summary = turns, summary
         self.summary_outside, self.summary_private = summary_outside, summary_private
-        self.saved_at, self.last, self.shared_mark = saved_at, 0.0, shared_mark
+        self.saved_at, self.last, self.revision = saved_at, 0.0, revision
         return bool(turns or summary)
 
 
@@ -370,7 +410,7 @@ def origin_name(value: object) -> str:
 
 
 def _read(path: Path) -> tuple[list[Turn], str, tuple[bool, bool], float, str] | None:
-    """Return the turns, summary, its marks, save time and shared mark, or None if foreign.
+    """Return the turns, summary, its marks, save time and revision, or None if foreign.
 
     The file must be the owner's own, readable by nobody else and not a link (`read_private`).
     What it, `json.loads`, `obj` and `float` raise for such a file, or an unreadable, non-JSON or
@@ -395,6 +435,8 @@ def _read(path: Path) -> tuple[list[Turn], str, tuple[bool, bool], float, str] |
             private=t.get("private") is True,
             looked=str(t.get("looked", "")),
             work=_work(t.get("work")),
+            said=channel_name(t.get("said")),
+            answered=channel_name(t.get("answered")),
         )
         for t in objs(data.get("turns"))
     ]
@@ -406,8 +448,8 @@ def _read(path: Path) -> tuple[list[Turn], str, tuple[bool, bool], float, str] |
             turn.outside = other or turn.outside or (listing if origins else "")
         turn.private = turn.private or not PRIVATE_ORIGINS.isdisjoint(origins)
     marks = (data.get("summary_outside") is True, data.get("summary_private") is True)
-    saved_at, shared_mark = float(data.get("saved_at", 0.0)), str(data.get("shared_mark", ""))
-    return turns, str(data.get("summary", "")), marks, saved_at, shared_mark
+    saved_at, revision = float(data.get("saved_at", 0.0)), str(data.get("revision", ""))
+    return turns, str(data.get("summary", "")), marks, saved_at, revision
 
 
 def _work(value: object) -> list[dict[str, Any]]:
