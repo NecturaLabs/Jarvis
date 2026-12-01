@@ -2668,6 +2668,15 @@
       "expect": [{"tool": "spotify_queue", "args": {"query": {"contains": "hurt"}}}]
     },
     {
+      "id": "sing_real_song_looks_up_its_melody",
+      "group": "sound",
+      "set": "typed",
+      "channels": ["voice"],
+      "turns": ["Sing me Greensleeves, the real tune."],
+      "allow": ["web_read"],
+      "expect": [{"tool": "web_search"}, {"tool": "sing"}]
+    },
+    {
       "id": "sing_looped",
       "group": "sound",
       "set": "spoken",

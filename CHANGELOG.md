@@ -831,6 +831,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Asked to sing a real song, Jarvis first looks its melody up online as piano letter notes and sings those
+  pitches, since the model cannot recall one; with none found it says the tune is its own. It sings the whole
+  song, a verse a call, unless asked for part.
 - `pc_stats` gives the processor's and graphics card's temperatures in `[weather] temperature_unit`, so
   they are in degrees Fahrenheit when the weather is; they were always in degrees Celsius.
 - `pc_audio_listen` says it is the way to tell what a sound from the PC is, and the first thing heard in a

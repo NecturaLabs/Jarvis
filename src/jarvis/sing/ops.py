@@ -131,12 +131,13 @@ def _summary(args: dict[str, Any]) -> str:
 
 
 DESCRIPTION = (
-    "Sing to the owner when they ask you to sing. You write the song yourself as notes: a melody "
-    f"you know or make up, and its words, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes a "
-    "call; a longer song goes a verse a call, sung in order. It plays in your voice after what "
-    "you have said; afterwards say a few words at most, and never the lyrics again. To sing it "
-    "over and over, write it once and set times. Sing in English, every word in Latin letters as "
-    "it sounds."
+    "Sing to the owner when they ask. You write the song as notes. For a real song, first look up "
+    "its melody online as piano letter notes and sing those pitches (you cannot recall one); with "
+    "none found, say the tune is your own. Sing the whole song unless asked for part: a verse a "
+    f"call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes each. It plays in "
+    "your voice after what you have said; afterwards say a few words at most, never the lyrics "
+    "again. To repeat it, write it once and set times. Sing in English, every word in Latin "
+    "letters as it sounds."
 )
 VERSES = "one verse in each call, sung one after the other"
 NOTES = (
