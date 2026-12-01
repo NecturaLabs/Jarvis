@@ -466,9 +466,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A caller's request heard in PC audio, after the call heard text from your files, now needs your yes before
   it searches or sends words off the PC, as yours does.
 - A reminder or request set while the conversation held text from your files keeps that text private when it
-  runs from the voice, where that conversation is not: a search it makes then needs your yes.
+  runs from the voice, where that conversation is not: a search it makes then needs your yes. One saved
+  before this change is not marked and runs as before.
 - A request too long for the model on its own (a huge paste) no longer wipes the remembered conversation
-  every time it is tried: Jarvis says to send it shorter or in parts, and the conversation stays.
+  every time it is tried: Jarvis says to send it shorter or in parts, and the conversation stays. When what
+  a look-up brought back is the bulk, Jarvis says so instead of asking for shorter words, and it no longer
+  says it forgot part of the conversation when there was nothing to forget.
+- A caller's request heard in PC audio is offered the tools its own conversation was using, not the ones
+  your last request loaded.
 - A reply without words after a step that worked and one that failed, ran badly or may not have gone
   through is no longer "Done."; and a look-up is freed to be repeated only by a step that actually ran, not
   by an unknown tool or a refused call.

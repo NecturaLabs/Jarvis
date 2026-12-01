@@ -290,6 +290,7 @@ def test_a_call_shows_the_gist_of_its_arguments_quietly() -> None:
         ({"event": "model_error", "error": "down"}, "replies"),
         ({"event": "tool_denied", "op": "x", "reason": "no"}, "replies"),
         ({"event": "memory_summarized", "turns": 3}, "replies"),
+        ({"event": "request_too_long", "tokens": 90000}, "replies"),
         ({"event": "tool_call", "op": "web_search", "verdict": "run"}, "steps"),
         ({"event": "tool_result", "op": "web_search", "ok": True, "text": "r"}, "steps"),
         ({"event": "tool_failed", "op": "web_read", "error": "x"}, "steps"),

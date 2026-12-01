@@ -186,6 +186,10 @@ TOO_LONG_ALONE = (
     "That's too long for what my model can read at once, even without our earlier conversation. "
     "Please send it shorter, or in parts."
 )
+TOO_LONG_WORK = (
+    "What I found was too long for what my model can read at once, even without our earlier "
+    "conversation, so I couldn't finish."
+)
 TOO_LONG_ALONE_AFTER = "The rest didn't fit in what my model can read at once, so I stopped there."
 NOT_ALL = "Not all of that was done."
 MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
@@ -1729,6 +1733,7 @@ class Agent:
         self._last_used = 0
         # The tool groups the last remembered request had loaded (routed): the conversation's own.
         self._groups: tuple[str, ...] = ()
+        self._call_groups: tuple[str, ...] = ()  # the same, for a call's conversation
         self._clock = clock
         self._pc_audio_source = pc_audio_source
         self._audio_authorized = audio_authorized
@@ -2326,7 +2331,7 @@ class Agent:
             foreign=foreign,
             request=request,
             thinking=self._limits.thinking,
-            loaded=self._kept_groups() if remembered else (),
+            loaded=self._kept_groups(call=foreign) if remembered else (),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
         if pictures:
@@ -2421,6 +2426,7 @@ class Agent:
             self._groups = turn.loaded
         elif turn.foreign and turn.answered:
             self._remember_call(asked, said, turn)
+            self._call_groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         return _Closed(reply, kept)
@@ -2451,17 +2457,19 @@ class Agent:
             self.forget()  # asked for in this request: it is forgotten with the rest
         return reply
 
-    def _kept_groups(self) -> tuple[str, ...]:
+    def _kept_groups(self, *, call: bool = False) -> tuple[str, ...]:
         """Return the tool groups a request continuing the conversation starts with (routed).
 
         They are the groups the last remembered request had loaded, so a follow-up ("keep going")
-        is offered the tools the conversation was using without asking for them again. Groups only
-        decide what is offered: every call is still classified as it would be without them.
+        is offered the tools the conversation was using without asking for them again: the
+        owner's, or with `call` the call's own. Groups only decide what is offered: every call is
+        still classified as it would be without them.
         """
-        if not self._routed or not self._groups:
+        groups = self._call_groups if call else self._groups
+        if not self._routed or not groups:
             return ()
         have = {group.name for group in self._registry.groups()}
-        kept = tuple(name for name in self._groups if name in have)
+        kept = tuple(name for name in groups if name in have)
         if kept:
             self._audit.record("tools_kept", groups=list(kept))
         return kept
@@ -2873,7 +2881,10 @@ class Agent:
                 return _after_acting(
                     turn, CONTEXT_FULL_AFTER if made_room else TOO_LONG_ALONE_AFTER
                 )
-            return CONTEXT_FULL if made_room else TOO_LONG_ALONE
+            if made_room:
+                return CONTEXT_FULL
+            # Past the request's own words come what its calls brought: then that is the bulk.
+            return TOO_LONG_WORK if len(turn.messages) > turn.first + 1 else TOO_LONG_ALONE
         log.warning("the model did not answer: %s", exc)
         return _after_acting(turn, _model_failure(exc))
 
@@ -2904,9 +2915,13 @@ class Agent:
         memory = self._given(call=turn.foreign)
         memory.budget = min(memory.budget, self._memory_budget())
         if counted is not None and turn.estimate:
-            window = int(self._limits.context_tokens / self._ratio) - self._limits.answer_tokens
+            limits = self._limits
+            window = int(limits.context_tokens / self._ratio) - limits.answer_tokens
             remembered = sum(_cost(message) for message in turn.messages[1 : turn.first])
-            if turn.estimate - remembered > window - CONTEXT_MARGIN:
+            # Judged in the server's count, of which the request has its share of the estimate:
+            # the estimate alone misses what the server reads denser (a long result, say).
+            alone = counted * (turn.estimate - remembered) / turn.estimate
+            if alone > limits.context_tokens - limits.answer_tokens - CONTEXT_MARGIN:
                 memory.budget = self._memory_budget()
                 self._audit.record("request_too_long", tokens=counted)
                 return False

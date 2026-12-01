@@ -1247,6 +1247,34 @@ def test_a_request_too_long_on_its_own_keeps_the_conversation_and_says_so() -> N
     assert "memory_trimmed" not in _events(audit)
 
 
+def test_a_request_that_fits_without_the_conversation_is_not_called_too_long() -> None:
+    # Review of AG-10: the window for "too long on its own" took the answer's room off after
+    # dividing by the token ratio, so at a ratio above 1 a request that fits once the
+    # conversation is dropped was refused as too long instead of making room.
+    limits = Limits(context_tokens=16384)
+    probe, _ = _agent(ScriptedModel([]), [], limits=limits)
+    estimated = probe.context_use().used + 20
+    doubled = {**_say("Hi."), "usage": {"prompt_tokens": 2 * estimated, "completion_tokens": 5}}
+    model = ScriptedModel([doubled, _say("One."), _say("Two.")])
+    agent, audit = _agent(model, [], limits=limits)
+    for text in ("hi", "question one", "question two"):
+        agent.handle(text, NO_CONFIRM)
+    used = agent.context_use()
+    # Alone, the request sits between the old window and the right one at a ratio of 2.
+    alone = (
+        (limits.context_tokens // 2) - (3 * limits.answer_tokens) // 4 - agent_module.CONTEXT_MARGIN
+    )
+    text = "x " * ((alone - used.fixed) * 3 // 2)
+    model.error = ModelContextError(
+        "request exceeds the context window", prompt_tokens=2 * (alone + used.memory)
+    )
+
+    agent.handle(text, NO_CONFIRM)
+
+    assert "request_too_long" not in _events(audit)
+    assert "memory_trimmed" in _events(audit)
+
+
 def test_the_servers_own_count_corrects_the_estimate_of_what_fits() -> None:
     # Text the tokenizer reads at fewer characters a token than 3 (non-Latin, say) is denser
     # than the estimate; the prompt tokens the server counted say by how much.
@@ -6472,6 +6500,26 @@ def test_a_context_overflow_after_an_action_does_not_ask_for_it_again() -> None:
     assert reply.startswith("Sent it. ")
     assert "ask again" not in reply
     assert reply != CONTEXT_FULL
+
+
+def test_a_request_too_long_on_its_own_after_an_action_says_it_stopped_there() -> None:
+    model = ScriptedModel([_call("send", {"q": "hello"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=200000))
+    agent, audit = _agent(model, [Counter().op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send hello", NO_CONFIRM)
+
+    assert reply == f"Sent it. {agent_module.TOO_LONG_ALONE_AFTER}"
+    assert "request_too_long" in _events(audit)
+
+
+def test_a_look_up_too_long_to_read_is_not_blamed_on_the_owners_words() -> None:
+    # Review of AG-10: short words whose look-up brought back too much heard "send it shorter".
+    model = ScriptedModel([_call("search", {"q": "moonveil"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=200000))
+    agent, _ = _agent(model, [Counter().op("search", side_effect=False)])
+
+    assert agent.handle("look it up", NO_CONFIRM) == agent_module.TOO_LONG_WORK
 
 
 def _ran_but_failed(name: str = "run_command") -> Operation:
