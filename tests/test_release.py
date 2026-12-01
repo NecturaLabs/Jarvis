@@ -148,6 +148,18 @@ def test_a_dry_run_writes_nothing(tree: Path) -> None:
     assert {n: (tree / n).read_bytes() for n in before} == before
 
 
+def test_the_first_release_may_be_the_version_already_in_pyproject(tree: Path) -> None:
+    (tree / "CHANGELOG.md").write_text(FIRST, encoding="utf-8")
+
+    release.release(tree, "0.1.0", "2026-12-02", write=True)
+
+    changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [0.1.0] - 2026-12-02" in changelog
+    assert 'version = "0.1.0"' in (tree / "pyproject.toml").read_text(encoding="utf-8")
+    with pytest.raises(release.ReleaseError, match="not above"):
+        release.release(tree, "0.1.0", "2026-12-03", write=True)
+
+
 @pytest.mark.parametrize("version", ["0.1.0", "0.0.9", "1.0", "v1.0.0", "1.0.0-rc1", ""])
 def test_a_version_that_is_not_above_the_current_one_is_refused(tree: Path, version: str) -> None:
     with pytest.raises(release.ReleaseError):

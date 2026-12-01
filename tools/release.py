@@ -6,7 +6,8 @@
 
 Usage: uv run python tools/release.py VERSION [--date YYYY-MM-DD] [--dry-run] [--root DIR]
 
-VERSION is the new `MAJOR.MINOR.PATCH`, above the one in `pyproject.toml`. The script
+VERSION is the new `MAJOR.MINOR.PATCH`, above the one in `pyproject.toml` (the first release, with
+no dated section in the changelog yet, may be the version already there). The script
   1. sets that version in `pyproject.toml` and in the `jarvis` entry of `uv.lock`,
   2. moves the `## [Unreleased]` section of `CHANGELOG.md` into `## [VERSION] - DATE`, merging
      headings of one type (every `### Added` into one, and so on) and ordering them as Keep a
@@ -201,12 +202,13 @@ def release(root: Path, version: str, day: str, *, write: bool) -> str:
     new = parse_version(version)
     pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
     old = current_version(pyproject)
-    if new <= parse_version(old):
+    log = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    # The first release may be the version the project already has; every later one is above it.
+    first = not any(_RELEASED.match(line) for line in log.split("\n"))
+    if new < parse_version(old) or (new == parse_version(old) and not first):
         msg = f"{version} is not above the current version {old}"
         raise ReleaseError(msg)
-    changelog, notes = cut_release(
-        (root / "CHANGELOG.md").read_text(encoding="utf-8"), version, day
-    )
+    changelog, notes = cut_release(log, version, day)
     lock = bump_lock((root / "uv.lock").read_text(encoding="utf-8"), version)
     if write:
         (root / "pyproject.toml").write_text(bump_pyproject(pyproject, version), encoding="utf-8")
