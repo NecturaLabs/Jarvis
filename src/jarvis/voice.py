@@ -560,22 +560,39 @@ class EarlyTranscript:
         super().__init__()
         self._transcribe = transcribe
         self._min_speech_s = 0.0
+        self._may_start: Callable[[], bool] = lambda: True
         self._lock = threading.Lock()
         self._last: object | None = None  # the capture's last pause, told apart by identity
         self._run: tuple[object, threading.Thread, list[str | AudioError]] | None = None
         self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
 
-    def begin(self, min_speech_s: float) -> None:
-        """Start a capture whose request needs at least `min_speech_s` of speech."""
+    def begin(self, min_speech_s: float, may_start: Callable[[], bool] = lambda: True) -> None:
+        """Start a capture whose request needs at least `min_speech_s` of speech.
+
+        `may_start` is asked at a pause before a transcription starts; False holds it back.
+        What an earlier capture left (a result never taken, a run that ended) goes now.
+        """
         with self._lock:
-            self._min_speech_s, self._last = min_speech_s, None
+            self._min_speech_s, self._last, self._may_start = min_speech_s, None, may_start
+            self._ready = None
+            if self._run is not None and not self._run[1].is_alive():
+                self._run = None
 
     def pause(self, samples: NDArray[np.int16], speech_s: float) -> None:
-        """Start transcribing `samples`, the speech so far, unless one runs or it is too short."""
+        """Start transcribing `samples`, the speech so far, unless one runs or it is too short.
+
+        Nor when the capture's `may_start` (`begin`) says the speech may not be a request yet.
+        """
         with self._lock:
             self._last = pause = object()
             running = self._run is not None and self._run[1].is_alive()
             if running or speech_s < self._min_speech_s:
+                return
+            may_start = self._may_start
+        if not may_start():  # asked outside the lock: it may take a moment
+            return
+        with self._lock:
+            if self._last is not pause or (self._run is not None and self._run[1].is_alive()):
                 return
             out: list[str | AudioError] = []
             thread = threading.Thread(
@@ -599,6 +616,13 @@ class EarlyTranscript:
                 heard.samples if ended and run is not None and run[0] is self._last else None
             )
             self._last = None
+
+    def wait_out(self) -> None:
+        """Wait for a transcription still running, so another one does not start beside it."""
+        with self._lock:
+            run = self._run
+        if run is not None:
+            run[1].join()
 
     def take(self, samples: NDArray[np.int16]) -> str | None:
         """Return the early transcript of `samples`, waiting for it; None when there is none.
@@ -1118,6 +1142,7 @@ class VoiceLoop:
             lead_frames, lead = _with_lead(self._wake, frames)
         else:
             lead_frames, lead = itertools.chain(spoken, frames), 0
+        held_s = len(spoken) * FRAME_S if spoken is not None else 0.0  # not yet a request
         dictated = [False]
 
         def until_dictation() -> Iterator[NDArray[np.int16]]:
@@ -1130,7 +1155,7 @@ class VoiceLoop:
         timeout_s = min(self._cfg.no_speech_timeout_s, RESUME_AFTER_S)
         cfg = self._cfg.model_copy(update={"no_speech_timeout_s": timeout_s})
         heard = self._capture_request(
-            until_dictation(), cfg, lead=lead, min_speech_s=MIN_REQUEST_SPEECH_S
+            until_dictation(), cfg, lead=lead, min_speech_s=MIN_REQUEST_SPEECH_S + held_s
         )
         chiming.join()
         if dictated[0]:
@@ -1453,6 +1478,7 @@ class VoiceLoop:
             log.info("the answer held %.2f s of speech; too little for a yes", heard.speech_s)
             return Declined(NoReason.TOO_SHORT)
         try:
+            self._early.wait_out()  # one speech-to-text run at a time
             words = self._transcribe_answer(heard.samples)
         except AudioError:
             return Declined(NoReason.UNTRANSCRIBED)
@@ -1618,11 +1644,15 @@ class VoiceLoop:
         sleep of the PC ends the window: it counts audio frames, which stand still meanwhile.
         """
         window = _Window()
+        pc_speech = self._pc_speech
         self._wake.reset()
         while (left_s := window_s - window.read * FRAME_S) > 0:
             cfg = self._cfg.model_copy(update={"no_speech_timeout_s": left_s})
             heard = self._capture_request(
-                self._window_frames(window), cfg, min_speech_s=MIN_FOLLOW_UP_SPEECH_S
+                self._window_frames(window),
+                cfg,
+                min_speech_s=MIN_FOLLOW_UP_SPEECH_S,
+                may_start=lambda: self._may_follow_up(pc_speech),
             )
             if window.slept:
                 log.info("the PC slept in the follow-up window; it is over")
@@ -1643,11 +1673,12 @@ class VoiceLoop:
         *,
         lead: int = 0,
         min_speech_s: float,
+        may_start: Callable[[], bool] = lambda: True,
     ) -> Utterance:
-        """Capture a request at the microphone, transcribing it early when it may."""
+        """Capture a request at the microphone, transcribing it early when it may (`may_start`)."""
         early = self._early if self._cfg.transcribe_early else None
         if early is not None:
-            early.begin(min_speech_s)
+            early.begin(min_speech_s, may_start)
         heard = capture_utterance(
             frames,
             self._vad,
@@ -1672,6 +1703,19 @@ class VoiceLoop:
                 return
             window.read += 1
             yield frame
+
+    def _may_follow_up(self, pc_speech: int) -> bool:
+        """Whether speech in the follow-up window may still be a request, asked without a log line.
+
+        Speech that will be dropped is not sent to speech-to-text early (`EarlyTranscript`).
+        """
+        return not (
+            self._should_stop()
+            or self._paused()
+            or self._using_voxtype()
+            or self._over_audio()
+            or self._pc_speech != pc_speech
+        )
 
     def _keeps_follow_up(self, pc_speech: int) -> bool:
         """Whether speech heard in the follow-up window may be taken as a request.

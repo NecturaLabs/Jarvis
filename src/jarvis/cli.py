@@ -107,7 +107,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent import Agent
     from jarvis.app import AgentModes
-    from jarvis.audio import AppAudio, FallbackWake, PinnedFile, Speaker, VoxtypeWatch, WakeWord
+    from jarvis.audio import AppAudio, FallbackWake, PinOnThread, Speaker, VoxtypeWatch, WakeWord
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
@@ -2435,8 +2435,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.ops.start_refresh(refresh_stop)
     model_file = _speech_model_file(cfg.audio)
     speech_model = FileWarmer(model_file)
-    pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
     mic.start()
+    pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
     start.phase("audio")
     wakes = [wake_word(cfg), *([wake_word(cfg)] if pc_audio is not None else [])]
     start.phase("wake")
@@ -2862,22 +2862,24 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
-def _let_go(pinned: PinnedFile | None) -> None:
+def _let_go(pinned: PinOnThread | None) -> None:
     """Let the speech model's file go from memory, when it was held."""
     if pinned is not None:
         pinned.release()
 
 
-def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> PinnedFile | None:
-    """Hold the speech model's file in memory with `audio.transcribe_pin`; None when not held."""
-    from jarvis.audio import pin_into_memory  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> PinOnThread | None:
+    """Start holding the speech model's file in memory (`audio.transcribe_pin`); None when not."""
+    from jarvis.audio import PinOnThread  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     if not audio.transcribe_pin:
         return None
     if model_file is None:
         log.warning("audio.transcribe_pin: Jarvis cannot tell which file this speech model is")
         return None
-    return pin_into_memory(model_file)
+    pinner = PinOnThread(model_file)
+    pinner.start()
+    return pinner
 
 
 def _speech_model_file(audio: config.AudioConfig) -> Path | None:
