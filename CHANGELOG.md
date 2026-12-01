@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The pull request template asks for the benchmark table when prompts or tool descriptions change, and
+  GOVERNANCE.md records that review by an agent that did not write the change is the practice while there is one
+  maintainer.
 - A read-only `jarvis-security-reviewer` agent, with its Codex copy, for changes to the files `.github/CODEOWNERS`
   lists as security-sensitive: an injection matrix by origin, consent mode and class, the rule for private data,
   outside text and sending off the PC, path and address checks, and a yes bound to the exact action.
