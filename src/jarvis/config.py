@@ -439,6 +439,8 @@ class SpotifyConfig(_Section):
     queue_max: int = Field(default=20, ge=1, le=100)
     search_pages: int = Field(default=8, ge=1, le=20)
     library_refresh_s: float = Field(default=6 * 3600.0, ge=60)
+    # Off: Jarvis never changes a playlist (no tool offers it, the login does not ask for it).
+    playlist_changes: bool = False
 
     @model_validator(mode="after")
     def _loose_is_looser(self) -> Self:

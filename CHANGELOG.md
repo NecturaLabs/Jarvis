@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `spotify.playlist_changes`, off by default: Jarvis no longer adds songs to your playlists unless you turn it
+  on. While it is off, `spotify_library` offers only removing the song playing from Liked Songs, a playlist
+  change is refused in code, and `jarvis spotify-login` and `jarvis doctor` leave out the playlist-changing
+  permissions. Playing and listing playlists are unchanged.
 - `audio.keep_wake_clips`, off by default ([ADR 0038](docs/adr/0038-keep-wake-clips.md)): Jarvis keeps the audio
   of each wake at the microphone, with the wake word's score and how the wake ended (`no_request`, `cut_off` or
   `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in

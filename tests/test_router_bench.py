@@ -673,6 +673,7 @@ def test_the_settings_of_a_variant_set_its_channel_only() -> None:
     assert chat.strata.context == base.strata.context
     assert voice.shell.enabled
     assert voice.audio.listen_to_pc
+    assert voice.spotify.playlist_changes  # off by default, so its cases measure nothing else
 
 
 # --- tables -------------------------------------------------------------------------------

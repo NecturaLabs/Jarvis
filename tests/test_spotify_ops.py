@@ -2530,8 +2530,7 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
         {
             "additionalProperties": False,
             "properties": {
-                "change": {"enum": ["unlike", "add_to_playlist"], "type": "string"},
-                "playlist": {"maxLength": 120, "type": "string"},
+                "change": {"enum": ["unlike"], "type": "string"},
             },
             "required": ["change"],
             "type": "object",

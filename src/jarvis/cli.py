@@ -92,7 +92,7 @@ from jarvis.secretfile import (
     remote_key_input,
 )
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT, parse_systemd_time, reads_pictures
-from jarvis.spotify.auth import SCOPES, SpotifyAuthError, TokenStore, login, redirect_uri
+from jarvis.spotify.auth import SpotifyAuthError, TokenStore, login, redirect_uri, scopes
 from jarvis.sysinfo import Sampler
 from jarvis.toolswitch import WORDS as TOOL_WORDS
 from jarvis.toolswitch import ToolSetting, tool_settings, with_class
@@ -1149,7 +1149,13 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
             )
 
     try:
-        login(cfg.spotify.client_id, cfg.spotify.redirect_port, spotify_token_file(), show)
+        login(
+            cfg.spotify.client_id,
+            cfg.spotify.redirect_port,
+            spotify_token_file(),
+            show,
+            asked=scopes(playlist_changes=cfg.spotify.playlist_changes),
+        )
     except (SpotifyAuthError, OSError) as exc:
         print(f"jarvis: Spotify login failed: {exc}", file=sys.stderr)
         return 1
@@ -3005,7 +3011,7 @@ def _spotify_scope_notes(cfg: config.Config) -> list[str]:
     granted = TokenStore(cfg.spotify.client_id, spotify_token_file()).granted()
     if granted is None:
         return []
-    missing = sorted(set(SCOPES) - granted)
+    missing = sorted(set(scopes(playlist_changes=cfg.spotify.playlist_changes)) - granted)
     if not missing:
         return []
     note = (

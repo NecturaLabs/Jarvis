@@ -932,6 +932,7 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
             section: changed,
             "audio": base.audio.model_copy(update={"listen_to_pc": True}),
             "shell": base.shell.model_copy(update={"enabled": True}),
+            "spotify": base.spotify.model_copy(update={"playlist_changes": True}),
             **(
                 {"strata": base.strata.model_copy(update={"context": variant.context})}
                 if variant.context

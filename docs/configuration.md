@@ -795,13 +795,15 @@ too. `memory_tokens` is still held to what the context leaves, as in `[chat]`.
 | `queue_max` | `20` | 1 to 100 | Most songs one queue request may add. |
 | `search_pages` | `8` | 1 to 20 | Search result pages read while looking for a match. |
 | `library_refresh_s` | `21600` | 60 or more | How often the playlist and liked-songs cache is refreshed in the background. |
+| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. |
 
 The login (`jarvis spotify-login`) asks Spotify for: reading and controlling playback, reading what plays and
-what played recently, reading and changing your library (Liked Songs), reading your playlists and changing
-them (`playlist-modify-private`, `playlist-modify-public`, added 2026-11-25 so the song playing can go into one of
-your playlists), and reading your top items and the artists you follow. A login from before 2026-11-25 lacks
-the playlist ones: everything else works, and adding to a playlist tells Jarvis that Spotify needs you to log in
-again. Run `jarvis spotify-login` once to log in again; Jarvis then asks Spotify for the playlist permissions too.
+what played recently, reading and changing your library (Liked Songs), reading your playlists, and reading your
+top items and the artists you follow. With `playlist_changes` on it also asks for changing your playlists
+(`playlist-modify-private`, `playlist-modify-public`). A login made while it was off lacks those: everything
+else works, `jarvis doctor` notes what is missing, and adding to a playlist tells Jarvis that Spotify needs you
+to log in again. Run `jarvis spotify-login` once after turning it on. A login that already holds them keeps
+them when you turn it off; Jarvis just never uses them.
 
 ## `[audio]`: microphone, wake word, speech and voice
 

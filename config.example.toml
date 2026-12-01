@@ -180,6 +180,7 @@ loose_match = 0.6
 queue_max = 20
 search_pages = 8
 library_refresh_s = 21600.0
+playlist_changes = false
 
 # Microphone, wake word, speech to text and voice. Empty source: the default microphone.
 [audio]
