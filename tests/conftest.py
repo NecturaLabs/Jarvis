@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from jarvis import ramguard
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
 
@@ -161,6 +163,11 @@ def _isolate_environment(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gitconfig.write_text("", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    # The RAM checks read how much memory is free: never this PC's, which a game or a loaded model
+    # changes from one run to the next. Tests of the checks themselves point it elsewhere.
+    meminfo = root / "meminfo"
+    meminfo.write_text("MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\n", encoding="utf-8")
+    monkeypatch.setattr(ramguard, "MEMINFO", meminfo)
 
 
 def _guard_lookup(
