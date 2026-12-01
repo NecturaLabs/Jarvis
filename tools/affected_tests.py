@@ -27,12 +27,12 @@ TESTS = Path("tests")
 TOOLS = Path("tools")
 PACKAGE = Path("src/jarvis")
 CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
-# Tests that run with every selection, in seconds: the product rules and the docs check read the
-# whole tree rather than import it, and the guards, policy and operations hold what no change may
-# break. A change that reaches no test through imports still runs these.
+# Tests that run with every selection, in seconds: the product rules, the docs check and the tree
+# guards read the whole tree rather than import it, and the hermetic guards, policy and operations
+# hold what no change may break. A change that reaches no test through imports still runs these.
 CONTRACT = tuple(
     TESTS / f"test_{name}.py"
-    for name in ("product_rules", "check_docs", "hermetic", "policy", "operations")
+    for name in ("product_rules", "check_docs", "guards", "hermetic", "policy", "operations")
 )
 
 

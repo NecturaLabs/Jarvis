@@ -101,6 +101,8 @@ programs Jarvis drives, so a test cannot reach your own setup. A test that needs
 pull request can merge; fix findings rather than silencing them. Where a suppression is deliberate, put it on
 the narrowest line and give the reason beside it, as the existing `# ruff: ignore[...] - reason` comments do.
 Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig.json`.
+The `reportPrivateUsage` suppressions in `tests/` have a ceiling (`tests/test_guards.py`) that only falls: test
+through a public name, and when you remove suppressions, lower the ceiling in the same commit.
 
 The pre-commit hook runs lint and selects non-local tests from staged paths: the tests that reach a changed
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest

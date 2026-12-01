@@ -22,6 +22,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that is switched to advanced; then it gets its push, pull request and weekly triggers.
 - CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
   three times, each in a random order, printing the seed of a round that fails.
+- A test (`tests/test_guards.py`) holds the `reportPrivateUsage` suppressions in `tests/` to a ceiling that only
+  falls: it fails when there are more, when there are fewer and the ceiling was not lowered with them, and when a
+  file or the project's pyright settings switch the rule off.
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
@@ -809,7 +812,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
   the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
   selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
-  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
+  selection (product rules, docs check, tree guards, hermetic guards, policy, operations) and prints how many
+  files it chose.
 - Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
   basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
   installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
