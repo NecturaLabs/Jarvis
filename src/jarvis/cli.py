@@ -604,8 +604,9 @@ def _plugins_options(plugins: argparse.ArgumentParser) -> None:
     )
     plugins.add_argument(
         "--accept",
-        action="store_true",
-        help="review: take the waiting commit at the next update without waiting out the cooldown",
+        metavar="COMMIT",
+        help="review: take the waiting commit, given by its first 12 or more characters as "
+        "review shows them, at the next update without waiting out the cooldown",
     )
 
 

@@ -8,22 +8,25 @@ expected shape counts as empty, so a damaged one only restarts the waiting.
 """
 
 import json
+import logging
 import math
 import os
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import plugins
+from jarvis import config, plugins
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 FILE = ".seen.json"
 MAX_BYTES = 262_144
 MAX_PER_URL = 20  # heads kept for one repository; the oldest seen go first
 MAX_URLS = 64
-MAX_ADDRESS = 400
+MAX_ADDRESS = config.MAX_PLUGIN_URL_CHARS  # a plugin repository's address, as config allows
 PAIR = 2  # a commit and when it was first seen
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -68,6 +71,22 @@ def _seen(raw: object) -> list[tuple[str, float]] | None:
     return found
 
 
+def _fill(heads: Heads, url: str, row: object) -> bool:
+    """Add the stored row of `url` to `heads`; return whether it has the expected shape."""
+    if not isinstance(row, dict):
+        return False
+    fields = cast("dict[str, object]", row)
+    seen, accepted = _seen(fields.get("seen")), _commits(fields.get("accepted"))
+    told = _seen([fields["held"]]) if "held" in fields else []
+    if seen is None or accepted is None or told is None:
+        return False
+    heads.seen[url] = seen[-MAX_PER_URL:]
+    heads.accepted[url] = accepted[-MAX_PER_URL:]
+    if told:
+        heads.held[url] = told[0]
+    return True
+
+
 @dataclass(slots=True)
 class Heads:
     """The heads seen and accepted, by repository address."""
@@ -76,6 +95,9 @@ class Heads:
         default_factory=dict[str, list[tuple[str, float]]]
     )
     accepted: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
+    # What the last update said about a held repository (its newest commit and when one may be
+    # used), so a poll that finds the same thing is not audited again.
+    held: dict[str, tuple[str, float]] = field(default_factory=dict[str, tuple[str, float]])
     changed: bool = False
 
     @classmethod
@@ -85,33 +107,39 @@ class Heads:
             raw = json.loads(text)
         except ValueError:
             return cls()
-        if not isinstance(raw, dict):
-            return cls()
-        table = cast("dict[str, Any]", raw).get("urls")
+        table = cast("dict[str, Any]", raw).get("urls") if isinstance(raw, dict) else None
         if not isinstance(table, dict) or len(cast("dict[str, Any]", table)) > MAX_URLS:
             return cls()
         heads = cls()
         for url, row in cast("dict[object, object]", table).items():
-            if not isinstance(url, str) or len(url) > MAX_ADDRESS or not isinstance(row, dict):
+            if not isinstance(url, str) or len(url) > MAX_ADDRESS or not _fill(heads, url, row):
                 return cls()
-            fields = cast("dict[str, object]", row)
-            seen, accepted = _seen(fields.get("seen")), _commits(fields.get("accepted"))
-            if seen is None or accepted is None:
-                return cls()
-            heads.seen[url] = seen[-MAX_PER_URL:]
-            heads.accepted[url] = accepted[-MAX_PER_URL:]
         return heads
 
     def text(self) -> str:
         """Return the file's text."""
-        urls = {
-            url: {"seen": [[c, t] for c, t in seen], "accepted": self.accepted.get(url, [])}
-            for url, seen in self.seen.items()
-        }
+        urls: dict[str, dict[str, object]] = {}
+        for url, seen in self.seen.items():
+            row: dict[str, object] = {
+                "seen": [[c, t] for c, t in seen],
+                "accepted": self.accepted.get(url, []),
+            }
+            if url in self.held:
+                row["held"] = list(self.held[url])
+            urls[url] = row
         return json.dumps({"urls": urls}, indent=1) + "\n"
 
     def see(self, url: str, commit: str, now: float) -> None:
-        """Record `commit` as seen at `now`; one seen before keeps its first time."""
+        """Record `commit` as seen at `now`; one seen before keeps its first time.
+
+        An address too long to keep is not recorded (it is logged), so one cannot make the whole
+        record unreadable; its repository is then never moved on.
+        """
+        if len(url) > MAX_ADDRESS:
+            log.warning(
+                "a plugin repository address of %d characters is too long to record", len(url)
+            )
+            return
         rows = self.seen.setdefault(url, [])
         if all(known != commit for known, _ in rows):
             rows.append((commit, now))
@@ -125,6 +153,8 @@ class Heads:
     def accept(self, url: str, commit: str, now: float) -> None:
         """Record that the owner accepted `commit`: the next update takes it at once."""
         self.see(url, commit, now)
+        if url not in self.seen:
+            return
         rows = self.accepted.setdefault(url, [])
         if commit not in rows:
             rows.append(commit)
@@ -145,16 +175,33 @@ class Heads:
             return max(ready)[1], 0.0
         return "", min((when for when, _ in pending), default=now) + wait_s
 
+    def announce(self, url: str, commit: str, until: float) -> bool:
+        """Note that `commit` is held until `until`; return whether that is news."""
+        if self.held.get(url) == (commit, until):
+            return False
+        self.held[url] = (commit, until)
+        self.changed = True
+        return True
+
     def moved(self, url: str, commit: str) -> None:
         """Forget `commit` and every head seen no later than it: they are used or passed over."""
         when = self.first_seen(url, commit)
         if when is not None:
             self.seen[url] = [(c, t) for c, t in self.seen[url] if t > when]
         self.accepted[url] = [c for c in self.accepted.get(url, []) if c != commit]
+        self.held.pop(url, None)
+        self.changed = True
+
+    def drop(self, url: str, commit: str) -> None:
+        """Forget `commit` alone: it is no longer on the repository's branch."""
+        self.seen[url] = [(c, t) for c, t in self.seen.get(url, []) if c != commit]
+        self.accepted[url] = [c for c in self.accepted.get(url, []) if c != commit]
+        self.held.pop(url, None)
         self.changed = True
 
     def clear(self, url: str) -> None:
         """Forget what was seen of `url`: its head is the installed commit, so nothing waits."""
+        self.held.pop(url, None)
         if self.seen.pop(url, None) or self.accepted.pop(url, None):
             self.changed = True
 

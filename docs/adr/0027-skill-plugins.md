@@ -105,13 +105,23 @@ instructions at the next update without a delay or a look.
   installed yet) is not held, since there is no earlier text to keep using.
 - **Review.** `jarvis plugins review [NAME]` clones the waiting commit beside the installed copy, shows the
   changes to the skill files only (`skills/<name>/SKILL.md`, the files the loader reads) with the names of
-  the other files that changed, and removes the clone. What it shows is cleaned of control characters, never
-  run and never given to the model. `--accept` records that commit as accepted, so the next
-  `jarvis plugins update` or `jarvis update --apply` takes it at once; it is audited as `accepted` and covers
-  that commit only.
+  the other files that changed, and removes the clone. It also shows the marketplace file's changes and the
+  plugin repositories the new file names that the installed one did not. What it shows is cleaned of control
+  and invisible characters, is shown as text whatever the repository's own file attributes say (`git diff
+  --text`), and is never run or given to the model. `jarvis plugins review NAME --accept COMMIT` records
+  that commit as accepted, so the next `jarvis plugins update` or `jarvis update --apply` takes it at once;
+  it is audited as `accepted`. It names one repository and the first 12 or more characters of the commit the
+  owner read about, so it covers that commit only, and it is refused when the changes were too long to be
+  shown in full (the wait still applies).
+- **On the branch.** The commit moved to must be the newest commit of the clone or an ancestor of it (among
+  the newest 100). One that was force-pushed away is forgotten and audited as `dropped`, and the next ready
+  commit is tried, so a commit that was seen and then replaced is never installed.
 - **Audit.** Every `updated` event names the files that changed between the two commits (up to 100 names and
-  the total) and, separately, which of them are skill files.
+  the total), separately which of them are skill files, and the plugin repositories its marketplace newly
+  names. A held commit is audited when its newest commit or the time it may be used changes, not at every
+  check.
 - **What stays the same.** Only enabled plugins are fetched, every operation still passes the policy in code,
-  and the ancestry check and size limits are as before. A marketplace file that changes where a plugin
-  comes from is held with the rest of its repository, but a plugin repository it newly points at is a first
-  download and is not held.
+  and the ancestry check and size limits are as before. **A gap:** a marketplace file that changes where a
+  plugin comes from is held with the rest of its repository, but a plugin repository it newly points at is a
+  first download and is not held. The review shows the new address and the update audits it
+  (`new_sources`), so it is visible, not prevented.
