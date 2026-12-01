@@ -357,7 +357,7 @@ class T3Push:
 
 
 def _tags_file() -> Path:
-    return paths.state_dir() / "t3-pushed.json"
+    return paths.t3_pushed_file()
 
 
 def _claim(tag: str) -> bool:

@@ -134,6 +134,30 @@ def prune(store: Path) -> None:
         log.warning("stale temp files could not be removed: %s", exc)
 
 
+def expire(store: Path, cutoff: float) -> int:
+    """Delete the sessions in `store` whose meta file was last written before `cutoff`.
+
+    Return how many went; a file that cannot be deleted is logged and left. A session is written
+    after each reply, so one that is still used is never this old.
+    """
+    metas = [p for p in store.glob("jarvis-*.json") if SESSION_ID.fullmatch(p.stem)]
+    return sum(_expired(store, meta, cutoff) for meta in metas)
+
+
+def _expired(store: Path, meta: Path, cutoff: float) -> bool:
+    """Delete the session whose meta file is `meta` when it is older than `cutoff`."""
+    try:
+        if meta.stat().st_mtime >= cutoff:
+            return False
+        forget_session(store, meta.stem)
+    except FileNotFoundError:  # another process deleted it first
+        return False
+    except OSError as exc:
+        log.warning("the old session %s could not be deleted: %s", meta.stem, exc)
+        return False
+    return True
+
+
 def _remove_temps(store: Path, older_than_s: float | None) -> None:
     """Delete the temp files `write_atomic` left in `store`, all or those older than `older_than_s`.
 

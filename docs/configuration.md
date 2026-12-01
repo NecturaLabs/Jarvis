@@ -40,7 +40,7 @@ Jarvis uses are left out at every level; their warnings and errors still show.
 Jarvis reads the file when a command starts, so `jarvis ask`, `status`, `unload` and `doctor` always see the
 current file. The running voice service reads it once, when it starts.
 
-- `audio`, `persona`, `boundaries`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
+- `audio`, `persona`, `boundaries`, `privacy`, `spotify`, `model`, `clock`, `weather`, `research`, `files` and `sing` keys:
   run `jarvis restart`.
 - `strata` keys: run `jarvis restart`. It writes Strata's profile and unit from the config, restarts
   Strata when either changed since Strata started, and otherwise leaves a running Strata, and its loaded
@@ -1142,6 +1142,15 @@ and so do the operations that send words off the PC (`web_search`, `reddit_searc
 `time_now` for a named place), so a file's contents cannot leave in a search without you seeing it.
 With `boundaries.bypass_consent` on (the default) none of these questions is asked, which is why the
 hidden files under home stay shut unless you open them.
+
+## `[privacy]`: what is kept, and for how long
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the typed history, the shown pictures and the output recordings. Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
+| `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
+
+`jarvis forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
 ## `[boundaries]`: whether Jarvis asks first
 

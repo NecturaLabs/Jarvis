@@ -6,7 +6,7 @@ resumed one still treats outside text as data); `<id>.log.jsonl`, the full log o
 events (requests, steps, results, replies, each with its time), one line each, added to at every
 save and never rewritten; and `<id>.json`, its name, when it started and was last written, and how
 many requests it holds, which is all that listing and the cap read. Only the newest `keep`
-conversations are kept.
+conversations are kept, and none that was last written more than `keep_days` days ago (`expire`).
 
 A conversation is written only once something happened in it: a request, or a change to one
 already in the archive. A chat that opens with the conversation it remembers and closes again
@@ -21,7 +21,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from jarvis.acpstore import ForgetError
@@ -91,24 +91,35 @@ class ChatArchive:
     holds the archive's lock.
     """
 
-    def __init__(self, folder: Path, keep: int) -> None:
-        """Keep at most `keep` conversations in `folder`."""
+    def __init__(
+        self,
+        folder: Path,
+        keep: int,
+        *,
+        keep_days: int = 0,
+        clock: Callable[[], datetime] = _now,
+    ) -> None:
+        """Keep at most `keep` conversations in `folder`, none older than `keep_days` (0: any age).
+
+        `clock` says what time it is, for the times written and for what has expired.
+        """
         super().__init__()
         self._folder = folder
         self._keep = keep
+        self._keep_days = keep_days
+        self._clock = clock
         self._lock = threading.Lock()
         self.current = self._new_id()
         self._unwritten: list[dict[str, object]] = []  # log entries not yet in its file
         self._requests = 0
         self._name = ""
         self._named = False
-        self._created = _now()
+        self._created = self._clock()
         self._kept = False  # the current conversation is in the archive already
         self._changed = False  # something happened in it since it was last written
 
-    @staticmethod
-    def _new_id() -> str:
-        return f"{_now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+    def _new_id(self) -> str:
+        return f"{self._clock():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
     def _meta(self, conversation_id: str) -> Path:
         return self._folder / f"{conversation_id}.json"
@@ -189,7 +200,7 @@ class ChatArchive:
             "name": self.name,
             "named": self._named,
             "created": self._created.isoformat(),
-            "updated": _now().isoformat(),
+            "updated": self._clock().isoformat(),
             "requests": self._requests,
         }
         write_atomic(self._meta(self.current), json.dumps(data, ensure_ascii=False), mode=0o600)
@@ -205,7 +216,7 @@ class ChatArchive:
         self._requests = 0
         self._name = ""
         self._named = False
-        self._created = _now()
+        self._created = self._clock()
         self._kept = self._changed = False
 
     def _read(self, conversation_id: str) -> dict[str, object] | None:
@@ -290,7 +301,7 @@ class ChatArchive:
             try:
                 self._created = datetime.fromisoformat(str(data.get("created")))
             except ValueError:
-                self._created = _now()
+                self._created = self._clock()
             self._kept, self._changed = True, False
             return True
 
@@ -327,12 +338,51 @@ class ChatArchive:
             self._begin()
             return gone
 
+    def expire(self) -> int:
+        """Delete the conversations last written more than `keep_days` ago; return how many.
+
+        The conversation being written stays. A copy set aside because it could not be read
+        (`<file>.unreadable-<time>`) goes once it is that old by the time its file says.
+        With no `keep_days` nothing is deleted.
+        """
+        with self._lock:
+            return self._expire(self._listed())
+
+    def _expire(self, listed: list[Archived]) -> int:
+        """Delete the listed conversations (and set-aside copies) past `keep_days`."""
+        if not self._keep_days or not self._folder.is_dir():
+            return 0
+        now = self._clock()
+        cutoff = now - timedelta(days=self._keep_days)
+        gone = 0
+        for old in listed:
+            if old.updated < cutoff and old.id != self.current:
+                self._delete(old.id)
+                gone += 1
+        for path in self._folder.glob(f"*.json{UNREADABLE}*"):
+            with contextlib.suppress(OSError):
+                aged = now - datetime.fromtimestamp(path.stat().st_mtime, UTC)
+                if aged > timedelta(days=self._keep_days):
+                    path.unlink(missing_ok=True)
+        return gone
+
+    def _delete(self, conversation_id: str) -> None:
+        for path in (
+            self._meta(conversation_id),
+            self._memory(conversation_id),
+            self._log(conversation_id),
+        ):
+            path.unlink(missing_ok=True)
+
     def _prune(self) -> None:
-        """Delete the conversations past the cap, and files a cut-short write left unlisted."""
+        """Delete the conversations past the cap or the days kept, and unlisted files.
+
+        A write cut short leaves the unlisted files.
+        """
         listed = self._listed()
         for old in listed[self._keep :]:
-            for path in (self._meta(old.id), self._memory(old.id), self._log(old.id)):
-                path.unlink(missing_ok=True)
+            self._delete(old.id)
+        self._expire(listed[: self._keep])
         known = {kept.id for kept in listed} | {self.current}
         old_enough = time.time() - ORPHAN_AFTER_S  # another window may be writing its own now
         for suffix in (MEMORY_SUFFIX, LOG_SUFFIX):

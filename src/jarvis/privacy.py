@@ -1,16 +1,29 @@
-"""What Jarvis keeps about the owner: who can read it, and for how long."""
+"""What Jarvis keeps about the owner: who can read it, for how long, and how to delete it all."""
 
 import contextlib
+import logging
+import os
 import shlex
+import shutil
 import stat
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from jarvis import paths
+from jarvis import acpstore, paths
+from jarvis.audit import GENERATIONS, AuditLog
+from jarvis.session import Session
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
+    from jarvis.config import PrivacyConfig
+
+log = logging.getLogger(__name__)
+
 GROUP_AND_OTHERS = 0o077
+FORGET_PHRASE = "forget everything"  # what the owner types to confirm `jarvis forget --everything`
 
 
 def _mode(path: Path) -> int | None:
@@ -68,3 +81,170 @@ def doctor_check() -> tuple[bool, str, str]:
     shown = ", ".join(f"{place} ({_mode(place) or 0:04o})" for place in found)
     fix = "chmod go-rwx " + " ".join(shlex.quote(str(place)) for place in found)
     return False, f"other users can read {shown}", fix
+
+
+def _expire_files(files: Iterable[Path], cutoff: float) -> int:
+    """Delete the regular files last written before `cutoff` (epoch seconds); return how many."""
+    gone = 0
+    for path in files:
+        try:
+            status = path.lstat()
+            if stat.S_ISREG(status.st_mode) and status.st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                gone += 1
+        except OSError as exc:
+            log.warning("%s is past the days kept and could not be deleted: %s", path, exc)
+    return gone
+
+
+def _folder(path: Path) -> list[Path]:
+    """Return what is in the folder at `path`, nothing when it is not there."""
+    try:
+        return list(path.iterdir())
+    except OSError:
+        return []
+
+
+def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
+    """Delete what Jarvis kept for over `privacy.keep_days` days (0: all stays); return how many.
+
+    That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
+    kept sessions, the shared and the chat's own conversation file, the typed history, the shown
+    pictures and the output recordings, each by when it was last written. Notes, reminders,
+    the persona and the settings are kept until the owner removes them. It runs when Jarvis
+    starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
+    raised: what cannot be deleted is logged and left. `now` is the time to count from.
+    """
+    if not privacy.keep_days:
+        return 0
+    from jarvis.chat.archive import ChatArchive  # ruff: ignore[import-outside-top-level] - the chat package stays unloaded until a start applies the days kept
+
+    when = now or datetime.now(UTC)
+    cutoff = (when - timedelta(days=privacy.keep_days)).timestamp()
+
+    def clock() -> datetime:
+        return when
+
+    gone = 0
+    AuditLog(paths.audit_file(), privacy=privacy, clock=clock).expire()
+    steps: tuple[Callable[[], int], ...] = (
+        lambda: ChatArchive(
+            paths.chat_archive_dir(), 0, keep_days=privacy.keep_days, clock=clock
+        ).expire(),
+        lambda: acpstore.expire(paths.acp_sessions_dir(), cutoff),
+        lambda: Session(paths.conversation_file(), "voice").expire(cutoff),
+        lambda: _expire_files([paths.chat_conversation_file(), paths.chat_history_file()], cutoff),
+        lambda: _expire_files(_folder(paths.chat_pictures_dir()), cutoff),
+        lambda: _expire_files(_folder(paths.recordings_dir()), cutoff),
+    )
+    for step in steps:
+        try:
+            gone += step()
+        except OSError:
+            log.warning("old files could not be deleted", exc_info=True)
+    if gone:
+        log.info("deleted %d kept items older than %d days", gone, privacy.keep_days)
+    return gone
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """One kind of thing Jarvis keeps about the owner, where it is, and how forgetting treats it."""
+
+    what: str
+    places: tuple[Path, ...]
+    truncate: bool = False  # a log a running program has open: emptied, not removed
+
+
+def _with_lock(path: Path) -> tuple[Path, Path]:
+    return path, path.with_name(f"{path.name}.lock")
+
+
+def kept() -> list[Kept]:
+    """Return everything `forget` deletes: what Jarvis keeps about the owner, by kind.
+
+    Left out are the owner's config, the model and voice files, Strata's key and the install, which
+    Jarvis cannot work without, the workspace and files made for the owner, and any copy the
+    owner exported (`jarvis archive`, the chat's export).
+    """
+    audit = paths.audit_file()
+    return [
+        Kept(
+            "the audit log",
+            (audit, *(audit.with_name(f"{audit.name}.{n}") for n in range(1, GENERATIONS + 1))),
+        ),
+        Kept(
+            "the conversation, shared by voice and chat",
+            (
+                *_with_lock(paths.conversation_file()),
+                paths.chat_conversation_file(),
+                paths.shared_turns_file(),
+            ),
+        ),
+        Kept("the chat archive", (paths.chat_archive_dir(),)),
+        Kept("T3 Code sessions", (paths.acp_sessions_dir(),)),
+        Kept(
+            "what you typed in the chat, and the pictures it showed",
+            (paths.chat_history_file(), paths.chat_pictures_dir()),
+        ),
+        Kept("output recordings", (paths.recordings_dir(),)),
+        Kept(
+            "notes, reminders and the style you asked for",
+            (
+                *_with_lock(paths.notes_file()),
+                *_with_lock(paths.schedule_file()),
+                paths.persona_file(),
+            ),
+        ),
+        Kept(
+            "lists of what Jarvis did",
+            (
+                paths.workspace_ledger_file(),
+                paths.actions_file(),
+                paths.audio_authority_file(),
+                paths.t3_pushed_file(),
+            ),
+        ),
+        Kept("your Spotify login", _with_lock(paths.spotify_token_file())),
+        Kept("the model server's log", (paths.strata_log_file(),), truncate=True),
+    ]
+
+
+def present(items: Iterable[Kept] | None = None) -> list[Kept]:
+    """Return `kept()` with the places that are not there left out, and the kinds with none."""
+    found = [
+        Kept(
+            item.what, tuple(p for p in item.places if p.exists() or p.is_symlink()), item.truncate
+        )
+        for item in (kept() if items is None else items)
+    ]
+    return [item for item in found if item.places]
+
+
+def forget_everything() -> tuple[list[str], list[str]]:
+    """Delete everything `kept` lists; return what was deleted and what could not be.
+
+    A folder goes with what is in it, a link is removed and never followed. A log a running
+    program may have open is emptied in place. Every kind is tried even when one fails.
+    """
+    deleted: list[str] = []
+    failed: list[str] = []
+    for item in present():
+        try:
+            for place in item.places:
+                _delete(place, truncate=item.truncate)
+        except OSError as exc:
+            failed.append(f"{item.what}: {exc}")
+        else:
+            deleted.append(item.what)
+    return deleted, failed
+
+
+def _delete(path: Path, *, truncate: bool) -> None:
+    if path.is_symlink() or path.is_file():
+        if truncate and not path.is_symlink():
+            os.truncate(path, 0)
+        else:
+            path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path)

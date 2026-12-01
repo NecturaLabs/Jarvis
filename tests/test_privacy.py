@@ -1,14 +1,19 @@
 """Who can read what Jarvis keeps: the places that must be private, and the doctor's check."""
 
+import json
+import logging
+import os
 import stat
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from jarvis import config, paths, privacy
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from jarvis.audit import AuditLog
+from jarvis.chat.archive import ChatArchive
+from jarvis.config import PrivacyConfig
+from jarvis.memory import Conversation, Turn
 
 
 def _mode(path: Path) -> int:
@@ -147,3 +152,278 @@ def test_the_doctor_check_passes_for_what_a_save_writes() -> None:
         "config folder, state folder and model log are private",
         "",
     )
+
+
+# --- how long it is kept ----------------------------------------------------------------------
+
+DAY = 86400.0
+NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def _age(path: Path, days: float) -> None:
+    """Make `path` look last written `days` before `NOW`."""
+    then = (NOW - timedelta(days=days)).timestamp()
+    os.utime(path, (then, then))
+
+
+def _file(path: Path, days: float, text: str = "x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    _age(path, days)
+    return path
+
+
+def _archived(name: str, days: float) -> None:
+    """A chat conversation last written `days` before `NOW`."""
+    clock = NOW - timedelta(days=days)
+    archive = ChatArchive(paths.chat_archive_dir(), 50, clock=lambda: clock)
+    archive.record({"event": "request", "text": name})
+    memory = Conversation(budget=1000)
+    memory.add(Turn(name, "An answer.", "", "", 1.0))
+    archive.save(memory)
+
+
+def _kept_state() -> dict[str, Path]:
+    """One old and one recent copy of everything that expires, and what never does."""
+    acp = paths.acp_sessions_dir()
+    state = paths.state_dir()
+    made = {
+        "old session": _file(acp / "jarvis-0123456789ab.json", 40),
+        "old session memory": _file(acp / "jarvis-0123456789ab.chat.memory.json", 40),
+        "new session": _file(acp / "jarvis-ba9876543210.json", 10),
+        "old conversation": _file(paths.conversation_file(), 40),
+        "old chat conversation": _file(paths.chat_conversation_file(), 40),
+        "old history": _file(paths.chat_history_file(), 40),
+        "old picture": _file(paths.chat_pictures_dir() / "a.png", 40),
+        "new picture": _file(paths.chat_pictures_dir() / "b.png", 10),
+        "old recording": _file(paths.recordings_dir() / "output-1.wav", 40),
+        "new recording": _file(paths.recordings_dir() / "output-2.wav", 10),
+        "notes": _file(paths.notes_file(), 400),
+        "schedule": _file(paths.schedule_file(), 400),
+        "persona": _file(paths.persona_file(), 400),
+        "token": _file(paths.spotify_token_file(), 400),
+        "key": _file(state / "strata.env", 400),
+    }
+    _archived("old chat", 40)
+    _archived("new chat", 10)
+    return made
+
+
+def _chats() -> list[str]:
+    return sorted(a.name for a in ChatArchive(paths.chat_archive_dir(), 50).listed())
+
+
+def test_what_is_older_than_the_days_kept_is_deleted_and_the_rest_stays() -> None:
+    made = _kept_state()
+
+    gone = privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    assert (
+        gone == 7
+    )  # a chat, a session, the two conversation files, the history, a picture, a recording
+    for name, path in made.items():
+        assert path.exists() is not name.startswith("old"), name
+    assert _chats() == ["new chat"]
+
+
+def test_notes_reminders_the_persona_and_logins_are_never_expired() -> None:
+    made = _kept_state()
+
+    privacy.expire_kept(PrivacyConfig(keep_days=1), now=NOW)
+
+    for name in ("notes", "schedule", "persona", "token", "key"):
+        assert made[name].exists(), name
+
+
+def test_no_days_kept_keeps_everything() -> None:
+    made = _kept_state()
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=0), now=NOW) == 0
+
+    assert all(path.exists() for path in made.values())
+    assert _chats() == ["new chat", "old chat"]
+
+
+def test_a_file_goes_once_it_is_a_second_older_than_the_days_kept() -> None:
+    history = _file(paths.chat_history_file(), 30)  # exactly 30 days old at NOW
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 0
+    assert history.exists()
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW + timedelta(seconds=1)) == 1
+    assert not history.exists()
+
+
+def test_the_audit_log_loses_its_old_events_with_the_rest() -> None:
+    clock = [NOW - timedelta(days=40)]
+    writer = AuditLog(paths.audit_file(), max_bytes=1, clock=lambda: clock[0])
+    writer.record("request", text="old")
+    clock[0] = NOW - timedelta(days=5)
+    writer.record("request", text="recent")
+
+    privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    kept = [
+        json.loads(line)["text"]
+        for log in sorted(paths.state_dir().glob("audit.jsonl*"))
+        for line in log.read_text(encoding="ascii").splitlines()
+    ]
+    assert kept == ["recent"]
+
+
+def test_nothing_is_made_by_expiring_when_nothing_is_kept() -> None:
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 0
+
+    assert not paths.state_dir().exists()
+
+
+def test_a_file_that_cannot_be_deleted_is_logged_and_the_rest_still_expire(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    stuck = _file(paths.chat_pictures_dir() / "a.png", 40)
+    other = _file(paths.chat_pictures_dir() / "b.png", 40)
+    real = Path.unlink
+
+    def refuse(self: Path, *, missing_ok: bool = False) -> None:
+        if self == stuck:
+            msg = "denied"
+            raise PermissionError(msg)
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    with caplog.at_level(logging.WARNING):
+        gone = privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    assert gone == 1
+    assert stuck.exists()
+    assert not other.exists()
+    assert "could not be deleted" in caplog.text
+
+
+def test_a_link_in_a_kept_folder_is_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "mine.wav"
+    outside.write_text("mine", encoding="utf-8")
+    _age(outside, 400)
+    folder = paths.recordings_dir()
+    folder.mkdir(parents=True)
+    (folder / "link.wav").symlink_to(outside)
+
+    privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    assert outside.exists()
+
+
+# --- forgetting it all ------------------------------------------------------------------------
+
+
+def _everything_kept() -> dict[str, Path]:
+    """Everything `forget` deletes, and what it never touches."""
+    state = paths.state_dir()
+    audit = paths.audit_file()
+    deleted = {
+        "audit": _file(audit, 1),
+        "older audit": _file(audit.with_name("audit.jsonl.3"), 1),
+        "conversation": _file(paths.conversation_file(), 1),
+        "conversation lock": _file(state / "conversation.json.lock", 1, ""),
+        "chat conversation": _file(paths.chat_conversation_file(), 1),
+        "archive": _file(paths.chat_archive_dir() / "x.json", 1),
+        "session": _file(paths.acp_sessions_dir() / "jarvis-0123456789ab.json", 1),
+        "history": _file(paths.chat_history_file(), 1),
+        "picture": _file(paths.chat_pictures_dir() / "a.png", 1),
+        "recording": _file(paths.recordings_dir() / "output-1.wav", 1),
+        "notes": _file(paths.notes_file(), 1),
+        "schedule": _file(paths.schedule_file(), 1),
+        "persona": _file(paths.persona_file(), 1),
+        "ledger": _file(paths.workspace_ledger_file(), 1),
+        "actions": _file(paths.actions_file(), 1),
+        "authority": _file(paths.audio_authority_file(), 1),
+        "pushed": _file(paths.t3_pushed_file(), 1),
+        "spotify": _file(paths.spotify_token_file(), 1),
+    }
+    kept = {
+        "config": _file(paths.config_file(), 1),
+        "key": _file(state / "strata.env", 1),
+        "push key": _file(state / "t3-push.key", 1),
+        "mode": _file(state / "mode.json", 1),
+        "expert profile": _file(state / "strata-expert-profile-m.bin", 1),
+    }
+    return {**{f"deleted {name}": path for name, path in deleted.items()}, **kept}
+
+
+def test_forgetting_deletes_what_is_kept_about_the_owner_and_nothing_else(
+    tmp_path: Path,
+) -> None:
+    made = _everything_kept()
+    models = _file(tmp_path / "data" / "models" / "voice.onnx", 1)
+    mine = _file(tmp_path / "home" / "Documents" / "Jarvis" / "note.txt", 1)
+
+    deleted, failed = privacy.forget_everything()
+
+    assert failed == []
+    assert "the audit log" in deleted
+    for name, path in made.items():
+        assert path.exists() is not name.startswith("deleted"), name
+    assert models.exists()
+    assert mine.exists()
+    for folder in (
+        paths.chat_archive_dir(),
+        paths.acp_sessions_dir(),
+        paths.chat_pictures_dir(),
+        paths.recordings_dir(),
+    ):
+        assert not folder.exists()
+
+
+def test_forgetting_empties_the_model_log_in_place_so_a_running_server_keeps_writing_it() -> None:
+    log = _file(paths.strata_log_file(), 1, "what it was asked\n")
+    inode = log.stat().st_ino
+    log.chmod(0o600)
+
+    deleted, _failed = privacy.forget_everything()
+
+    assert deleted == ["the model server's log"]
+    assert (log.stat().st_ino, log.stat().st_size) == (inode, 0)
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+
+
+def test_forgetting_removes_a_link_and_never_follows_it(tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "mine.txt").write_text("mine", encoding="utf-8")
+    paths.chat_archive_dir().parent.mkdir(parents=True)
+    paths.chat_archive_dir().symlink_to(outside)
+
+    privacy.forget_everything()
+
+    assert not paths.chat_archive_dir().is_symlink()
+    assert (outside / "mine.txt").exists()
+
+
+def test_a_kind_that_cannot_be_deleted_is_reported_and_the_others_still_go(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = _everything_kept()
+
+    def refuse(_path: object) -> None:
+        msg = "busy"
+        raise OSError(msg)
+
+    monkeypatch.setattr(privacy.shutil, "rmtree", refuse)
+
+    deleted, failed = privacy.forget_everything()
+
+    assert len(failed) == 4  # the archive, the sessions, the pictures and the recordings
+    assert all("busy" in line for line in failed)
+    assert "the audit log" in deleted
+    assert not made["deleted audit"].exists()
+    assert made["deleted archive"].exists()
+
+
+def test_nothing_is_listed_for_what_is_not_there() -> None:
+    assert privacy.present() == []
+    _file(paths.notes_file(), 1)
+
+    (only,) = privacy.present()
+
+    assert only.what == "notes, reminders and the style you asked for"
+    assert only.places == (paths.notes_file(),)

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, override
 
@@ -50,6 +51,7 @@ from jarvis.config import (
     FilesConfig,
     OpClassName,
     PersonaConfig,
+    PrivacyConfig,
     ShellConfig,
     SpotifyConfig,
     StrataConfig,
@@ -1553,3 +1555,48 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
 
     assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
     assert len(json.dumps(schemas)) <= 26_000
+
+
+def test_starting_deletes_what_is_older_than_the_days_kept() -> None:
+    ensure_api_key(strata_key_file())
+    old = paths.recordings_dir() / "output-1.wav"
+    recent = paths.recordings_dir() / "output-2.wav"
+    old.parent.mkdir(parents=True)
+    for path, age_days in ((old, 31), (recent, 29)):
+        path.write_bytes(b"RIFF")
+        then = time.time() - age_days * 86400
+        os.utime(path, (then, then))
+
+    build(Config(spotify=SpotifyConfig(client_id="id"), privacy=PrivacyConfig(keep_days=30)))
+
+    assert not old.exists()
+    assert recent.exists()
+
+
+def test_starting_keeps_everything_when_no_days_are_set() -> None:
+    ensure_api_key(strata_key_file())
+    old = paths.recordings_dir() / "output-1.wav"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"RIFF")
+    then = time.time() - 400 * 86400
+    os.utime(old, (then, then))
+
+    build(Config(spotify=SpotifyConfig(client_id="id"), privacy=PrivacyConfig(keep_days=0)))
+
+    assert old.exists()
+
+
+@pytest.mark.parametrize(("words", "kept"), [("full", True), ("digest", False)])
+def test_the_audit_log_keeps_words_as_the_privacy_setting_says(words: str, *, kept: bool) -> None:
+    ensure_api_key(strata_key_file())
+    config = Config(
+        spotify=SpotifyConfig(client_id="id"),
+        privacy=PrivacyConfig(audit_text=words),  # pyright: ignore[reportArgumentType] - "full" or "digest"
+    )
+
+    jarvis = build(config, via="chat", session="s1")
+    jarvis.audit.record("request", text="remember the milk")
+
+    log = paths.audit_file().read_text(encoding="ascii")
+    assert ("remember the milk" in log) is kept
+    assert ("text_sha256" in log) is not kept

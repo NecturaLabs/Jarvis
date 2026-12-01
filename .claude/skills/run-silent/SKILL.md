@@ -22,6 +22,7 @@ maintainer's PC").
   - `start`, `stop`, `restart` and `unload` act on the services and the loaded model; `pause`, `resume`, `hush` and
     `confirm` act on the running Jarvis (`confirm` allows the action it is waiting on);
   - `run`, `ask`, `chat` and `speech-test` run requests or record the microphone; `spotify-login` opens a browser.
+  - `forget --everything` deletes the owner's logs, conversations, notes and Spotify login.
 
   Agents never run these against the owner's live setup; the owner does. To try one, point `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `consent`, `wake` and

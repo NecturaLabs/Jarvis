@@ -1161,6 +1161,20 @@ class BoundariesConfig(_Section):
     actions_window_s: float = Field(default=600.0, ge=1, le=86400)
 
 
+class PrivacyConfig(_Section):
+    """How long Jarvis keeps what it recorded about you, and how much of your words its log holds.
+
+    `keep_days` is how long the audit log, the conversations, the chat archive, T3 Code's sessions,
+    the shown pictures, the typed history and the output recordings are kept: older ones are
+    deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for ever.
+    Notes, reminders and your settings are kept until you remove them. `audit_text` "full" logs
+    what was said and done in words; "digest" logs only the length and SHA-256 of those words.
+    """
+
+    keep_days: int = Field(default=30, ge=0, le=3650)
+    audit_text: Literal["full", "digest"] = "full"
+
+
 class UpdateConfig(_Section):
     """Which release branch Jarvis follows, and whether its timer may apply updates."""
 
@@ -1299,6 +1313,7 @@ class Config(_Section):
     shell: ShellConfig = Field(default_factory=ShellConfig)
     acp: AcpConfig = Field(default_factory=AcpConfig)
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
 

@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -305,3 +306,119 @@ def test_a_forget_that_fails_part_way_says_how_many_conversations_it_deleted(
         archive.forget()
 
     assert caught.value.gone == 2
+
+
+class _Clock:
+    """A clock the test moves."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def days(self, count: float) -> None:
+        self.now += timedelta(days=count)
+
+
+def _kept_names(archive: ChatArchive) -> list[str]:
+    return sorted(a.name for a in archive.listed())
+
+
+def test_a_conversation_last_written_more_than_the_days_kept_ago_is_deleted(
+    tmp_path: Path,
+) -> None:
+    clock = _Clock()
+    archive = ChatArchive(tmp_path / "a", keep=50, keep_days=30, clock=clock)
+    for name in ("day 0", "day 10", "day 20"):
+        archive.save(_talk(archive, name))
+        archive.start()
+        clock.days(10)  # day 30 now
+    clock.days(5)  # day 35: day 0 is 35 days old, day 10 is 25
+
+    assert archive.expire() == 1
+
+    assert _kept_names(archive) == ["day 10", "day 20"]
+    assert len(list((tmp_path / "a").iterdir())) == 6  # three files for each of the two left
+
+
+def test_a_conversation_goes_once_it_is_a_second_older_than_the_days_kept(
+    tmp_path: Path,
+) -> None:
+    clock = _Clock()
+    archive = ChatArchive(tmp_path / "a", keep=50, keep_days=7, clock=clock)
+    archive.save(_talk(archive, "old"))
+    archive.start()
+
+    clock.days(7)
+    assert archive.expire() == 0
+    clock.now += timedelta(seconds=1)
+
+    assert archive.expire() == 1
+    assert archive.listed() == []
+
+
+def test_the_conversation_being_written_is_never_expired(tmp_path: Path) -> None:
+    clock = _Clock()
+    archive = ChatArchive(tmp_path / "a", keep=50, keep_days=30, clock=clock)
+    archive.save(_talk(archive, "still open"))
+    clock.days(40)  # the window stayed open for 40 days with nothing said
+
+    assert archive.expire() == 0
+    assert _kept_names(archive) == ["still open"]
+    archive.start()
+    assert archive.expire() == 1
+
+
+def test_no_days_kept_expires_nothing(tmp_path: Path) -> None:
+    clock = _Clock()
+    archive = ChatArchive(tmp_path / "a", keep=50, clock=clock)
+    archive.save(_talk(archive, "ancient"))
+    archive.start()
+    clock.days(3650)
+
+    assert archive.expire() == 0
+    assert _kept_names(archive) == ["ancient"]
+
+
+def test_another_process_expires_what_it_did_not_write(tmp_path: Path) -> None:
+    # The voice service and `jarvis ask` apply the days kept when they start, to a folder only
+    # the chat wrote.
+    clock = _Clock()
+    chat = ChatArchive(tmp_path / "a", keep=50, keep_days=30, clock=clock)
+    chat.save(_talk(chat, "from the chat"))
+    clock.days(31)
+
+    assert ChatArchive(tmp_path / "a", keep=50, keep_days=30, clock=clock).expire() == 1
+    assert chat.listed() == []
+    assert list((tmp_path / "a").iterdir()) == []
+
+
+def test_saving_a_conversation_expires_the_old_ones_too(tmp_path: Path) -> None:
+    clock = _Clock()
+    archive = ChatArchive(tmp_path / "a", keep=50, keep_days=30, clock=clock)
+    archive.save(_talk(archive, "old"))
+    archive.start()
+    clock.days(31)
+
+    archive.save(_talk(archive, "new"))
+
+    assert _kept_names(archive) == ["new"]
+
+
+def test_a_copy_set_aside_as_unreadable_expires_by_its_files_age(tmp_path: Path) -> None:
+    clock = _Clock()
+    folder = tmp_path / "a"
+    archive = ChatArchive(folder, keep=50, keep_days=30, clock=clock)
+    archive.save(_talk(archive, "kept"))
+    old, recent = folder / "x.json.unreadable-1", folder / "y.json.unreadable-2"
+    for path, age in ((old, 31), (recent, 29)):
+        path.write_text("{", encoding="utf-8")
+        stamp = (clock.now - timedelta(days=age)).timestamp()
+        os.utime(path, (stamp, stamp))
+
+    archive.expire()
+
+    assert not old.exists()
+    assert recent.exists()

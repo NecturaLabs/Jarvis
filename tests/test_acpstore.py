@@ -161,3 +161,44 @@ def test_a_forget_that_failed_after_deleting_some_keeps_the_new_stamp_and_counts
     assert caught.value.gone == 1
     assert isinstance(caught.value.cause, IsADirectoryError)
     assert acpstore.forgotten_at(store)  # what was deleted stays forgotten
+
+
+def _session(store: Path, session: str, age_s: float) -> None:
+    """A kept session: its meta file `age_s` seconds old, and its conversation file."""
+    for name in (f"{session}.json", f"{session}.chat.memory.json"):
+        _temp(store, name, 0.0)
+    then = time.time() - age_s
+    os.utime(store / f"{session}.json", (then, then))
+
+
+def test_expire_deletes_the_sessions_last_written_before_the_cutoff_and_no_others(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    day = 86400.0
+    _session(store, "jarvis-0123456789ab", 40 * day)
+    _session(store, "jarvis-ba9876543210", 10 * day)
+    (store / "notes.txt").write_text("mine", encoding="utf-8")
+
+    assert acpstore.expire(store, time.time() - 30 * day) == 1
+
+    assert sorted(p.name for p in store.iterdir()) == [
+        "jarvis-ba9876543210.chat.memory.json",
+        "jarvis-ba9876543210.json",
+        "notes.txt",
+    ]
+
+
+def test_expire_leaves_a_session_written_exactly_at_the_cutoff(tmp_path: Path) -> None:
+    store = tmp_path / "acp"
+    store.mkdir()
+    _session(store, "jarvis-0123456789ab", 0.0)
+    cutoff = (store / "jarvis-0123456789ab.json").stat().st_mtime
+
+    assert acpstore.expire(store, cutoff) == 0
+    assert acpstore.expire(store, cutoff + 1) == 1
+
+
+def test_expire_of_a_folder_that_is_not_there_is_nothing(tmp_path: Path) -> None:
+    assert acpstore.expire(tmp_path / "none", time.time()) == 0

@@ -18,7 +18,7 @@ import types
 import wave
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
@@ -28,7 +28,19 @@ import numpy as np
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import __version__, acpstore, app, cli, config, models, modes, paths, services, voices
+from jarvis import (
+    __version__,
+    acpstore,
+    app,
+    cli,
+    config,
+    models,
+    modes,
+    paths,
+    privacy,
+    services,
+    voices,
+)
 from jarvis import audio as audio_module
 from jarvis import voice as voice_module
 from jarvis.agent import Hooks, Progress
@@ -4658,3 +4670,177 @@ def test_a_command_whose_settings_save_times_out_says_so_without_a_traceback(
 
     assert cli.main(["speed", "1.2"]) == 1
     assert "stayed locked" in capsys.readouterr().err
+
+
+# --- jarvis forget ----------------------------------------------------------------------------
+
+
+def _typed(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    """Answer the confirmation with `answers`, one per question; return the questions asked."""
+    asked: list[str] = []
+    given = iter(answers)
+
+    def fake_input(question: str = "") -> str:
+        asked.append(question)
+        try:
+            return next(given)
+        except StopIteration:
+            raise EOFError from None
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    return asked
+
+
+def _stopped(monkeypatch: pytest.MonkeyPatch, state: str = "inactive") -> None:
+
+    def unit_state(_unit: str) -> str:
+        return state
+
+    monkeypatch.setattr(cli, "_unit_state", unit_state)
+
+
+def _keep_something() -> tuple[Path, Path]:
+    """Make a conversation and a note (what forget deletes) and the config (what it keeps)."""
+    config.save(config.Config())
+    paths.state_dir().mkdir(parents=True, exist_ok=True)
+    paths.conversation_file().write_text("{}", encoding="utf-8")
+    paths.notes_file().write_text("{}", encoding="utf-8")
+    return paths.conversation_file(), paths.config_file()
+
+
+def test_forget_without_saying_what_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        main(["forget"])
+
+    assert refused.value.code == 2
+    assert "--everything" in capsys.readouterr().err
+
+
+def test_forget_lists_what_it_deletes_and_deletes_it_once_the_phrase_is_typed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, configured = _keep_something()
+    _stopped(monkeypatch)
+    asked = _typed(monkeypatch, "  Forget Everything ")
+
+    assert main(["forget", "--everything"]) == 0
+
+    out = capsys.readouterr().out
+    assert asked == ['Type "forget everything" to go on: ']
+    assert "the conversation, shared by voice and chat" in out
+    assert "notes, reminders and the style you asked for" in out
+    assert "the audit log" not in out  # nothing of it is kept, so nothing is listed
+    assert "ok   deleted the conversation, shared by voice and chat" in out
+    assert not conversation.exists()
+    assert not paths.notes_file().exists()
+    assert configured.exists()
+
+
+@pytest.mark.parametrize("typed", ["", "yes", "forget it all", "forget everything now"])
+def test_forget_deletes_nothing_for_any_other_answer(
+    typed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch, typed)
+
+    assert main(["forget", "--everything"]) == 1
+
+    assert "Nothing was deleted." in capsys.readouterr().out
+    assert conversation.exists()
+    assert paths.notes_file().exists()
+
+
+def test_forget_deletes_nothing_when_nobody_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch)  # the input ends
+
+    assert main(["forget", "--everything"]) == 1
+
+    assert conversation.exists()
+
+
+@pytest.mark.parametrize("state", ["active", "activating", "reloading"])
+def test_forget_is_refused_while_jarvis_runs_and_deletes_nothing(
+    state: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch, state)
+    asked = _typed(monkeypatch, "forget everything")
+
+    assert main(["forget", "--everything"]) == 2
+
+    assert "stop Jarvis first" in capsys.readouterr().err
+    assert asked == []
+    assert conversation.exists()
+
+
+def test_forget_is_refused_while_a_chat_window_is_open(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conversation, _ = _keep_something()
+    _stopped(monkeypatch)
+    asked = _typed(monkeypatch, "forget everything")
+    lock = cli.chat_window_lock()
+    assert lock is not None
+
+    try:
+        assert main(["forget", "--everything"]) == 2
+    finally:
+        os.close(lock)
+
+    assert "close the chat window" in capsys.readouterr().err
+    assert asked == []
+    assert conversation.exists()
+
+
+def test_forget_says_so_when_nothing_is_kept(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stopped(monkeypatch)
+    asked = _typed(monkeypatch, "forget everything")
+
+    assert main(["forget", "--everything"]) == 0
+
+    assert "Nothing is kept" in capsys.readouterr().out
+    assert asked == []
+
+
+def test_forget_fails_and_says_what_it_could_not_delete(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _keep_something()
+    _stopped(monkeypatch)
+    _typed(monkeypatch, "forget everything")
+    monkeypatch.setattr(
+        privacy,
+        "forget_everything",
+        lambda: (["the audit log"], ["the chat archive: busy"]),
+    )
+
+    assert main(["forget", "--everything"]) == 1
+
+    out = capsys.readouterr().out
+    assert "ok   deleted the audit log" in out
+    assert "FAIL could not delete the chat archive: busy" in out
+
+
+def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_saves() -> None:
+    long_ago = datetime.now(UTC) - timedelta(days=40)
+    old = ChatArchive(paths.chat_archive_dir(), 50, clock=lambda: long_ago)
+    old.record({"event": "request", "text": "old talk"})
+    memory = Conversation(budget=1000)
+    memory.add(Turn("old talk", "An answer.", "", "", 1.0))
+    old.save(memory)
+    archive = cli._chat_archive(50, 30)  # pyright: ignore[reportPrivateUsage] - the chat's archive, as the window opens it
+    assert archive is not None
+
+    archive.record({"event": "request", "text": "new talk"})
+    fresh = Conversation(budget=1000)
+    fresh.add(Turn("new talk", "An answer.", "", "", 1.0))
+    archive.save(fresh)
+
+    assert [a.name for a in archive.listed()] == ["new talk"]

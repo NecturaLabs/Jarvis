@@ -261,6 +261,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
 | `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
+| `jarvis forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
 | `jarvis --version` | Print the version. |
 
 ### Using Jarvis in T3 Code

@@ -1,6 +1,8 @@
 """The audit log: private, one ASCII JSON line per event, bounded, never why a turn fails."""
 
+import contextlib
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -8,11 +10,12 @@ import pathlib
 import stat
 import threading
 import time
-from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, override
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 from jarvis import audit
 from jarvis.audit import AuditLog
+from jarvis.config import PrivacyConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -286,3 +289,259 @@ def test_a_token_is_masked_in_the_file_and_for_a_watcher(tmp_path: Path) -> None
     (entry,) = _lines(path)
     assert entry["ok"] is True
     assert "[redacted]" in str(entry["text"])
+
+
+# --- what the log keeps: how long, and as words or as digests ---------------------------------
+
+
+class _Moving:
+    """A clock the test moves."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **span: float) -> None:
+        self.now += timedelta(**span)
+
+
+def _keep(days: int, words: Literal["full", "digest"] = "full") -> PrivacyConfig:
+    return PrivacyConfig(keep_days=days, audit_text=words)
+
+
+def _texts(path: Path) -> list[object]:
+    return [row.get("text") for row in _lines(path)]
+
+
+def _files(folder: Path) -> list[str]:
+    return sorted(p.name for p in folder.iterdir())
+
+
+def test_the_events_carry_the_clocks_time(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+
+    AuditLog(path, clock=_Moving()).record("request", text="one")
+
+    assert _lines(path)[0]["ts"] == "2026-11-01T12:00:00+00:00"
+
+
+def _spread_over_ten_day_steps(path: Path, clock: _Moving) -> None:
+    """Write `d0`, `d10`, `d20` and `d30`, each its own generation (the cap is one byte)."""
+    log = AuditLog(path, max_bytes=1, clock=clock)
+    for day in (0, 10, 20, 30):
+        log.record("request", text=f"d{day}")
+        clock.advance(days=10)
+    clock.advance(days=-10)  # it is day 30 now
+
+
+def test_expiring_deletes_the_generations_older_than_the_days_kept(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    _spread_over_ten_day_steps(path, clock)
+    clock.advance(days=15)  # day 45: the day 15 events and older are past 30 days
+
+    AuditLog(path, privacy=_keep(30), clock=clock).expire()
+
+    assert _files(tmp_path) == ["audit.jsonl", "audit.jsonl.1"]
+    assert _texts(path) == ["d30"]
+    assert _texts(tmp_path / "audit.jsonl.1") == ["d20"]
+
+
+def test_an_event_goes_once_it_is_older_than_the_days_kept_to_the_second(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    writer = AuditLog(path, clock=clock)
+    writer.record("request", text="edge")
+    clock.advance(seconds=1)
+    writer.record("request", text="after")
+    clock.advance(days=7)  # "edge" is 7 days and 1 second old, "after" exactly 7 days
+
+    AuditLog(path, privacy=_keep(7), clock=clock).expire()
+
+    assert _texts(tmp_path / "audit.jsonl.1") == ["after"]
+    assert not path.exists()
+
+
+def test_a_generation_keeps_its_newer_events_and_loses_the_older(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    writer = AuditLog(path, clock=clock)
+    writer.record("request", text="old")
+    clock.advance(days=20)
+    writer.record("request", text="newer")
+    clock.advance(days=20)  # "old" is 40 days old, "newer" 20
+    path.write_text(path.read_text(encoding="ascii") + "not json\n", encoding="ascii")
+
+    AuditLog(path, privacy=_keep(30), clock=clock).expire()
+
+    moved = tmp_path / "audit.jsonl.1"
+    assert [row.get("text") for row in _lines_skipping_damage(moved)] == ["newer"]
+    assert "not json" in moved.read_text(encoding="ascii")  # an event without a time stays
+    assert stat.S_IMODE(moved.stat().st_mode) == 0o600
+
+
+def _lines_skipping_damage(path: Path) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for line in path.read_text(encoding="ascii").splitlines():
+        with contextlib.suppress(ValueError):
+            rows.append(json.loads(line))
+    return rows
+
+
+def test_a_current_log_with_an_old_first_event_is_moved_aside_not_rewritten(
+    tmp_path: Path,
+) -> None:
+    # A window following the log reads a rewritten file from its start again; a log moved aside
+    # and started anew is what it already knows how to follow.
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    AuditLog(path, clock=clock).record("request", text="old")
+    clock.advance(days=40)
+    AuditLog(path, clock=clock).record("request", text="new")
+
+    AuditLog(path, privacy=_keep(30), clock=clock).expire()
+
+    assert not path.exists()  # the next event starts a new log
+    assert _texts(tmp_path / "audit.jsonl.1") == ["new"]
+
+
+def test_a_current_log_whose_first_event_is_fresh_is_left_alone(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    AuditLog(path, clock=clock).record("request", text="fresh")
+    before = path.stat()
+    clock.advance(days=29)
+
+    AuditLog(path, privacy=_keep(30), clock=clock).expire()
+
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert _files(tmp_path) == ["audit.jsonl"]
+
+
+def test_a_rotation_deletes_the_old_events_too(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, max_bytes=1, privacy=_keep(30), clock=clock)
+    log.record("request", text="a")
+    log.record("request", text="b")  # rotates "a"
+    clock.advance(days=31)
+
+    log.record("request", text="c")  # rotates "b" and finds both older than 30 days
+
+    assert _files(tmp_path) == ["audit.jsonl"]
+    assert _texts(path) == ["c"]
+
+
+def test_zero_days_keeps_every_event_for_ever(tmp_path: Path) -> None:
+    clock = _Moving()
+    path = tmp_path / "audit.jsonl"
+    AuditLog(path, clock=clock).record("request", text="ancient")
+    clock.advance(days=3650)
+
+    AuditLog(path, privacy=_keep(0), clock=clock).expire()
+
+    assert _texts(path) == ["ancient"]
+
+
+def test_expiring_makes_no_log_when_there_is_none(tmp_path: Path) -> None:
+    AuditLog(tmp_path / "state" / "audit.jsonl", privacy=_keep(30), clock=_Moving()).expire()
+
+    assert not (tmp_path / "state").exists()
+
+
+def test_expiring_a_log_that_cannot_be_opened_is_logged_not_raised(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    (tmp_path / "elsewhere").write_text("", encoding="ascii")
+    path.symlink_to(tmp_path / "elsewhere")  # a link is never opened
+
+    with caplog.at_level(logging.WARNING):
+        AuditLog(path, privacy=_keep(30), clock=_Moving()).expire()
+
+    assert "old audit events could not be deleted" in caplog.text
+
+
+def test_words_are_kept_in_full_unless_asked_otherwise(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl", privacy=_keep(30))
+
+    log.record("request", text="play the album", origin="owner_speech")
+
+    assert _lines(tmp_path / "audit.jsonl")[0]["text"] == "play the album"
+
+
+def test_digest_keeps_the_length_and_sha256_of_words_and_nothing_else_of_them(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, privacy=_keep(30, "digest"), tags={"via": "chat"})
+    words = "play the album called Harbor Lights"
+
+    log.record("request", text=words, origin="owner_speech", seconds=1.5)
+    log.record("spoken_before_tool_call", text="One moment", heard="stop it")
+
+    first, second = _lines(path)
+    assert "text" not in first
+    assert first["text_sha256"] == hashlib.sha256(words.encode()).hexdigest()
+    assert first["chars"] == len(words)
+    assert (first["event"], first["origin"], first["seconds"], first["via"]) == (
+        "request",
+        "owner_speech",
+        1.5,
+        "chat",
+    )
+    assert second["heard_sha256"] == hashlib.sha256(b"stop it").hexdigest()
+    assert second["heard_chars"] == len("stop it")
+    assert words not in path.read_text(encoding="ascii")
+    assert "One moment" not in path.read_text(encoding="ascii")
+
+
+def test_digest_keeps_the_strings_in_a_calls_arguments_as_digests(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    digest = {"sha256": "ab" * 32, "chars": 12}  # an argument the operation already hashes
+    log = AuditLog(path, privacy=_keep(30, "digest"))
+
+    log.record(
+        "tool_call",
+        op="web_search",
+        args={"query": "weather", "count": 3, "terms": ["a", "b"], "content": digest},
+        verdict="allow",
+    )
+
+    row = _lines(path)[0]
+    args = cast("dict[str, Any]", row["args"])
+    assert args["query"] == {"sha256": hashlib.sha256(b"weather").hexdigest(), "chars": 7}
+    assert args["count"] == 3
+    assert args["terms"] == [
+        {"sha256": hashlib.sha256(b"a").hexdigest(), "chars": 1},
+        {"sha256": hashlib.sha256(b"b").hexdigest(), "chars": 1},
+    ]
+    assert args["content"] == digest
+    assert (row["op"], row["verdict"]) == ("web_search", "allow")
+
+
+def test_a_watcher_still_gets_the_words_in_digest_mode(tmp_path: Path) -> None:
+    seen: list[dict[str, object]] = []
+    log = AuditLog(tmp_path / "audit.jsonl", privacy=_keep(30, "digest"))
+
+    with log.watching(seen.append):
+        log.record("request", text="pause")
+
+    assert seen[0]["text"] == "pause"
+    assert "pause" not in (tmp_path / "audit.jsonl").read_text(encoding="ascii")
+
+
+def test_a_secret_is_masked_before_it_is_digested() -> None:
+    log = AuditLog(None, privacy=_keep(30, "digest"))
+
+    log.record("request", text="key sk-proj-" + "a1" * 20)
+
+    assert log.events[0]["chars"] != len("key sk-proj-" + "a1" * 20)
+    assert (
+        log.events[0]["text_sha256"]
+        != hashlib.sha256(("key sk-proj-" + "a1" * 20).encode()).hexdigest()
+    )

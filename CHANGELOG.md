@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `privacy.keep_days` (30 days by default; 0 keeps everything) limits how long Jarvis keeps what it recorded: the
+  audit log, the conversations, the chat archive, T3 Code's sessions, the typed history, the shown pictures and
+  the output recordings. Older ones are deleted when Jarvis starts, and the audit log and the chat archive drop
+  them again as they rotate and save. Notes, reminders and settings stay until you remove them.
+- `privacy.audit_text = "digest"` makes the audit log keep only the length and SHA-256 of the words in it, the
+  way what `write_file` writes already is (`"full"`, the default, logs them as before).
+- `jarvis forget --everything` deletes everything Jarvis kept about you (logs, conversations, notes,
+  recordings, your Spotify login) after you type `forget everything`, and leaves your config and the model
+  files. `docs/privacy.md` has a new column, Kept for, for each thing it lists.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
