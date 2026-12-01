@@ -1134,7 +1134,7 @@ class VoiceLoop:
 
         `spoken` is speech that held it, the start of the request; else the wake word's lead.
         """
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         chiming = threading.Thread(target=self._chime, name="jarvis-chime", daemon=True)
         chiming.start()
         started = time.perf_counter()
@@ -1774,7 +1774,7 @@ class VoiceLoop:
             self._mic_wake = None
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
         # change what Whisper hears even at full level over the first words.
@@ -2533,7 +2533,7 @@ class VoiceLoop:
         barge: bool = False,
         prompted: bool = False,
     ) -> None:
-        threading.Thread(target=self._prewarm, daemon=True).start()
+        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
         tap, lead = (tapped, 0) if prompted else _with_lead(pc.wake, tapped)
@@ -2660,7 +2660,9 @@ class VoiceLoop:
         log.info("listening for the wake word")
         if self._pc is not None:
             log.info("also listening to PC audio")
-            threading.Thread(target=self._watch_pc, args=(should_stop,), daemon=True).start()
+            threading.Thread(
+                target=self._watch_pc, args=(should_stop,), name="jarvis-pc-listen", daemon=True
+            ).start()
         while True:
             try:
                 self._listen(should_stop)

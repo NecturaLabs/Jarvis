@@ -25,6 +25,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A test (`tests/test_guards.py`) holds the `reportPrivateUsage` suppressions in `tests/` to a ceiling that only
   falls: it fails when there are more, when there are fewer and the ceiling was not lowered with them, and when a
   file or the project's pyright settings switch the rule off.
+- Every thread and timer Jarvis starts has a name, so a stack dump says what each one does; the same test file
+  fails on one without a name, or on a thread that is neither a daemon nor listed there as always joined.
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a

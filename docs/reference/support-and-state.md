@@ -49,8 +49,8 @@ Threads in the `jarvis run` process:
 | Thread | Does |
 |---|---|
 | Main | `VoiceLoop.run`: mic frames, wake, capture, transcribe, agent, speech, confirmation. One request at a time. |
-| Microphone reader | `Microphone._read`: moves `pw-record` output into a bounded queue. Each PC-audio capture has its own. |
-| PC watcher | `VoiceLoop._watch_pc` captures requests into a first-in, first-out queue for the main thread when `audio.listen_to_pc` is on. Named app streams can submit requests while the loop is busy. The all-output monitor captures when idle to avoid Jarvis's own voice. Frames also go to `PcHearing` for an active listen or recall. |
+| `jarvis-capture-read` | `Microphone._read`: moves `pw-record` output into a bounded queue. The microphone and each PC-audio capture have their own. |
+| `jarvis-pc-listen` | `VoiceLoop._watch_pc` captures requests into a first-in, first-out queue for the main thread when `audio.listen_to_pc` is on. Named app streams can submit requests while the loop is busy. The all-output monitor captures when idle to avoid Jarvis's own voice. Frames also go to `PcHearing` for an active listen or recall. |
 | `jarvis-speech` | `Speaker._work`: synthesizes queued sentences in order and hands them to one `pw-play` while they keep coming. |
 | `jarvis-barge-in` | `VoiceLoop._watch_speech`: reads the mic for the wake word while Jarvis works or speaks, with `audio.barge_in` on. |
 | `jarvis-azure-wake` | `AzureWake._read`: reads the Azure helper's `ready` and `wake` lines. Only with `audio.wake_engine = "azure"`. |
@@ -62,9 +62,9 @@ Threads in the `jarvis run` process:
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
 | `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
-| Short-lived | A model prewarm on each wake (it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime, the "waking up" lines (`jarvis-waking` and a timer). |
+| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime, the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
 
-Every `threading.Thread` Jarvis starts itself, and the waiting-line timer, is a daemon thread, so
+Every thread and timer Jarvis starts with `threading` has a name and is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a
 daemon thread may stop in the middle of its work. Most state files are replaced whole through
 `files.write_atomic` (the private ones too), so a thread cut off mid-write leaves the old file. Two
@@ -73,7 +73,8 @@ cut-off write leaves the old count, or old bytes behind new ones, which the next
 damaged and starts again; and the audit log (`audit.py`) is appended to with one `os.write`, so a
 cut-off append can leave one partial last line. `cmd_run`'s `finally` closes the control socket, the
 Voxtype watcher and the Azure helper explicitly. No lost write has been seen; make a thread
-non-daemon, stopped by an event, only if one is.
+non-daemon, stopped by an event, only if one is. `tests/test_guards.py` fails on a thread without a name,
+and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as always joined.
 
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
