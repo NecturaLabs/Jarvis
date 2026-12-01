@@ -878,7 +878,9 @@ def pc_operations(
     windows = WindowOps() if watching is None else watching.windows
     processes = ProcessOps() if watching is None else watching.processes
     return [
-        *StatsOps(Sampler(), usage=processes.usage).operations(),
+        *StatsOps(
+            Sampler(), usage=processes.usage, unit=config.weather.temperature_unit
+        ).operations(),
         *VolumeOps(_wpctl).operations(),
         *MediaOps(_playerctl).operations(),
         *FileOps(
