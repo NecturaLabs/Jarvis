@@ -32,7 +32,6 @@ from jarvis.memory import (
     Conversation,
     Turn,
     answered_calls,
-    expire_outside,
     message_tokens,
     tokens,
 )
@@ -170,6 +169,10 @@ TOO_MANY_STEPS = "That needed too many steps, so I stopped."
 LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. Answer the "
     "owner now from what you found, and say plainly what you could not find."
+)
+LOOKED_ENOUGH = (
+    "That is as much looking up as one spoken answer takes, so no more look-ups or actions. "
+    "Answer the owner now from what you found, and say plainly what you could not find."
 )
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 LOOPED = "I was repeating myself, so the rest is left out."  # never a claim of action
@@ -1699,7 +1702,6 @@ class Agent:
         modes: Modes | None = None,
         shared: Session | None = None,
         today: Callable[[], date] = date.today,
-        prime_on_change: bool = False,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1732,9 +1734,9 @@ class Agent:
         self._notes = notes  # the owner's notes' prompt note (`jarvis.notes`), read each request
         self._style_seen = ""  # the style note alone, as last taken up
         self._today = today
-        # The style note the prompt holds now; whether a request that changed the prompt has the
-        # model read the new one before the next (`_prime_if_changed`), and the prompt it last read.
-        self._styled, self._reprime, self._system_read = "", prime_on_change, ""
+        # The style note the prompt holds now, and the system prompt the model last read
+        # (`prime_if_changed`).
+        self._styled, self._system_read = "", ""
         self._forget_next = False  # forget the conversation once this request ends
         self._fixed = tokens(system_prompt) + self._schemas
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
@@ -2027,11 +2029,6 @@ class Agent:
         if self._memory.expire(now):
             self._reset_operations()
             self._audit.record("memory_expired")
-        if self._shared is not None:
-            gone = expire_outside(self._memory, now, self._shared.outside_idle_s)
-            if gone:
-                self._reset_operations()
-                self._audit.record("outside_expired", turns=gone)
 
     def _take_shared(self, *, foreign: bool) -> None:
         """Read the conversation again when the other channel changed it since this one did.
@@ -2039,8 +2036,13 @@ class Agent:
         A request heard in PC audio reads no history, so it reads none either. A failure to read
         the file costs the request nothing: it goes on with the conversation as this side has it.
         """
-        if not foreign:
-            self._pull()
+        if foreign:
+            return
+        self._pull()
+        gone = self._shared.expire_outside(self._memory) if self._shared is not None else 0
+        if gone:
+            self._reset_operations()
+            self._audit.record("outside_expired", turns=gone)
 
     def _pull(self) -> None:
         if self._shared is None:
@@ -2057,7 +2059,6 @@ class Agent:
             return
         unwritten = self._unwritten()  # a write that failed: they go after the other side's
         theirs.budget = self._memory.budget
-        theirs.last = self._clock()  # in use now: its idle time counts from here
         self._pulled = {id(turn): turn for turn in theirs.turns}
         for turn in unwritten:
             theirs.add(turn)
@@ -2349,21 +2350,18 @@ class Agent:
             for seen in sorted(steered_by):
                 request.saw(seen)
             source = (origin, request, frozenset(steered_by), turns)
-            reply = self._answer(text, hooks, source, (pictures, pasted))
-        self._prime_if_changed()
-        return reply
+            return self._answer(text, hooks, source, (pictures, pasted))
 
-    def _prime_if_changed(self) -> None:
-        """Have the model read the prompt now when this request changed it (a style, a note).
+    def prime_if_changed(self) -> bool:
+        """Have the model read the prompt when it changed since it last did (a style, a note).
 
-        The next request would read it all again at the start, while the owner waits: one
-        request in ten did, for 5 to 8 s (practices audit V-04, 2026-12-01). Read now, it is in
-        the model server's cache when the next request comes.
+        The next request would read it all again at its start, while the owner waits: one in
+        ten did, for 5 to 8 s (practices audit V-04, 2026-12-01). The voice service calls this
+        at the wake word, while the request is being said. Return whether it primed.
         """
-        if not self._reprime:
-            return
-        if self._style() + self._notes() != self._styled or self._system != self._system_read:
-            self.prime()
+        if self._style() + self._notes() == self._styled and self._system == self._system_read:
+            return False
+        return self.prime()
 
     def _answer(
         self,
@@ -2702,8 +2700,10 @@ class Agent:
                 if not turn.last and (self._looked_enough(turn) or self._last_step(turn, step)):
                     # Rather than stop with nothing, the last call answers from what was found.
                     turn.last = True
-                    turn.messages.append({"role": "user", "content": LAST_STEP_REMINDER})
-                    if self._looked_enough(turn):
+                    enough = self._looked_enough(turn) and not self._last_step(turn, step)
+                    reminder = LOOKED_ENOUGH if enough else LAST_STEP_REMINDER
+                    turn.messages.append({"role": "user", "content": reminder})
+                    if enough:
                         self._audit.record("lookups_capped", lookups=turn.lookups)
                 done = self._step(turn, hooks, step)
                 if done is not None:
@@ -3394,7 +3394,7 @@ class Agent:
             turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {_outcome(result)}")
         if op is not None and not op.side_effect and result.ok and name not in _NOT_LOOK_UPS:
             asked = _asked(obj(call.get("function")))
-            turn.lookups += 1
+            turn.lookups += result.origin is Origin.WEB  # a search or a page: off the PC
             if asked:
                 turn.looked.append(f"{name} {asked}")
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about

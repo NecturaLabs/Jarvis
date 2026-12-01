@@ -13,7 +13,7 @@ description: How to research a question on the web and Reddit and answer it with
    page whose snippet holds it. Prefer recent pages for anything that changes.
 4. When the pages disagree or don't answer, search again with other words (a synonym, the
    official name, fewer words). Answer from what an earlier reply found; read a page again only
-   for a detail it lacks. By voice, answer after three look-ups at most: a spoken answer that
+   for a detail it lacks. By voice, answer after a few look-ups (three at most by default): a spoken answer that
    keeps searching keeps the owner waiting.
 5. For opinions and experiences ("is X worth it", "what do people think"), reddit_search, then
    reddit_read the most relevant thread; on a tie, the one with more comments.

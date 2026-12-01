@@ -220,11 +220,11 @@ def test_a_turn_whose_write_failed_is_kept_and_written_with_the_next(
     save = Conversation.save
     failed: list[bool] = []
 
-    def full_disk(self: Conversation, target: Path) -> None:
+    def full_disk(self: Conversation, target: Path, *, at: float | None = None) -> None:
         if not failed:
             failed.append(True)
             raise OSError(28, "No space left on device")
-        save(self, target)
+        save(self, target, at=at)
 
     monkeypatch.setattr(Conversation, "save", full_disk)
     voice.handle("two", NO)
@@ -404,17 +404,23 @@ def _page() -> Operation:
     )
 
 
-def _timed_voice(path: Path, model: ScriptedModel, clock: list[float]) -> Agent:
-    session = Session(path, "voice", outside_idle_s=900)
-    return Agent(
+def _timed(
+    path: Path, model: ScriptedModel, clock: list[float], channel: str = "voice"
+) -> tuple[Agent, AuditLog]:
+    session = Session(
+        path, "voice" if channel == "voice" else "chat", outside_idle_s=900, wall=lambda: clock[0]
+    )
+    audit = AuditLog(None)
+    agent = Agent(
         model,
         Registry([_page(), _act()]),
         "system",
-        AuditLog(None),
+        audit,
         {},
         shared=session,
         clock=lambda: clock[0],
     )
+    return agent, audit
 
 
 def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps_the_owner(
@@ -426,7 +432,7 @@ def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps
     model = ScriptedModel(
         [say("Hi, Sam."), call("web_read"), say("Read it."), call("act"), say("Done.")]
     )
-    voice = _timed_voice(path, model, clock)
+    voice, audit = _timed(path, model, clock)
     asked: list[str] = []
     voice.handle("my name is Sam", NO)
     voice.handle("read that page", NO)
@@ -436,13 +442,14 @@ def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps
 
     assert asked == []
     assert [turn.request for turn in _read(path)] == ["my name is Sam", "do it"]
+    assert [e["turns"] for e in audit.events if e["event"] == "outside_expired"] == [1]
 
 
 def test_within_the_pause_the_outside_mark_still_asks_for_a_yes(tmp_path: Path) -> None:
     path = tmp_path / "conversation.json"
     clock = [1000.0]
     model = ScriptedModel([call("web_read"), say("Read it."), call("act"), say("Not done.")])
-    voice = _timed_voice(path, model, clock)
+    voice, _ = _timed(path, model, clock)
     asked: list[str] = []
     voice.handle("read that page", NO)
 
@@ -450,3 +457,28 @@ def test_within_the_pause_the_outside_mark_still_asks_for_a_yes(tmp_path: Path) 
     voice.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
 
     assert asked
+
+
+def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> None:
+    # Review: each process judged its own copy, and a read made old turns look fresh.
+    path = tmp_path / "conversation.json"
+    clock = [1000.0]
+    voice, _ = _timed(path, ScriptedModel([call("web_read"), say("Read it.")]), clock)
+    chat, _ = _timed(path, ScriptedModel([say("Hi."), say("Hello.")]), clock, "chat")
+    voice.handle("read that page", NO)
+    clock[0] += 100
+    chat.handle("hello", NO)  # the session was used: the page's turn is still recent
+
+    clock[0] += 850  # 950 s after the page, 850 s after the session's last use
+    soon, _ = _timed(path, ScriptedModel([call("act"), say("Not done.")]), clock)  # a restart
+    asked: list[str] = []
+    soon.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
+    assert asked  # the page's mark still holds
+
+    clock[0] += 1800
+    later, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock)
+    asked.clear()
+    later.handle("do it now", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert asked == []
+    assert [turn.request for turn in _read(path)] == ["do it now"]

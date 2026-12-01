@@ -268,7 +268,7 @@ def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
 
 
 @pytest.mark.parametrize("changed", [True, False])
-def test_a_request_that_changes_the_notes_has_the_model_read_the_new_prompt_after_it(
+def test_changed_notes_are_read_ahead_of_the_next_request_and_unchanged_ones_are_not(
     tmp_path: Path, changed: bool
 ) -> None:
     # Practices audit V-04: the next request read the whole prompt again while the owner waited.
@@ -282,10 +282,11 @@ def test_a_request_that_changes_the_notes_has_the_model_read_the_new_prompt_afte
         AuditLog(tmp_path / "audit.jsonl"),
         {},
         notes=store.note,
-        prime_on_change=True,
     )
-
     agent.handle("my name is Sam" if changed else "hello", Hooks(confirm=lambda _q: False))
+
+    assert agent.prime_if_changed() is changed  # at the next wake word
+    assert agent.prime_if_changed() is False  # read once
 
     primed = [seen for seen in model.seen if seen[-1]["content"] == PRIME_WORDS]
     assert len(primed) == (1 if changed else 0)

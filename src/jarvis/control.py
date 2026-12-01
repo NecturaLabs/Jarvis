@@ -172,6 +172,7 @@ class Controls:
         *,
         keys: _Key | None = None,
         prime: Callable[[], object] = lambda: None,
+        prime_if_changed: Callable[[], object] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
         nobody_answering: Callable[[], AbstractContextManager[bool]] = modes.nobody_answering,
@@ -186,7 +187,7 @@ class Controls:
         """
         super().__init__()
         self._keys = keys
-        self._prime = prime
+        self._prime, self._prime_if_changed = prime, prime_if_changed
         self._remote_status = remote_status
         self._loop = loop
         self._mic = mic
@@ -281,6 +282,8 @@ class Controls:
     def prewarm(self) -> None:
         """Load the model ahead of a request a wake word starts, unless paused or already in.
 
+        A model already in reads the instructions again when they changed since it last did.
+
         Called on its own thread; it takes turns with a pause's unload, so a pause that comes
         meanwhile still frees the model once the load is over.
         """
@@ -289,8 +292,14 @@ class Controls:
         with self._commands:
             resume = self._pauses
         with self._model_turn:
-            if resume == self._pauses and not self._mic.paused and not self._model.is_loaded():
+            if resume != self._pauses or self._mic.paused:
+                return
+            if not self._model.is_loaded():
                 self._model.load()
+            else:
+                # Instructions changed since the model read them (a style, a note): read them
+                # now, while the request is being said, not at its start.
+                self._prime_if_changed()
 
     def after_sleep(self) -> None:
         """After a suspend: check the model server, and load the model again if its load failed.

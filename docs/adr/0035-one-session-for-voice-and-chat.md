@@ -75,6 +75,7 @@ with speech entering turns like typing, and facts that must outlive it kept apar
   `chat.resume = false` starts a new session for all of them and the voice.
 - With no idle reset, the marks for outside text and private file text in the session (a page read, a file
   shown) would stay until the session is cleared, and every action would need a yes meanwhile. So after
-  `channels.outside_idle_s` (15 minutes, the voice's old idle limit) without a request, the turns that hold
-  such text and a summary written from them are dropped, and the owner's own turns stay (amended 2026-12-01,
-  practices audit A-08; audited as `outside_expired`).
+  `channels.outside_idle_s` (15 minutes, the voice's old idle limit) without a request on either side (counted
+  from the file's last save), the turns that hold such text, the turns answered while it was there, and a
+  summary written from them are dropped; the other turns stay (amended 2026-12-01, practices audit A-08;
+  audited as `outside_expired`).

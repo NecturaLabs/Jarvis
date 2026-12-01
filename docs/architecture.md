@@ -338,7 +338,7 @@ Threads in the `jarvis run` process:
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
 | `jarvis-working-line` | `VoiceLoop._working_timer`: one timer for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, and is cancelled and joined when the request ends. |
-| Short-lived | A model prewarm on each wake, the chime, the "waking up" lines (`jarvis-waking` and a timer). |
+| Short-lived | A model prewarm on each wake (it also has a loaded model read instructions that changed, `Agent.prime_if_changed`), the chime, the "waking up" lines (`jarvis-waking` and a timer). |
 
 Every `threading.Thread` Jarvis starts itself, and the waiting-line timer, is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a

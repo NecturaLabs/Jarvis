@@ -1116,12 +1116,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- A spoken request answers after three look-ups at most (`agent.max_lookups`), from what it found, instead of
-  searching on to the step limit; the chat reads on as before.
-- A request that changes Jarvis's instructions (a style, a note) has the model read the new ones right after
-  it, by voice and in the chat, so the next request does not wait for that read.
-- After 15 minutes without a request (`channels.outside_idle_s`), the session drops the turns that came from a
-  page, a search or your files, so their mark stops making actions ask first; your own words stay.
+- A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
+  instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
+- When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them
+  again at the next wake word, while you are still talking, so the request does not wait for that read.
+- After 15 minutes without a request by voice or in the chat (`channels.outside_idle_s`), the session drops
+  the turns that came from a page, a search or your files, or were answered while such text was in it, so
+  their mark stops making actions ask first; the rest of the talk stays.
 - The voice and the chat window are one session now, like dictating into a chat: one conversation that both
   keep (`~/.local/state/jarvis/conversation.json`), with each request marked as said aloud or typed. It
   survives a restart, an update or a voice change, has no idle reset, and clearing it by voice or with

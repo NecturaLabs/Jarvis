@@ -355,14 +355,14 @@ class Conversation:
 
     # --- keeping it across sessions -----------------------------------------------------------
 
-    def save(self, path: Path) -> None:
-        """Write the conversation to `path`, readable by the owner only."""
+    def save(self, path: Path, *, at: float | None = None) -> None:
+        """Write the conversation to `path`, readable by the owner only, as saved `at` (now)."""
         data = {
             "version": FILE_VERSION,
             "summary": self.summary,
             "summary_outside": self.summary_outside,
             "summary_private": self.summary_private,
-            "saved_at": time.time(),
+            "saved_at": time.time() if at is None else at,
             "revision": self.revision,
             "turns": [asdict(turn) for turn in self.turns],
         }
@@ -405,13 +405,14 @@ class Conversation:
         return bool(turns or summary)
 
 
-def expire_outside(conversation: Conversation, now: float, idle_s: float) -> int:
-    """Drop what outside or private text marks after `idle_s` unused; return how much went.
+def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> int:
+    """Drop what outside or private text marks once `idle` passed `idle_s`; return how much went.
 
-    The owner's own turns stay; a turn that holds outside or private file text goes, and so does
-    a summary written from such text. Counts the turns dropped, and the summary as one.
+    A turn that holds outside or private file text goes, as does one answered while such text
+    was in the conversation (its reply may repeat it), and a summary written from such text;
+    the other turns stay. Counts the turns dropped, and the summary as one.
     """
-    if idle_s <= 0 or not conversation.last or now - conversation.last <= idle_s:
+    if idle_s <= 0 or idle <= idle_s:
         return 0
     kept = [turn for turn in conversation.turns if not (turn.outside or turn.private)]
     summary = bool(conversation.summary) and (

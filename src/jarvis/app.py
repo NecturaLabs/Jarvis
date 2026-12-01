@@ -1640,7 +1640,6 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         actions=action_rate(config),
         modes=agent_modes,
         shared=shared,
-        prime_on_change=via in {None, VOICE_VIA, "chat"},
     )
     forgetter.attach(agent)
     if watch is not None:

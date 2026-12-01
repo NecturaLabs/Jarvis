@@ -463,8 +463,11 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
   (the same prompt, tools and thinking effort), asks for one token and drops it. Strata keeps what it read
   (`strata_prefix`), so the first request reads only its own words. The audit log records the call as
   `prompt_primed`, with the seconds it took. A load at the wake word is not followed by one: the request
-  that started it reads the prompt itself. This is the only time Jarvis generates without a request, once
-  per load; health checks still never generate.
+  that started it reads the prompt itself. When the instructions changed since the model last read them (a
+  style or a note the owner set), the wake word's prewarm sends the same call while the request is being said
+  (`Agent.prime_if_changed`), so the request reads only its own words. These are the only times Jarvis
+  generates without a request: once per load, and once per change of the instructions; health checks still
+  never generate.
   On 2026-11-28, an isolated Strata run with the routed voice prompt and fixture tools read 3,904
   prompt tokens in 3,342 ms to prime the model. Its first request reused 3,890 of 3,914 prompt tokens
   and read the remaining 24 in 197 ms. The test called the startup warm-up path with audio off.
