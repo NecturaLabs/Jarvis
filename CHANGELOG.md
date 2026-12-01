@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- CI runs the unit tests under branch coverage, prints the coverage table, and fails when
+  the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls
+  below the floor recorded in `pyproject.toml` (`tools/check_coverage.py`). Nothing is uploaded.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

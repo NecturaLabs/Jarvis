@@ -88,6 +88,7 @@ tools/check.sh           # everything CI runs: lint, types, workflows, tests, RE
 uv run .lint/check.sh    # lint only: Ruff (every rule), format check, pyright strict, shell and editorconfig
 actionlint               # the workflow files in .github/workflows/, with shellcheck over their run: steps
 uv run pytest -q -m "not local"   # tests only
+uv run coverage run -m pytest -q -m "not local" && uv run coverage report   # CI's run, with the branch coverage table
 tools/install-hooks.sh   # optional: install lint, affected-test and commit-message checks
 ```
 
@@ -102,7 +103,10 @@ Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig
 
 The pre-commit hook runs lint and selects non-local tests from staged paths. It skips pytest when
 no test files are affected. To see the selection, run `uv run python tools/affected_tests.py --staged`.
-CI runs the full non-local suite. Rerun `tools/install-hooks.sh` after updating to refresh the installed
+CI runs the full non-local suite under coverage, prints the table, and fails when the
+branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
+the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
+when coverage rises. Rerun `tools/install-hooks.sh` after updating to refresh the installed
 hooks.
 
 Tests marked `local` need this project's real hardware or services (Strata, Voxtype, audio, Spotify) and

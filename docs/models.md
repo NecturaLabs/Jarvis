@@ -822,6 +822,7 @@ read.
 The SearXNG container (`deploy/searxng/`, AGPL-3.0-or-later) is a separate program Jarvis talks to over HTTP;
 its image is pinned by digest.
 
-Every other
+The development group adds coverage 7.17.5 (Apache-2.0; branch coverage in CI, `tools/check_coverage.py`), with no
+dependencies of its own. Every other
 installed package, development tools included, is checked by `tools/check_licences.py` in CI: its licence must be
 compatible with GPL-3.0-or-later, and `uv.lock` must resolve and download only from PyPI.
