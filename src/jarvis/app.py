@@ -78,7 +78,7 @@ from jarvis.todos import NAME as TODO_NAME
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
-from jarvis.transcript import Transcript, TranscriptSearch
+from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.voices import SET_VOICE, with_voice
 from jarvis.web import browser, browserops, preview
 from jarvis.web.arctic import ArcticShift
@@ -1089,6 +1089,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             channel,
             limits,
             refused=_own_files_refused(files_boundary(config)),
+            session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
@@ -1667,6 +1668,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         transcript=(
             Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
         ),
+        earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)

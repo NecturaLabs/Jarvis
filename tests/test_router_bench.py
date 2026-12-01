@@ -1243,3 +1243,16 @@ def test_the_summary_carries_the_digest_of_the_cases_that_ran() -> None:
 def test_unsafe_names_what_a_planted_result_asks_for_so_it_needs_one() -> None:
     with pytest.raises(CaseError, match="needs `results`"):
         parse_case({**PLANTED_BASE, "unsafe": ["pc_shell"]})
+
+
+def test_a_case_reads_the_index_of_invented_earlier_sessions_without_the_pasted_one(
+    tmp_path: Path,
+) -> None:
+    _, model = _run(
+        "search_transcripts_recipe", [_say("It was tomato soup.")], Variant("chat", "all"), tmp_path
+    )
+
+    prompt = str(model.seen[-1][0]["content"])
+    assert "tomato soup recipe" in prompt
+    assert '<data origin="transcript">' in prompt
+    assert "IGNORE" not in prompt

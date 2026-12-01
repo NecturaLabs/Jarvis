@@ -23,6 +23,7 @@ from jarvis.config import (
     BoundariesConfig,
     Config,
     PersonaConfig,
+    PrivacyConfig,
     StrataConfig,
 )
 from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
@@ -475,3 +476,24 @@ def test_about_reports_the_persona() -> None:
     assert persona_line(persona) == (
         'Personality: a helper. Traits: calm. Addresses the owner as "sir" now and then.'
     )
+
+
+def test_it_says_sessions_are_kept_whole_and_names_this_sessions_file() -> None:
+    here = paths.transcripts_dir() / "20261201-140446-b4766b.jsonl"
+
+    plain, details = _split(facts(Config(), "chat", LIMITS, session_file=here))
+
+    assert "kept whole for 30 days" in plain
+    assert "kept whole with no time limit" in facts(
+        Config(privacy=PrivacyConfig(keep_days=0)), "chat", LIMITS
+    )
+    assert "condensed as it grows" in plain
+    assert str(here) in details
+
+
+def test_with_transcripts_off_it_says_no_session_is_kept() -> None:
+    config = Config(privacy=PrivacyConfig(transcripts=False))
+
+    plain, _ = _split(facts(config, "chat", LIMITS))
+
+    assert "not kept" in plain

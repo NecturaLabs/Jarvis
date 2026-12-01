@@ -4398,6 +4398,24 @@ def test_the_bypass_floor_counts_what_pc_audio_carried_as_outside_text() -> None
     assert len(asked) == 1
 
 
+def test_the_bypass_floor_counts_text_read_back_from_a_transcript_as_private_and_outside() -> None:
+    # An earlier session can hold a page's or a caller's words: what a search of it gives back
+    # arms the floor alone, as file text and outside text would together.
+    counter = Counter()
+    asked: list[str] = []
+    ops = [
+        counter.op("recall", origin=Origin.TRANSCRIPT, side_effect=False),
+        counter.op("search", side_effect=False, outbound=True),
+    ]
+    calls = [_call("recall"), _call("search", call_id="c2")]
+    agent, _ = _bypassing(ScriptedModel([*calls, _say("Done.")]), ops, floor=True)
+
+    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+
+    assert len(asked) == 1
+    assert "search" not in [run["op"] for run in counter.runs]
+
+
 @pytest.mark.parametrize(("steered", "asks"), [("web", True), ("file", False)])
 def test_the_bypass_floor_counts_outside_text_a_request_was_handed_with(
     steered: str, asks: bool

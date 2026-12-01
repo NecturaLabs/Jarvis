@@ -24,7 +24,7 @@ writes to disk, what leaves the PC and how to remove it.
 | T3 Code sessions | `~/.local/state/jarvis/acp-sessions/`, folder 0700, files 0600 | Each `jarvis acp` session's conversation as the model remembers it (one file per mode it used, with the same provenance flags as the chat archive), beside a small file with its mode and effort, so a thread in T3 Code goes on after Jarvis or T3 Code restarts. Written after each reply. Only the newest 200 sessions are kept; the temp file a crash left mid-write is removed with them (once an hour old when only pruning). `chat.archive_keep = 0` keeps none and deletes those kept before; `/forget all` in the chat (also with `chat.archive_keep = 0`) and deleting the folder remove them, and a `jarvis acp` that is running then forgets what it remembered of its open threads before their next reply (a `forgotten` file in the folder holds the time; it holds no conversation) and keeps only what is said after; `/clear` in a thread forgets that one. | `privacy.keep_days` after a session was last written, and the newest 200. |
 | Service log | The systemd journal (`jarvis logs`) and `~/.local/state/jarvis/strata.log`, mode 0600 (`jarvis setup` and the voice service narrow one an older version made 0644) | What Jarvis heard, the answers to its questions and any errors; at `JARVIS_LOG_LEVEL=DEBUG`, each request's sound levels as numbers (`levels:`), never the sound. | The journal's own limits; `strata.log` until you delete or empty it (`jarvis forget --everything` does). |
 | RVC speech conversion | `$XDG_RUNTIME_DIR/jarvis/rvc-*/`, private temporary folder | The local worker reads one synthesized WAV at a time and returns converted PCM over a pipe. It removes each input WAV after conversion. Jarvis removes the worker folder when it stops the worker. | Seconds: deleted after each conversion. |
-| Session transcripts | `~/.local/state/jarvis/transcripts/`, folder 0700, files 0600 | Unless `privacy.transcripts` is off: each session whole, as it happens ([ADR 0036](adr/0036-session-transcripts.md)): what you said or typed and the pictures you sent (`pictures/`), the model's thinking, words and tool calls, every tool's whole result and each reply. Jarvis reads them only to search them when you refer to an earlier conversation. Nothing is sent anywhere. | `privacy.keep_days` after it was last written (30 days); `/forget all` and `jarvis forget --everything` delete them. |
+| Session transcripts | `~/.local/state/jarvis/transcripts/`, folder 0700, files 0600 | Unless `privacy.transcripts` is off: each session whole, as it happens ([ADR 0036](adr/0036-session-transcripts.md)): what you said or typed and the pictures you sent (`pictures/`), the model's thinking, words and tool calls, every tool's whole result (shell output and written files included) and each reply, with token-shaped secrets masked as in the audit log. Left out: a request heard in PC audio and its reply, what a tool heard there (only its length), and the model's thinking and tool arguments after it heard PC audio; its reply to your own request about it is kept. Jarvis gives them to the model only for your own requests: the newest eight sessions by your own first words (never a paste), and what `search_transcripts` finds when you refer to an earlier conversation. That goes to the configured model; nothing else is sent anywhere. | `privacy.keep_days` after it was last written (30 days); `/forget all` and `jarvis forget --everything` delete them. |
 | Output recordings | `~/.local/state/jarvis/recordings/`, folder 0700, WAV files 0600 | Up to five minutes of audio Jarvis sends to its player, after you ask it to record. The voice service saves it when you ask it to stop or it shuts down normally. The file contains the player input with idle time omitted. | `privacy.keep_days` after it was saved (30 days). |
 | Plugins | `<data_dir>/plugins/` (`data_dir` is in the config; never read or written by the file operations) | Only after you enable a plugin: the Git repositories of its marketplace and, for a plugin kept elsewhere, its own, as downloaded ([ADR 0027](adr/0027-skill-plugins.md)). Jarvis reads only their skills; the copy before the latest update stays beside as a hidden `.old` folder until the next one. The folder is not private data of yours; remove it with `jarvis plugins uninstall` and deleting the folder. | Until `jarvis plugins uninstall`. |
 | Speech test set | The folder `jarvis speech-test` was given (`speech-test` in the data folder by default), mode 0700, files 0600 | Only when you run `jarvis speech-test record`: each request you said as a WAV file, with the card, the words you confirmed or typed and its sound levels (`set.jsonl`). `score --out` writes what was heard to the file you name, mode 0600. Nothing is sent anywhere; delete the folder to remove it. | Until you delete the folder. |
@@ -40,7 +40,7 @@ expires the same way, the update, Strata update and plugin status events include
 the persona and your settings stay until you remove them. `privacy.audit_text = "digest"` makes the audit
 log keep only the length and SHA-256 of the words in it (requests, replies, a tool call's text arguments
 and results), the way what `write_file` puts in a file already is; it then has no words for `jarvis archive` or
-the chat's activity lines to show. The remembered conversation, the chat archive and the notes still hold
+the chat's activity lines to show. The remembered conversation, the chat archive, the session transcripts and the notes still hold
 the words, since Jarvis needs them. [Configuration](configuration.md#privacy-what-is-kept-and-for-how-long)
 has both keys.
 
@@ -58,7 +58,7 @@ like every reply.
 
 Requests heard in PC audio, and Jarvis's replies to them, are kept in a conversation of the call's own, in
 RAM only, so a caller's follow-up has what was said before it. It is never saved, shared with the chat
-or read by your own requests, and it is forgotten after 5 minutes without a request from the call, when
+or read by your own requests, never written to the session transcripts, and it is forgotten after 5 minutes without a request from the call, when
 you ask Jarvis to forget the conversation, and when Jarvis stops ([ADR 0003](adr/0003-pc-audio-is-not-the-owner.md)).
 
 Under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)), what people heard in PC audio ask for runs as
@@ -158,8 +158,9 @@ Files Jarvis reads stay on the PC. Their text can go to the configured model. Wh
 command's output, is in the conversation, a search or a place lookup that could carry it out needs your yes
 first.
 
-Pictures you attach in the chat go to the configured model, shrunk; they are not written to disk, and the
-conversation keeps only their names. The clipboard is read only when you press Ctrl+V in the chat.
+Pictures you attach in the chat go to the configured model, shrunk; the conversation keeps only their names,
+and, unless `privacy.transcripts` is off, the session transcript keeps each picture once, in its `pictures/` folder, for as long as it keeps the
+session. The clipboard is read only when you press Ctrl+V in the chat.
 
 No request names you, the PC or Jarvis. Set an operation to `deny` in `[boundaries.classes]` to keep it
 from ever running.
@@ -167,7 +168,7 @@ from ever running.
 ## Removing it
 
 - `jarvis forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
-  conversations and the chat archive, T3 Code's sessions, the typed history and shown pictures, the output
+  conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login (run
   `jarvis spotify-login` again) and what is in the model server's log. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvis run`, a chat window, a request
