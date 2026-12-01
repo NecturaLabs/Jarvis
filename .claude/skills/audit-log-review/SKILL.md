@@ -13,6 +13,9 @@ holds transcripts too: the same rule applies.
 
 ## Reading it
 
+- For tool health and voice latency, run `uv run python tools/audit_stats.py` (`--latency` for the voice's
+  timings, `--last N`, `--via`, `--op`, `--json`). It prints numbers only; use a script of your own only for
+  a question it does not answer.
 - Load it with a short Python script in the scratchpad (`json.loads` per line) that keeps only numeric and
   name fields (`ts`, `event`, `via`, `origin`, `op`, `seconds`, `prompt_tokens`, `reused_tokens`, `verdict`)
   and prints only counts and timings. Never print, `head` or `grep` raw lines, or the `text`, `reply`,

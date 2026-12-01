@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `tools/audit_stats.py` reads the audit log (and its older files) and prints numbers only: per tool the
+  calls, failures, rejections and repeats and their rate over the newest 500 calls, and with `--latency` the
+  percentiles of each `voice_timing` timing (A-04, V-08).
 - `tools/prompt_size.py` prints the estimated tokens of the core prompt, each channel's prompt, the skill
   lists and each tool group's schemas, without starting anything, and `tests/test_prompt_size.py` fails when
   the voice's first call passes a recorded ceiling (A-10).
