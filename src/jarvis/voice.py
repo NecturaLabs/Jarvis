@@ -302,6 +302,11 @@ SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still loading the model."
+# After the first working line (`audio.working_line_s`), the seconds from one line to the next
+# while still nothing was said: lines at 3, 10 and 25 s by default, three at most in a request.
+PROGRESS_AGAIN_S = (7.0, 15.0)
+# Said instead when the work has not changed since the last line.
+STILL_LINES = ("Still working on it.", "This one is taking a while.")
 PRESS_KEY = "Only the confirm key allows it, not a spoken yes."
 # The key takes no wait while another question waits for it or a stray press held it off.
 KEY_HELD_OFF = "The confirm key isn't ready, so nothing was done. Ask again in half a minute."
@@ -454,7 +459,8 @@ class _Speaker(Protocol):
     def hold(self) -> None: ...
     def resume(self) -> None: ...
     def take_heard(self) -> list[str]: ...
-    def chime(self, kind: Cue = "listening") -> None: ...
+    def take_first_audio(self) -> float | None: ...
+    def chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -717,6 +723,7 @@ class VoiceLoop:
         self._mic_wake: _MicWake | None = None
         self._pc_speech = 0  # PC speech frames heard while waiting for an answer
         self._chiming: threading.Thread | None = None
+        self._cue_at: float | None = None  # when the wake chime's player started (`clock`)
         # Listens while Jarvis works or speaks, with the event that ends it (one per watcher).
         self._watcher: tuple[threading.Thread, threading.Event] | None = None
         # `_hearing` is held while the wake watcher holds the speech to hear whether a request
@@ -732,13 +739,24 @@ class VoiceLoop:
         # A line about waiting was said, or a question asked: Jarvis has spoken, so the working
         # line is not.
         self._told = False
+        self._progress: list[str] = []  # the working lines said in this request
+        self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
+        self._progress_on = False  # this request may say working lines at all
         self.state = State.IDLE
 
-    def _chime(self, kind: Cue = "listening") -> None:
+    def _chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
         try:
-            self._speaker.chime(kind)
+            self._speaker.chime(kind, started)
         except Exception:
             log.exception("could not play the chime")
+
+    def _listening_chime(self) -> None:
+        """Play the wake chime and keep when its player started, for `voice_timing`."""
+
+        def started() -> None:
+            self._cue_at = self._clock()
+
+        self._chime("listening", started)
 
     def _begin_speaking(self) -> None:
         chiming, self._chiming = self._chiming, None
@@ -995,19 +1013,60 @@ class VoiceLoop:
             log.exception("could not say what the request is doing")
 
     def _queue_working(self) -> None:
-        """Queue only if the request has stayed quiet and still accepts speech."""
+        """Queue only if the request has stayed quiet and still accepts speech.
+
+        A line that would repeat the one before says the work goes on instead (`STILL_LINES`).
+        """
         with self._words_lock:
-            if (
-                self._first_words is not None
-                or self._told
-                or self._asking_confirmation
-                or self._silent()
-                or self._speaker.busy
-            ):
+            if len(self._progress) > len(PROGRESS_AGAIN_S) or not self._still_quiet():
                 return
-            self._speaker.queue(speakable(spoken_working(self._work_label)))
+            line = speakable(spoken_working(self._work_label))
+            if line in self._progress:
+                line = STILL_LINES[min(len(self._progress), len(STILL_LINES)) - 1]
+            self._progress.append(line)
+            self._progress_at = time.monotonic()
+            self._speaker.queue(line)
             if self._silent():  # spoken over or hushed while it was being queued
                 self._speaker.hush()
+
+    def _still_quiet(self) -> bool:
+        """Whether nothing was said or asked in this request and it still accepts speech."""
+        return (
+            self._first_words is None
+            and not self._told
+            and not self._asking_confirmation
+            and not self._silent()
+            and not self._speaker.busy
+        )
+
+    def _started_slow(self, op: str) -> None:
+        """Say what a slow operation does as it starts (the agent's `started_slow` hook).
+
+        Only for a request that may say working lines (`_working_timer`).
+        """
+        if not self._progress_on:
+            return
+        label = working_label({"event": "tool_call", "op": op})
+        if label is not None:
+            self._work_label = label
+        self._say_working()
+
+    def _progress_ladder(self, done: threading.Event) -> None:
+        """Say the working lines while the request stays quiet, until `done` is set.
+
+        Each is due its gap after the request began or the last line said, whichever is later,
+        so a line said when a slow operation started puts the next one back.
+        """
+        began = time.monotonic()
+        for gap in (self._cfg.working_line_s, *PROGRESS_AGAIN_S):
+            while True:
+                left = max(began, self._progress_at) + gap - time.monotonic()
+                if left <= 0:
+                    break
+                if done.wait(left):
+                    return
+            self._say_working()
+            began = time.monotonic()
 
     def _utter(self, text: str) -> None:
         """Queue part of a reply while the agent works on (the agent's `speak` hook)."""
@@ -1435,7 +1494,10 @@ class VoiceLoop:
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
         # change what Whisper hears even at full level over the first words.
-        self._chiming = threading.Thread(target=self._chime, name="jarvis-chime", daemon=True)
+        self._cue_at = None
+        self._chiming = threading.Thread(
+            target=self._listening_chime, name="jarvis-chime", daemon=True
+        )
         self._chiming.start()
         self.state = State.CAPTURE
         started = time.perf_counter()
@@ -1468,6 +1530,8 @@ class VoiceLoop:
             return
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("wake without a request (%s)", _no_request(heard))
+            if self._cfg.heard_cue and not self._heard_on_pc(wake_at) and not self._silent():
+                self._chime("dropped")  # the owner hears that nothing was taken
             self.state = State.IDLE
             return
         self._answer(
@@ -1576,7 +1640,9 @@ class VoiceLoop:
             )
             self._chiming.start()
         log.debug("levels: %s", levels(samples).summary())
-        started = time.perf_counter()
+        started = heard_at = time.perf_counter()
+        heard_mono = time.monotonic()
+        self._speaker.take_first_audio()  # a greeting before the request is not its answer
         try:
             text = self._transcribe(samples)
         except AudioError as exc:
@@ -1613,6 +1679,8 @@ class VoiceLoop:
             from_owner and not self._cancelled() and not self._muted and not self._said_nothing
         )
         first = self._first_words
+        first_audio = self._speaker.take_first_audio()
+        spoken_s = time.perf_counter() - started
         log.debug(
             "timing: capture %.2f s, transcription %.2f s, first words after %s, agent %.2f s, "
             "done speaking after %.2f s",
@@ -1620,22 +1688,73 @@ class VoiceLoop:
             stt_s,
             "-" if first is None else f"{first - started:.2f} s",
             agent_s,
-            time.perf_counter() - started,
+            spoken_s,
         )
+        if from_owner:
+            self._record_timing(
+                (capture_s, stt_s, agent_s),
+                heard_at=(heard_at, heard_mono),
+                first=(first, first_audio),
+                wake_at=wake_at,
+                follow_up=follow_up,
+            )
 
-    def _working_timer(self, origin: Origin, *, scheduled: bool) -> threading.Timer | None:
-        """Start the timer that says what the request is doing if it takes long (or None).
+    def _record_timing(
+        self,
+        seconds: tuple[float, float, float],
+        *,
+        heard_at: tuple[float, float],
+        first: tuple[float | None, float | None],
+        wake_at: float | None,
+        follow_up: bool,
+    ) -> None:
+        """Audit a spoken request's timing as numbers only (`voice_timing`).
+
+        `seconds` are the capture, transcription and agent seconds; `heard_at` is when the
+        capture ended, on `time.perf_counter` and on `time.monotonic` (the speaker's clock);
+        `first` is when the first words were queued and when the first sound played, on each.
+        """
+        if self._audit is None:
+            return
+        capture_s, stt_s, agent_s = seconds
+        words_at, audio_at = first
+        timing: dict[str, object] = {
+            "capture_s": round(capture_s, 3),
+            "stt_s": round(stt_s, 3),
+            "agent_s": round(agent_s, 3),
+            "spoken_s": round(time.perf_counter() - heard_at[0], 3),
+            "follow_up": follow_up,
+        }
+        if wake_at is not None and self._cue_at is not None:
+            timing["wake_to_cue_ms"] = round((self._cue_at - wake_at) * 1000)
+        if words_at is not None:
+            timing["first_words_s"] = round(words_at - heard_at[0], 3)
+        if audio_at is not None:
+            timing["first_audio_s"] = round(audio_at - heard_at[1], 3)
+        self._audit.record("voice_timing", **timing)
+
+    def _working_timer(
+        self, origin: Origin, *, scheduled: bool
+    ) -> tuple[threading.Thread, threading.Event] | None:
+        """Start saying what the request is doing if it takes long; None when it may not.
 
         A request that runs on its own, or was heard in PC audio, says nothing: the first is
-        not one the owner just made, and the second may be anyone's words in a call.
+        not one the owner just made, and the second may be anyone's words in a call. Returns
+        the thread with the event that ends it.
         """
-        if scheduled or origin is Origin.PC_AUDIO or self._cfg.working_line_s <= 0:
-            return None
-        timer = threading.Timer(self._cfg.working_line_s, self._say_working)
-        timer.name = "jarvis-working-line"
-        timer.daemon = True
-        timer.start()
-        return timer
+        with self._words_lock:
+            self._progress, self._progress_at = [], 0.0
+            self._progress_on = not (
+                scheduled or origin is Origin.PC_AUDIO or self._cfg.working_line_s <= 0
+            )
+            if not self._progress_on:
+                return None
+        done = threading.Event()
+        ladder = threading.Thread(
+            target=self._progress_ladder, args=(done,), name="jarvis-working-line", daemon=True
+        )
+        ladder.start()
+        return ladder, done
 
     def _think(  # ruff: ignore[too-many-arguments] - request text, provenance and recording
         self,
@@ -1699,6 +1818,7 @@ class VoiceLoop:
                     heard_reply=heard_reply,
                     pc_audio_at=pc_audio_at,
                     commands=commands,
+                    started_slow=self._started_slow,
                 ),
                 origin,
                 steered_by=steered_by,
@@ -1712,9 +1832,12 @@ class VoiceLoop:
                 self._said_nothing = True
             return time.perf_counter() - started - playback_s
         finally:
+            with self._words_lock:
+                self._progress_on = False
             if working is not None:
-                working.cancel()
-                working.join()
+                ladder, done = working
+                done.set()
+                ladder.join()
             self._work_wake_at = 0.0
             self._end_speaking()
 

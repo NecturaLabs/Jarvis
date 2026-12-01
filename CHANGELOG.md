@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis plays one low note when the wake word ends with no request, so a missed request is not silent;
+  the chimes are a little longer and their loudness is a setting (`audio.cue_level`). A web search, a page
+  read or the browser is named aloud as it starts ("Reading a page."), and a long wait is told again after
+  10 and 25 s ("Still working on it."), three lines at most.
+- Each spoken request records its timing in the audit log as numbers only (`voice_timing`: capture,
+  transcription, first words, first audio, agent and total seconds, wake-to-chime milliseconds).
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

@@ -382,6 +382,8 @@ class Operation:
     own class for the operation, and outside text in the conversation, still win over it.
     A call that runs on that reason gets it back in its arguments (`UNASKED_ARG`) for `prepare`
     and `run`, which must then do only what the reason said (a "new file" fails if one appeared).
+    `slow` marks an operation that usually takes more than a second (it waits on the web or a
+    picture): a voice says what it is doing as it starts, rather than leave the owner in silence.
     """
 
     name: str
@@ -404,6 +406,7 @@ class Operation:
     serious: Callable[[dict[str, Any]], str] | None = None
     offered: Callable[[], bool] | None = None
     unasked: Callable[[dict[str, Any]], str] | None = None
+    slow: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

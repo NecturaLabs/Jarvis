@@ -1426,6 +1426,8 @@ class Hooks:
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
     commands: shortcuts.Reach = shortcuts.Reach.NONE
+    # Told the name of an operation marked `slow` as it starts, after any question about it.
+    started_slow: Callable[[str], None] = lambda _op: None
 
 
 def _no_reason(answer: object) -> NoReason:
@@ -3484,6 +3486,9 @@ class Agent:
                 for item in admitted
             ]
         if ready:
+            slow = next((item.op.name for item in ready.values() if item.op.slow), None)
+            if slow is not None:
+                hooks.started_slow(slow)
             workers = min(len(ready), MAX_SIDE_BY_SIDE)
             with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
                 # Each run gets its own copy of the request's context (`current_request`).
@@ -3722,6 +3727,8 @@ class Agent:
             return item
         if hooks.cancelled():  # stopped after the yes, before the action started
             return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
+        if item.op.slow:
+            hooks.started_slow(item.op.name)
         outcome = self._run_counted(item.op, item.args, item.digest)
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs

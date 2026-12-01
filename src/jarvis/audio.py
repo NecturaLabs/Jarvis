@@ -36,14 +36,31 @@ from jarvis.jsonutil import obj, objs
 
 log = logging.getLogger(__name__)
 
-type Cue = Literal["listening", "heard"]
-# The notes of each cue: frequency (Hz), seconds and level. "listening" rises after the wake word;
-# "heard" falls, softer, once a request is taken (the owner, 2026-12-01: silence after a request
-# made it seem unheard).
+type Cue = Literal["listening", "heard", "dropped"]
+# The notes of each cue: frequency (Hz), seconds and level at `audio.cue_level` 5. "listening"
+# rises after the wake word; "heard" falls, softer, once a request is taken; "dropped" is one low
+# note when a wake word ends with no request (the owner, 2026-12-01: silence after a request made
+# it seem unheard).
 CUES: dict[Cue, tuple[tuple[float, float, float], ...]] = {
-    "listening": ((880.0, 0.06, 0.25), (1320.0, 0.09, 0.25)),
-    "heard": ((1320.0, 0.05, 0.16), (990.0, 0.08, 0.16)),
+    "listening": ((880.0, 0.10, 0.25), (1320.0, 0.15, 0.25)),
+    "heard": ((1320.0, 0.06, 0.16), (990.0, 0.10, 0.16)),
+    "dropped": ((392.0, 0.20, 0.18),),
 }
+CUE_RATE = 24000
+DEFAULT_CUE_LEVEL = 5  # `audio.cue_level` that plays each cue at its own level in `CUES`
+MAX_CUE_PEAK = 0.9  # a louder level stops here, short of clipping
+
+
+def render_cue(kind: Cue, level: int = DEFAULT_CUE_LEVEL) -> bytes:
+    """Return a cue as 16-bit mono PCM at `CUE_RATE`, scaled by `level` (1 to 10, 5 as made)."""
+    scale = level / DEFAULT_CUE_LEVEL
+    notes: list[NDArray[np.float64]] = []
+    for freq, seconds, base in CUES[kind]:
+        t = np.arange(int(CUE_RATE * seconds)) / CUE_RATE
+        fade = np.minimum(1.0, np.minimum(t, t[::-1]) / 0.01)
+        notes.append(min(base * scale, MAX_CUE_PEAK) * np.sin(2 * np.pi * freq * t) * fade)
+    return (np.concatenate(notes) * 32767).astype(np.int16).tobytes()
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -2430,12 +2447,14 @@ class Speaker:
         linger_s: float = LINGER_S,
         clock: Callable[[], float] = time.monotonic,
         record_output: Callable[[bytes | memoryview, int], None] | None = None,
+        cue_level: int = DEFAULT_CUE_LEVEL,
     ) -> None:
         """Use `synthesize` for text to speech; `player` builds the playback command for a rate.
 
         `converter` turns each synthesized sentence into another voice (an RVC voice).
         `own_wake` tells whether a synthesized sentence (its sound, its rate and its text) would
-        trigger the wake word itself. `clock` times when each sentence plays (tests).
+        trigger the wake word itself. `clock` times when each sentence plays (tests). The cues
+        are made once, here, at `cue_level` (`audio.cue_level`).
         """
         super().__init__()
         self._synthesize = synthesize
@@ -2466,6 +2485,10 @@ class Speaker:
         self._opened = 0.0
         self._written_s = 0.0
         self._chime: subprocess.Popen[bytes] | None = None
+        self._cues = {kind: render_cue(kind, cue_level) for kind in CUES}
+        self._first_audio: float | None = (
+            None  # when the first sound since `take_first_audio` plays
+        )
         self._stopped = threading.Event()
 
     @property
@@ -2562,6 +2585,20 @@ class Speaker:
             self._note_heard(self._clock())
             heard, self._heard = self._heard, []
             return heard
+
+    def take_first_audio(self) -> float | None:
+        """Return when the first sound handed to the player since the last call starts, once.
+
+        The time is on the speaker's clock; None when nothing was played meanwhile.
+        """
+        with self._lock:
+            first, self._first_audio = self._first_audio, None
+            return first
+
+    def _note_first_audio(self, start: float) -> None:
+        """Keep when the first sound since `take_first_audio` plays, under the lock."""
+        if self._first_audio is None:
+            self._first_audio = start
 
     def _note_heard(self, now: float) -> None:
         """Count the reply sentences that have started, under the lock."""
@@ -2737,6 +2774,7 @@ class Speaker:
                 if proc is None or not self._current(run):
                     return
                 played.sent = True
+                self._note_first_audio(played.start)
             self._write(proc, pcm, run)
 
     def _repeated_spans(
@@ -2911,7 +2949,7 @@ class Speaker:
             self._proc = None  # a guard still running out keeps its end: the tail may be heard
             self._lock.notify_all()
 
-    def _play(self, pcm: bytes, rate: int) -> None:
+    def _play(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
         cmd = self._player(rate)
         if self._stopped.is_set():
             return
@@ -2921,6 +2959,8 @@ class Speaker:
             msg = f"could not start {cmd[0]}: {exc}"
             raise AudioError(msg) from exc
         self._chime = proc
+        if started is not None:
+            started()
         if self._stopped.is_set():  # a stop that came while the player was starting
             with contextlib.suppress(OSError):
                 proc.terminate()
@@ -2936,19 +2976,14 @@ class Speaker:
         finally:
             self._chime = None
 
-    def chime(self, kind: Cue = "listening") -> None:
-        """Play a short two-note chime (about 0.15 s): "I'm listening", rising, or "heard", falling.
+    def chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
+        """Play a short cue (`CUES`) and return once it has played.
 
-        "heard" is softer: it says the request was taken while the answer is worked out.
+        "listening" rises after the wake word (about 0.25 s); "heard", softer and falling, says a
+        request was taken while the answer is worked out; "dropped", one low note, says a wake
+        word ended with no request. `started` is called as the player starts.
         """
-        rate = 24000
-        notes: list[NDArray[np.float64]] = []
-        for freq, seconds, level in CUES[kind]:
-            t = np.arange(int(rate * seconds)) / rate
-            fade = np.minimum(1.0, np.minimum(t, t[::-1]) / 0.01)
-            notes.append(level * np.sin(2 * np.pi * freq * t) * fade)
-        pcm = (np.concatenate(notes) * 32767).astype(np.int16).tobytes()
-        self._play(pcm, rate)
+        self._play(self._cues[kind], CUE_RATE, started)
 
     def stop(self) -> None:
         """Stop speaking now and for good (Jarvis is shutting down); safe from any thread.

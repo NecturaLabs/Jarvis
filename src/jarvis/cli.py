@@ -2160,6 +2160,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
         own_wake=own_wake,
         converter=converter,
         record_output=None if recording is None else recording.feed,
+        cue_level=cfg.audio.cue_level,
     )
 
 

@@ -2564,3 +2564,42 @@ def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
     taken.join(5)
 
     assert len(looked) == 1  # an idle stream is not recorded, and nothing changed
+
+
+def test_the_cue_level_scales_each_cue_up_to_a_ceiling() -> None:
+    def peak(pcm: bytes) -> float:
+        return float(np.abs(np.frombuffer(pcm, dtype=np.int16)).max()) / 32767
+
+    made = peak(audio_module.render_cue("listening"))
+    assert made == pytest.approx(0.25, abs=0.01)
+    assert peak(audio_module.render_cue("listening", 10)) == pytest.approx(0.5, abs=0.01)
+    assert peak(audio_module.render_cue("listening", 1)) == pytest.approx(0.05, abs=0.01)
+    assert peak(audio_module.render_cue("dropped", 10)) <= audio_module.MAX_CUE_PEAK + 0.001
+
+
+def test_the_wake_cue_lasts_a_quarter_second() -> None:
+    assert len(audio_module.render_cue("listening")) / 2 / audio_module.CUE_RATE == pytest.approx(
+        0.25
+    )
+
+
+def test_the_speaker_tells_when_its_first_sound_played_once() -> None:
+    speaker = _speaker(["sh", "-c", "cat > /dev/null"])
+    before = time.monotonic()
+
+    speaker.say("Hello.")
+
+    first = speaker.take_first_audio()
+    assert first is not None
+    assert first >= before
+    assert speaker.take_first_audio() is None
+
+
+def test_a_cue_says_when_its_player_started() -> None:
+    speaker = _speaker(["sh", "-c", "cat > /dev/null"])
+    started: list[bool] = []
+
+    speaker.chime("dropped", lambda: started.append(True))
+
+    assert started == [True]
+    assert speaker.take_first_audio() is None  # a cue is not the answer's first sound

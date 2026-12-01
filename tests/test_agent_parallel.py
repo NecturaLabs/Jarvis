@@ -440,3 +440,50 @@ def test_a_queued_look_up_does_not_start_once_the_request_was_stopped() -> None:
 
     assert board.log.count(f"start {names[-1]}") == 0
     assert "end a" in board.log  # what was already running finished with its real outcome
+
+
+def _timed(name: str, *, slow: bool, concurrent: bool = True) -> Operation:
+    return Operation(
+        name,
+        name,
+        {"type": "object", "properties": {}},
+        lambda _a: Result("ok"),
+        side_effect=False,
+        concurrent=concurrent,
+        slow=slow,
+    )
+
+
+@pytest.mark.parametrize("concurrent", [True, False])
+def test_a_slow_operation_is_told_as_it_starts(concurrent: bool) -> None:
+    told: list[str] = []
+    model = ScriptedModel([_message(("quick", {}), ("lookup", {})), _say("Done.")])
+    agent, _ = _agent(
+        model,
+        [
+            _timed("quick", slow=False, concurrent=concurrent),
+            _timed("lookup", slow=True, concurrent=concurrent),
+        ],
+    )
+
+    agent.handle("look it up", Hooks(confirm=lambda _q: False, started_slow=told.append))
+
+    assert told == ["lookup"]
+
+
+def test_a_slow_operation_that_is_refused_is_not_told() -> None:
+    told: list[str] = []
+    refused = Operation(
+        "lookup",
+        "lookup",
+        {"type": "object", "properties": {}},
+        lambda _a: Result("ok"),
+        default_class=OpClass.CONFIRM,
+        slow=True,
+    )
+    model = ScriptedModel([_message(("lookup", {})), _say("Done.")])
+    agent, _ = _agent(model, [refused])
+
+    agent.handle("look it up", Hooks(confirm=lambda _q: False, started_slow=told.append))
+
+    assert told == []

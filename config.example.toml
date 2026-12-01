@@ -197,6 +197,7 @@ follow_up_over_audio = false
 wake_greeting_s = 1.5
 working_line_s = 3.0
 heard_cue = true
+cue_level = 5
 wake_engine = "livekit"
 azure_keyword_model = ""
 azure_python = ""
