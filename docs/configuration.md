@@ -803,7 +803,8 @@ top items and the artists you follow. With `playlist_changes` on it also asks fo
 (`playlist-modify-private`, `playlist-modify-public`). A login made while it was off lacks those: everything
 else works, `jarvis doctor` notes what is missing, and adding to a playlist tells Jarvis that Spotify needs you
 to log in again. Run `jarvis spotify-login` once after turning it on. A login that already holds them keeps
-them when you turn it off; Jarvis just never uses them.
+them when you turn it off; Jarvis just never uses them. To drop them, remove Jarvis's access in your Spotify
+account's app settings, then run `jarvis spotify-login` again.
 
 ## `[audio]`: microphone, wake word, speech and voice
 

@@ -1283,6 +1283,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With `spotify.playlist_changes` off, a playlist change is refused before Jarvis asks Spotify anything, so the
+  refusal is the reason given even when nothing plays.
 - Pastes whose texts overlap in a request (the shared part edited down to one copy) no longer leave the rest
   of one paste in what counts as the owner's own words, which the index of earlier sessions lists.
 - Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by
