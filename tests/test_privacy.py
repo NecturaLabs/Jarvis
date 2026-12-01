@@ -424,3 +424,13 @@ def test_nothing_is_listed_for_what_is_not_there() -> None:
 
     assert only.what == "notes, reminders and the style you asked for"
     assert only.places == (paths.notes_file(),)
+
+
+def test_a_kept_file_that_is_not_there_is_no_failure(caplog: pytest.LogCaptureFixture) -> None:
+    paths.state_dir().mkdir(parents=True)  # a state folder with no chat conversation in it
+
+    with caplog.at_level(logging.WARNING):
+        gone = privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW)
+
+    assert gone == 0
+    assert "could not be deleted" not in caplog.text

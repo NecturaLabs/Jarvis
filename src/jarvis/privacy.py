@@ -91,6 +91,8 @@ def _expire_files(files: Iterable[Path], cutoff: float) -> int:
             if stat.S_ISREG(status.st_mode) and status.st_mtime < cutoff:
                 path.unlink(missing_ok=True)
                 gone += 1
+        except FileNotFoundError:
+            continue  # not kept (never written, or already gone): nothing to delete
         except OSError as exc:
             log.warning("%s is past the days kept and could not be deleted: %s", path, exc)
     return gone
