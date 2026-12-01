@@ -622,6 +622,7 @@ class VoiceLoop:
         *,
         transcribe_answer: Callable[[NDArray[np.int16]], str] | None = None,
         names: Sequence[str] = (),
+        language: Callable[[], str] = lambda: "",
         clock: Callable[[], float] = boot_clock,
         pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
@@ -684,6 +685,7 @@ class VoiceLoop:
         self._prewarm = prewarm
         self._pc = pc
         self._names = tuple(names)
+        self._language = language  # the language replies are in: its yes words count too
         self._clock = clock
         self._pc_retry_s = pc_retry_s
         self._dictating = dictating
@@ -1153,7 +1155,7 @@ class VoiceLoop:
         if isinstance(answer, Declined):
             return answer
         log.info("confirmation answer: %r", answer)
-        if not is_yes(answer, self._names):
+        if not is_yes(answer, self._names, self._language()):
             return Declined(NoReason.SAID_NO)
         blocks = self._pc is not None and self._cfg.confirm_blocks_on_pc_speech
         if blocks and self._pc_speech != pc_speech:

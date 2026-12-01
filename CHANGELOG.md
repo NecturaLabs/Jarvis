@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- With replies in another language, a yes in that language answers a confirmation question ("sí", "oui",
+  "はい" and a few more each, nothing but a yes), and after an action that failed or may not have gone
+  through, the reply ends with Jarvis's own sentence saying so in that language.
+
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

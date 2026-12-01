@@ -45,3 +45,10 @@ Jarvis understands. Option 3 is what the owner ruled out.
 - `src/jarvis/shortcuts.py`, `src/jarvis/operations.py` (`Shortcut`), `src/jarvis/app.py` (`quiet_operation`),
   `src/jarvis/web/ops.py` (`time_now`), `src/jarvis/web/zones.py`
 - `AGENTS.md`: product rules
+
+## Amendments
+
+- 2026-12-01 (practices audit A-06): the answer to a confirmation question is the one place a closed word
+  list stays right, since it is a consent boundary, not a reading of what the owner wants. With replies in
+  another language, that language's own short list of yes words counts beside the English one
+  (`policy.is_yes`), by the same rule: nothing but a yes and words that go with one.

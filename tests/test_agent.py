@@ -91,6 +91,7 @@ from jarvis.policy import OpClass, Origin, action_hash
 from jarvis.ratelimit import ActionRate
 from jarvis.shortcuts import Reach, Shortcut
 from jarvis.sing.ops import SingOps
+from jarvis.speechlang import STATUS_LINES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -254,6 +255,7 @@ def _agent(
     memory_file: Path | None = None,
     pictures: bool = False,
     today: Callable[[], date] = date.today,
+    language: str = "",
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation()])
@@ -271,6 +273,7 @@ def _agent(
         memory_file=memory_file,
         pictures=pictures,
         today=today,
+        language=lambda: language,
     )
     return agent, audit
 
@@ -6722,3 +6725,37 @@ def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:
 
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
+
+
+# Practices audit A-05: the claim checks read English only, so a reply in another language after an
+# action that did not go through ends with Jarvis's own word on it, in that language.
+@pytest.mark.parametrize("language", sorted(STATUS_LINES))
+def test_a_claim_in_another_language_after_a_failure_is_followed_by_the_status(
+    language: str,
+) -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("mute"), _say("Listo.")])
+    mute = counter.op("mute", error=OperationError("No sound output."))
+    agent, _ = _agent(model, [mute], language=language)
+
+    assert agent.handle("mute", NO_CONFIRM) == f"Listo. {STATUS_LINES[language]['undone']}"
+
+
+def test_a_part_that_failed_in_another_language_says_not_all_was_done() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause"), _call("mute", call_id="c2"), _say("Hecho.")])
+    agent, _ = _agent(
+        model,
+        [counter.op("pause"), counter.op("mute", error=OperationError("No sound output."))],
+        language="es",
+    )
+
+    assert agent.handle("pause and mute", NO_CONFIRM) == "Hecho. No se hizo todo."
+
+
+def test_a_reply_in_another_language_after_everything_worked_is_left_as_it_is() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause"), _say("Pausado.")])
+    agent, _ = _agent(model, [counter.op("pause")], language="es")
+
+    assert agent.handle("pause", NO_CONFIRM) == "Pausado."

@@ -65,6 +65,7 @@ from jarvis.ratelimit import ActionRate
 from jarvis.redact import redact
 from jarvis.replyguard import Trimmed, is_offer, lead_trimmed, may_lead, trimmed
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
+from jarvis.speechlang import STATUS_LINES
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 
 if TYPE_CHECKING:
@@ -497,6 +498,27 @@ def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
             turn.done.append(result.spoken)
     elif name not in turn.lost:
         turn.lost.append(name)
+
+
+def _with_status(reply: str, turn: _Turn, language: str) -> str:
+    """Return a reply in `language` with Jarvis's own word on an action that did not go through.
+
+    The checks on what a reply claims read English only, so after an action that failed, was
+    refused or may not have gone through, the reply ends with a sentence that says so in the
+    reply's language (`speechlang.STATUS_LINES`), whatever it claims (practices audit A-05).
+    """
+    lines = STATUS_LINES.get(language)
+    if lines is None:
+        return reply
+    if turn.uncertain:
+        status = lines["maybe"]
+    elif _missed(turn):
+        status = lines["not_all" if turn.succeeded else "undone"]
+    elif turn.tried and not turn.succeeded:
+        status = lines["undone"]
+    else:
+        return reply
+    return f"{reply} {status}".strip()
 
 
 def _missed(turn: _Turn) -> list[str]:
@@ -1697,6 +1719,7 @@ class Agent:
         names: Sequence[str] = (),
         style: Callable[[], str] = lambda: "",
         notes: Callable[[], str] = lambda: "",
+        language: Callable[[], str] = lambda: "",
         still_waiting_s: float = STILL_WAITING_S,
         limits: Limits | None = None,
         memory_file: Path | None = None,
@@ -1735,7 +1758,9 @@ class Agent:
         self._schemas = tokens(json.dumps(registry.tool_schemas(every=True)))
         self._folder = ""  # the note naming the project folder the conversation is about
         self._style = style  # the passing style's prompt note (`jarvis.persona`), read each request
-        self._notes = notes  # the owner's notes' prompt note (`jarvis.notes`), read each request
+        # The owner's notes' prompt note (`jarvis.notes`), read each request, and the code of the
+        # language replies are in ("" for English).
+        self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
         self._today = today
         # The style note the prompt holds now, the system prompt the model last read
@@ -3258,6 +3283,8 @@ class Agent:
         if guard and (at := looped_at(reply)) is not None:
             self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
             reply = f"{reply[:at].rstrip()} {LOOPED}"
+        if language := self._language():
+            return _with_status(reply, turn, language)  # the claim checks read English only
         if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply)
         if not claims_action(_report_of(reply)):

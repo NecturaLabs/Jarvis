@@ -965,7 +965,9 @@ its limit, naming the key; the chat's `/config` has a Persona tab where Enter op
 Esc keeps the old one, and a value over its limit is refused on the row in plain words with nothing saved. A change
 reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
 A style you ask for by voice ("talk like a pirate", `set_persona`)
-still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line.
+still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
+language, a yes in its own words answers a confirmation question too, and after an action that did not go
+through the reply ends with Jarvis's own sentence saying so.
 
 ## `[sing]`: how Jarvis sings
 

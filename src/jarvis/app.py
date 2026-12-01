@@ -1633,6 +1633,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         names=(config.persona.name,),
         style=persona.note,
         notes=notes.note,
+        language=persona.language,
         limits=normal.limits,
         memory_file=remembered,
         pictures=normal.pictures,

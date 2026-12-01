@@ -78,6 +78,7 @@ from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.pc.hearing import Listening, PcHearing, save_authority, saved_authority
 from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
+from jarvis.persona import PersonaStore
 from jarvis.policy import OpClass, is_yes
 from jarvis.recording import OutputRecorder
 from jarvis.schedule import JobStore
@@ -1837,6 +1838,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
         out,
         make,
         names=(cfg.persona.name,),
+        language=PersonaStore(paths.persona_file()).language,
         version=__version__,
         follow=control.subscribe,
         pusher=pusher,
@@ -2065,7 +2067,6 @@ def _never() -> bool:
 
 def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]]:
     from jarvis.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - audio is loaded only for speech
-    from jarvis.persona import PersonaStore  # ruff: ignore[import-outside-top-level] - as above
 
     return make_synthesizer(
         cfg.data_dir,
@@ -2369,6 +2370,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         ),
         transcribe_answer=answer,
         names=(cfg.persona.name,),
+        language=PersonaStore(paths.persona_file()).language,
         dictating=voxtype.dictating,
         meeting=voxtype.meeting,
         media_playing=audio_playing_elsewhere,

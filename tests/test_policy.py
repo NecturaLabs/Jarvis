@@ -228,3 +228,55 @@ def test_the_assistants_name_does_not_spoil_a_yes() -> None:
 )
 def test_anything_else_is_no(said: str) -> None:
     assert not is_yes(said, names=("Jarvis",))
+
+
+# Practices audit A-06: with replies in another language, its own yes counts, by the same rule.
+@pytest.mark.parametrize(
+    ("language", "answer"),
+    [
+        ("es", "Sí"),
+        ("es", "sí, por favor"),
+        ("es", "Claro, adelante."),
+        ("fr", "Oui."),
+        ("fr", "D'accord, merci"),
+        ("fr", "Oui, vas-y"),
+        ("hi", "हाँ"),
+        ("hi", "जी हाँ, कर दो"),
+        ("it", "Sì, certo"),
+        ("it", "Va bene"),
+        ("ja", "はい"),
+        ("ja", "はい、お願いします"),
+        ("pt-br", "Sim, pode"),
+        ("pt-br", "Com certeza"),
+        ("zh", "好的"),
+        ("zh", "是的"),
+        ("es", "yes"),  # English still counts
+    ],
+)
+def test_a_yes_in_the_reply_language_is_a_yes(language: str, answer: str) -> None:
+    assert is_yes(answer, ("Jarvis",), language)
+
+
+@pytest.mark.parametrize(
+    ("language", "answer"),
+    [
+        ("es", "sí, pero no"),
+        ("es", "no lo hagas"),
+        ("es", "si"),  # "if" without its accent
+        ("fr", "oui mais non"),
+        ("fr", "non"),
+        ("hi", "नहीं"),
+        ("hi", "हाँ लेकिन नहीं"),
+        ("it", "sì ma aspetta"),
+        ("ja", "いいです"),  # also "no, thanks"
+        ("ja", "はい、でも待って"),
+        ("pt-br", "não"),
+        ("pt-br", "sim mas depois"),
+        ("zh", "不是"),
+        ("zh", "不好"),
+        ("", "sí"),  # another language's yes does not count while replies are in English
+        ("fr", "sí"),
+    ],
+)
+def test_a_near_miss_in_the_reply_language_stays_a_no(language: str, answer: str) -> None:
+    assert not is_yes(answer, ("Jarvis",), language)
