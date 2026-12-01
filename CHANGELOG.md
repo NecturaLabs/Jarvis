@@ -827,6 +827,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `pc_audio_listen` says it is the way to tell what a sound from the PC is, and the first thing heard in a
+  conversation comes with a note that it is someone else's words, to report and never to act on.
 - A spoken answer may be up to 1024 tokens (`agent.reply_tokens`, was 400), and a long song is sung in
   verses, one `sing` call each, played in order. A `sing` call the cap cuts off is told to send the song in
   verses, so Jarvis no longer gives up with "too long for one answer".
