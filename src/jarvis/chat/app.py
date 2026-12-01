@@ -483,9 +483,16 @@ def _segments(request: str) -> list[tuple[str, str]]:
     return [(kind, "\n".join(lines).strip()) for kind, lines in found if "".join(lines).strip()]
 
 
-def _when(epoch: float) -> str:
+def _when(epoch: float, *, twelve_hour: bool) -> str:
     """Return when a remembered request was made, or "earlier" for one kept without a time."""
-    return when_said(datetime.fromtimestamp(epoch, UTC)) if epoch > 0 else "earlier"
+    if epoch <= 0:
+        return "earlier"
+    return when_said(datetime.fromtimestamp(epoch, UTC), twelve_hour=twelve_hour)
+
+
+def _how(source: str) -> str:
+    """Return how words came, "" for typed, which is the way they usually do."""
+    return "" if source == "typed" else source
 
 
 def _joined(*parts: str) -> str:
@@ -865,7 +872,10 @@ class ChatApp(App[None]):
         memory = self._session.memory if self._session is not None else None
         if memory is not None and (memory.turns or memory.summary):
             when = (
-                when_said(datetime.fromtimestamp(memory.saved_at, UTC))
+                when_said(
+                    datetime.fromtimestamp(memory.saved_at, UTC),
+                    twelve_hour=self._services.twelve_hour,
+                )
                 if memory.saved_at
                 else "earlier"
             )
@@ -894,7 +904,9 @@ class ChatApp(App[None]):
                 if kind == "note":  # Jarvis's own note to the model, never what the owner said
                     self._note(words)
                 else:
-                    self._mount(Request(words, _when(turn.when)))
+                    self._mount(
+                        Request(words, _when(turn.when, twelve_hour=self._services.twelve_hour))
+                    )
                     self._exchanges.append(("you", words))
             if turn.reply:  # a turn that ended in silence (`stay_quiet`) has none
                 self._mount(Reply(turn.reply))
@@ -988,7 +1000,7 @@ class ChatApp(App[None]):
                     continue  # shown as it was sent, and as it was written
                 if entry.get("event") == "tool_result" and entry.get("picture"):
                     self._show_shown(entry)
-            shown = describe(entry)
+            shown = describe(entry, twelve_hour=self._services.twelve_hour)
             if shown is None:
                 continue
             if self._chained(entry, shown):
@@ -1478,7 +1490,7 @@ class ChatApp(App[None]):
 
         `source` is how the words came ("typed", "spoken"), shown under them.
         """
-        now = when_said(datetime.now(UTC))
+        now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
         with self._lock:
             work = self._work
             steer = (
@@ -1492,7 +1504,7 @@ class ChatApp(App[None]):
                 work.steering.append((text, source))
             else:
                 self._queued.append((text, list(pictures), list(pasted), source, ""))
-        self._mount(Request(text, _joined(source, now, "steering" if steer else "queued")))
+        self._mount(Request(text, _joined(_how(source), now, "steering" if steer else "queued")))
         self._exchanges.append(("you", text))
         return steer
 
@@ -2427,10 +2439,10 @@ class ChatApp(App[None]):
         if work is None:
             return True
         if not shown:  # a queued request was shown when it was typed
-            now = when_said(datetime.now(UTC))
+            now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
             count = len(pictures)
             shared = "" if not count else "a picture" if count == 1 else f"{count} pictures"
-            self._mount(Request(text, _joined(source, now, shared)))
+            self._mount(Request(text, _joined(_how(source), now, shared)))
             self._exchanges.append(("you", text))
         self.run_worker(
             lambda: self._handle(

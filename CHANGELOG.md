@@ -847,6 +847,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A tool step in the chat reads as one call, `Web read(example.org/textual/1.0, +1 more) · 2 calls`: the name bold,
   its target dim and unquoted, and a dot that is grey while a call waits for its result, red when the newest result
   failed and green once done.
+- The chat writes the time of a request in the same clock as the "done" time under a reply (`Today at 7:37 PM`, or
+  `19:37` with `[clock] twelve_hour` off), and no longer marks a typed request "typed": only what is not usual is
+  said (`by voice`, `queued`, `steering`, `a picture`).
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

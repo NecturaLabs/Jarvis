@@ -447,13 +447,57 @@ def test_pc_audio_says_who_spoke() -> None:
 
 
 def test_a_request_without_a_time_says_only_how_it_came() -> None:
-    tail = FakeTail([{"event": "request", "text": "pause", "via": "chat", "session": "other"}])
+    tail = FakeTail([{"event": "request", "text": "pause", "session": "other"}])
     app = _app(tail)
 
     async def test(pilot: Pilot[None]) -> None:
-        await _until(pilot, lambda: _has(app, "typed"))
+        await _until(pilot, lambda: _has(app, "by voice"))
         line = next(_words(w) for w in _transcript(app) if isinstance(w, Request)).strip()
-        assert line.endswith("typed")
+        assert line.endswith("by voice")
+
+    _run(test, app)
+
+
+@pytest.mark.parametrize("twelve_hour", [True, False])
+def test_a_request_is_timed_as_the_line_after_its_reply_is(twelve_hour: bool) -> None:
+    """The time of a request and the "done" time of its reply read in the same way."""
+    app = _app(
+        session=FakeSession(lambda _t, _h: "Paused."), services=Services(twelve_hour=twelve_hour)
+    )
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "pause")
+        await _until(pilot, lambda: _has(app, "Paused."))
+        reply = next(w for w in _transcript(app) if isinstance(w, Reply))
+        await _until(pilot, lambda: bool(reply.query(".reply-note")))
+        asked = next(_words(w) for w in _transcript(app) if isinstance(w, Request)).strip()
+        done = _plain(reply.query_one(".reply-note", Static).content)
+        clock = r"\d{1,2}:\d{2}" + (" [AP]M" if twelve_hour else "")
+        assert re.search(rf"Today at {clock}$", asked), asked  # and no "typed" before it
+        assert re.search(rf"done {clock}", done), done
+        assert "typed" not in asked
+
+    _run(test, app)
+
+
+def test_words_that_join_or_wait_say_so_and_never_that_they_were_typed() -> None:
+    release = threading.Event()
+
+    def answer(_text: str, _hooks: Hooks) -> str:
+        release.wait(5)
+        return ""
+
+    app = _app(session=FakeSession(answer), settings=ChatConfig(while_working="queue"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "first")
+        await _until(pilot, lambda: app.query_one("#working").display)
+        await _type(pilot, "then this")
+        await _until(pilot, lambda: _has(app, "queued"))
+        asked = [_words(w).strip() for w in _transcript(app) if isinstance(w, Request)]
+        assert asked[1].endswith("queued")
+        assert not any("typed" in line for line in asked)
+        release.set()
 
     _run(test, app)
 

@@ -34,6 +34,8 @@ from textual.widgets._markdown import (  # ruff: ignore[import-private-name] - s
 from textual.widgets.option_list import Option
 from textual_image.widget import Image
 
+from jarvis.activity import clock_time
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import datetime
@@ -337,7 +339,6 @@ class PictureView(Vertical):
 
 MINUTE = 60
 HOUR = 3600
-NOON = 12
 
 
 def duration(seconds: float) -> str:
@@ -348,12 +349,6 @@ def duration(seconds: float) -> str:
     if whole < HOUR:
         return f"{whole // MINUTE}m {whole % MINUTE}s"
     return f"{whole // HOUR}h {whole % HOUR // MINUTE}m"
-
-
-def _clock_time(moment: datetime, *, twelve_hour: bool) -> str:
-    if not twelve_hour:
-        return f"{moment.hour}:{moment.minute:02d}"
-    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < NOON else 'PM'}"
 
 
 def worked_line(
@@ -369,7 +364,7 @@ def worked_line(
     `rate` is the model's own writing speed in tokens per second, left out when unknown.
     """
     took = f"{'Stopped after' if stopped else 'Worked for'} {duration(seconds)}"
-    parts = [took, f"done {_clock_time(done, twelve_hour=twelve_hour)}"]
+    parts = [took, f"done {clock_time(done, twelve_hour=twelve_hour)}"]
     if rate:
         parts.append(f"{round(rate)} TPS")
     return " · ".join(parts)

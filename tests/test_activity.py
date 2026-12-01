@@ -11,6 +11,7 @@ import pytest
 from jarvis.activity import (
     NO_REASON_WORDS,
     AuditTail,
+    clock_time,
     describe,
     spoken_working,
     when_said,
@@ -169,7 +170,7 @@ def _line(entry: dict[str, object]) -> str:
     [
         ({"event": "request", "text": "pause", "origin": "owner_speech"}, "you", "pause"),
         ({"event": "request", "text": "pause", "origin": "pc_audio"}, "pc", "PC audio"),
-        ({"event": "request", "text": "pause", "via": "chat"}, "you", "typed"),
+        ({"event": "request", "text": "pause", "via": "chat"}, "you", "pause"),
         ({"event": "reply", "text": "Paused it.", "seconds": 0.3}, "jarvis", "Paused it."),
         ({"event": "tool_call", "op": "spotify_pause", "verdict": "allow"}, "step", "Pause"),
         ({"event": "tool_call", "op": "spotify_queue", "verdict": "confirm"}, "ask", "yes"),
@@ -588,19 +589,43 @@ def test_a_request_begun_by_a_note_is_a_note_in_the_log_and_not_something_the_ow
     assert (shown.kind, shown.text) == ("note", "No answer to your question after 5 minutes.")
 
 
+def test_a_typed_request_carries_no_note_and_a_spoken_one_says_so() -> None:
+    typed = describe({"ts": "2026-11-21T10:00:00+00:00", "event": "request", "via": "chat"})
+    spoken = describe({"ts": "2026-11-21T10:00:00+00:00", "event": "request", "text": "hi"})
+
+    assert typed is not None
+    assert spoken is not None
+    assert not typed.note  # typed is the default: not said
+    assert spoken.note == "by voice"
+
+
 @pytest.mark.parametrize(
-    ("said", "shown"),
+    ("said", "twelve_hour", "shown"),
     [
-        (datetime(2026, 12, 1, 16, 16, tzinfo=UTC), "Today at 16:16"),
-        (datetime(2026, 11, 30, 21, 56, tzinfo=UTC), "Yesterday at 21:56"),
-        (datetime(2026, 11, 28, 9, 5, tzinfo=UTC), "Nov 28 at 09:05"),
-        (datetime(2025, 11, 28, 21, 56, tzinfo=UTC), "Nov 28, 2025 at 21:56"),
+        (datetime(2026, 12, 1, 16, 16, tzinfo=UTC), True, "Today at 4:16 PM"),
+        (datetime(2026, 12, 1, 16, 16, tzinfo=UTC), False, "Today at 16:16"),
+        (datetime(2026, 11, 30, 21, 56, tzinfo=UTC), True, "Yesterday at 9:56 PM"),
+        (datetime(2026, 11, 28, 9, 5, tzinfo=UTC), True, "Nov 28 at 9:05 AM"),
+        (datetime(2026, 11, 28, 9, 5, tzinfo=UTC), False, "Nov 28 at 9:05"),
+        (datetime(2025, 11, 28, 21, 56, tzinfo=UTC), False, "Nov 28, 2025 at 21:56"),
     ],
 )
-def test_a_request_is_dated_as_discord_dates_a_message(said: datetime, shown: str) -> None:
+def test_a_request_is_dated_as_discord_dates_a_message(
+    said: datetime, twelve_hour: bool, shown: str
+) -> None:
     now = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 
-    assert when_said(said, now, UTC) == shown
+    assert when_said(said, now, UTC, twelve_hour=twelve_hour) == shown
+
+
+def test_the_time_of_a_request_is_set_as_the_clock_after_a_reply_is() -> None:
+    moment = datetime(2026, 12, 1, 19, 37, tzinfo=UTC)
+
+    assert clock_time(moment, twelve_hour=True) == "7:37 PM"
+    assert clock_time(moment, twelve_hour=False) == "19:37"
+    assert when_said(moment, moment, UTC, twelve_hour=True).endswith(
+        clock_time(moment, twelve_hour=True)
+    )
 
 
 def test_today_is_worked_out_in_the_zone_of_now_across_a_clock_change(
@@ -612,7 +637,7 @@ def test_today_is_worked_out_in_the_zone_of_now_across_a_clock_change(
         said = datetime(2026, 3, 8, 5, 30, tzinfo=UTC)  # 00:30, before the clocks went forward
         now = datetime(2026, 3, 9, 4, 30, tzinfo=UTC)  # 00:30 the next day, on summer time
 
-        assert when_said(said, now) == "Yesterday at 00:30"
+        assert when_said(said, now, twelve_hour=False) == "Yesterday at 0:30"
     finally:
         monkeypatch.undo()
         time.tzset()

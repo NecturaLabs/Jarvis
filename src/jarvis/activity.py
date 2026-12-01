@@ -179,16 +179,33 @@ def full_text(value: object) -> str:
     return "\n".join(kept).strip("\n")
 
 
-def when_said(moment: datetime, now: datetime | None = None, zone: tzinfo | None = None) -> str:
+NOON = 12
+
+
+def clock_time(moment: datetime, *, twelve_hour: bool) -> str:
+    """Return a time of day as the chat shows it: "19:37", or "7:37 PM" on a twelve-hour clock."""
+    if not twelve_hour:
+        return f"{moment.hour}:{moment.minute:02d}"
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < NOON else 'PM'}"
+
+
+def when_said(
+    moment: datetime,
+    now: datetime | None = None,
+    zone: tzinfo | None = None,
+    *,
+    twelve_hour: bool = True,
+) -> str:
     """Return when something was said, the way Discord dates a message, in local time.
 
-    "Today at 16:16" and "Yesterday at 21:56", then "Nov 28 at 21:56" this year and
-    "Nov 28, 2025 at 21:56" before it. `zone` is the time zone (this PC's by default).
+    "Today at 4:16 PM" and "Yesterday at 9:56 PM", then "Nov 28 at 9:56 PM" this year and
+    "Nov 28, 2025 at 9:56 PM" before it, the time as `clock_time` writes it. `zone` is the time
+    zone (this PC's by default).
     """
     local = moment.astimezone(zone)
     # Now in the zone itself, not at the message's offset: a clock change between them moves it.
     today = (now or datetime.now(UTC)).astimezone(zone).date()
-    clock = local.strftime("%H:%M")
+    clock = clock_time(local, twelve_hour=twelve_hour)
     days = (today - local.date()).days
     if days == 0:
         return f"Today at {clock}"
@@ -198,9 +215,9 @@ def when_said(moment: datetime, now: datetime | None = None, zone: tzinfo | None
     return f"{day} at {clock}" if local.year == today.year else f"{day}, {local.year} at {clock}"
 
 
-def _local_time(stamp: object) -> str:
+def _local_time(stamp: object, *, twelve_hour: bool) -> str:
     try:
-        return when_said(datetime.fromisoformat(str(stamp)))
+        return when_said(datetime.fromisoformat(str(stamp)), twelve_hour=twelve_hour)
     except ValueError:
         return ""
 
@@ -228,7 +245,7 @@ def _request(entry: dict[str, object]) -> _Line:
     if entry.get("origin") == "pc_audio":
         return "pc", words, False, "PC audio"
     if entry.get("via") in {"chat", "ask"}:
-        return "you", words, False, "typed"
+        return "you", words, False, ""  # typed is the way it comes: only the others are said
     return "you", words, False, "by voice"
 
 
@@ -538,15 +555,20 @@ _EVENTS = {
 }
 
 
-def describe(entry: dict[str, object]) -> Shown | None:
-    """Return how the window shows one audit event, or None for an entry with no event name."""
+def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | None:
+    """Return how the window shows one audit event, or None for an entry with no event name.
+
+    Its time is written on a twelve-hour clock, or a 24-hour one when `twelve_hour` is off.
+    """
     event = entry.get("event")
     if not isinstance(event, str) or not event:
         return None
     render = _EVENTS.get(event)
     line = (render(entry) if render else _simple(entry)) or ("detail", _plain(event), True, "")
     kind, text, nested, note = line
-    return Shown(_local_time(entry.get("ts")), kind, text, nested=nested, note=note)
+    return Shown(
+        _local_time(entry.get("ts"), twelve_hour=twelve_hour), kind, text, nested=nested, note=note
+    )
 
 
 _LABELS = {
