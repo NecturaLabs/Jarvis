@@ -209,6 +209,12 @@ class Request(Static):
 
     def __init__(self, text: str, note: str, *, pc: bool = False) -> None:
         """Show `text` with `note` after it; `pc` marks speech heard from the PC's audio."""
+        super().__init__(self._grid(text, note, pc=pc), classes="request")
+        self.text = text
+        self._pc = pc
+
+    @staticmethod
+    def _grid(text: str, note: str, *, pc: bool) -> Table:
         words = Text()
         if pc:
             words.append("PC audio: ", style="bold magenta")
@@ -222,8 +228,11 @@ class Request(Static):
             words,
             Text(f"  {note}", style="bright_black") if note else Text(""),
         )
-        super().__init__(grid, classes="request")
-        self.text = text
+        return grid
+
+    def set_note(self, note: str) -> None:
+        """Replace the note at the right."""
+        self.update(self._grid(self.text, note, pc=self._pc))
 
 
 class ReplyOrderedList(MarkdownOrderedList):

@@ -850,6 +850,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The chat writes the time of a request in the same clock as the "done" time under a reply (`Today at 7:37 PM`, or
   `19:37` with `[clock] twelve_hour` off), and no longer marks a typed request "typed": only what is not usual is
   said (`by voice`, `queued`, `steering`, `a picture`).
+- Words typed or spoken while a request runs stay grey in the chat until the request takes them (steering) or
+  they start their own request (queued).
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

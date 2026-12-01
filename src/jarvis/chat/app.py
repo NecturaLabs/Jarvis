@@ -343,8 +343,10 @@ class _Work:
     last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
     draft: str = ""
-    # (words, source) typed or spoken meanwhile, not yet taken
-    steering: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    # (words, source, the row showing them) typed or spoken meanwhile, not yet taken
+    steering: list[tuple[str, str, Request]] = field(
+        default_factory=list[tuple[str, str, "Request"]]
+    )
     notices: list[Notice] = field(default_factory=list["Notice"])  # answers to its questions
     taking: bool = True  # the request still takes steering; once it ends, the words wait
     running: bool = True  # the agent still works on the conversation: it is not archived now
@@ -539,6 +541,7 @@ class ChatApp(App[None]):
     .entry.spaced { margin: 1 0 0 0; }
     .note { margin: 1 0 0 0; }
     .request { height: auto; margin: 1 0 0 0; padding: 0 2 0 0; }
+    .request.pending { color: ansi_bright_black; }
     .reply { height: auto; margin: 1 0 0 0; }
     .reply-mark { width: 2; color: ansi_default; text-style: bold; }
     .reply.draft .reply-mark { color: ansi_bright_black; }
@@ -680,7 +683,8 @@ class ChatApp(App[None]):
         self._pending: Pending | None = None  # a risky setting asked to be turned on, unconfirmed
         self._changed_jarvis = False  # a setting the voice service reads changed in /config
         # Requests typed while one ran, waiting their turn: words, pictures, pastes.
-        self._queued: list[tuple[str, list[Picture], list[str], str, str]] = []  # + typed answer
+        # words, pictures, pastes, source, typed answer and the row showing them (None: none)
+        self._queued: list[tuple[str, list[Picture], list[str], str, str, Request | None]] = []
         self._session_id = session_id
         self._poll_s = poll_s
         self._status_s = status_s
@@ -1491,6 +1495,8 @@ class ChatApp(App[None]):
         `source` is how the words came ("typed", "spoken"), shown under them.
         """
         now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
+        row = Request(text, "")
+        row.add_class("pending")  # grey until the request takes the words
         with self._lock:
             work = self._work
             steer = (
@@ -1501,10 +1507,11 @@ class ChatApp(App[None]):
                 and not pasted
             )
             if steer and work is not None:
-                work.steering.append((text, source))
+                work.steering.append((text, source, row))
             else:
-                self._queued.append((text, list(pictures), list(pasted), source, ""))
-        self._mount(Request(text, _joined(_how(source), now, "steering" if steer else "queued")))
+                self._queued.append((text, list(pictures), list(pasted), source, "", row))
+        row.set_note(_joined(_how(source), now, "steering" if steer else "queued"))
+        self._mount(row)
         self._exchanges.append(("you", text))
         return steer
 
@@ -1536,7 +1543,9 @@ class ChatApp(App[None]):
     def _take_steering(self, work: _Work) -> list[str]:
         with self._lock:
             taken, work.steering = work.steering, []
-        return [text for text, _source in taken]
+        for _text, _source, row in taken:
+            self._on_window(row.remove_class, "pending")
+        return [text for text, _source, _row in taken]
 
     def _take_notices(self, work: _Work) -> list[Notice]:
         with self._lock:
@@ -1549,12 +1558,14 @@ class ChatApp(App[None]):
             if self._work is not None or not self._queued:
                 return
             item = self._queued.pop(0)
-        text, pictures, pasted, source, typed = item
+        text, pictures, pasted, source, typed, row = item
         if not self._request(
             text, pictures, pasted, shown=True, source=source, warn=False, typed=typed
         ):
             with self._lock:  # another request took the window first: this one waits its turn
                 self._queued.insert(0, item)
+        elif row is not None:
+            self._on_window(row.remove_class, "pending")
 
     def _sent_pastes(self, text: str) -> list[str]:
         """Return what was pasted into `text`, once per paste, and forget it.
@@ -2409,8 +2420,11 @@ class ChatApp(App[None]):
                 work.taking = False
                 # Words the request ended before taking run next, ahead of the queue.
                 self._queued[:0] = [
-                    (text, [], [], source, "") for text, source in work.steering
-                ] + [(notice.text, [], [], notice.kind, notice.words) for notice in work.notices]
+                    (text, [], [], source, "", row) for text, source, row in work.steering
+                ] + [
+                    (notice.text, [], [], notice.kind, notice.words, None)
+                    for notice in work.notices
+                ]
                 work.steering = []
                 work.notices = []
             if self._work is work:
@@ -2881,7 +2895,7 @@ class ChatApp(App[None]):
                 work.notices.append(notice)
                 return
             # Idle or ending: it runs next, ahead of the queue, and is never dropped.
-            self._queued.insert(0, (notice.text, [], [], notice.kind, notice.words))
+            self._queued.insert(0, (notice.text, [], [], notice.kind, notice.words, None))
         self._next_queued()
 
 

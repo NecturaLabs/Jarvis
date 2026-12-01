@@ -502,6 +502,66 @@ def test_words_that_join_or_wait_say_so_and_never_that_they_were_typed() -> None
     _run(test, app)
 
 
+def _requests(app: ChatApp) -> list[Request]:
+    return [w for w in _transcript(app) if isinstance(w, Request)]
+
+
+def test_words_typed_while_working_stay_grey_until_the_request_takes_them() -> None:
+    release, taken = threading.Event(), threading.Event()
+    seen: list[list[str]] = []
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.steer is not None
+        release.wait(5)
+        seen.append(hooks.steer())
+        taken.set()
+        return ""
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "first")
+        await _until(pilot, lambda: app.query_one("#working").display)
+        await _type(pilot, "and this")
+        await _until(pilot, lambda: len(_requests(app)) == 2)
+        first, joined = _requests(app)
+        assert joined.has_class("pending")
+        assert not first.has_class("pending")
+        assert joined.styles.color.ansi == 8  # the terminal's bright black
+        release.set()
+        await _until(pilot, taken.is_set)
+        await _until(pilot, lambda: not joined.has_class("pending"))
+
+    _run(test, app)
+    assert seen == [["and this"]]
+
+
+def test_a_queued_request_stays_grey_until_it_starts() -> None:
+    release = threading.Event()
+    started: list[str] = []
+
+    def answer(text: str, _hooks: Hooks) -> str:
+        started.append(text)
+        if text == "first":
+            release.wait(5)
+        return ""
+
+    app = _app(session=FakeSession(answer), settings=ChatConfig(while_working="queue"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "first")
+        await _until(pilot, lambda: app.query_one("#working").display)
+        await _type(pilot, "second")
+        await _until(pilot, lambda: len(_requests(app)) == 2)
+        _first, queued = _requests(app)
+        assert queued.has_class("pending")
+        release.set()
+        await _until(pilot, lambda: started == ["first", "second"])
+        await _until(pilot, lambda: not queued.has_class("pending"))
+
+    _run(test, app)
+
+
 def test_a_request_from_pc_audio_names_it_once() -> None:
     tail = FakeTail([{"event": "request", "text": "skip", "origin": "pc_audio"}])
     app = _app(tail)
