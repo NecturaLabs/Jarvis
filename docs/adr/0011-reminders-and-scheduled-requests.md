@@ -64,7 +64,9 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   heard in PC audio (`foreign`) and the origins of the outside text that request had seen (`outside`: web,
   file, memory and so on). When it falls due, a request from PC audio runs as PC audio, and one added beside
   outside text runs with that text counted as in the conversation: its side effects need a yes, and after
-  file text so does sending words off the PC, as they would have when it was added. A job the owner alone
+  file text so does sending words off the PC, as they would have when it was added. File text the
+  conversation only remembered counts too: the request records it apart (`memory-private`), so the job
+  still treats it as private when it runs where that conversation is not (amended 2026-12-01). A job the owner alone
   asked for still runs as the owner's own, unasked. A jobs file from before keeps its jobs as the owner's.
   Program names and window titles remembered from a process listing count too. A job's words are the
   model's, so an address in them is never one the owner typed, and the words of a job added beside outside

@@ -101,6 +101,8 @@ UNASKED_ARG = "unasked"  # the argument that hands an operation its own `unasked
 
 REMEMBERED = "memory"  # the origin of outside text a request remembers from earlier turns
 REMEMBERED_LISTING = "memory-process"  # ... when all of it was process listings
+REMEMBERED_PRIVATE = "memory-private"  # ... when some of it came from the owner's files or calls
+REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVATE})
 
 
 @dataclass(frozen=True, eq=False, slots=True)

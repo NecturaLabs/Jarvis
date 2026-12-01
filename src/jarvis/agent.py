@@ -47,6 +47,7 @@ from jarvis.model import (
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
+    REMEMBERED_PRIVATE,
     UNASKED_ARG,
     ArgumentError,
     OperationError,
@@ -181,6 +182,11 @@ CONTEXT_FULL_AFTER = (
     "The rest didn't fit in what my model can read at once, so I stopped there and made room by "
     "forgetting the oldest part of our conversation."
 )
+TOO_LONG_ALONE = (
+    "That's too long for what my model can read at once, even without our earlier conversation. "
+    "Please send it shorter, or in parts."
+)
+TOO_LONG_ALONE_AFTER = "The rest didn't fit in what my model can read at once, so I stopped there."
 NOT_ALL = "Not all of that was done."
 MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
 NO_ANSWER = "I couldn't find an answer to that."
@@ -1037,7 +1043,7 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
         return
     turn.untrusted = True
     turn.outside = turn.outside or carried[0]
-    private = {origin.value for origin in PRIVATE_ORIGINS}
+    private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
 
 
@@ -2019,6 +2025,10 @@ class Agent:
             self._audit.record("shared_turns_taken", turns=len(taken))
             self._save_memory()
 
+    def _given(self, *, call: bool) -> Conversation:
+        """Return the conversation a request is given: a call's own, or the owner's."""
+        return self._call if call else self._memory
+
     def _remembered(self, *, plain: bool, call: bool = False) -> list[dict[str, Any]]:
         """Return the remembered conversation for a new request, cut to fit its budget.
 
@@ -2030,7 +2040,7 @@ class Agent:
         newest turns that fit, and keeps the rest for the summary after the reply
         (`_fit_memory`). A `plain` command gets it whole, as it does not call the model.
         """
-        memory = self._call if call else self._memory
+        memory = self._given(call=call)
         if plain or not memory.over_budget():
             return memory.messages()
         return memory.fitted_messages()
@@ -2332,19 +2342,21 @@ class Agent:
         _carried(turn, before)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None
         if reply is None:
-            if hit is not None and remembered and self._memory.over_budget():
+            if hit is not None and remembered and self._given(call=foreign).over_budget():
                 # The plain command needs the model after all: fit what it remembers first.
-                remembered = self._remembered(plain=False)
+                remembered = self._remembered(plain=False, call=foreign)
                 turn.messages[1 : turn.first] = remembered
                 turn.first = 1 + len(remembered)
                 if remembered:
-                    self._note_remembered(request)
+                    self._note_remembered(request, call=foreign)
             # A plain command is the owner's own words; what the model chooses may have been
             # steered by outside text it remembers, so that needs a yes for side effects.
             turn.untrusted = turn.untrusted or (
-                bool(remembered) and self._memory.holds_outside_text
+                bool(remembered) and self._given(call=foreign).holds_outside_text
             )
-            turn.private = turn.private or (bool(remembered) and self._memory.holds_private_text)
+            turn.private = turn.private or (
+                bool(remembered) and self._given(call=foreign).holds_private_text
+            )
             reply = self._converse(hooks, turn)
         if turn.switch:
             # The request starts again in the new mode: its prompt, tools, limits and time.
@@ -2460,11 +2472,14 @@ class Agent:
         Process listings alone are noted apart (`REMEMBERED_LISTING`), so a program listed earlier
         can still be stopped; a summary of outside text counts in full, whatever its origin.
         """
-        memory = self._call if call else self._memory
+        memory = self._given(call=call)
         if memory.holds_outside_text_but(Origin.PROCESS.value):
             request.saw(REMEMBERED)
         elif memory.holds_outside_text:
             request.saw(REMEMBERED_LISTING)
+        if memory.holds_private_text:
+            # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
+            request.saw(REMEMBERED_PRIVATE)
 
     def _outside_pastes(self, text: str, pasted: Sequence[str]) -> list[str]:
         """Return the pastes that count as outside data; one no longer in `text` makes it all.
@@ -2852,13 +2867,13 @@ class Agent:
         turn.failed = True
         if isinstance(exc, ModelContextError):
             log.warning("the request did not fit the model's context: %s", exc)
-            self._overflowed(turn, exc.prompt_tokens)
+            made_room = self._overflowed(turn, exc.prompt_tokens)
             # After an action, "ask again" would have it done twice.
-            return (
-                _after_acting(turn, CONTEXT_FULL_AFTER)
-                if turn.succeeded or turn.uncertain
-                else CONTEXT_FULL
-            )
+            if turn.succeeded or turn.uncertain:
+                return _after_acting(
+                    turn, CONTEXT_FULL_AFTER if made_room else TOO_LONG_ALONE_AFTER
+                )
+            return CONTEXT_FULL if made_room else TOO_LONG_ALONE
         log.warning("the model did not answer: %s", exc)
         return _after_acting(turn, _model_failure(exc))
 
@@ -2877,23 +2892,32 @@ class Agent:
         self._ratio = ratio
         self._memory.budget = self._call.budget = self._memory_budget()
 
-    def _overflowed(self, turn: _Turn, counted: int | None) -> None:
-        """Make room after the server refused a request too long for its window.
+    def _overflowed(self, turn: _Turn, counted: int | None) -> bool:
+        """Make room after the server refused a request too long for its window; return if it did.
 
-        The server's count corrects the estimate, then the oldest of the conversation goes until
-        it fits; the refused request is not remembered (`_close`).
+        The server's count corrects the estimate, then the oldest of the conversation the request
+        was given (the owner's, or a call's) goes until it fits; the refused request is not
+        remembered (`_close`). When the request is too long on its own, so that forgetting the
+        whole conversation would not make it fit, the conversation is kept and False returned.
         """
         self._calibrate(counted, turn.estimate)
-        memory = self._memory
+        memory = self._given(call=turn.foreign)
         memory.budget = min(memory.budget, self._memory_budget())
         if counted is not None and turn.estimate:
             window = int(self._limits.context_tokens / self._ratio) - self._limits.answer_tokens
+            remembered = sum(_cost(message) for message in turn.messages[1 : turn.first])
+            if turn.estimate - remembered > window - CONTEXT_MARGIN:
+                memory.budget = self._memory_budget()
+                self._audit.record("request_too_long", tokens=counted)
+                return False
             over = max(0, int(counted / self._ratio) - window + CONTEXT_MARGIN)
             memory.budget = max(0, min(memory.budget, memory.cost() - over))
         dropped = memory.drop_to_fit()
         memory.budget = self._memory_budget()
         self._audit.record("memory_trimmed", turns=dropped)
-        self._save_memory()
+        if not turn.foreign:
+            self._save_memory()
+        return True
 
     def last_rate(self) -> float | None:
         """Return how fast the model wrote in the last request, in tokens per second."""

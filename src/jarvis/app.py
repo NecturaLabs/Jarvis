@@ -30,8 +30,7 @@ from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.model import StrataModel
 from jarvis.operations import (
-    REMEMBERED,
-    REMEMBERED_LISTING,
+    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     Registry,
@@ -116,11 +115,7 @@ def _stay_quiet(_args: dict[str, Any]) -> Result:
         OperationError: outside text came into this request before any action.
     """
     request = current_request()
-    if (
-        request is not None
-        and not request.acted
-        and request.outside - {REMEMBERED, REMEMBERED_LISTING}
-    ):
+    if request is not None and not request.acted and request.outside - REMEMBERED_ORIGINS:
         msg = "Only the owner asks for quiet, and this request read outside text: answer as usual."
         raise OperationError(msg)
     return Result("Quiet: nothing is said.", quiet=True)

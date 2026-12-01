@@ -23,8 +23,7 @@ from jarvis import wording
 from jarvis.config import MIN_PC_RECALL_S
 from jarvis.jsonutil import obj
 from jarvis.operations import (
-    REMEMBERED,
-    REMEMBERED_LISTING,
+    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -138,7 +137,7 @@ class PcAudioAuthority:
         request = refuse_unless_owner(current_request(), "change what PC audio may do")
         if not request.words.strip():
             raise OperationRefusedError(wording.owner_only("change what PC audio may do"))
-        fresh = request.outside - {REMEMBERED, REMEMBERED_LISTING}
+        fresh = request.outside - REMEMBERED_ORIGINS
         if args["action"] == "grant" and fresh and self._since is None:
             raise OperationRefusedError(
                 wording.owner_only("grant what PC audio may do", wording.READ_OUTSIDE)
