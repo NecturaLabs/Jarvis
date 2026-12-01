@@ -5701,7 +5701,7 @@ def test_a_wake_word_pc_audio_said_too_is_not_greeted_at_the_microphone() -> Non
     speaker = Speaker()
 
     def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
-        holder[0]._note_pc_wake(clock.now)  # pyright: ignore[reportPrivateUsage]
+        holder[0].note_pc_wake(clock.now)
 
     mic = Mic(pc_heard, WAKE, *[SILENCE] * 30)
     loop = _loop(Agent(), mic, speaker, cfg=GREETING, clock=clock)

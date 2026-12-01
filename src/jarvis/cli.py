@@ -114,6 +114,7 @@ if TYPE_CHECKING:
     from jarvis.rvc import RvcSpeech
     from jarvis.todos import Todo
     from jarvis.voice import VoiceLoop
+    from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
 
@@ -2469,6 +2470,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    clips = _wake_clips(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -2505,6 +2507,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         schedule_ready=jobs.may_be_due,
         watching=jarvis.watch,
         notices=notices.take,
+        clips=clips,
     )
     start.phase("loop")
     handler = control.Controls(
@@ -2547,6 +2550,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         stop_requested.set()
         stopping.join()
         _let_go(pinned)
+        _close_wake_clips(clips)
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -2876,6 +2880,22 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         ),
         *usable,
     ]
+
+
+def _wake_clips(audio: config.AudioConfig) -> WakeClips | None:
+    """Return what keeps the microphone's wakes (`audio.keep_wake_clips`); None when off."""
+    if not audio.keep_wake_clips:
+        return None
+    from jarvis.wakeclips import WakeClips  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    log.info("keeping the audio of each microphone wake (audio.keep_wake_clips)")
+    return WakeClips(paths.wake_clips_dir())
+
+
+def _close_wake_clips(clips: WakeClips | None) -> None:
+    """Write the wake clips still held, when any are kept."""
+    if clips is not None:
+        clips.close()
 
 
 def _let_go(pinned: PinOnThread | None) -> None:

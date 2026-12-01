@@ -102,7 +102,14 @@ def _expire_files(files: Iterable[Path], cutoff: float) -> int:
 
 
 def _folder(path: Path) -> list[Path]:
-    """Return what is in the folder at `path`, nothing when it is not there."""
+    """Return what is in the folder at `path`, nothing when it is not there.
+
+    Nothing too when the folder, or one between it and the state folder, is a link: what a link
+    points at is not Jarvis's to delete.
+    """
+    state = paths.state_dir()
+    if any(part.is_symlink() for part in (path, path.parent) if part != state):
+        return []
     try:
         return list(path.iterdir())
     except OSError:
@@ -114,8 +121,8 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
 
     That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
     kept sessions, the shared and the chat's own conversation file with the copies of them set
-    aside, the typed history, the shown pictures, the output recordings and the session
-    transcripts, each by when it was last written. Notes, reminders, the persona and the
+    aside, the typed history, the shown pictures, the output recordings, the wake clips and the
+    session transcripts, each by when it was last written. Notes, reminders, the persona and the
     settings are kept until the owner removes them. It runs when Jarvis
     starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
     raised: what cannot be deleted is logged and left. `now` is the time to count from.
@@ -143,6 +150,7 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
         lambda: _expire_files(set_aside_copies(paths.chat_conversation_file()), cutoff),
         lambda: _expire_files(_folder(paths.chat_pictures_dir()), cutoff),
         lambda: _expire_files(_folder(paths.recordings_dir()), cutoff),
+        lambda: _expire_files(_folder(paths.wake_clips_dir()), cutoff),
         lambda: _expire_files(_folder(paths.transcripts_dir()), cutoff),
         lambda: _expire_files(_folder(paths.transcripts_dir() / PICTURES), cutoff),
     )
@@ -203,6 +211,7 @@ def kept() -> list[Kept]:
             (paths.chat_history_file(), paths.chat_pictures_dir()),
         ),
         Kept("output recordings", (paths.recordings_dir(),)),
+        Kept("wake clips", (paths.wake_clips_dir(),)),
         Kept(
             "notes, reminders and the style you asked for",
             (

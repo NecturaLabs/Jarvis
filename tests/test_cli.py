@@ -60,6 +60,7 @@ from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
 from jarvis.todos import TodoList
 from jarvis.voice import PcListener
+from jarvis.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
@@ -2247,6 +2248,30 @@ def _cmd_run(
 
     monkeypatch.setattr(voice_module, "VoiceLoop", Loop)
     return run, main(["run"])
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_voice_service_keeps_wake_clips_only_when_asked_and_closes_them_as_it_stops(
+    monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    closed: list[WakeClips] = []
+    close = WakeClips.close
+
+    def closing(clips: WakeClips) -> None:
+        closed.append(clips)
+        close(clips)
+
+    monkeypatch.setattr(WakeClips, "close", closing)
+    cfg = config.Config(audio=config.AudioConfig(keep_wake_clips=on))
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        clips = run.loops[0]["clips"]
+        assert isinstance(clips, WakeClips) is on
+
+    run, code = _cmd_run(monkeypatch, body, cfg)
+
+    assert code == 0
+    assert closed == ([run.loops[0]["clips"]] if on else [])
 
 
 def test_a_second_voice_service_refuses_to_start_before_it_opens_the_microphone(
