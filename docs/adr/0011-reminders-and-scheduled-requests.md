@@ -90,7 +90,7 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
 - Nothing is said while the voice service is stopped. Setting a job from the chat window or `jarvis ask`
   says so when the service is not running.
 - Nothing is said while the owner dictates or a meeting runs; due jobs wait for it to end, and the late
-  rules apply to the wait.
+  rules apply to the wait. A job waiting so can still be cancelled, and is then not said or run.
 - The words of each job are kept in the jobs file until it is said or cancelled (and for a day after it ran,
   with its result), and in the audit log with the `schedule_add` call that set it ([privacy](../privacy.md)).
 - A reminder is said even at the lock screen and over other audio, like an alarm. A scheduled request then

@@ -25,13 +25,15 @@ not exactly one of the listed phrasings, however close, goes to the model.
 - Each operation may list `Shortcut` phrasings (`operations.py`). `shortcuts.match` lowercases the request, drops
   punctuation, politeness ("please", "can you", "could you") and the assistant's name, and then requires a full
   match. Requests over 80 characters, and requests that fit two different calls, match nothing. A minus sign
-  before a number stays ("volume -10" is not "volume 10"), and "would you" and "will you" stay too, as they ask
+  before a number stays, written as a hyphen, a dash or a minus sign ("volume -10" is not "volume 10"), and "would you" and "will you" stay too, as they ask
   a question ("would you like this song?").
 - Only words spoken to Jarvis take a shortcut (`shortcuts.Reach`, set by the voice channel through
   `Hooks.commands`). Typed words (the chat, T3 Code through `jarvis acp`, `jarvis ask`) always reach the
   model, so "continue" answers its question and does not start the music. A request that began as a barge-in
   over Jarvis's own speech ("Jarvis, stop" means stop talking) takes none, and one heard in the follow-up window
-  without the wake word takes only a phrasing of two words or more ("next song"; not a lone "stop").
+  without the wake word takes only a phrasing of two words or more ("next song"; not a lone "stop"). A
+  scheduled request's words are the model's, so they take none either (amended 2026-12-01; before, any
+  words that reached the agent could take one).
 - The matched call goes through the same argument validation, policy decision, confirmation and audit log as a
   call the model writes (`Agent._shortcut`). It is added to the conversation as a model-style tool call, so
   when its result has nothing ready to say, or it fails, the model continues from it and words the answer.

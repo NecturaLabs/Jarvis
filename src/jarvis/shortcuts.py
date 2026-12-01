@@ -23,7 +23,7 @@ _OPENERS = re.compile(
 )
 _CLOSERS = re.compile(r"(?: please| now| for me| thanks| thank you)+$")
 _KEPT = re.compile(r"[^a-z0-9% ]+")
-_MINUS = re.compile(r"(?<![a-z0-9])[-\u2212](?=\d)")  # a sign before a number, not a hyphen
+_MINUS = re.compile(r"(?<![a-z0-9])[-\u2010\u2011\u2012\u2013\u2212](?=\d)")  # a sign, not a hyphen
 
 
 class Reach(enum.Enum):

@@ -458,7 +458,8 @@ def read_run_config(config: Config) -> RunConfig:
 
     Raises:
         StrataSetupError: the config is unset or unreadable, belongs on the backend, is not a
-            Strata run config, or picks its own listen address or port.
+            Strata run config, names its model by a relative path, or picks its own listen address
+            or port.
     """
     if config.strata.mode == "remote":
         msg = "the Strata run config is on the backend"
@@ -482,6 +483,14 @@ def read_run_config(config: Config) -> RunConfig:
         msg = f"{path} is not a Strata run config (no Strata engine and arguments in it)"
         raise StrataSetupError(msg)
     run = RunConfig(path, data, tuple(str(a) for a in cast("list[object]", raw)))
+    if run.model != Path() and not run.model.is_absolute():
+        # A relative path would mean one place to the unit, the RAM guard and the doctor, and
+        # another to the engine; no single folder is the right one to resolve it against.
+        msg = (
+            f"{path} names its model by a relative path ({run.model}); run `strata launch` "
+            "for the model again, so the run config names it by its full path"
+        )
+        raise StrataSetupError(msg)
     for flag in ("--host", "--port"):
         if any(a == flag or a.startswith(f"{flag}=") for a in run.args):
             msg = f"{path} sets its own {flag}; Jarvis serves on 127.0.0.1 at strata.port"
