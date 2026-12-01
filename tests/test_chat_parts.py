@@ -200,6 +200,16 @@ def test_the_toolbar_shows_each_figure_it_has() -> None:
     assert line.count(" · ") == 3  # one quiet separator between the load's figures
 
 
+def test_the_toolbar_gives_temperatures_in_the_owners_unit() -> None:
+    stats = Stats(7.5, 53.0, 33 * GIB, 60 * GIB, Gpu(41, 10 * GIB, 20 * GIB, 93.0))
+
+    line = _plain(toolbar("", stats, None, unit="fahrenheit"))
+
+    assert "CPU  8% 127°" in line  # 53 °C
+    assert "GPU 41% 199°" in line  # 93 °C, three cells
+    assert "53°" not in line
+
+
 def test_the_toolbar_keeps_its_width_as_the_figures_change() -> None:
     use = ContextUse(900, 24576, 5100, 2400, 12000, 1, summarized=False)
     busy = ContextUse(24000, 24576, 5100, 2400, 12000, 1, summarized=False)

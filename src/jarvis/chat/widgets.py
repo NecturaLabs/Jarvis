@@ -35,6 +35,7 @@ from textual.widgets.option_list import Option
 from textual_image.widget import Image
 
 from jarvis.activity import clock_time
+from jarvis.sysinfo import in_unit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
     from jarvis.activity import Shown
     from jarvis.agent import ContextUse
     from jarvis.chat.project import Project
-    from jarvis.sysinfo import Stats
+    from jarvis.sysinfo import Stats, TemperatureUnit
     from jarvis.todos import Todo
 
 DOT = "\N{BLACK CIRCLE}"  # a step or a reply
@@ -600,7 +601,11 @@ FITS = (
 
 
 def toolbar(
-    status: str, stats: Stats | None, use: ContextUse | None, width: int | None = None
+    status: str,
+    stats: Stats | None,
+    use: ContextUse | None,
+    width: int | None = None,
+    unit: TemperatureUnit = "celsius",
 ) -> Text:
     """Return the toolbar: the PC's load at the left, how full the context is at the right.
 
@@ -610,20 +615,26 @@ def toolbar(
     """
     line = Text()
     for fit in FITS:
-        line = _toolbar(status, stats, use, fit, width)
+        line = _toolbar(status, stats, use, fit, width, unit=unit)
         if width is None or line.cell_len <= width:
             break
     return line
 
 
-def _toolbar(
-    status: str, stats: Stats | None, use: ContextUse | None, fit: _Fit, width: int | None
+def _toolbar(  # ruff: ignore[too-many-arguments] - what one line is made from, and its fit
+    status: str,
+    stats: Stats | None,
+    use: ContextUse | None,
+    fit: _Fit,
+    width: int | None,
+    *,
+    unit: TemperatureUnit,
 ) -> Text:
     left = Text()
     if status:
         left.append(status, style="bright_black")
     if stats is not None:
-        load = _load(stats, fit)
+        load = _load(stats, fit, unit)
         if load:
             if left:
                 left.append(SEPARATOR, style="bright_black")
@@ -658,7 +669,7 @@ def _context(use: ContextUse, fit: _Fit) -> Text:
     return text
 
 
-def _load(stats: Stats, fit: _Fit) -> Text:
+def _load(stats: Stats, fit: _Fit, unit: TemperatureUnit) -> Text:
     """Return the processor, graphics card and memory figures that are known."""
     parts: list[Text] = []
     gpu = stats.gpu
@@ -669,7 +680,7 @@ def _load(stats: Stats, fit: _Fit) -> Text:
                 "CPU",
                 f"{stats.cpu_percent:>2.0f}%",
                 _level(stats.cpu_percent / 100),
-                _degrees(temperature, fit),
+                _degrees(temperature, fit, unit),
             )
         )
     if fit.gpu and gpu is not None and gpu.busy_percent is not None:
@@ -678,7 +689,7 @@ def _load(stats: Stats, fit: _Fit) -> Text:
                 "GPU",
                 f"{gpu.busy_percent:>2}%",
                 _level(gpu.busy_percent / 100),
-                _degrees(gpu.temperature_c, fit),
+                _degrees(gpu.temperature_c, fit, unit),
             )
         )
     if fit.vram and gpu is not None and gpu.vram_used is not None and gpu.vram_total:
@@ -688,11 +699,18 @@ def _load(stats: Stats, fit: _Fit) -> Text:
     return _joined_parts(parts)
 
 
-def _degrees(temperature: float | None, fit: _Fit) -> str:
-    """Return a temperature in two cells and the sign, or as many blanks when unknown."""
+def _degrees(temperature: float | None, fit: _Fit, unit: TemperatureUnit) -> str:
+    """Return a temperature read in °C in the owner's `unit`, and the sign, or blanks when unknown.
+
+    Celsius takes two cells and Fahrenheit three (a hot card is over 100 °F), so the line keeps
+    its place as the figure changes.
+    """
     if not fit.temperatures:
         return ""
-    return f"{temperature:>2.0f}°" if temperature is not None else "   "
+    cells = 3 if unit == "fahrenheit" else 2
+    if temperature is None:
+        return " " * (cells + 1)
+    return f"{in_unit(temperature, unit):>{cells}.0f}°"
 
 
 def _memory(label: str, used: int, total: int, fit: _Fit) -> Text:

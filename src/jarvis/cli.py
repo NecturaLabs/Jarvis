@@ -2017,6 +2017,7 @@ def _run_chat_window() -> int:
         status=lambda: _chat_status(cfg),
         details=lambda: _chat_details(cfg),
         stats=Sampler().sample,
+        temperature_unit=cfg.weather.temperature_unit,
         save_settings=_chat_settings_saver(cfg.chat, followed),
         system_prompt=_chat_prompt,
         tools=lambda: _tool_settings(config.load()),

@@ -131,7 +131,7 @@ if TYPE_CHECKING:
     from jarvis.memory import Conversation
     from jarvis.operations import Notice
     from jarvis.pictures import Picture, PictureCache
-    from jarvis.sysinfo import Stats
+    from jarvis.sysinfo import Stats, TemperatureUnit
     from jarvis.todos import Todo, TodoList
     from jarvis.toolswitch import ToolSetting
 
@@ -281,6 +281,7 @@ class Services:
     project: Callable[[], Project | None] | None = None
     close_project: Callable[[], None] = lambda: None  # ends that reading: the window is closing
     stats: Callable[[], Stats] | None = None  # the PC's load
+    temperature_unit: TemperatureUnit = "celsius"  # the toolbar's temperatures (`[weather]`)
     save_settings: Callable[[ChatConfig], None] | None = None
     system_prompt: Callable[[ChatConfig], str] | None = None  # the model's instructions for them
     # Jarvis's own settings the chat may change too (the voice service restarts to take them).
@@ -1218,7 +1219,8 @@ class ChatApp(App[None]):
     def _draw_toolbar(self) -> None:
         use = self._session.context_use() if self._session is not None else None
         width = max(0, self.size.width - FOOTER_MARGIN)
-        self.query_one("#toolbar", Static).update(toolbar("", self._stats, use, width))
+        toolbar_line = toolbar("", self._stats, use, width, self._services.temperature_unit)
+        self.query_one("#toolbar", Static).update(toolbar_line)
 
     def on_resize(self) -> None:
         """Fit the footer and the toolbar to the new width."""

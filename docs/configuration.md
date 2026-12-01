@@ -1066,7 +1066,7 @@ A weather question that names no place uses your home; one that names a place lo
 |---|---|---|---|
 | `place` | empty | text | Your home's name, said back to you and looked up once per run when `coordinates` is empty. |
 | `coordinates` | empty | empty, or `[latitude, longitude]` within 90 and 180 degrees | Your home's exact point; no place lookup is sent when it is set. |
-| `temperature_unit` | `celsius` | `celsius`, `fahrenheit` | Units of every temperature: the weather's and the PC's (`pc_stats`). |
+| `temperature_unit` | `celsius` | `celsius`, `fahrenheit` | Units of every temperature: the weather's and the PC's (`pc_stats` and the chat's toolbar). |
 | `wind_unit` | `kmh` | `kmh`, `mph`, `ms`, `kn` | Units of the wind speed. |
 
 With neither set, Jarvis asks you to name a place.
