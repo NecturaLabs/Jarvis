@@ -1,10 +1,12 @@
 """The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> CONFIRM? -> SPEAK -> IDLE.
 
-One thread owns the microphone and listens for the wake word while IDLE. While Jarvis speaks, a
-watcher listens for it too (`audio.barge_in`): the owner saying it stops the speech and the
-request, and the loop hears the new one. A sentence that would trigger the wake word by itself
-cannot be spoken over, and Jarvis's own voice is drained from the capture once it is done.
-Every state has a timeout, and a request that fails is apologised for without ending the loop.
+One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
+speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
+the work while the request after it is heard; with one, the request in flight ends and the loop
+answers the new one, and without, Jarvis goes on. A wake word that came alone is greeted aloud. A
+sentence that would trigger the wake word by itself cannot be spoken over, and Jarvis's own voice
+is drained from the capture once it is done. Every state has a timeout, and a request that fails is
+apologised for without ending the loop.
 """
 
 import contextlib
@@ -772,8 +774,8 @@ class VoiceLoop:
     def _making_sound(self) -> Generator[None]:
         """Listen for the wake word while an operation makes a sound (the `making_sound` hook).
 
-        A song takes a while to make with nothing playing meanwhile; spoken over, the request
-        is cancelled, which stops it being made, and the owner's new request is taken.
+        A song takes a while to make with nothing playing meanwhile; spoken over with a request,
+        the request in flight is cancelled, which stops it being made, and the new one is taken.
         """
         self._making = True
         self._watch()
@@ -783,7 +785,7 @@ class VoiceLoop:
             self._making = False
 
     def _watch_speech(self, done: threading.Event) -> None:
-        """Listen for the wake word while Jarvis works or speaks; on it, end that request.
+        """Listen for the wake word while Jarvis works or speaks; on it, hear what follows.
 
         The loop joins the watcher before taking the microphone for an answer to a question,
         or for the next request.
@@ -1442,16 +1444,24 @@ class VoiceLoop:
         first = self._cfg.model_copy(update={"no_speech_timeout_s": greet_s}) if greets else None
         heard = self._hear_request(frames, lead, first or self._cfg)
         if greets and heard is not None and heard.samples is None and heard.reason == NO_SPEECH:
-            # The wake word came alone and the owner is waiting to be answered: say so aloud,
-            # then hear the request without another wake word.
-            log.info("a wake word came alone: greeting")
-            self._greet()
-            if self._silent():  # spoken over: the loop takes the new wake word
-                self.state = State.IDLE
-                return
-            self.state = State.CAPTURE
-            started = time.perf_counter()
-            heard = self._hear_request(self._mic.frames(), 0, self._cfg)
+            if self._heard_on_pc(wake_at):
+                # PC audio said it too (a video): no greeting, the rest of the usual wait.
+                rest = self._cfg.model_copy(
+                    update={"no_speech_timeout_s": self._cfg.no_speech_timeout_s - greet_s}
+                )
+                heard = self._hear_request(self._mic.frames(), 0, rest)
+            else:
+                # The wake word came alone and the owner is waiting to be answered: say so
+                # aloud, then hear the request without another wake word. Words begun as the
+                # greeting starts are drained with its echo.
+                log.info("a wake word came alone: greeting")
+                self._greet()
+                if self._silent():  # spoken over: the loop takes the new wake word
+                    self.state = State.IDLE
+                    return
+                self.state = State.CAPTURE
+                started = time.perf_counter()
+                heard = self._hear_request(self._mic.frames(), 0, self._cfg)
         if heard is None:
             self.state = State.IDLE
             return

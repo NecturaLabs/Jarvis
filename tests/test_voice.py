@@ -5424,7 +5424,9 @@ def test_a_wake_word_alone_is_greeted_aloud_and_the_request_after_it_is_taken() 
 
     assert speaker.said[0] in voice.GREETINGS
     assert [text for text, _ in agent.calls] == ["pause the music"]
-    assert mic.drained  # Jarvis's own greeting is not heard as the request
+    # Jarvis's own greeting is drained before the request is heard: once more than a request
+    # without one (after the reply, and as the loop goes back to waiting).
+    assert mic.drained == 3
 
 
 def test_a_request_said_straight_after_the_wake_word_gets_no_greeting() -> None:
@@ -5502,3 +5504,31 @@ def test_the_wake_word_alone_while_jarvis_works_lets_the_work_go_on() -> None:
     assert speaker.said == ["The answer."]
     assert [e["text"] for e in audit.events if e["event"] == "request"] == ["pause the music"]
     assert speaker.hushed == 0
+
+
+def test_a_wake_word_pc_audio_said_too_is_not_greeted_at_the_microphone() -> None:
+    clock = Clock()
+    holder: list[VoiceLoop] = []
+    speaker = Speaker()
+
+    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
+        holder[0]._note_pc_wake(clock.now)  # pyright: ignore[reportPrivateUsage]
+
+    mic = Mic(pc_heard, WAKE, *[SILENCE] * 30)
+    loop = _loop(Agent(), mic, speaker, cfg=GREETING, clock=clock)
+    holder.append(loop)
+
+    _run(loop)
+
+    assert speaker.said == []
+
+
+def test_a_wake_word_said_over_the_greeting_starts_the_request() -> None:
+    agent = Agent()
+    speaker = Playing()
+    mic = Mic(WAKE, *[SILENCE] * 7, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, cfg=GREETING))
+
+    assert speaker.said[0] in voice.GREETINGS
+    assert [text for text, _ in agent.calls] == ["pause the music"]
