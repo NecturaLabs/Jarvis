@@ -463,7 +463,7 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
         raise ArgumentError(f"{name} is too long: at most {most} characters")
     if "enum" in spec and text not in spec["enum"]:
         raise ArgumentError(f"{name} must be one of {spec['enum']}")
-    if "pattern" in spec and not re.search(spec["pattern"], text):
+    if "pattern" in spec and not re.fullmatch(spec["pattern"], text):
         raise ArgumentError(f"{name} must match the pattern {spec['pattern']}")
     return text
 

@@ -46,7 +46,7 @@ from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from jarvis.config import Config
     from jarvis.pictures import PictureCache
@@ -124,7 +124,7 @@ SEARCH_NOTE = (
     "what you read and say where it came from."
 )
 REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
-_RESULT = {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS}
+_RESULT = {"type": "integer", "minimum": 1}
 
 
 def _brief(text: str, limit: int = MAX_SAID) -> str:
@@ -346,6 +346,33 @@ def _hour_result(
 
 
 @dataclass(eq=False, slots=True)
+class Numbered:
+    """What searches listed, each under a number no other result of the conversation has.
+
+    A search goes on from the number the last one stopped at, so a number names one result for as
+    long as it is kept, whichever search listed it. Only the newest `REMEMBERED` are kept. The
+    caller holds `Found.lock`.
+    """
+
+    items: dict[int, str] = field(default_factory=dict[int, str])
+    last: int = 0
+
+    def add(self, items: Sequence[str]) -> int:
+        """Keep `items` under the next numbers, and return the number the first one got."""
+        first = self.last + 1
+        self.items.update(enumerate(items, first))
+        self.last += len(items)
+        while len(self.items) > REMEMBERED:
+            del self.items[next(iter(self.items))]
+        return first
+
+    def clear(self) -> None:
+        """Forget every result, and start the numbers again."""
+        self.items.clear()
+        self.last = 0
+
+
+@dataclass(eq=False, slots=True)
 class Found:
     """What a conversation's searches found and its pages read, shared by every mode of a channel.
 
@@ -360,10 +387,10 @@ class Found:
     )
     urls: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     posts: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
-    # The latest `web_search`'s addresses and `reddit_search`'s post ids, in the order they were
-    # listed, so a read may name a result by its number instead of writing the address.
-    listed: list[str] = field(default_factory=list[str])
-    listed_posts: list[str] = field(default_factory=list[str])
+    # The addresses `web_search` and the post ids `reddit_search` listed, by number, so a read may
+    # name a result by its number instead of writing the address.
+    listed: Numbered = field(default_factory=Numbered)
+    listed_posts: Numbered = field(default_factory=Numbered)
     images: dict[str, ImageHit] = field(default_factory=dict[str, ImageHit])
     image_number: int = 0
     # Look-ups of one request may run side by side; this guards what they remember.
@@ -638,15 +665,15 @@ class WebOps:
         hits = self._hits(query, int(args.get("count", self._research.results)))
         if not hits:
             return Result("The search found nothing.")
+        with self._found.lock:
+            first = self._found.listed.add([hit.url for hit in hits])
         lines: list[str] = []
-        for number, hit in enumerate(hits, 1):
+        for number, hit in enumerate(hits, first):
             self._remember(self._found.urls, hit.url)
             lines.append(
                 f"{number}. {hit.title} ({urlsplit(hit.url).hostname})\n   {hit.url}\n"
                 f"   {hit.snippet}"
             )
-        with self._found.lock:
-            self._found.listed[:] = [hit.url for hit in hits]
         return Result(f"Results for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
     def admit(self, url: str) -> None:
@@ -812,13 +839,13 @@ class WebOps:
         if not found:
             return Result("No Reddit threads were found.")
         with self._found.lock:
-            self._found.listed_posts[:] = [post_id for post_id, _sub, _hit in found]
+            first = self._found.listed_posts.add([post_id for post_id, _sub, _hit in found])
         try:
             archived = self._reddit.posts([post_id for post_id, _sub, _hit in found])
         except RedditUnavailableError:
             archived = {}
         lines: list[str] = []
-        for number, (post_id, sub, hit) in enumerate(found, 1):
+        for number, (post_id, sub, hit) in enumerate(found, first):
             self._remember(self._found.posts, post_id)
             post = archived.get(post_id)
             if post is not None:
@@ -863,29 +890,32 @@ class WebOps:
             parts.append("No comments archived.")
         return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
 
-    def _named(self, args: dict[str, Any], key: str, listed: list[str], search: str) -> str:
-        """Return what a read call names: its `key` as written, or a result of the latest search.
+    def _named(self, args: dict[str, Any], key: str, listed: Numbered, search: str) -> str:
+        """Return what a read call names: its `key` as written, or a result a search listed.
 
-        `result` is the number the search gave the result, which stands for that result's address
+        `result` is the number a search gave the result, which stands for that result's address
         or post id; the address checks still run on what it stands for.
 
         Raises:
-            OperationError: both or neither were given, or there is no such result.
+            OperationError: both or neither were given, or no search listed such a result.
         """
         given, written = args.get("result"), str(args.get(key) or "").strip()
         if (given is None) == (not written):
-            msg = f"give either result (a number from the latest {search}) or {key}, not both."
+            msg = f"give either result (a number from {search}) or {key}, not both."
             raise OperationError(msg)
         if given is None:
             return written
         number = int(given)
         with self._found.lock:
-            results = list(listed)
-        if not 1 <= number <= len(results):
-            have = f"it had {len(results)}" if results else f"run {search} first"
-            msg = f"there is no result {number} in the latest {search} ({have})."
-            raise OperationError(msg)
-        return results[number - 1]
+            found = listed.items.get(number)
+            kept = (min(listed.items), max(listed.items)) if listed.items else None
+        if found is not None:
+            return found
+        if kept is None:
+            msg = f"there is no result {number}: run {search} first."
+        else:
+            msg = f"there is no result {number}: the results kept are {kept[0]} to {kept[1]}."
+        raise OperationError(msg)
 
     def _read_summary(self, args: dict[str, Any]) -> str:
         """Return the question's words for a page read, naming its site."""
@@ -992,8 +1022,8 @@ class WebOps:
             ),
             Operation(
                 "web_read",
-                "Read the main text of a page: a result of the latest web_search by its number, or "
-                "an address the owner wrote.",
+                "Read the main text of a page: a web_search result by its number, or an address "
+                "the owner wrote.",
                 {
                     "type": "object",
                     "properties": {
@@ -1039,7 +1069,7 @@ class WebOps:
             ),
             Operation(
                 "reddit_read",
-                "Read a thread from the latest reddit_search, by its number: the post and its top "
+                "Read a thread from a reddit_search, by its result number: the post and its top "
                 "comments.",
                 {
                     "type": "object",

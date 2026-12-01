@@ -175,6 +175,7 @@ LOOKED_ENOUGH = (
     "Answer the owner now from what you found, and say plainly what you could not find."
 )
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
+WHOLE_SHARE = 80  # percent of an answer a call that cannot be split may take, with its words
 CUT_BEFORE_ARGUMENTS = (
     "Not run: the answer reached its length limit before its arguments came, so it was not run. "
     "Make the call again with less written before it."
@@ -3182,7 +3183,10 @@ class Agent:
                     f"{part} characters: the first part as usual, then each next one with "
                     f"{key} append."
                 )
-        return f"{note} Make it shorter, at most about {part} characters, and call it again."
+        whole = chars * WHOLE_SHARE // 100 // 100 * 100  # all of it must fit in the one answer
+        return (
+            f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
+        )
 
     def _make_room(self, turn: _Turn, schemas: int) -> None:
         """Clear the oldest tool results of this request until the next call fits the window.

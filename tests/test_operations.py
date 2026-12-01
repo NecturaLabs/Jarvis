@@ -150,6 +150,15 @@ def test_a_string_must_match_its_pattern() -> None:
             validate_args(op, {"pitch": bad})
 
 
+def test_a_pattern_must_match_the_whole_value_even_when_written_without_anchors() -> None:
+    op = _op({"pitch": {"type": "string", "pattern": "[A-G][0-8]"}}, [])
+
+    assert validate_args(op, {"pitch": "C4"}) == {"pitch": "C4"}
+    for partial in ("C4 and more", "xC4", "C44"):
+        with pytest.raises(ArgumentError, match="pitch"):
+            validate_args(op, {"pitch": partial})
+
+
 def test_a_number_is_checked_against_its_bounds() -> None:
     op = _op({"beats": {"type": "number", "minimum": 0.125, "maximum": 8}}, ["beats"])
 

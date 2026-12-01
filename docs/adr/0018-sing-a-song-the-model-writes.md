@@ -36,6 +36,11 @@ CPU singer instead of leaving the owner without a song.
   written wrongly, so it became a list. The score is checked in code before any sound is made
   (`src/jarvis/sing/score.py`): at most 64 notes and 30 seconds, pitches C2 to C6, 0.125 to 8 beats a note,
   letters only. Every refusal says what to change, so the model can try again.
+  The list costs the reply cap more than the text did (about 46 characters a note against 12), so by voice at
+  the default `agent.reply_tokens` of 400 a song of more than about 19 notes is cut off; a cut `sing` call is
+  told to be shorter, within three quarters of an answer, and the chat does not sing. A positional note
+  (`[syllable, pitch, beats]`) would cost a third as much but trades named keys for order, which is what the
+  audit log's failures came from, so it was not taken; `agent.reply_tokens` raises the limit.
   The model writes the song; the tool description names no song.
 - **The policy class.** `sing` is class `safe` with `side_effect=True`. It changes nothing on the PC, like
   speaking, so it needs no yes of its own. It is still an action: outside text in the request (a web page) raises
