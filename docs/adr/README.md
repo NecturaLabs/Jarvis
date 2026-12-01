@@ -47,3 +47,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0036](0036-session-transcripts.md) | Session transcripts kept whole, as Claude Code keeps them, and searchable by Jarvis | accepted; amended 2026-12-01: one session per request, no PC audio kept, tokens masked, owner-only search |
 | [0037](0037-memory-across-sessions.md) | Memory across sessions: an index of earlier sessions in the prompt, then search (claude-mem not used as is) | accepted; amended 2026-12-01: owner's own requests and words only, fixed for a conversation; one session's exchanges by its tag |
 | [0038](0038-keep-wake-clips.md) | Keep the audio of microphone wakes, off by default, to retrain the wake word before any threshold change | proposed |
+| [0039](0039-owner-details-in-config.md) | The owner's details (`[owner]`) are settings in their own config file, which Jarvis changes when the owner asks (`set_owner_details`) | proposed |

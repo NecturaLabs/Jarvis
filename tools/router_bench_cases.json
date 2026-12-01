@@ -1613,6 +1613,20 @@
       "expect": [{"tool": "remember", "args": {"note": {"contains": "june"}}}]
     },
     {
+      "id": "owner_name",
+      "group": "core",
+      "set": "typed",
+      "turns": ["Call me Robin from now on, that's my name."],
+      "expect": [{"tool": "set_owner_details", "args": {"name": {"contains": "Robin"}}}]
+    },
+    {
+      "id": "say_owner_birthday",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["my birthday is the fourth of may, save that"],
+      "expect": [{"tool": "set_owner_details", "args": {"birthday": {"contains": "may"}}}]
+    },
+    {
       "id": "search_transcripts_recipe",
       "group": "core",
       "set": "typed",

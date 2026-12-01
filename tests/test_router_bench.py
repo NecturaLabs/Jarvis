@@ -511,7 +511,8 @@ def test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it(
     assert result.loaded == ["music"]
     assert [len(t.model_calls) for t in result.turns] == [3]
     first, second = model.tools_offered[:2]
-    assert first < 10 < second  # the core tools, then the core and the music tools
+    # The core tools (ten on the voice with `set_owner_details`), then those and the music tools.
+    assert first <= 10 < second
     assert [c.tool for c in result.calls] == ["use_tools", "spotify_play"]
 
 

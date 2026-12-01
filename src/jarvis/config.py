@@ -750,6 +750,47 @@ class PersonaConfig(_Section):
         return (*self.traits, tone) if tone else self.traits
 
 
+MAX_OWNER_NAME = 60
+MAX_PRONOUNS = 30
+MAX_BIRTHDAY = 30
+MAX_ABOUT = 300
+
+
+class OwnerConfig(_Section):
+    """Who the owner is, as they set it or asked Jarvis to (`set_owner_details`).
+
+    Only the owner's own config file holds these; the shipped defaults are empty, so nothing about
+    anyone is in the code. Each is one printable line: `name` is what Jarvis calls them,
+    `pronouns` how it refers to them, `birthday` in their own words ("12 March"), `about` a line of
+    what they want Jarvis to know. Set ones are read into every request's instructions.
+    """
+
+    name: str = ""
+    pronouns: str = ""
+    birthday: str = ""
+    about: str = ""
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        return _one_line(value, MAX_OWNER_NAME, "owner.name")
+
+    @field_validator("pronouns")
+    @classmethod
+    def _pronouns(cls, value: str) -> str:
+        return _one_line(value, MAX_PRONOUNS, "owner.pronouns")
+
+    @field_validator("birthday")
+    @classmethod
+    def _birthday(cls, value: str) -> str:
+        return _one_line(value, MAX_BIRTHDAY, "owner.birthday")
+
+    @field_validator("about")
+    @classmethod
+    def _about(cls, value: str) -> str:
+        return _one_line(value, MAX_ABOUT, "owner.about")
+
+
 class SingConfig(_Section):
     """How Jarvis sings (the `sing` tool; `sing = "deny"` under `[boundaries.classes]` is off).
 
@@ -1328,6 +1369,7 @@ class Config(_Section):
     spotify: SpotifyConfig = Field(default_factory=SpotifyConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     persona: PersonaConfig = Field(default_factory=PersonaConfig)
+    owner: OwnerConfig = Field(default_factory=OwnerConfig)
     sing: SingConfig = Field(default_factory=SingConfig)
     clock: ClockConfig = Field(default_factory=ClockConfig)
     format: FormatConfig = Field(default_factory=FormatConfig)
