@@ -484,6 +484,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The pull request commit check says a subject is too long (with its length) instead of that its form is wrong,
+  which is what it said, and sent people to rewrite a subject that was already in the right form.
 - Saving the settings waits 5 s at most for another save to finish, then fails with a message, instead of
   hanging the chat's settings screen when the other one never ends.
 - When the model's answer reached its length limit before a call's arguments came, it is told to make the call

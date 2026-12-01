@@ -91,6 +91,24 @@ def test_a_subject_outside_the_listed_form_is_flagged(repo: Repo, subject: str) 
     ]
 
 
+def test_a_subject_that_is_too_long_says_so_not_that_its_form_is_wrong(repo: Repo) -> None:
+    subject = "fix(schedule): " + "x" * 59  # 74 characters, in the right form
+    sha = repo.commit(subject, signed=True)
+    done = repo.cli("main", "HEAD")
+    assert done.returncode == 1
+    assert f"{sha} {subject} - the subject is 74 characters, at most 72." in done.stderr
+    assert "not 'type(scope): summary'" not in done.stderr
+
+
+def test_a_subject_in_the_wrong_form_says_what_the_form_is(repo: Repo) -> None:
+    sha = repo.commit("Add a change without a type", signed=True)
+    done = repo.cli("main", "HEAD")
+    assert f"{sha} Add a change without a type - the subject is not 'type(scope): summary'." in (
+        done.stderr
+    )
+    assert "characters, at most" not in done.stderr
+
+
 def test_a_72_character_subject_passes(repo: Repo) -> None:
     repo.commit("fix: " + "x" * 67, signed=True)
     assert repo.found("main", "HEAD", require_signoff=True) == []
