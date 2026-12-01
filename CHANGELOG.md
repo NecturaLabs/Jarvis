@@ -6,6 +6,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Changed
+
+- The conversation the voice and the chat share is condensed only to the larger of their two memory budgets.
+  The voice, with less room, reads and summarizes its own view of it, so a spoken request no longer folds
+  away what the chat still reads.
+
 ### Added
 
 - `tools/affected_replay.py`, for the maintainer: replays the diffs of the last failed CI runs through the
