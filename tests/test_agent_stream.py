@@ -24,7 +24,7 @@ from jarvis.agent import (
 from jarvis.app import no_action_operation, quiet_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
-from jarvis.operations import Operation, Registry
+from jarvis.operations import Operation, Registry, UncertainOutcomeError
 from jarvis.replyguard import trimmed
 from jarvis.sentences import first_clause_end, sentence_end, split_sentences
 from jarvis.shortcuts import Reach, Shortcut
@@ -161,6 +161,28 @@ def test_a_claim_past_the_actions_that_succeeded_waits_for_the_check_while_strea
         "Paused it. Nothing else was changed."
     )
     assert "I also muted it." not in " ".join(ear.heard)
+
+
+def test_a_claim_after_an_ok_action_then_an_unsure_try_of_it_waits_for_the_check() -> None:
+    counter = Counter()
+
+    def unsure_the_second_time() -> None:
+        if len(counter.runs) > 1:
+            raise UncertainOutcomeError("timeout")
+
+    model = ScriptedModel(
+        [
+            _call("send", {"q": "a"}),
+            _call("send", {"q": "b"}),
+            _call("no_action", {"reply": "Sent it. Anything else?"}),
+            _call("no_action", {"reply": "The first went; the second may not have."}),
+        ]
+    )
+    ear = Ear(model)
+    agent, _ = _agent(model, [counter.op("send", then=unsure_the_second_time)])
+
+    assert agent.handle("send a and b", ear.hooks()) == "The first went; the second may not have."
+    assert "Sent it." not in " ".join(ear.heard)
 
 
 _CALL_TEXT = (

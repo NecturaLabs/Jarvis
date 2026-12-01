@@ -2496,7 +2496,7 @@ class Agent:
         return _ReplyStream(
             hooks.speak,
             hooks,
-            claims_allowed=0 if _missed(turn) else turn.wins,
+            claims_allowed=0 if _missed(turn) or turn.uncertain else turn.wins,
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,

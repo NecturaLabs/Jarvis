@@ -467,7 +467,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   reply says what was done first, so you do not repeat a message already sent.
 - A step that may or may not have gone through (a timeout after sending) is remembered as "uncertain", not
   as "not done", and Jarvis no longer tells itself that nothing changed or answers that it was not done: it
-  says it is not sure.
+  says it is not sure. A spoken reply saying it was done is no longer heard while it is being written, even
+  after an earlier try of the same step worked: it waits for that check.
 - After a command that ran but did not finish cleanly (a failing test run), a reply without words is no
   longer "Done."; Jarvis asks for words, then says "It ran, but it did not finish cleanly."
 - Jarvis can read something, change it and read it again to check the change in the same request; the
