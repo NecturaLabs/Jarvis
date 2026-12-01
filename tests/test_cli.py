@@ -4583,3 +4583,17 @@ def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyP
         assert main(argv) == 0, argv
 
     assert bases == [True] * 6  # each passes the config it began from
+
+
+def test_a_command_whose_settings_save_times_out_says_so_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Review: a save that gave up on a held lock ended the command with a traceback.
+    def held(_args: object) -> int:
+        msg = "config.toml stayed locked for 5.0 s"
+        raise TimeoutError(msg)
+
+    monkeypatch.setitem(cli.COMMANDS, "speed", held)
+
+    assert cli.main(["speed", "1.2"]) == 1
+    assert "stayed locked" in capsys.readouterr().err

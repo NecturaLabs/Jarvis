@@ -4601,7 +4601,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(words)
     if args.command is None:
         return cmd_overview(args)
-    return COMMANDS[args.command](args)
+    try:
+        return COMMANDS[args.command](args)
+    except TimeoutError as exc:  # the settings stayed locked by another save (`config.save`)
+        print(f"jarvis: {exc}; try again in a moment", file=sys.stderr)
+        return 1
 
 
 AGENT_FLAGS = frozenset({"--agent", "--agent-format"})
