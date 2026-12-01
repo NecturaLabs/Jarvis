@@ -2104,6 +2104,8 @@ def test_a_cut_call_of_a_tool_without_parts_is_told_only_to_send_less() -> None:
     told = model.seen[1][-1]["content"]
     assert "cut off" in told
     assert "append" not in told
+    assert "in parts" not in told  # a song or a command cannot be split: it is to be shorter
+    assert "Make it shorter, at most about" in told
 
 
 def test_a_second_cut_call_ends_the_request_with_a_clear_reply() -> None:

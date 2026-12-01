@@ -3162,13 +3162,16 @@ class Agent:
             part = min(part, content_limit)
         note = (
             f"Not run: this call was cut off at the length limit of one answer (about {chars} "
-            "characters), so it was not run. Send long text in parts, each in its own call and "
-            f"at most about {part} characters"
+            "characters), so it was not run."
         )
         for key, schema in properties.items():
             if "append" in (obj(schema).get("enum") or []):
-                return f"{note}: the first part as usual, then each next one with {key} append."
-        return f"{note}."
+                return (
+                    f"{note} Send long text in parts, each in its own call and at most about "
+                    f"{part} characters: the first part as usual, then each next one with "
+                    f"{key} append."
+                )
+        return f"{note} Make it shorter, at most about {part} characters, and call it again."
 
     def _make_room(self, turn: _Turn, schemas: int) -> None:
         """Clear the oldest tool results of this request until the next call fits the window.

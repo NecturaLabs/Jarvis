@@ -1126,6 +1126,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A tool call the reply cap cuts off, where the text cannot be sent in parts (a song, a command), is now told
+  to make it shorter, not to send it in parts.
 - The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a
   folder rather than guess a path, search then read, write a long file in parts, search with key words, never
   answer the PC's numbers from memory) are now in the tools' own descriptions, since the model rarely read the
