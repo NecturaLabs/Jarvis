@@ -911,8 +911,9 @@ class VoiceLoop:
 
         `audio.barge_in_mode = "speech"`: what was said is the start of the request, heard as one
         said after the wake word over the speech (`_hold_for_request`), and the model reads it as
-        said over the reply. A question being asked is answered as before, not held. With no more
-        speech after the run within `RESUME_AFTER_S`, the reply goes on.
+        said over the reply. A question being asked is answered as before, not held, and nothing is
+        held while another program plays audio, whose voices reach the microphone too. With no
+        request after the run, the reply goes on.
         """
         if run is None:
             return False
@@ -923,6 +924,10 @@ class VoiceLoop:
             return False
         lead = run.frames
         run.reset()
+        if self._media_playing() is True:
+            # Voices in a video or a call reach the microphone too: only the wake word holds then.
+            log.info("speech over Jarvis while other audio plays: not held")
+            return False
         if self._hold_for_request(frames, self._clock(), lead=lead):
             return True
         self._wake.reset()
@@ -969,7 +974,8 @@ class VoiceLoop:
                 self._speaker.hush()
             else:
                 why = _no_request(heard) if isinstance(heard, Utterance) else "microphone failed"
-                log.info("wake without a request (%s): going on", why)
+                what = "wake" if lead is None else "speech over Jarvis"
+                log.info("%s without a request (%s): going on", what, why)
                 self._speaker.resume()
         return self._barged_request is not None
 

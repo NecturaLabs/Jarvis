@@ -1883,7 +1883,7 @@ def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_o
 
 # Practices audit V-03 step 1: with `audio.barge_in_mode = "speech"`, speaking over Jarvis holds it
 # as the wake word does; the words heard are the start of the request, and the model decides.
-SPOKEN_OVER = [SPEECH] * (round(voice.BARGE_SPEECH_S / FRAME_S) + 2)
+SPOKEN_OVER = [SPEECH] * (round(voice.BARGE_SPEECH_S / FRAME_S) + 4)
 
 
 def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None:
@@ -1922,6 +1922,67 @@ def test_a_short_sound_over_jarvis_does_not_hold_it_in_speech_mode() -> None:
     mic = Mic(*REQUEST, until(lambda: speaker.busy), *short, *[SILENCE] * 6)
 
     _run(_loop(Agent(lambda _t, _h, _o: "Here is the answer."), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+def test_speech_over_jarvis_broken_by_silence_does_not_hold_it_in_speech_mode() -> None:
+    speaker = Playing(play_s=0.3)
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech"})
+    needed = round(voice.BARGE_SPEECH_S / FRAME_S)
+    broken = [*[SPEECH] * (needed - 1), SILENCE] * 3  # more speech than a run, never one
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), *broken, *[SILENCE] * 6)
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Here is the answer."), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+def test_speech_between_two_sentences_starts_a_new_run_in_speech_mode() -> None:
+    speaker = Playing(play_s=0.2)
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech"})
+    needed = round(voice.BARGE_SPEECH_S / FRAME_S)
+    between: list[bool] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("One.")
+        until(lambda: bool(between))()  # the owner spoke on after the first sentence ended
+        hooks.speak("Two.")
+        return ""
+
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        *[SPEECH] * (needed - 1),  # over the first sentence: one frame short of a run
+        lambda: setattr(speaker, "busy", False),  # the first sentence has been said
+        SPEECH,  # while Jarvis does not speak: not over it
+        lambda: between.append(True),
+        until(lambda: speaker.busy),
+        SPEECH,  # over the second sentence: a run only if the first one had carried on
+        *[SILENCE] * 6,
+    )
+
+    _run(_loop(Agent(reply), mic, speaker, cfg=cfg))
+
+    assert (speaker.held, speaker.hushed) == (0, 0)
+    assert speaker.said == ["One.", "Two."]
+
+
+def test_speech_over_jarvis_while_other_audio_plays_does_not_hold_it_in_speech_mode() -> None:
+    speaker = Playing(play_s=0.3)
+    cfg = CFG.model_copy(update={"barge_in_mode": "speech"})
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), *SPOKEN_OVER, *[SILENCE] * 6)
+
+    _run(
+        _loop(
+            Agent(lambda _t, _h, _o: "Here is the answer."),
+            mic,
+            speaker,
+            cfg=cfg,
+            media=lambda: True,
+        )
+    )
 
     assert (speaker.held, speaker.hushed) == (0, 0)
 
