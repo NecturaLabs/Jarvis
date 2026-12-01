@@ -72,6 +72,7 @@ from jarvis.model import (
 )
 from jarvis.operations import (
     REMEMBERED_LISTING,
+    REMEMBERED_PRIVATE,
     Lyric,
     Operation,
     OperationError,
@@ -1229,6 +1230,51 @@ def test_a_conversation_too_long_for_the_window_is_cut_so_the_next_request_fits(
     assert "memory_trimmed" in _events(audit)
 
 
+def test_a_request_too_long_on_its_own_keeps_the_conversation_and_says_so() -> None:
+    # Regression (AG-10): a paste longer than the window wiped the remembered conversation on
+    # every try, and the owner was told to ask again, which failed the same way.
+    model = ScriptedModel([_say(f"Answer {n}.") for n in range(3)])
+    agent, audit = _agent(model, [], limits=Limits(context_tokens=16384))
+    for n in range(3):
+        agent.handle(f"question {n}", NO_CONFIRM)
+    before = agent.context_use().turns
+    model.error = ModelContextError("request exceeds the context window", prompt_tokens=200000)
+
+    assert agent.handle("x " * 50000, NO_CONFIRM) == agent_module.TOO_LONG_ALONE
+
+    assert agent.context_use().turns == before
+    assert "request_too_long" in _events(audit)
+    assert "memory_trimmed" not in _events(audit)
+
+
+def test_a_request_that_fits_without_the_conversation_is_not_called_too_long() -> None:
+    # Review of AG-10: the window for "too long on its own" took the answer's room off after
+    # dividing by the token ratio, so at a ratio above 1 a request that fits once the
+    # conversation is dropped was refused as too long instead of making room.
+    limits = Limits(context_tokens=16384)
+    probe, _ = _agent(ScriptedModel([]), [], limits=limits)
+    estimated = probe.context_use().used + 20
+    doubled = {**_say("Hi."), "usage": {"prompt_tokens": 2 * estimated, "completion_tokens": 5}}
+    model = ScriptedModel([doubled, _say("One."), _say("Two.")])
+    agent, audit = _agent(model, [], limits=limits)
+    for text in ("hi", "question one", "question two"):
+        agent.handle(text, NO_CONFIRM)
+    used = agent.context_use()
+    # Alone, the request sits between the old window and the right one at a ratio of 2.
+    alone = (
+        (limits.context_tokens // 2) - (3 * limits.answer_tokens) // 4 - agent_module.CONTEXT_MARGIN
+    )
+    text = "x " * ((alone - used.fixed) * 3 // 2)
+    model.error = ModelContextError(
+        "request exceeds the context window", prompt_tokens=2 * (alone + used.memory)
+    )
+
+    agent.handle(text, NO_CONFIRM)
+
+    assert "request_too_long" not in _events(audit)
+    assert "memory_trimmed" in _events(audit)
+
+
 def test_the_servers_own_count_corrects_the_estimate_of_what_fits() -> None:
     # Text the tokenizer reads at fewer characters a token than 3 (non-Latin, say) is denser
     # than the estimate; the prompt tokens the server counted say by how much.
@@ -1455,6 +1501,107 @@ def test_a_call_remembers_its_own_requests_but_never_the_owners() -> None:
     assert "my bank pin is 1234" in owner
     assert "answer in one word" not in owner  # the call leaves nothing in the owner's
     assert "capital of Portugal" not in owner
+
+
+def _granted(model: ScriptedModel, ops: list[Operation]) -> Agent:
+    """An agent that asks for a yes, with the owner's grant for requests heard in PC audio."""
+    return Agent(
+        model,
+        Registry([*ops, no_action_operation()]),
+        "system",
+        AuditLog(None),
+        {},
+        clock=Clock(),
+        audio_authorized=lambda _at: True,
+    )
+
+
+def test_a_plain_command_from_pc_audio_that_needs_the_model_gets_the_calls_conversation() -> None:
+    counter = Counter()
+    pause = counter.op("pause", shortcuts=(Shortcut("pause", lambda _g: {}),))  # no spoken words
+    model = ScriptedModel([_say("Noted."), _say("Aye."), _say("Nothing played.")])
+    agent, _ = _agent(model, [pause])
+    agent.handle("my bank pin is 1234", NO_CONFIRM)
+    agent.handle("call me captain", NO_CONFIRM, origin=Origin.PC_AUDIO)
+    agent.memory.budget = 1  # the owner's conversation is over its budget (as one loaded can be)
+
+    said = agent.handle(
+        "pause", Hooks(confirm=lambda _q: True, commands=Reach.ANY), Origin.PC_AUDIO
+    )
+
+    assert said == "Nothing played."
+    worded = str(model.seen[-1])
+    assert "call me captain" in worded
+    assert "bank pin" not in worded
+
+
+def test_a_pc_audio_request_too_long_for_the_window_trims_the_call_not_the_owner() -> None:
+    model = ScriptedModel([_say(f"Answer {n}.") for n in range(6)])
+    agent, _ = _agent(model, [], limits=Limits(context_tokens=16384))
+    for n in range(3):
+        agent.handle(f"question {n} " + "about this " * 40, NO_CONFIRM)
+    for n in range(3):
+        agent.handle(f"caller {n} " + "about that " * 40, NO_CONFIRM, origin=Origin.PC_AUDIO)
+    owner = agent.context_use().turns
+    model.error = ModelContextError("request exceeds the context window", prompt_tokens=20000)
+
+    agent.handle("one more", NO_CONFIRM, origin=Origin.PC_AUDIO)
+
+    assert agent.context_use().turns == owner  # the owner's conversation is left alone
+
+
+def test_a_call_that_heard_file_text_needs_a_yes_to_search_in_its_next_request() -> None:
+    counter = Counter()
+    asked: list[str] = []
+    model = ScriptedModel(
+        [_call("read"), _say("It says x."), _call("search", call_id="c2"), _say("Done.")]
+    )
+    agent = _granted(model, _file_and_search(counter))
+    hooks = Hooks(confirm=lambda q: asked.append(q) or False)
+
+    agent.handle("read the notes", hooks, Origin.PC_AUDIO)
+    agent.handle("now look that up", hooks, Origin.PC_AUDIO)
+
+    assert [r["op"] for r in counter.runs] == ["read"]
+    assert len(asked) == 1
+
+
+def test_a_request_that_remembers_file_text_says_so_to_what_it_sets_up() -> None:
+    counter = Counter()
+    seen: list[frozenset[str]] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(frozenset(request.outside))
+
+    ops = [*_file_and_search(counter), counter.op("schedule_add", then=note)]
+    model = ScriptedModel(
+        [_call("read"), _say("It says x."), _call("schedule_add", call_id="c2"), _say("Set.")]
+    )
+    agent, _ = _agent(model, ops)
+
+    agent.handle("read my notes", NO_CONFIRM)
+    agent.handle("remind me of that later", Hooks(confirm=lambda _q: True))
+
+    assert REMEMBERED_PRIVATE in seen[-1]  # a job it sets carries the file text's privacy
+
+
+def test_a_request_steered_by_remembered_file_text_keeps_its_privacy() -> None:
+    counter = Counter()
+    asked: list[str] = []
+    model = ScriptedModel([_call("search"), _say("Done.")])
+    agent, _ = _agent(model, _file_and_search(counter))
+
+    agent.handle(
+        "look it up",
+        Hooks(confirm=lambda q: asked.append(q) or False),
+        steered_by=[REMEMBERED_PRIVATE],
+        scheduled=True,
+    )
+
+    assert counter.runs == []  # a search after the owner's file text needs a yes
+    assert len(asked) == 1
 
 
 def test_a_new_style_drops_what_the_call_heard_in_the_old_one() -> None:
@@ -2259,7 +2406,7 @@ def test_the_step_and_call_limits_come_from_the_limits() -> None:
 
     reply = agent.handle("queue", NO_CONFIRM)
 
-    assert reply == TOO_MANY_STEPS
+    assert reply == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"  # it says it acted first
     assert len(model.seen) == 3
 
 
@@ -2513,7 +2660,9 @@ def test_a_request_stops_after_the_step_limit() -> None:
     model = ScriptedModel(replies)
     agent, _ = _agent(model, [counter.op("queue")])
 
-    assert agent.handle("queue forever", NO_CONFIRM) == TOO_MANY_STEPS
+    assert (
+        agent.handle("queue forever", NO_CONFIRM) == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"
+    )
     assert len(model.seen) == MAX_STEPS
 
 
@@ -2613,7 +2762,8 @@ def test_the_last_step_runs_no_other_tool_even_when_the_server_returns_one() -> 
         _call("search", {"q": "c"}, "c3"),
     ]
     model = ScriptedModel(replies)
-    agent, _ = _agent(model, [counter.op("search")], limits=Limits(max_steps=3))
+    search = counter.op("search", side_effect=False)
+    agent, _ = _agent(model, [search], limits=Limits(max_steps=3))
 
     assert agent.handle("which wand", NO_CONFIRM) == TOO_MANY_STEPS
     assert [run["q"] for run in counter.runs] == ["a", "b"]
@@ -6371,6 +6521,26 @@ def test_a_context_overflow_after_an_action_does_not_ask_for_it_again() -> None:
     assert reply != CONTEXT_FULL
 
 
+def test_a_request_too_long_on_its_own_after_an_action_says_it_stopped_there() -> None:
+    model = ScriptedModel([_call("send", {"q": "hello"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=200000))
+    agent, audit = _agent(model, [Counter().op("send", spoken="Sent it.")])
+
+    reply = agent.handle("send hello", NO_CONFIRM)
+
+    assert reply == f"Sent it. {agent_module.TOO_LONG_ALONE_AFTER}"
+    assert "request_too_long" in _events(audit)
+
+
+def test_a_look_up_too_long_to_read_is_not_blamed_on_the_owners_words() -> None:
+    # Review of AG-10: short words whose look-up brought back too much heard "send it shorter".
+    model = ScriptedModel([_call("search", {"q": "moonveil"})])
+    _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=200000))
+    agent, _ = _agent(model, [Counter().op("search", side_effect=False)])
+
+    assert agent.handle("look it up", NO_CONFIRM) == agent_module.TOO_LONG_WORK
+
+
 def _ran_but_failed(name: str = "run_command") -> Operation:
     return Operation(
         name,
@@ -6464,6 +6634,47 @@ def test_a_claim_after_an_ok_action_then_an_uncertain_one_is_still_challenged() 
 
     assert model.seen[3][-1] == {"role": "user", "content": agent_module.UNCERTAIN_REMINDER}
     assert reply == "The pause worked; the send may not have."
+
+
+def test_a_call_refused_as_a_repeat_does_not_take_done_from_the_one_that_worked() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause", {}, "c1"), _call("pause", {}, "c2"), _say("")])
+    agent, audit = _agent(model, [counter.op("pause")])
+
+    assert agent.handle("pause", NO_CONFIRM) == "Done."
+    assert len(counter.runs) == 1
+    assert "tool_repeated" in _events(audit)
+
+
+def test_running_out_of_steps_after_an_action_says_first_what_it_did() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("pause", {}, "c1"), _say(""), _say("")])
+    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.")], limits=Limits(max_steps=2))
+
+    assert agent.handle("pause and more", NO_CONFIRM) == f"Paused. {agent_module.TOO_MANY_STEPS}"
+
+
+def test_an_action_that_ran_badly_frees_a_look_up_to_read_what_it_changed() -> None:
+    counter = Counter()
+
+    def wrote_half(_args: dict[str, Any]) -> Result:
+        return Result("wrote half", Origin.TOOL_STATUS, ok=False, acted=True)
+
+    write = replace(counter.op("write"), run=wrote_half)
+    model = ScriptedModel(
+        [
+            _call("read_file", {"q": "a"}, "c1"),
+            _call("write", {"q": "x"}, "c2"),
+            _call("read_file", {"q": "a"}, "c3"),
+            _say("It says x now."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("read_file", side_effect=False), write])
+
+    agent.handle("write x into a and check", NO_CONFIRM)
+
+    assert [run["op"] for run in counter.runs] == ["read_file", "read_file"]
+    assert "tool_repeated" not in _events(audit)
 
 
 def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:

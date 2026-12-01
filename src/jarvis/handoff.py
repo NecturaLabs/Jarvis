@@ -28,8 +28,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from jarvis import paths, wording
 from jarvis.jsonutil import obj
 from jarvis.operations import (
-    REMEMBERED,
-    REMEMBERED_LISTING,
+    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -378,7 +377,7 @@ def operation(deliver: Callable[[str], Sent] = send) -> Operation:
                 because = wording.HEARD if request.foreign else wording.SCHEDULED
             msg = wording.owner_only("hand a request to the chat", because)
             raise OperationRefusedError(msg)
-        if request.outside - {REMEMBERED, REMEMBERED_LISTING}:
+        if request.outside - REMEMBERED_ORIGINS:
             msg = (
                 f"{wording.READ_OUTSIDE}, so it can't be handed to the chat. Answer it yourself "
                 "instead."

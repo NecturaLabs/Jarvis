@@ -48,13 +48,15 @@ class ToolGroup:
 # be the first and only call of its reply, so a detour through `use_tools` would only cost a call.
 CORE = ToolGroup(
     CORE_NAME,
-    "How you answer and go on: answer without a tool, stay quiet, change how you talk, forget "
-    "the conversation, hand off to the chat, keep todos, ask the owner, think harder, switch "
-    "modes, read a skill, grant authority to an audio source, load more tools.",
+    "How you answer and go on: answer without a tool, stay quiet, change how you talk, remember "
+    "something for good, forget the conversation, hand off to the chat, keep todos, ask the "
+    "owner, think harder, switch modes, read a skill, grant authority to an audio source, load "
+    "more tools.",
     (
         "no_action",
         "stay_quiet",
         "set_persona",
+        "remember",
         "forget_conversation",
         "chat_hand_off",
         "todo_write",

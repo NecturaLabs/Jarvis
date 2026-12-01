@@ -405,6 +405,28 @@ def test_the_groups_stay_offered_for_the_rest_of_the_conversation() -> None:
     assert [e["groups"] for e in audit.events if e["event"] == "tools_kept"] == [["music"]]
 
 
+def test_a_calls_request_does_not_start_with_the_owners_groups() -> None:
+    # Review of CX-1: a call that remembered anything was offered the groups the owner's last
+    # request had loaded, as if it continued the owner's conversation.
+    model = _Model(
+        [
+            _say("Hello there."),
+            _call(("use_tools", {"groups": ["music"]})),
+            _call(("spotify_play", {})),
+            _say("Playing."),
+            _say("Hi again."),
+        ]
+    )
+    agent, _, _ = _routed_agent(model, [])
+
+    agent.handle("hello jarvis", NO_CONFIRM, Origin.PC_AUDIO)
+    agent.handle("play it", NO_CONFIRM)
+    agent.handle("hello again", NO_CONFIRM, Origin.PC_AUDIO)
+
+    assert "spotify_play" in model.offered[3]  # the owner's request had the group
+    assert "spotify_play" not in model.offered[4]  # the call's own conversation loaded none
+
+
 def test_a_new_conversation_starts_with_the_core_tools_again() -> None:
     model = _Model(
         [
@@ -640,6 +662,7 @@ def test_the_toolbox_group_names_are_the_use_tools_choices(
     assert registry.core_names() == [
         "read_skill",
         "set_persona",
+        "remember",
         "forget_conversation",
         "todo_write",
         "ask_owner",

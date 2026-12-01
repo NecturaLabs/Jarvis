@@ -351,6 +351,12 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             False,
             "",
         ),
+        "request_too_long": (
+            "note",
+            "The request was too long to read even without the conversation; nothing forgotten",
+            False,
+            "",
+        ),
         "memory_expired": ("note", "Started a new conversation after a long pause", False, ""),
         "memory_cleared": ("detail", "the conversation was cleared", True, ""),
         "shared_turns_taken": (
