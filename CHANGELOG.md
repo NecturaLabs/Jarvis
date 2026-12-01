@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The practices audit (`docs/playbook/practices-audit.md`) is now run at each release, has a result column so
+  its last cell is always the date, and names the sources for voice experience, agent evaluation, coding-agent
+  setup, retention and releases; the areas the 2026-12-01 audit covered carry that date.
 - ADR 0022 records that any future tool routing keeps every tool schema in the prompt and restricts the choice
   at decode time, since editing the list at the prompt's start cost 5.8 s to the first reply.
 - `docs/adr/template.md` and a docs check for the decision records: each has the common heading, a known
