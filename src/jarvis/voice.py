@@ -1565,9 +1565,12 @@ class VoiceLoop:
         commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
-        if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue:
+        echoed = wake_at is not None and self._heard_on_pc(wake_at)
+        if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
             # Taken: a soft falling chime while the request is made out and answered, so the
-            # owner is not left wondering whether it was heard. Speech waits for it to end.
+            # owner is not left wondering whether it was heard. Speech waits for it to end. Not
+            # in the follow-up window, where speech that cannot be made out is dropped without
+            # a sound, nor for a wake word PC audio said too.
             self._chiming = threading.Thread(
                 target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
             )

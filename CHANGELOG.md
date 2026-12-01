@@ -33,7 +33,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Add local RVC v1 and v2 models to the voice catalogue and select them with `jarvis voice` or
   by spoken request. Jarvis keeps the selected model loaded between sentences and uses the base
   Kokoro or Piper voice when conversion fails.
-- After six seconds of silence on a voice request, Jarvis can give one progress update, such as
+- After three seconds of silence on a voice request (`audio.working_line_s`), Jarvis can give one progress update, such as
   "Searching the web" or "Still thinking." Set `audio.working_line_s` to change the delay or use
   0 to turn it off. Jarvis skips the update after it starts replying, asks a question, says the
   model is waking, or is asked to stay quiet. Scheduled and PC-audio requests skip it too.

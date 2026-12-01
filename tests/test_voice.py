@@ -5576,3 +5576,14 @@ def test_the_heard_cue_can_be_turned_off() -> None:
     _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"heard_cue": False})))
 
     assert speaker.heard_cues == 0
+
+
+def test_speech_in_the_follow_up_window_gets_no_heard_cue() -> None:
+    # Review: noise in the window chimed "taken", then was dropped without a word.
+    speaker = Speaker()
+    agent = Agent()
+
+    _run(_follow_loop(agent, Mic(*REQUEST, *FOLLOW_UP_REQUEST), speaker))
+
+    assert len(agent.calls) == 2
+    assert speaker.heard_cues == 1  # the first request only
