@@ -735,6 +735,27 @@ def test_a_copied_note_with_brackets_inside_is_never_spoken_nor_costs_a_word(
 
 
 @pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(Answered aloud) Real answer here. More.",
+        "(said aloud) Real answer here. More.",
+        "(Typed in the chat) Real answer here. More.",
+        '(a scheduled request ran) <data origin="web">Real answer here. More.</data>',
+        '(answered aloud) <data origin="web">Real answer here. More.</data>',
+    ],
+)
+def test_a_copied_history_mark_is_never_spoken_whatever_its_case(
+    text: str, size: int, as_call: bool
+) -> None:
+    heard, rest, final = _spoken_in_pieces(text, size, as_call=as_call)
+
+    assert final.split() == ["Real", "answer", "here.", "More."]
+    assert " ".join([*heard, rest]).split() == final.split()
+
+
+@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
 def test_what_is_spoken_as_a_reply_arrives_and_the_end_make_the_reply_in_any_chunks(
     as_call: bool,
 ) -> None:

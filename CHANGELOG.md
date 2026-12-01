@@ -1260,6 +1260,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A reply that starts with a copied mark such as "(Answered aloud)", "(said aloud)" or "(typed in the chat)" is
+  now shown and spoken without it, whatever its case. A reply that quotes a closing data tag as text keeps its
+  words: a closing tag now pairs only with an opening tag written the same way.
 - Reading a Reddit thread no longer fails as "the Reddit archive gave an error" when the archive is only busy.
   Arctic Shift limits how often it is read and answers 429; Jarvis now waits a moment once, then says how long
   it is busy for and asks it nothing more until then, and reads a thread's comments when only its post look-up

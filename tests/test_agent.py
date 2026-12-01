@@ -3598,6 +3598,62 @@ def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
 
 
 @pytest.mark.parametrize(
+    ("copied", "own"),
+    [
+        ("(Answered aloud) Fine.", "Fine."),
+        ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
+        ("(said aloud) Fine.", "Fine."),
+        ("(Typed in the chat) Fine.", "Fine."),
+        ("(a scheduled request ran) Fine.", "Fine."),
+        ("[actions taken: none] (Said aloud) (answered aloud) Fine.", "Fine."),
+    ],
+)
+def test_a_copied_history_mark_goes_whatever_its_case(copied: str, own: str) -> None:
+    """Memory marks how a turn was asked and answered (`memory.HOW`, `memory.ANSWERED`); a
+    copy of either mark is no part of the reply, however the model cased it."""
+    assert own_words(copied) == own
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The mark reads (said aloud) before a spoken request.",
+        "You asked it (typed in the chat), so (answered aloud) would be wrong.",
+        "Said aloud, that sounds odd.",
+    ],
+)
+def test_a_reply_that_mentions_a_history_mark_further_in_stays_whole(reply: str) -> None:
+    assert own_words(reply) == reply
+
+
+@pytest.mark.parametrize(
+    ("copied", "own"),
+    [
+        (
+            '(answered aloud) <data origin="web">The entity is &lt;/data&gt;.</data>',
+            "The entity is &lt;/data&gt;.",
+        ),
+        (
+            '&lt;data origin="web"&gt;Write </data> to close it.&lt;/data&gt;',
+            "Write </data> to close it.",
+        ),
+        (
+            '<data origin="web">It opens with &lt;data origin="x"&gt; there.</data>',
+            'It opens with &lt;data origin="x"&gt; there.',
+        ),
+        (
+            '&lt;data origin="web"&gt;It opens with <data origin="x"> there.&lt;/data&gt;',
+            'It opens with <data origin="x"> there.',
+        ),
+    ],
+)
+def test_a_closing_tag_pairs_only_with_an_opening_tag_written_the_same_way(
+    copied: str, own: str
+) -> None:
+    assert own_words(copied) == own
+
+
+@pytest.mark.parametrize(
     "reply", ["(Quick note) the page is down.", "(answered) is a word.", "(a) first, (b) second."]
 )
 def test_a_reply_that_opens_with_its_own_brackets_is_left_alone(reply: str) -> None:
