@@ -26,6 +26,7 @@ import json
 import logging
 import math
 import re
+import secrets
 import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -48,6 +49,7 @@ KEEP_RECENT = 2  # turns never folded into the summary, so the latest exchange s
 CUT = " [... cut to fit the conversation's room]"
 SHED_TO = 3 / 4  # of the budget: work is shed down to this, so it is not shed again every request
 FILE_VERSION = 1
+MAX_SAVED_BUDGET = 1_000_000  # a channel's budget read from the file; above any context window
 _ROLES = frozenset({"assistant", "tool", "user"})
 # What starts the owner's words typed while a request ran, as the request's work holds them.
 STEERED = "(The owner adds, while you work on this request:)"
@@ -135,6 +137,8 @@ class Turn:
     work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     said: str = ""
     answered: str = ""
+    # Names the turn in the shared file across both processes (`fingerprint`); not compared.
+    uid: str = field(default_factory=lambda: secrets.token_hex(8), compare=False)
 
     def messages(self, *, work: bool = True, reader: str = "") -> list[dict[str, Any]]:
         """Return the turn as the messages the model reads: the request, its work, the reply.
@@ -178,9 +182,12 @@ class Turn:
 def fingerprint(turn: Turn) -> str:
     """Return what tells a turn apart in the shared file, across both processes.
 
-    Its time is not kept across processes, and its request may grow when its work is shed, so
-    the reply, actions and look-ups are what name it.
+    Its own random `uid`, saved with it. A turn saved before turns had one is named by its reply,
+    actions and look-ups (its request may grow when its work is shed), which two short replies
+    can share.
     """
+    if turn.uid:
+        return turn.uid
     named = f"{turn.reply}\0{turn.actions}\0{turn.looked}"
     return hashlib.sha256(named.encode()).hexdigest()[:16]
 
@@ -571,6 +578,7 @@ def _read(path: Path) -> _Saved | None:
             work=_work(t.get("work")),
             said=channel_name(t.get("said")),
             answered=channel_name(t.get("answered")),
+            uid=_uid(t.get("uid")),
         )
         for t in objs(data.get("turns"))
     ]
@@ -596,9 +604,17 @@ def _read(path: Path) -> _Saved | None:
     budgets = {
         name: value
         for name, value in obj(data.get("budgets")).items()
-        if name in ANSWERED and isinstance(value, int) and not isinstance(value, bool) and value > 0
+        if name in ANSWERED
+        and isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 < value <= MAX_SAVED_BUDGET
     }
     return _Saved((turns, str(data.get("summary", "")), marks, saved_at, revision), views, budgets)
+
+
+def _uid(value: object) -> str:
+    """Return a saved turn's uid, or "" (named by its words) for one saved without a valid one."""
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{16}", value) else ""
 
 
 def _work(value: object) -> list[dict[str, Any]]:

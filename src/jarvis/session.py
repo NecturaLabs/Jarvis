@@ -118,6 +118,8 @@ class Session:
                     theirs.add(turn)
                 if self._channel in mine.budgets:  # this side's room, for the other's condensing
                     theirs.budgets[self._channel] = mine.budgets[self._channel]
+                if self._channel in mine.views:  # this side's own summary, paid for just now
+                    theirs.views[self._channel] = mine.views[self._channel]
                 mine = theirs
             self._write(mine)
             return mine

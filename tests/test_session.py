@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import paths
+from jarvis import memory, paths
 from jarvis.activity import VOICE_VIA
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import chat_memory_file, shared_turns
@@ -620,6 +620,78 @@ def test_a_saved_view_of_an_unknown_channel_or_budget_is_not_read(tmp_path: Path
 
     assert loaded.views == {}
     assert loaded.budgets == {}
+
+
+def test_a_budget_beyond_any_window_saved_in_the_file_is_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    Conversation(1000).save(path)
+    data = json.loads(path.read_text())
+    data["budgets"] = {"voice": 10**15, "chat": 4000}
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+
+    loaded = Conversation(1000)
+    loaded.read(path)
+
+    assert loaded.budgets == {"chat": 4000}
+
+
+def test_a_file_from_before_views_and_budgets_loads(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    Conversation(1000).save(path)
+    data = json.loads(path.read_text())
+    del data["views"], data["budgets"]
+    for turn in data["turns"]:
+        turn.pop("uid", None)
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+
+    loaded = Conversation(1000)
+    loaded.read(path)
+
+    assert (loaded.views, loaded.budgets) == ({}, {})
+
+
+def test_a_turn_keeps_its_name_through_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "conversation.json"
+    kept = Conversation(1000)
+    kept.add(Turn("a", "Okay."))
+    kept.save(path)
+
+    loaded = Conversation(1000)
+    loaded.read(path)
+
+    assert memory.fingerprint(loaded.turns[0]) == memory.fingerprint(kept.turns[0])
+
+
+def test_a_view_does_not_line_up_with_a_later_turn_that_replied_the_same(tmp_path: Path) -> None:
+    # Short replies repeat ("Okay."): the view covers up to one turn, and a later lookalike must
+    # not stand in for it once that turn was folded out of the file.
+    del tmp_path
+    covered, between, lookalike = (
+        Turn("a", "Okay."),
+        Turn("b", "Found it.", outside="web"),
+        Turn("c", "Okay."),
+    )
+    shared = Conversation(10**6, reader="voice")
+    for turn in (covered, between, lookalike):
+        shared.add(turn)
+    shared.views["voice"] = memory.View("earlier", memory.fingerprint(covered))
+    del shared.turns[0]  # the file folded the covered turn away
+
+    seen = memory.view_of(shared, "voice", 10**6)
+
+    assert [turn.request for turn in seen.turns] == ["b", "c"]
+
+
+def test_clearing_the_conversation_drops_every_view() -> None:
+    shared = Conversation(1000)
+    shared.add(Turn("a", "b"))
+    shared.views["voice"] = memory.View("x", memory.fingerprint(shared.turns[0]))
+
+    shared.clear()
+
+    assert shared.views == {}
 
 
 # Practices audit A-09: interleaved pulls and pushes from two channels never lose a turn, never keep

@@ -86,8 +86,11 @@ with speech entering turns like typing, and facts that must outlive it kept apar
 
 - 2026-12-01 (practices audit A-07): the smaller budget no longer condenses the session for both. Each side
   records its own budget in the file (`budgets`), the file is folded only past the larger, and a side with
-  less room keeps its own summary in the file (`views`, keyed by channel, naming the last turn it covers by a
-  fingerprint of the turn's reply, actions and look-ups). A request reads that view; a view whose turn the file
+  less room keeps its own summary in the file (`views`, keyed by channel, naming the last turn it covers by
+  the turn's own random `uid`, saved with it; a turn saved before uids is named by its reply, actions and
+  look-ups). A request reads that view; a view whose turn the file
   has since folded away falls back to the file's summary and is written again when it outgrows its room. A
   view keeps the marks of what it was written from, and goes with them when they expire. When the model
-  server refuses a request as too long, the file is still trimmed to this side's room, as before.
+  server refuses a request as too long, the file is still trimmed to this side's room, as before. A budget
+  read from the file above 1,000,000 tokens is ignored, and a push that finds the other side wrote first
+  keeps this side's budget and view.
