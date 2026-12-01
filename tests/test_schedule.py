@@ -887,8 +887,8 @@ def test_a_job_taken_when_due_is_marked_due_in_the_same_write(tmp_path: Path) ->
     lines = ScheduleOps(reloaded, clock=clock).list_jobs({}).text.splitlines()
     assert due.job.text == "tea"
     assert lines[1] == (
-        '1. reminder "tea". Its last run was today at 10:05 AM, and it came due and had not run '
-        "yet."
+        '1. reminder "tea". Its last run was today at 10:05 AM, and it came due and is not known '
+        "to have run."
     )
 
 
@@ -952,5 +952,31 @@ def test_a_job_taken_but_not_yet_run_can_still_be_cancelled(tmp_path: Path, repe
     cancelled = _run(ops, "schedule_cancel", id="1")
 
     assert cancelled.spoken == 'Cancelled the reminder "stretch".'
-    assert not store.still_due(due.job)
+    assert not store.begin(due.job)  # so the voice does not run it
     assert store.jobs() == []
+
+
+def test_cancelling_every_job_takes_one_held_back_too(tmp_path: Path) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="stretch", in_minutes=30)
+    _run(ops, "schedule_add", text="tea", in_minutes=90)
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+
+    assert ops.cancel_summary({"id": "1"}) == 'cancel the reminder "stretch"'
+    cancelled = _run(ops, "schedule_cancel", id="all")
+
+    assert cancelled.spoken == "Cancelled all 2 reminders and requests."
+    assert not store.begin(due.job)
+
+
+def test_a_job_that_began_is_not_cancelled_as_held(tmp_path: Path) -> None:
+    ops, store, clock = _ops_and_clock(tmp_path)
+    _run(ops, "schedule_add", text="stretch", in_minutes=30)
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+
+    assert store.begin(due.job)  # the voice runs it now
+    refused = _run(ops, "schedule_cancel", id="1")
+
+    assert refused.spoken == "I don't have a reminder or request numbered 1."

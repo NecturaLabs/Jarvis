@@ -462,7 +462,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A reminder or scheduled request that came due while you were dictating or in a meeting can be cancelled
   while it waits: `schedule_cancel` no longer answers that there is no such job and then says it anyway.
-  Until it runs, the list says it "came due and had not run yet".
+  Until it runs, the list says it "came due and is not known to have run".
 - A reply in T3 Code is no longer cut in two by a "No action: ... Your reply was given to the owner" thought
   in the middle, and no longer sits under a "Writing the reply · about 3 tokens" line: the call that carries
   the reply, and writing it, are not shown as work, since the reply's own words already show them.

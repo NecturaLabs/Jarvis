@@ -18,7 +18,7 @@ The file also keeps how each job's latest run went (`Ran`): due, missed, started
 stopped, declined, failed or cancelled, and when, so `schedule_list` can say whether it happened.
 "due" is written when a job is taken, before the voice serves it (it may hold it while the owner
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
-(`still_due`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
+(`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
 was stopped or crashed) says so; it is never run again for that time. A result is kept while its
 job is listed, and for `RESULT_KEEP_S` after that.
 """
@@ -80,7 +80,7 @@ OUTCOMES: tuple[Outcome, ...] = (
     "cancelled",
 )
 _OUTCOME_WORDS: dict[Outcome, str] = {
-    "due": "came due and had not run yet",
+    "due": "came due and is not known to have run",
     "missed": "was missed because it came too late to do",
     "started": "started and is not known to have finished yet",
     "completed": "was done",
@@ -532,7 +532,7 @@ class JobStore:
         """Remove the job with `ident`, or every job for None; return what was removed.
 
         A job taken but not yet run (its latest result `due`: the voice may hold it while the
-        owner dictates) is cancelled too, and noted as such, so it is not run (`still_due`).
+        owner dictates) is cancelled too, and noted as such, so it is not run (`begin`).
         """
         with self._locked() as (free, jobs):
             gone = [job for job in jobs if ident is None or job.id == ident]
@@ -549,11 +549,19 @@ class JobStore:
                 self._write(free, [job for job in jobs if job not in gone])
             return [*gone, *(job for job in held if job.id not in cancelled)]
 
-    def still_due(self, job: Job) -> bool:
-        """Say whether a job taken to run was not cancelled since it was taken."""
-        with self._locked() as (_free, _jobs):
+    def begin(self, job: Job) -> bool:
+        """Note a taken job as started and return True, or return False if it was cancelled.
+
+        Both in one step under the lock, so a cancel lands either before (the job is not run) or
+        after (it finds the job started and leaves it: there is nothing left to cancel).
+        """
+        with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
-        return latest is None or latest.outcome != "cancelled"
+            if latest is not None and latest.outcome == "cancelled":
+                return False
+            self._results = [Ran(job, "started", self._clock()), *self._results]
+            self._write(free, jobs)
+        return True
 
     def _latest(self) -> dict[int, Ran]:
         """Return each job's latest result, as the file held them at the last read."""
@@ -844,7 +852,9 @@ class ScheduleOps:
         which = str(args.get("id", "")).strip().lower()
         if which == "all":
             return "cancel every reminder and scheduled request"
-        found = next((job for job in self._store.jobs() if str(job.id) == which), None)
+        jobs, results = self._store.listing()
+        held = [ran.job for ran in results if ran.outcome == "due"]  # taken, not yet run
+        found = next((job for job in [*jobs, *held] if str(job.id) == which), None)
         if found is None:
             return f"cancel job number {which}"
         return f'cancel the {_kind(found)} "{found.text}"'
