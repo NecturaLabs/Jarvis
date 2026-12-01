@@ -1338,6 +1338,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `reddit_search` no longer refuses a subreddit the model guessed from the topic: one that is not a subreddit's
   name (too long, or a phrase) searches all of Reddit with its words added, and says so. A guessed name over
   23 characters was refused with no next step, and the model guessed six more in one request.
+- A chat command that reads the settings (such as `/model`) no longer closes the chat when the settings file
+  cannot be read, as when a chat left open across an update meets a newer file: it says why and to reopen the
+  chat or run `jarvis doctor`.
 - A song whose melody barely moves (more than half of 12 or more notes on one pitch) is refused before it is
   sung, and the model is told to write one that rises and falls, so a song it cannot recall no longer drones.
 - Once a song plays, Jarvis no longer speaks between its verses: words the model writes before the next verse
