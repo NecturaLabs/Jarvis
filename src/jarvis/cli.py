@@ -93,7 +93,7 @@ from jarvis.secretfile import (
     remote_key_input,
 )
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT, parse_systemd_time, reads_pictures
-from jarvis.spotify.auth import SCOPES, SpotifyAuthError, TokenStore, login, redirect_uri
+from jarvis.spotify.auth import SpotifyAuthError, TokenStore, login, redirect_uri, scopes
 from jarvis.sysinfo import Sampler
 from jarvis.toolswitch import WORDS as TOOL_WORDS
 from jarvis.toolswitch import ToolSetting, tool_settings, with_class
@@ -115,6 +115,7 @@ if TYPE_CHECKING:
     from jarvis.rvc import RvcSpeech
     from jarvis.todos import Todo
     from jarvis.voice import VoiceLoop
+    from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
 
@@ -1149,7 +1150,13 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
             )
 
     try:
-        login(cfg.spotify.client_id, cfg.spotify.redirect_port, spotify_token_file(), show)
+        login(
+            cfg.spotify.client_id,
+            cfg.spotify.redirect_port,
+            spotify_token_file(),
+            show,
+            asked=scopes(playlist_changes=cfg.spotify.playlist_changes),
+        )
     except (SpotifyAuthError, OSError) as exc:
         print(f"jarvis: Spotify login failed: {exc}", file=sys.stderr)
         return 1
@@ -2474,6 +2481,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    clips = _wake_clips(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -2510,6 +2518,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         schedule_ready=jobs.may_be_due,
         watching=jarvis.watch,
         notices=notices.take,
+        clips=clips,
     )
     start.phase("loop")
     handler = control.Controls(
@@ -2552,6 +2561,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         stop_requested.set()
         stopping.join()
         _let_go(pinned)
+        _close_wake_clips(clips)
 
 
 MODE_CHECK_S = 60.0  # how often the voice service looks whether coding mode idled too long
@@ -2883,6 +2893,22 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
+def _wake_clips(audio: config.AudioConfig) -> WakeClips | None:
+    """Return what keeps the microphone's wakes (`audio.keep_wake_clips`); None when off."""
+    if not audio.keep_wake_clips:
+        return None
+    from jarvis.wakeclips import WakeClips  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    log.info("keeping the audio of each microphone wake (audio.keep_wake_clips)")
+    return WakeClips(paths.wake_clips_dir())
+
+
+def _close_wake_clips(clips: WakeClips | None) -> None:
+    """Write the wake clips still held, when any are kept."""
+    if clips is not None:
+        clips.close()
+
+
 def _let_go(pinned: PinOnThread | None) -> None:
     """Let the speech model's file go from memory, when it was held."""
     if pinned is not None:
@@ -2990,7 +3016,7 @@ def _spotify_scope_notes(cfg: config.Config) -> list[str]:
     granted = TokenStore(cfg.spotify.client_id, spotify_token_file()).granted()
     if granted is None:
         return []
-    missing = sorted(set(SCOPES) - granted)
+    missing = sorted(set(scopes(playlist_changes=cfg.spotify.playlist_changes)) - granted)
     if not missing:
         return []
     note = (

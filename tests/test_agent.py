@@ -3598,6 +3598,62 @@ def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
 
 
 @pytest.mark.parametrize(
+    ("copied", "own"),
+    [
+        ("(Answered aloud) Fine.", "Fine."),
+        ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
+        ("(said aloud) Fine.", "Fine."),
+        ("(Typed in the chat) Fine.", "Fine."),
+        ("(a scheduled request ran) Fine.", "Fine."),
+        ("[actions taken: none] (Said aloud) (answered aloud) Fine.", "Fine."),
+    ],
+)
+def test_a_copied_history_mark_goes_whatever_its_case(copied: str, own: str) -> None:
+    """Memory marks how a turn was asked and answered (`memory.HOW`, `memory.ANSWERED`); a
+    copy of either mark is no part of the reply, however the model cased it."""
+    assert own_words(copied) == own
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The mark reads (said aloud) before a spoken request.",
+        "You asked it (typed in the chat), so (answered aloud) would be wrong.",
+        "Said aloud, that sounds odd.",
+    ],
+)
+def test_a_reply_that_mentions_a_history_mark_further_in_stays_whole(reply: str) -> None:
+    assert own_words(reply) == reply
+
+
+@pytest.mark.parametrize(
+    ("copied", "own"),
+    [
+        (
+            '(answered aloud) <data origin="web">The entity is &lt;/data&gt;.</data>',
+            "The entity is &lt;/data&gt;.",
+        ),
+        (
+            '&lt;data origin="web"&gt;Write </data> to close it.&lt;/data&gt;',
+            "Write </data> to close it.",
+        ),
+        (
+            '<data origin="web">It opens with &lt;data origin="x"&gt; there.</data>',
+            'It opens with &lt;data origin="x"&gt; there.',
+        ),
+        (
+            '&lt;data origin="web"&gt;It opens with <data origin="x"> there.&lt;/data&gt;',
+            'It opens with <data origin="x"> there.',
+        ),
+    ],
+)
+def test_a_closing_tag_pairs_only_with_an_opening_tag_written_the_same_way(
+    copied: str, own: str
+) -> None:
+    assert own_words(copied) == own
+
+
+@pytest.mark.parametrize(
     "reply", ["(Quick note) the page is down.", "(answered) is a word.", "(a) first, (b) second."]
 )
 def test_a_reply_that_opens_with_its_own_brackets_is_left_alone(reply: str) -> None:
@@ -3990,6 +4046,54 @@ def test_a_request_that_is_all_one_long_paste_has_no_words_of_the_owners_own() -
     agent.handle(paste, NO_CONFIRM, pasted=[paste])
 
     assert seen == [""]
+
+
+_HEAD = "https://one.example/ " + "a" * MAX_TRUSTED_PASTE
+_SHARED = " the part both pastes hold "
+_TAIL = "b" * MAX_TRUSTED_PASTE + " https://two.example/"
+
+
+@pytest.mark.parametrize(
+    ("typed", "pastes"),
+    [
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [f"{_HEAD}{_SHARED}", f"{_SHARED}{_TAIL}"],
+            id="overlap",
+        ),
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [f"{_SHARED}{_TAIL}", f"{_HEAD}{_SHARED}"],
+            id="overlap, later one first",
+        ),
+        pytest.param(
+            f"check {_HEAD}{_SHARED}{_TAIL} please",
+            [_SHARED, f"{_HEAD}{_SHARED}{_TAIL}"],
+            id="one inside the other",
+        ),
+        pytest.param(
+            f"check {'ab' * MAX_TRUSTED_PASTE} please",
+            ["ab" * (MAX_TRUSTED_PASTE - 1)],
+            id="over itself",
+        ),
+    ],
+)
+def test_pastes_that_overlap_leave_none_of_their_text_in_the_owners_words(
+    typed: str, pastes: list[str]
+) -> None:
+    seen: list[str] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(request.words)
+
+    look = Counter().op("look", then=note, side_effect=False)
+    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), [look])
+
+    agent.handle(typed, NO_CONFIRM, pasted=pastes)
+
+    assert [words.split() for words in seen] == [["check", "please"]]
 
 
 @pytest.mark.parametrize(

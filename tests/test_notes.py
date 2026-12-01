@@ -338,3 +338,19 @@ def test_a_damaged_notes_file_is_kept_aside_and_the_notes_start_empty(tmp_path: 
 
     assert [p.read_text() for p in tmp_path.glob("notes.json.bad-*")] == ["{cut short"]
     assert store.notes() == ["A new note."]
+
+
+@pytest.mark.parametrize("change", ["add", "clear"])
+def test_notes_that_could_not_be_read_are_kept_aside_when_the_notes_change(
+    tmp_path: Path, change: str
+) -> None:
+    path = tmp_path / "notes.json"  # readable by others: refused
+    path.write_text('{"notes": [{"text": "keep me", "at": 1}]}')
+    path.chmod(0o644)
+    store = NotesStore(path)
+
+    store.save([*store.notes(), "new"] if change == "add" else [])
+
+    (kept,) = tmp_path.glob("notes.json.bad-*")
+    assert "keep me" in kept.read_text()
+    assert store.notes() == (["new"] if change == "add" else [])

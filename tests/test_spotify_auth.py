@@ -26,6 +26,7 @@ from jarvis.spotify.auth import (
     TokenStore,
     login,
     make_pkce,
+    scopes,
 )
 from jarvis.spotify.errors import NoDeviceError, SpotifyError
 
@@ -149,6 +150,24 @@ def test_login_sends_the_verifier_that_matches_the_challenge(tmp_path: Path) -> 
     digest = hashlib.sha256(form["code_verifier"].encode("ascii")).digest()
     assert base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii") == challenges[0]
     assert form["redirect_uri"] == f"http://127.0.0.1:{port}/callback"
+
+
+@pytest.mark.parametrize("changes", [False, True])
+def test_login_asks_for_the_scopes_it_is_given(tmp_path: Path, changes: bool) -> None:
+    accounts = Accounts(_ok())
+    port = _free_port()
+    asked: list[set[str]] = []
+
+    def show(url: str) -> None:
+        query = _query(url)
+        asked.append(set(query["scope"].split()))
+        _get(port, f"/callback?code=c&state={query['state']}")
+
+    wanted = scopes(playlist_changes=changes)
+    login("client", port, tmp_path / "token.json", show, http=accounts.client(), asked=wanted)
+
+    assert asked == [set(wanted)]
+    assert ("playlist-modify-private" in asked[0]) is changes
 
 
 def test_login_stores_a_private_file_with_the_authorization_time(tmp_path: Path) -> None:

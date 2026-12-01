@@ -148,6 +148,12 @@ def _unavailable(exc: Exception) -> str:
     return f"{exc}. {wording.NO_RETRY}"
 
 
+def _unread(what: str, *errors: Exception) -> str:
+    """Return what the model is told when `what` of a Reddit thread could not be read, and why."""
+    why = "; ".join(dict.fromkeys(str(error) for error in errors))
+    return f"{what} could not be read: {why}. {wording.NO_RETRY}"
+
+
 def _search_failure(exc: SearchUnavailableError) -> tuple[str, dict[str, Any]]:
     """Return the message and the `OperationError` fields for a search that did not answer.
 
@@ -883,17 +889,19 @@ class WebOps:
         refused: RedditUnavailableError | None = None
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
-        except RedditUnavailableError as exc:  # its comments may still come (a busy look-up)
+        except RedditUnavailableError as exc:  # its comments may still come: another look-up
             post, refused = None, exc
         try:
             comments = self._reddit.top_comments(post_id, self._research.reddit_comments)
         except RedditUnavailableError as exc:
-            raise OperationError(_unavailable(refused or exc)) from exc
+            if refused is None:
+                raise OperationError(_unread("the thread's comments", exc)) from exc
+            raise OperationError(_unread("the thread", refused, exc)) from exc
         with self._found.lock:
             head = self._found.post_heads.get(post_id, "")
         if post is None and not (comments and head):
             if refused is not None:
-                raise OperationError(_unavailable(refused)) from refused
+                raise OperationError(_unread("the thread's post", refused)) from refused
             msg = "the Reddit archive does not have that thread yet"
             raise OperationError(msg)
         if post is not None:

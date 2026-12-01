@@ -752,7 +752,9 @@ class Microphone:
             self._ended = ended
             msg = f"could not start {cmd[0]}: {exc}"
             raise AudioError(msg) from exc
-        thread = threading.Thread(target=self._read, args=(proc.stdout, ended), daemon=True)
+        thread = threading.Thread(
+            target=self._read, args=(proc.stdout, ended), name="jarvis-capture-read", daemon=True
+        )
         # A stop() sees the process with its own reader thread or neither.
         with self._stop_lock:
             self._ended = ended
@@ -1006,6 +1008,35 @@ def wake_load_errors(paths: Sequence[Path]) -> dict[Path, str]:
 
 # A wake score over Jarvis's speech that falls short but is logged: its own voice stays near 0.05.
 NEAR_MISS = 0.2
+# The frames kept before a detection with `audio.keep_wake_clips`: the last 3 s of what was scored.
+CLIP_LEAD_FRAMES = math.ceil(3 * RATE / FRAME)
+
+
+@dataclass(frozen=True, slots=True)
+class Detection:
+    """A detected wake word: its model, the score it got and needed, and the audio scored."""
+
+    model: str
+    score: float
+    threshold: float
+    frames: list[NDArray[np.int16]]
+
+
+@runtime_checkable
+class KeepsDetections(Protocol):
+    """A wake word that can keep the audio of a detection (`jarvis.wakeclips`)."""
+
+    def keep_audio(self) -> None:
+        """Keep the last seconds scored from now on, to hand them over with a detection."""
+        ...
+
+    def take_detection(self) -> Detection | None:
+        """Return, once, the last detection; None when its audio was not kept."""
+        ...
+
+    def forget_audio(self) -> None:
+        """Drop the audio kept so far, and a detection not taken: it leads to no later wake."""
+        ...
 
 
 class WakeWord:
@@ -1050,6 +1081,8 @@ class WakeWord:
         self._thresholds = dict(thresholds or {})
         self._over_speech = over_speech
         self._closest: tuple[str, float] | None = None  # the best miss while Jarvis spoke
+        self._scored: collections.deque[NDArray[np.int16]] | None = None  # kept only on request
+        self._detection: Detection | None = None
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame; return True when any of the wake phrases was detected."""
@@ -1070,7 +1103,24 @@ class WakeWord:
         name, score = closest
         return f"{name} score {score:.2f} (threshold {self._needed(name, speaking=True):.2f})"
 
+    def keep_audio(self) -> None:
+        """Keep the last seconds scored from now on, to hand them over with a detection."""
+        self._scored = collections.deque(maxlen=CLIP_LEAD_FRAMES)
+
+    def take_detection(self) -> Detection | None:
+        """Return, once, the last detection; None when its audio was not kept."""
+        detection, self._detection = self._detection, None
+        return detection
+
+    def forget_audio(self) -> None:
+        """Drop the audio kept so far, and a detection not taken; the model's state stays."""
+        self._detection = None
+        if self._scored is not None:
+            self._scored.clear()
+
     def _heard(self, frame: NDArray[np.int16], *, speaking: bool) -> bool:
+        if self._scored is not None:
+            self._scored.append(frame)
         scores = self._model.predict(frame)
         over = {
             name: score
@@ -1089,6 +1139,11 @@ class WakeWord:
             for name in sorted(over, key=over.__getitem__, reverse=True)
         )
         log.info("wake word %s", heard)
+        if self._scored is not None:
+            best = max(over, key=over.__getitem__)
+            needed = self._needed(best, speaking=speaking)
+            self._detection = Detection(best, over[best], needed, list(self._scored))
+            self._scored.clear()
         self._closest = None
         self._model.reset()
         return True
@@ -1102,6 +1157,7 @@ class WakeWord:
     def reset(self) -> None:
         """Forget audio heard so far."""
         self._model.reset()
+        self.forget_audio()
 
 
 AZURE_HELPER = Path(__file__).with_name("azure_wake_helper.py")
@@ -1313,6 +1369,7 @@ class FallbackWake:
         self._primary: AzureWake | None = primary
         self._make = fallback
         self._backup: _WakeModel | None = None
+        self._keep = False  # keep the audio of LiveKit's detections
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame to whichever model listens; True when it heard the wake word."""
@@ -1325,7 +1382,26 @@ class FallbackWake:
                 self._primary = None
         if self._backup is None:
             self._backup = self._make()
+            if self._keep and isinstance(self._backup, KeepsDetections):
+                self._backup.keep_audio()
         return self._backup.heard(frame)
+
+    def keep_audio(self) -> None:
+        """Keep the audio of LiveKit's detections; the Azure model reports no score to keep."""
+        self._keep = True
+        if isinstance(self._backup, KeepsDetections):
+            self._backup.keep_audio()
+
+    def take_detection(self) -> Detection | None:
+        """Return, once, LiveKit's last detection (None while Azure listens)."""
+        if self._primary is None and isinstance(self._backup, KeepsDetections):
+            return self._backup.take_detection()
+        return None
+
+    def forget_audio(self) -> None:
+        """Drop the audio LiveKit's detector kept so far."""
+        if isinstance(self._backup, KeepsDetections):
+            self._backup.forget_audio()
 
     def heard_over_speech(self, frame: NDArray[np.int16]) -> bool:
         """Like `heard`, for a frame heard while Jarvis speaks (LiveKit's model needs less)."""

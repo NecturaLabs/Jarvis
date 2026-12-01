@@ -10,14 +10,20 @@ a cap (`secretfile.read_private`), then its version:
   (kept with mode 0600, the newest few only) and the caller starts from its empty default, with
   one warning logged.
 
-A file that is not private, is a link or is not the owner's is not read and not moved: it may not
-be Jarvis's to move. The caller starts empty and the next write replaces it.
+A file that cannot be read (not private, a link, another user's, not text) is not read and stays
+where it is until a write or a removal needs its name: it is set aside first, as a damaged one is,
+so it is never replaced or deleted unseen. When it cannot be moved, the write fails.
+
+A file set aside is deleted with the file it was: `set_aside_copies` finds it for whatever
+forgets or expires Jarvis's state.
 """
 
 import errno
+import glob
 import json
 import logging
 import os
+import stat
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
@@ -34,6 +40,8 @@ log = logging.getLogger(__name__)
 MAX_BYTES = 32 * 1024 * 1024  # a state file larger than this is not Jarvis's own
 KEPT_BAD = 3  # the set-aside copies kept for each file, newest first
 BAD_MARK = ".bad-"
+# What releases before `.bad-` added to a file they set aside.
+EARLIER_MARKS = (".unreadable-", ".damaged")
 
 type Step = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -44,6 +52,13 @@ class StateFileError(ValueError):
 
 class NewerStateError(ValueError):
     """A state file written by a newer Jarvis, which this one must not read or replace."""
+
+
+def set_aside_copies(path: Path) -> list[Path]:
+    """Return the copies of the file at `path` that were set aside, now or by an earlier release."""
+    name = glob.escape(path.name)
+    marks = (BAD_MARK, *EARLIER_MARKS)
+    return sorted(copy for mark in marks for copy in path.parent.glob(f"{name}{mark}*"))
 
 
 def _narrow(path: Path) -> None:
@@ -57,7 +72,10 @@ def _narrow(path: Path) -> None:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             return
-        raise
+        if exc.errno != errno.EACCES:
+            raise
+        path.chmod(0o600)  # its mode lets nobody open it; a link would have said ELOOP
+        return
     try:
         os.fchmod(fd, 0o600)
     finally:
@@ -94,16 +112,21 @@ class StateFile:
     def read(self) -> dict[str, Any] | None:
         """Return the file's object at the current version, or None to start from the default.
 
-        None when the file is missing; when it is not the owner's private regular file (left in
-        place); and when it is damaged or of a newer version (set aside, so it is kept). Each but
-        the missing file logs one warning.
+        None when the file is missing; when it cannot be read (left in place until a write or a
+        removal sets it aside); and when it is damaged or of a newer version (set aside, so it
+        is kept). Each but the missing file logs one warning.
         """
         try:
             return self.read_strict()
-        except OSError as exc:  # a link, another user's, not private, unreadable
-            log.warning("%s could not be read, so they start empty: %s", self.what, exc)
+        except OSError as exc:  # a link, another user's, not private, not text, unreadable
+            log.warning(
+                "the file holding %s could not be read, so it is not used; it is set aside "
+                "before anything replaces it: %s",
+                self.what,
+                exc,
+            )
         except NewerStateError as exc:
-            log.warning("%s could not be used, so they start empty: %s", self.what, exc)
+            log.warning("the file holding %s could not be used: %s", self.what, exc)
             self.set_aside()
         return None
 
@@ -119,7 +142,7 @@ class StateFile:
             text = self._text()
             return None if text is None else self.parse(text)
         except StateFileError as exc:
-            log.warning("%s could not be used, so they start empty: %s", self.what, exc)
+            log.warning("the file holding %s could not be used: %s", self.what, exc)
             self.set_aside()
             return None
 
@@ -177,56 +200,80 @@ class StateFile:
         return data
 
     def write(self, data: dict[str, Any], **dumps: Any) -> None:  # ruff: ignore[any-type] - json.dumps options
-        """Write `data` with the current version, atomically and with mode 0600."""
+        """Write `data` with the current version, atomically and with mode 0600.
+
+        A file there now that cannot be read is set aside first. An `OSError` passes when it
+        cannot be moved, and the file stays, or when the new one cannot be written.
+        """
+        self._keep_unread()
         write_private(self.path, json.dumps({**data, self.key: self.version}, **dumps))
+
+    def remove(self) -> None:
+        """Delete the file, if there is one; one that cannot be read is set aside instead.
+
+        An `OSError` passes when it can be neither moved nor deleted.
+        """
+        self._keep_unread()
+        self.path.unlink(missing_ok=True)
+
+    def _keep_unread(self) -> None:
+        """Set aside a file that is there but cannot be read, before it is replaced or removed.
+
+        Raises:
+            OSError: it could not be set aside, so it must stay.
+        """
+        try:
+            self._text()
+        except (OSError, StateFileError) as exc:
+            log.warning("the file holding %s could not be read: %s", self.what, exc)
+            if self.set_aside() is None and os.path.lexists(self.path):
+                msg = f"{self.path.name} could not be set aside, so it is not replaced"
+                raise OSError(msg) from exc
 
     def set_aside(self) -> Path | None:
         """Rename the file to `<name>.bad-<UTC time>`, keep the newest few such, and return it.
 
-        None when it could not be moved (logged): the next write then replaces it.
+        None when there is nothing to move (another process moved it first) and when it could
+        not be moved (logged).
         """
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        base = f"{self.path.name}{BAD_MARK}{stamp}"
         try:
-            aside = self._link_aside(base)
-            _narrow(aside)
-            self.path.unlink()
-        except OSError as exc:
-            log.warning("%s could not be set aside: %s", self.what, exc)
+            aside = self._move_aside()
+        except FileNotFoundError:
             return None
-        log.warning("%s were kept as %s", self.what, aside.name)
+        except OSError as exc:
+            log.warning("the file holding %s could not be set aside: %s", self.what, exc)
+            return None
+        log.warning("the file holding %s was kept as %s", self.what, aside.name)
+        try:
+            _narrow(aside)
+        except OSError as exc:
+            log.warning("%s could not be made private: %s", aside.name, exc)
         self._prune()
         return aside
 
-    def _link_aside(self, base: str) -> Path:
-        """Link the file under `base`, or `base-2`, `base-3`… when that name is taken; return it.
+    def _move_aside(self) -> Path:
+        """Rename the file in one step to a name of its own: the second, then its nanoseconds.
 
-        A link never replaces a name already there, so two files set aside in the same second
-        are both kept.
+        So a file written meanwhile is moved whole or left where it is, never deleted, and
+        processes at it together never replace each other's copy. A missing file raises
+        `FileNotFoundError`, and another `OSError` passes when it cannot be moved.
 
         Raises:
-            OSError: the link could not be made.
+            IsADirectoryError: it is a folder, which stays.
         """
-        for n in range(1, 100):
-            aside = self.path.with_name(base if n == 1 else f"{base}-{n}")
-            try:
-                os.link(self.path, aside, follow_symlinks=False)
-            except FileExistsError:
-                continue
-            return aside
-        msg = f"too many copies of {self.path.name} set aside this second"
-        raise OSError(msg)
+        if stat.S_ISDIR(os.lstat(self.path).st_mode):
+            msg = f"{self.path.name} is a folder"
+            raise IsADirectoryError(msg)
+        second = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        name = f"{self.path.name}{BAD_MARK}{second}-{time.time_ns() % 10**9:09d}"
+        return self.path.replace(self.path.with_name(name))
 
     def _prune(self) -> None:
         """Delete all but the newest `KEPT_BAD` set-aside copies of this file."""
-        prefix = f"{self.path.name}{BAD_MARK}"
-        kept = sorted(
-            (p for p in self.path.parent.glob(f"{prefix}*") if p.name.startswith(prefix)),
-            key=lambda p: p.name,
-            reverse=True,
-        )
+        prefix = f"{glob.escape(self.path.name)}{BAD_MARK}"
+        kept = sorted(self.path.parent.glob(f"{prefix}*"), key=lambda p: p.name, reverse=True)
         for old in kept[KEPT_BAD:]:
             try:
-                old.unlink()
+                old.unlink(missing_ok=True)
             except OSError as exc:
                 log.warning("an old copy of %s could not be deleted: %s", self.what, exc)

@@ -442,6 +442,8 @@ class SpotifyConfig(_Section):
     queue_max: int = Field(default=20, ge=1, le=100)
     search_pages: int = Field(default=8, ge=1, le=20)
     library_refresh_s: float = Field(default=6 * 3600.0, ge=60)
+    # Off: Jarvis never changes a playlist (no tool offers it, the login does not ask for it).
+    playlist_changes: bool = False
 
     @model_validator(mode="after")
     def _loose_is_looser(self) -> Self:
@@ -535,6 +537,9 @@ class AudioConfig(_Section):
     wake_thresholds: dict[WakeWordName, WakeThreshold] = Field(
         default_factory=dict[str, float], max_length=32
     )
+    # Keep the audio of each microphone wake and how it ended, to retrain the wake word later
+    # (`jarvis.wakeclips`). Off: recording the microphone is the owner's choice.
+    keep_wake_clips: bool = False
     vad_threshold: float = Field(default=0.5, gt=0, lt=1)
     # Once speech has started it goes on while the probability stays above this; 0 means
     # `vad_threshold` less VAD_EXIT_MARGIN (Silero's own rule), never below VAD_EXIT_FLOOR.
@@ -1183,8 +1188,9 @@ class PrivacyConfig(_Section):
     """How long Jarvis keeps what it recorded about you, and how much of your words its log holds.
 
     `keep_days` is how long the audit log, the conversations, the chat archive, T3 Code's sessions,
-    the shown pictures, the typed history and the output recordings are kept: older ones are
-    deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for ever.
+    the shown pictures, the typed history, the output recordings and the wake clips are kept: older
+    ones are deleted when Jarvis starts and, for the audit log, when it rotates; 0 keeps them for
+    ever.
     Notes, reminders and your settings are kept until you remove them. `audit_text` "full" logs
     what was said and done in words; "digest" logs only the length and SHA-256 of those words.
     `transcripts` keeps each session's transcript whole (ADR 0036), for `keep_days` too.

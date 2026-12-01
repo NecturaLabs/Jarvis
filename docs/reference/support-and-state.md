@@ -28,11 +28,11 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `statefile.py`
 
-**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version. Must not hold what a file means.
+**Owns.** `StateFile`: every private JSON state file read and written one way: `read_private` checks, a size cap, a `version` (missing is the first; older ones brought up by the caller's steps), a damaged or newer file set aside as `<name>.bad-<UTC time>` (the newest three kept) and the caller left with its default; written atomically, 0600, with the version; a file that cannot be read is set aside before a write or `remove` takes its name, which fails when it cannot be moved. The move is one rename, so processes at it together lose nothing; `set_aside_copies` finds a file's copies, an earlier release's names too. Must not hold what a file means.
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files, the typed history, the shown pictures and the output recordings (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`), and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `jsonutil.py`
 
@@ -49,12 +49,19 @@ Threads in the `jarvis run` process:
 | Thread | Does |
 |---|---|
 | Main | `VoiceLoop.run`: mic frames, wake, capture, transcribe, agent, speech, confirmation. One request at a time. |
-| Microphone reader | `Microphone._read`: moves `pw-record` output into a bounded queue. Each PC-audio capture has its own. |
-| PC watcher | `VoiceLoop._watch_pc` captures requests into a first-in, first-out queue for the main thread when `audio.listen_to_pc` is on. Named app streams can submit requests while the loop is busy. The all-output monitor captures when idle to avoid Jarvis's own voice. Frames also go to `PcHearing` for an active listen or recall. |
+| `jarvis-capture-read` | `Microphone._read`: moves `pw-record` output into a bounded queue. The microphone and each PC-audio capture have their own. |
+| `jarvis-pc-audio-mix` | Reads one app stream's recorder for `AppAudio`, which mixes them; one per recorder. |
+| `jarvis-pw-graph` | `GraphWatch`: follows `pw-dump --monitor`. |
+| `jarvis-voxtype-status` | `VoxtypeWatch`: follows `voxtype status`. |
+| `jarvis-pc-listen` | `VoiceLoop._watch_pc` captures requests into a first-in, first-out queue for the main thread when `audio.listen_to_pc` is on. Named app streams can submit requests while the loop is busy. The all-output monitor captures when idle to avoid Jarvis's own voice. Frames also go to `PcHearing` for an active listen or recall. |
 | `jarvis-speech` | `Speaker._work`: synthesizes queued sentences in order and hands them to one `pw-play` while they keep coming. |
 | `jarvis-barge-in` | `VoiceLoop._watch_speech`: reads the mic for the wake word while Jarvis works or speaks, with `audio.barge_in` on. |
-| `jarvis-azure-wake` | `AzureWake._read`: reads the Azure helper's `ready` and `wake` lines. Only with `audio.wake_engine = "azure"`. |
+| `jarvis-azure-wake` | `AzureWake._read`: reads the Azure helper's `ready` and `wake` lines. Only with `audio.wake_engine = "azure"`. `jarvis-azure-wake-err` drains its error output. |
 | `jarvis-stopper` | Waits for SIGTERM or SIGINT, then stops the speaker, mic and PC capture. |
+| `jarvis-control` | `ControlServer`: accepts on the control socket; each connection runs on a `jarvis-control-conn`. |
+| `jarvis-restart-pending` | Restarts the service, once idle, for settings the chat changed. |
+| `jarvis-mode-idle` | Starts the model warm-up, returns an idle coding mode to normal and starts a local model server that stopped by itself. Only with a model switcher. |
+| `jarvis-screen-watch` | One round of due `pc_watch` checks, started while the loop is idle. |
 | `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `Agent.prime`), the unload after a pause, the check after a suspend. |
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
@@ -62,9 +69,13 @@ Threads in the `jarvis run` process:
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
 | `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
-| Short-lived | A model prewarm on each wake (it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime, the "waking up" lines (`jarvis-waking` and a timer). |
+| `jarvis-model-call`, `jarvis-model-stream` | A request to the model server and the reading of its streamed reply, so the caller's deadline and stop hold. |
+| `jarvis-dns` | One name lookup of the web tools, given up on after its timeout. |
+| `jarvis-shell-output` | Drains the output of a `pc_shell` or `run_command` program. |
+| `jarvis-proxy`, `jarvis-preview` | Serve the browser's egress proxy and a project preview on loopback; `jarvis-browser-idle` is the timer that closes an unused browser. |
+| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime (`jarvis-chime`), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
 
-Every `threading.Thread` Jarvis starts itself, and the waiting-line timer, is a daemon thread, so
+Every thread and timer Jarvis starts with `threading` has a name and is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a
 daemon thread may stop in the middle of its work. Most state files are replaced whole through
 `files.write_atomic` (the private ones too), so a thread cut off mid-write leaves the old file. Two
@@ -73,7 +84,8 @@ cut-off write leaves the old count, or old bytes behind new ones, which the next
 damaged and starts again; and the audit log (`audit.py`) is appended to with one `os.write`, so a
 cut-off append can leave one partial last line. `cmd_run`'s `finally` closes the control socket, the
 Voxtype watcher and the Azure helper explicitly. No lost write has been seen; make a thread
-non-daemon, stopped by an event, only if one is.
+non-daemon, stopped by an event, only if one is. `tests/test_guards.py` fails on a thread without a name,
+and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as always joined.
 
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
@@ -81,8 +93,17 @@ The other exception is `jarvis chat`: Textual's `run_worker(..., thread=True)` w
 status and stats reads, picture and paste handling) are not daemon threads, so the process waits for
 them when the window closes.
 
-`jarvis chat` runs the agent on a Textual worker thread. `jarvis spotify-login` runs a loopback HTTP
-server on its own thread until the callback arrives.
+`jarvis chat` runs the agent on a Textual worker thread. It also serves the hand-off socket
+(`jarvis-chat-handoff`, one `jarvis-chat-conn` per connection) and follows the voice service's
+announcements (`jarvis-chat-announcements`). `jarvis spotify-login` runs a loopback HTTP server on its
+own thread (`jarvis-spotify-login`) until the callback arrives. `jarvis acp` runs its prompts, requests,
+announcements and pushes on `acp-*` threads. A command that shows the model loading draws on two
+`jarvis-loadbar` threads and reads the journal on `jarvis-strata-lines`. The Azure helper reads its
+audio on `azure-wake-input`.
+
+The per-connection threads of the three loopback servers (`web/proxy.py`, `web/preview.py` and the
+Spotify login's in `spotify/auth.py`) are started by `socketserver` as daemon threads, under Python's
+own names.
 
 Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` (find app streams: one long-lived `pw-dump --monitor` while PC audio is listened to),
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
@@ -98,6 +119,106 @@ that Jarvis reads from the state folder, and it serves only Jarvis. In local mod
 starts after it and loads the model. The remote client uses `GET /v1/models` for health and
 capabilities and leaves model lifecycle control on the backend. Health checks never generate.
 The service units and profile come from `services.py`.
+
+### Locks
+
+Every `threading.Lock`, `RLock` and `Condition` Jarvis makes, and what it guards. Those held while
+another lock is taken are listed under [lock order](#lock-order). Locks between processes are file locks
+(`flock`), not in this table.
+
+| Lock | Guards |
+|---|---|
+| `Agent._answering` (`agent.py`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
+| `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
+| `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
+| `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
+| `ControlServer._live_lock` | The count of connections being served. |
+| `Feed._lock` | Nothing: it is made and never taken. |
+| `VoiceLoop._watch_lock` (`voice.py`) | The barge-in watcher thread: starting one, and ending and joining it. |
+| `VoiceLoop._hearing` | Held while the watcher hears a request said over Jarvis; the agent's `cancelled` hook waits for it. |
+| `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
+| `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |
+| `_Screens.lock` | The lines the screen checks found, waiting to be said. |
+| `Speaker._lock` (`audio.py`, `Condition`) | The speech queue, what is playing or held, the failure to report, the player and the synthesizer; `wait` and the speech thread wait on it. |
+| `GraphWatch._changed` (`Condition`) | PipeWire's objects and their version; `wait_changed` waits on it. |
+| `PausableMic._lock` | Pause, resume, stop and reopen of the microphone. |
+| `Microphone._stop_lock` | A capture's process, reader thread and end mark, changed together. |
+| `AzureWake._lock` | The wake positions the helper's reader queued. |
+| `VoxtypeWatch._lock` | The running `voxtype status` process. |
+| `FileWarmer._reading` | One read of the speech model at a time: taken without waiting, released by the reading thread. |
+| `OutputRecorder._lock` (`recording.py`) | The recording in progress and whether one is being saved. |
+| `PushedStream._lock` (`azure_wake_helper.py`) | Writes to the SDK's stream and the positions of the silences written. |
+| `RvcSpeech._lock` (`rvc.py`) | The RVC worker: starting, asking and ending it. |
+| `SingOps._lock` (`sing/ops.py`) | The singer, made on first use and again when the voice changes. |
+| `_hashed_lock` (`sing/soulx.py`) | The kept sha256 of each runner file. |
+| `AuditLog._lock` (`audit.py`) | This process's writes to the log and the list of watchers; watchers are called after it is released. |
+| `Transcript._lock` (`transcript.py`) | Appending a record to the session's file, or to memory. |
+| `ChatArchive._lock` (`chat/archive.py`) | The archive: the current conversation, its unwritten events and its files. |
+| `ChatApp._lock` (`chat/app.py`) | The running request, the queued ones, the open yes-or-no question and whether the window is closing. |
+| `TodoList._lock` (`todos.py`) | The items and the listeners, which are called outside it. |
+| `Questions._lock` (`askowner.py`) | The open question, its view and its held countdown. |
+| `ConfirmKey._lock` (`confirmkey.py`) | The one action waiting for the key. |
+| `ActionRate._lock` (`ratelimit.py`) | This process's count of recent actions and its turn at the shared file. |
+| `Answering._own` (`modes.py`) | This process's mark that a request is being answered: its file, depth and whether it is held. |
+| `_Loads._lock` (`model.py`) | The count of load requests waiting. |
+| `_Probes._lock` | The last probe of a remote model server. |
+| `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
+| `_CodingFirst._lock` (`cli.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
+| `_Notices._lock` | The voice service's own lines waiting to be said. |
+| `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
+| `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
+| `_Session.lock` (`acp.py`) | One ACP session: its request, waiting announcements, agents, model, effort and counts. |
+| `AcpServer._write_lock` | Writing a message to standard output, and a session's closing against it. |
+| `AcpServer._threads_lock` | The list of request threads `close` joins. |
+| `AcpServer._push_ready` (`Condition`) | The queue of announcements to push and the push thread. |
+| `AcpServer._feed_lock` | The announcement feed being read. |
+| `TokenStore._lock` (`spotify/auth.py`) | This process's refresh and save of the Spotify login. |
+| `Found.lock` (`web/ops.py`) | What the look-ups remember: addresses, pages, posts and pictures. |
+| `WebOps._finding_home` | Looking up the home place once. |
+| `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
+| `ArcticShift._lock` | The HTTP client and the time until which each address is busy. |
+| `_IMPORTING` (`web/page.py`) | The first import of trafilatura. |
+| `Browser._lock` (`web/browser.py`, re-entrant) | The browser session: one command, expiry or close at a time. |
+| `_IN_USE_LOCK` | The session folders in use in this process. |
+| `FolderServer._lock` (`web/preview.py`) | The preview server and its folder's descriptor. |
+| `EgressProxy._lock` (`web/proxy.py`) | The proxy's open sockets, refusals and whether it stopped. |
+| `_Server._lock` | The proxy server's pending and checked connections. |
+| `_Budget._lock` | The bytes a connection may still pass. |
+| `ScreenWatch._lock` (`pc/watch.py`) | The watches, the next number and whether a check runs. |
+| `PcHearing._changed` (`pc/hearing.py`, `Condition`) | The recalled frames, the listen in progress and whether hearing stopped. |
+| `ProcessOps._lock` (`pc/processes.py`) | The processes listed for the request. |
+| `WindowOps._lock` (`pc/windows.py`) | The windows listed for the request. |
+| `CallerSpawns._lock` (`pc/spawned.py`) | What requests heard in PC audio opened. |
+| `Ledger._lock` (`pc/workspace.py`) | Reading and writing the record of Jarvis's files. |
+
+`espeak.clauses` also runs under Piper's own phonemizer lock (`espeak.lock()`), which Jarvis does not make.
+
+#### Lock order
+
+Where one lock is held while another is taken; take them in this order.
+
+| Held first | Then taken | Where |
+|---|---|---|
+| `Agent._answering` | Every lock a request takes, `VoiceLoop._hearing` (the `cancelled` hook) and `Answering._own` among them | `Agent.handle`, `Agent.prime_if_changed` |
+| `Controls._model_turn` | `_Loads._lock`, `Answering._own`, `Agent._answering` only without waiting, and `AuditLog._lock` (the `prompt_primed` record of `prime` and `prime_if_changed`) | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
+| `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
+| `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
+| `Controls._applying` | `AuditLog._lock` | `Controls.apply` |
+| `ConfirmKey._lock` | `AuditLog._lock` | `ConfirmKey.arm`, `press` |
+| `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
+| `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock` | `VoiceLoop._hold_for_request` |
+| `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
+| `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
+| `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `cli._load_voice` |
+| `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
+| `_Session.lock` | `AcpServer._write_lock`, `AcpServer._threads_lock`, `AuditLog._lock` | `AcpServer._cancel`, `_evict_idle`, `_prompt`, `_answered_here`, `_show`, `_clear` |
+| `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) and `AuditLog._lock` (the model switch's records, `modes.switch_model`) | `_CodingFirst.ready` |
+| `Browser._lock` | `EgressProxy._lock`, `_IN_USE_LOCK` | The browser's commands, `Browser._shut` |
+| `WebOps._finding_home` | `OpenMeteo._lock` | `WebOps._home_point` |
+
+An audit watcher (`AuditLog.watching`) runs on the recording thread, under whatever locks that thread
+holds; in `jarvis acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcript`, `ActionRate`,
+`TokenStore` and `Answering` take a file lock while holding their own lock.
 
 ## Voice and chat as two channels
 
@@ -135,7 +256,10 @@ chat saves its own in `chat-conversation.json`. Session transcripts are in `tran
 Jarvis's own JSON state files go through `statefile.StateFile`: owner-only, never through a link, size-capped,
 written atomically with mode 0600 and a `version`. A file without one is read as version 1; a damaged one, or
 one a newer Jarvis wrote, is set aside as `<name>.bad-<UTC time>` (the newest three kept) and Jarvis starts
-from the default, except where the table says it is kept in place.
+from the default, except where the table says it is kept in place. One that cannot be read (not private, a link,
+not text) stays until Jarvis writes or removes it, and is set aside first; when it cannot be moved, the write
+fails. `jarvis forget --everything` deletes a file's copies with it, and `/forget all` and `privacy.keep_days`
+those of the conversations.
 
 | File (state folder) | Module | Version | Newer or unreadable file |
 |---|---|---|---|
@@ -146,10 +270,15 @@ from the default, except where the table says it is kept in place.
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
-| `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | kept in place; the grant is off |
+| `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
 
 Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines), the
 token and key files (`secretfile.py`), the files Strata writes or reads (`strata-ready.json`, the run
 configs), and the plugins' `.seen.json` in the data folder, which reads anything but its exact shape as empty.
+Nor two small lists that processes share by locking the file itself and rewriting it in place, which the atomic
+replace `StateFile` writes with would break: `actions.json` (when the latest actions ran, `ratelimit.py`) and
+`t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
+yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
+its own action count, so the cap never lifts. `jarvis forget --everything` deletes both.

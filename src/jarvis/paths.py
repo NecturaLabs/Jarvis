@@ -131,6 +131,11 @@ def recordings_dir() -> Path:
     return state_dir() / "recordings"
 
 
+def wake_clips_dir() -> Path:
+    """Return the folder of the microphone wake clips kept with `audio.keep_wake_clips`."""
+    return state_dir() / "wake-clips"
+
+
 def t3_pushed_file() -> Path:
     """Return the file that lists the lines Jarvis pushed into T3 Code threads."""
     return state_dir() / "t3-pushed.json"

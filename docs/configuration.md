@@ -796,13 +796,15 @@ too. `memory_tokens` is still held to what the context leaves, as in `[chat]`.
 | `queue_max` | `20` | 1 to 100 | Most songs one queue request may add. |
 | `search_pages` | `8` | 1 to 20 | Search result pages read while looking for a match. |
 | `library_refresh_s` | `21600` | 60 or more | How often the playlist and liked-songs cache is refreshed in the background. |
+| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. |
 
 The login (`jarvis spotify-login`) asks Spotify for: reading and controlling playback, reading what plays and
-what played recently, reading and changing your library (Liked Songs), reading your playlists and changing
-them (`playlist-modify-private`, `playlist-modify-public`, added 2026-11-25 so the song playing can go into one of
-your playlists), and reading your top items and the artists you follow. A login from before 2026-11-25 lacks
-the playlist ones: everything else works, and adding to a playlist tells Jarvis that Spotify needs you to log in
-again. Run `jarvis spotify-login` once to log in again; Jarvis then asks Spotify for the playlist permissions too.
+what played recently, reading and changing your library (Liked Songs), reading your playlists, and reading your
+top items and the artists you follow. With `playlist_changes` on it also asks for changing your playlists
+(`playlist-modify-private`, `playlist-modify-public`). A login made while it was off lacks those: everything
+else works, `jarvis doctor` notes what is missing, and adding to a playlist tells Jarvis that Spotify needs you
+to log in again. Run `jarvis spotify-login` once after turning it on. A login that already holds them keeps
+them when you turn it off; Jarvis just never uses them.
 
 ## `[audio]`: microphone, wake word, speech and voice
 
@@ -812,6 +814,7 @@ again. Run `jarvis spotify-login` once to log in again; Jarvis then asks Spotify
 | `wake_words` | `["hey_jarvis", "yo_jarvis"]` | 1 to 8 distinct names, each up to 40 characters: lowercase letters, digits and `_`, starting with a letter or digit | The LiveKit wake word models that listen, side by side: each is `<data_dir>/wake/<name>.onnx`, and any of them wakes Jarvis. A model that is missing or cannot be loaded is left out with a warning in the log and the rest still listen; `jarvis doctor` fails when none of them has a file or when a file does not load (it names the file and the error), and notes each one that is missing. A model uses its score in `wake_thresholds`, else `wake_threshold`. `jarvis wake --words hey_jarvis,yo_jarvis` sets the list; `jarvis wake` lists every model in that folder as on or off, and marks one that is on but has no file. Only `hey_jarvis` is downloaded; train others as [Models](models.md#wake-word-and-end-of-speech) says. |
 | `wake_threshold` | `0.5` | above 0, below 1 | LiveKit's wake word score needed. Higher means fewer false wakes and more misses. The service log shows each wake's score. |
 | `wake_thresholds` | empty | up to 32 wake word names, each with a score above 0, below 1 | A wake word's own score needed, in place of `wake_threshold`, as a table: `[audio.wake_thresholds]` then `jarvis = 0.85`. Each model scores on its own scale, so one that wakes too often at the shared score can be given a higher one; [Models](models.md#wake-word-and-end-of-speech) has the measured figures. A name that is not in `wake_words` is kept but does nothing; `jarvis doctor` notes it, so a misspelling shows. `jarvis wake` shows each own score beside the model's name and in its first line. When several models pass in one frame, the log names each with its score and threshold. |
+| `keep_wake_clips` | `false` | true or false | Keep the audio of each wake at the microphone, to retrain the wake word with your own false wakes. Off by default, since it records the microphone. A clip is up to 3 s of what the wake word model scored, and about a second after the wake, as a 16-bit mono WAV, with a JSON file beside it: the model's name, its score, the score it needed, the time (UTC) and how the wake ended: `no_request` (nothing was made out after it), `cut_off` (the request or its reply was interrupted, dropped or failed) or `answered`. The newest 200 stay in `~/.local/state/jarvis/wake-clips/`, for `privacy.keep_days` at most. Speaker sound the microphone picks up around a wake is saved with it, with `listen_to_pc` on too. Not kept: a wake PC audio heard too, one said while you dictate or whose request dictation takes, one not yet 2 s past its end when Jarvis stops, one ignored while Jarvis is idle at the lock screen, and one the Azure model heard. See [Privacy](privacy.md). `jarvis restart` applies a change. |
 | `wake_engine` | `livekit` | `livekit` or `azure` | Which wake word model listens. `azure` uses your Azure custom keyword model; see [Azure wake word](#azure-wake-word). `jarvis wake livekit\|azure`. |
 | `azure_keyword_model` | empty | path to a `.table` file | The Azure custom keyword model. `jarvis wake azure --model FILE`. |
 | `azure_python` | empty | path to a Python | The Python that has the Speech SDK. Empty means `<data_dir>/azure-wake/venv/bin/python`. |
@@ -1186,7 +1189,7 @@ which is why the hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures and the output recordings. Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
+| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`). Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvis ask` or `jarvis acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
 | `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked, without requests heard in PC audio or what a tool heard there. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvis forget --everything` delete them. `false` keeps none and turns the search and the list off. |
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
@@ -1400,7 +1403,8 @@ minutes late (the PC slept, Jarvis was stopped or paused) is not done but shown 
 moves on to its next time. The jobs live in `~/.local/state/jarvis/schedule.json` ([privacy](privacy.md)); at
 most 50, 200 characters each. A file written by a newer version of Jarvis is left as it is: this one sees no
 jobs in it and refuses to add one, rather than writing over the newer jobs; so is one it cannot read (not
-private, say), until you fix it. A damaged file is kept as `schedule.json.damaged` when the next job is added.
+private, say), until you fix it. A damaged file is set aside as `schedule.json.bad-<UTC time>` as it is read,
+and the jobs start empty.
 A job whose time passed while the voice service was down is listed as overdue. Why it works this way is in
 [ADR 0011](adr/0011-reminders-and-scheduled-requests.md).
 

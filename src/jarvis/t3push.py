@@ -369,8 +369,8 @@ def _claim(tag: str) -> bool:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             tags = [str(t) for t in json.loads(handle.read() or "[]")]
-        except ValueError:
-            tags = []
+        except ValueError, TypeError, RecursionError:
+            tags = []  # a damaged list starts again
         if tag in tags:
             return False
         handle.seek(0)
@@ -390,7 +390,7 @@ def _release(tag: str) -> None:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             tags = [str(t) for t in json.loads(handle.read() or "[]") if str(t) != tag]
-        except ValueError:
+        except ValueError, TypeError, RecursionError:
             tags = []
         handle.seek(0)
         handle.truncate()

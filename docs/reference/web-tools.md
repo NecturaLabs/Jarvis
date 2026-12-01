@@ -72,6 +72,6 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `web/arctic.py`
 
-**Owns.** The Arctic Shift archive: posts by id, top-level comments by score. The archive is shared and answers 429 when it is read too often, each look-up on its own: one that frees up within 2 s is waited for once; otherwise `RedditBusyError` says for how long (`x-ratelimit-reset` or `Retry-After`, else 30 s, at most 300 s) and that look-up is refused without a request until then. `reddit_read` still reads a thread's comments when its post look-up is refused, under the title the search listed (`Found.post_heads`).
+**Owns.** The Arctic Shift archive: posts by id, top-level comments by score. The archive is shared and answers 429 when it is read too often, each look-up on its own: one that frees up within 2 s is waited for once, by one caller (another is told it is busy meanwhile); otherwise `RedditBusyError` says for how long (`x-ratelimit-reset`, or `Retry-After` in seconds or as a date, else 30 s; 1 to 300 s) and that look-up is refused without a request until then. Any other failure (no answer, an error status, an answer that is too large, is not JSON or has no `data` list) leaves that look-up alone for 30 s in the same way, so the model's "don't try it again" holds. `reddit_read` still reads a thread's comments when its post look-up fails, under the title the search listed (`Found.post_heads`), and a failed read says which part could not be read and why.
 
 **Must not.** Ask for an id or subreddit that is not plain letters and digits.

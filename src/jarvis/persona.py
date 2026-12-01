@@ -63,7 +63,6 @@ class PersonaStore:
     def __init__(self, path: Path) -> None:
         """Keep the style in `path` (mode 0600)."""
         super().__init__()
-        self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved style")
 
     def _kept(self) -> dict[str, object]:
@@ -87,7 +86,7 @@ class PersonaStore:
         """Keep `style` and `language` (both empty removes them)."""
         language = language if language in LANGUAGES else ""
         if not style.strip() and not language:
-            self._path.unlink(missing_ok=True)
+            self._file.remove()
             return
         kept: dict[str, object] = {"style": style.strip()}
         if language:

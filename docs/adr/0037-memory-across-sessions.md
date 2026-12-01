@@ -1,7 +1,7 @@
 # ADR: Memory across sessions from the transcripts, by progressive disclosure
 
 **Status:** accepted (2026-12-01); amended 2026-12-01 (below): the owner's own requests only, their own
-words only, fixed for a conversation
+words only, fixed for a conversation; one session's exchanges by its tag
 **Date:** 2026-12-01
 
 ## Context and problem statement
@@ -64,3 +64,26 @@ the owner's, and the index changing in the middle of a conversation whenever ano
   prompt cold, does not hold. On the benchmark's voice prompt (12,599 tokens, Strata on this PC, 2026-12-01),
   the first model call after one more session joined the index reused 12,480 tokens and took 0.62 s, against
   0.31 s with nothing changed and 0.67 s for a warm first run.
+
+## Amendment (2026-12-01): one session's exchanges, by its tag
+
+The decision named three layers, but a hit was at most 320 characters and the model could not ask for one session
+or read an exchange whole: the third layer was missing.
+
+- **A tag for each session.** The index and every search hit name a session by the six hex digits that end its id
+  (`transcript.tag`), as `[a1b2c3]`.
+- **One session, by its tag.** `search_transcripts` takes an optional `session`, a tag (pattern `^[0-9a-f]{6}$`,
+  matched only against the file names in the transcripts folder, the session in progress never). With it the tool
+  returns that session's exchanges (`session_exchanges`): each request, labelled by who began it (the owner, with
+  how much was pasted; a scheduled job; a note; another origin), and the reply the owner was given, with what was
+  heard of a reply cut off; the tools' results are searched but not shown. A reply belongs to the newest request
+  of its own channel, so overlapping voice and chat requests keep their own. Each part is one printable line, so
+  kept text cannot pass for another exchange; words that joined a request while it ran follow it, each with
+  its source. With `query` too, only the exchanges holding its words. Each part is capped (a request 2,000
+  characters, what joined it 500, what was heard 1,000, a reply 4,000) and the newest exchanges are kept within
+  the channel's room for a tool result (`tool_text_chars` less 200: about 2,800 by voice, 7,800 in the chat),
+  measured as the agent wraps it, shown newest first with the count of older ones left out at the top; a
+  cut-off note comes before its reply.
+- Same rules as the search: the owner's own request only, and what it returns is `transcript` data, private and
+  outside text at once. The benchmark has three cases that ask for a session by what the index says of it and
+  one whose session text plants an instruction.

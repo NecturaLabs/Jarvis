@@ -183,12 +183,16 @@ loose_match = 0.6
 queue_max = 20
 search_pages = 8
 library_refresh_s = 21600.0
+playlist_changes = false
 
 # Microphone, wake word, speech to text and voice. Empty source: the default microphone.
 [audio]
 source = ""
 wake_words = ["hey_jarvis", "yo_jarvis"]
 wake_threshold = 0.5
+# Keep the audio of each microphone wake and how it ended, to retrain the wake word (see
+# docs/privacy.md). Off: it records the microphone.
+keep_wake_clips = false
 vad_threshold = 0.5
 vad_neg_threshold = 0.0
 no_speech_timeout_s = 4.0
@@ -309,8 +313,9 @@ t3_command = "t3"
 t3_provider = ""
 
 # How long Jarvis keeps what it recorded: the audit log, conversations, the chat archive, T3 Code's
-# sessions, shown pictures, typed history and output recordings. Older ones are deleted when Jarvis
-# starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove them.
+# sessions, shown pictures, typed history, output recordings and wake clips. Older ones are deleted
+# when Jarvis starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove
+# them.
 # audit_text "full" logs what was said and done in words; "digest" logs only the length and SHA-256.
 [privacy]
 keep_days = 30

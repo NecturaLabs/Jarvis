@@ -51,6 +51,10 @@ ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
 QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
 IN_QUEUE = "That is in the queue now. Don't queue it again in this request."
 SAY_WHAT_TO_PLAY = "nothing was named to play. Ask the owner what to play."
+PLAYLIST_CHANGES_OFF = (
+    "changing playlists is switched off in Jarvis's settings (spotify.playlist_changes), so "
+    "nothing changed"
+)
 NOTHING_PLAYING = "Nothing is playing."
 _NOT_PLAYING = "nothing is playing"
 NO_VOLUME_CONTROL = "this device does not allow volume control from here"
@@ -1104,6 +1108,7 @@ class SpotifyOps:
         song = self._playing_song()
         if args["change"] == "unlike":
             return {**args, **song}
+        self._refuse_playlist_change()
         said = str(args.get("playlist") or "").strip()
         if not said:
             msg = "no playlist was named. Ask the owner which playlist to add it to."
@@ -1133,6 +1138,15 @@ class SpotifyOps:
             raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         return {**args, **song, "playlist_id": found["id"], "playlist_name": found.get("name", "")}
 
+    def _refuse_playlist_change(self) -> None:
+        """Refuse to change a playlist while `spotify.playlist_changes` is off.
+
+        Raises:
+            OperationError: playlist changes are switched off.
+        """
+        if not self._settings.playlist_changes:
+            raise OperationError(PLAYLIST_CHANGES_OFF)
+
     def _change_library(self, args: dict[str, Any]) -> Result:
         """Make the library change `_prepare_library` bound."""
         plan = args if args.get("uri") else self._prepare_library(args)
@@ -1142,6 +1156,7 @@ class SpotifyOps:
             text = f"Removed {song} from the owner's Liked Songs."
             spoken = f"Removed {song} from your Liked Songs."
         else:
+            self._refuse_playlist_change()
             self._api.request(
                 "POST", f"/playlists/{plan['playlist_id']}/items", json={"uris": [plan["uri"]]}
             )
@@ -1403,6 +1418,34 @@ class SpotifyOps:
         said = {"off": "Repeat's off.", "context": "Repeat's on.", "track": "Repeating this song."}
         return Result(f"Repeat set to {args['mode']}.", spoken=said[args["mode"]])
 
+    def _library_tool(self) -> tuple[str, dict[str, Any]]:
+        """Return `spotify_library`'s description and schema: adding to a playlist only if on."""
+        if not self._settings.playlist_changes:
+            return (
+                "Remove the song playing now from the owner's Liked Songs (unlike).",
+                {
+                    "type": "object",
+                    "properties": {"change": {"type": "string", "enum": ["unlike"]}},
+                    "required": ["change"],
+                    "additionalProperties": False,
+                },
+            )
+        return (
+            (
+                "Remove the song playing now from the owner's Liked Songs (unlike), or add it "
+                "to one of their playlists by name (add_to_playlist)."
+            ),
+            {
+                "type": "object",
+                "properties": {
+                    "change": {"type": "string", "enum": ["unlike", "add_to_playlist"]},
+                    "playlist": {"type": "string", "maxLength": 120},
+                },
+                "required": ["change"],
+                "additionalProperties": False,
+            },
+        )
+
     def operations(self) -> list[Operation]:
         """Return every Spotify operation with its schema and default class."""
         return [
@@ -1602,17 +1645,7 @@ class SpotifyOps:
             ),
             Operation(
                 "spotify_library",
-                "Remove the song playing now from the owner's Liked Songs (unlike), or add it "
-                "to one of their playlists by name (add_to_playlist).",
-                {
-                    "type": "object",
-                    "properties": {
-                        "change": {"type": "string", "enum": ["unlike", "add_to_playlist"]},
-                        "playlist": {"type": "string", "maxLength": 120},
-                    },
-                    "required": ["change"],
-                    "additionalProperties": False,
-                },
+                *self._library_tool(),
                 self._change_library,
                 default_class=OpClass.CONFIRM,
                 spoken_summary=_library_question,

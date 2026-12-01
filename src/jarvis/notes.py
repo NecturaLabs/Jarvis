@@ -94,7 +94,7 @@ class NotesStore:
     def save(self, notes: list[str]) -> None:
         """Keep `notes` (none removes the file)."""
         if not notes:
-            self._path.unlink(missing_ok=True)
+            self._file.remove()
             return
         rows = [{"text": note, "at": round(time.time())} for note in notes[-MAX_NOTES:]]
         self._file.write({"notes": rows}, ensure_ascii=False)

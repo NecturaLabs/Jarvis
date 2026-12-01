@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from jarvis import acpstore, paths
 from jarvis.audit import GENERATIONS, AuditLog
 from jarvis.session import Session
+from jarvis.statefile import set_aside_copies
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -101,7 +102,14 @@ def _expire_files(files: Iterable[Path], cutoff: float) -> int:
 
 
 def _folder(path: Path) -> list[Path]:
-    """Return what is in the folder at `path`, nothing when it is not there."""
+    """Return what is in the folder at `path`, nothing when it is not there.
+
+    Nothing too when the folder, or one between it and the state folder, is a link: what a link
+    points at is not Jarvis's to delete.
+    """
+    state = paths.state_dir()
+    if any(part.is_symlink() for part in (path, path.parent) if part != state):
+        return []
     try:
         return list(path.iterdir())
     except OSError:
@@ -112,10 +120,10 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     """Delete what Jarvis kept for over `privacy.keep_days` days (0: all stays); return how many.
 
     That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
-    kept sessions, the shared and the chat's own conversation file, the typed history, the shown
-    pictures, the output recordings and the session transcripts, each by when it was last
-    written. Notes, reminders, the persona and the settings are kept until the owner removes
-    them. It runs when Jarvis
+    kept sessions, the shared and the chat's own conversation file with the copies of them set
+    aside, the typed history, the shown pictures, the output recordings, the wake clips and the
+    session transcripts, each by when it was last written. Notes, reminders, the persona and the
+    settings are kept until the owner removes them. It runs when Jarvis
     starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
     raised: what cannot be deleted is logged and left. `now` is the time to count from.
     """
@@ -138,8 +146,11 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
         lambda: acpstore.expire(paths.acp_sessions_dir(), cutoff),
         lambda: Session(paths.conversation_file(), "voice").expire(cutoff),
         lambda: _expire_files([paths.chat_conversation_file(), paths.chat_history_file()], cutoff),
+        lambda: _expire_files(set_aside_copies(paths.conversation_file()), cutoff),
+        lambda: _expire_files(set_aside_copies(paths.chat_conversation_file()), cutoff),
         lambda: _expire_files(_folder(paths.chat_pictures_dir()), cutoff),
         lambda: _expire_files(_folder(paths.recordings_dir()), cutoff),
+        lambda: _expire_files(_folder(paths.wake_clips_dir()), cutoff),
         lambda: _expire_files(_folder(paths.transcripts_dir()), cutoff),
         lambda: _expire_files(_folder(paths.transcripts_dir() / PICTURES), cutoff),
     )
@@ -165,15 +176,21 @@ def _with_lock(path: Path) -> tuple[Path, Path]:
     return path, path.with_name(f"{path.name}.lock")
 
 
+def _with_copies(places: Iterable[Path]) -> tuple[Path, ...]:
+    """Return `places`, each followed by the copies of it that were set aside."""
+    return tuple(found for place in places for found in (place, *set_aside_copies(place)))
+
+
 def kept() -> list[Kept]:
     """Return everything `forget` deletes: what Jarvis keeps about the owner, by kind.
 
-    Left out are the owner's config, the model and voice files, Strata's key and the install, which
+    A file comes with the copies of it that were set aside because it could not be used. Left
+    out are the owner's config, the model and voice files, Strata's key and the install, which
     Jarvis cannot work without, the workspace and files made for the owner, and any copy the
     owner exported (`jarvis archive`, the chat's export).
     """
     audit = paths.audit_file()
-    return [
+    items = [
         Kept(
             "the audit log",
             (audit, *(audit.with_name(f"{audit.name}.{n}") for n in range(1, GENERATIONS + 1))),
@@ -194,6 +211,7 @@ def kept() -> list[Kept]:
             (paths.chat_history_file(), paths.chat_pictures_dir()),
         ),
         Kept("output recordings", (paths.recordings_dir(),)),
+        Kept("wake clips", (paths.wake_clips_dir(),)),
         Kept(
             "notes, reminders and the style you asked for",
             (
@@ -214,6 +232,7 @@ def kept() -> list[Kept]:
         Kept("your Spotify login", _with_lock(paths.spotify_token_file())),
         Kept("the model server's log", (paths.strata_log_file(),)),
     ]
+    return [Kept(item.what, _with_copies(item.places)) for item in items]
 
 
 def present(items: Iterable[Kept] | None = None) -> list[Kept]:

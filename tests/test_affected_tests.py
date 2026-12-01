@@ -157,6 +157,7 @@ def test_a_packaged_file_selects_the_tests_of_the_modules_that_load_its_folder(
 
 CONTRACT = [
     "tests/test_check_docs.py",
+    "tests/test_guards.py",
     "tests/test_hermetic.py",
     "tests/test_operations.py",
     "tests/test_policy.py",
@@ -177,7 +178,7 @@ def test_every_selection_carries_the_contract_tests(tmp_path: Path, change: str)
 
     assert selected == CONTRACT
     assert "tests/test_other.py" not in selected
-    assert "5 files chosen" in stderr
+    assert "6 files chosen" in stderr
 
 
 def test_a_missing_contract_test_is_left_out(tmp_path: Path) -> None:
@@ -292,3 +293,16 @@ def test_null_output_ends_each_name_with_nul_and_keeps_the_count_on_stderr(
 
     assert result.stdout == "tests/test_a.py\0"
     assert result.stderr == "affected tests: 1 files chosen.\n"
+
+
+def test_a_changed_workflow_selects_the_workflow_checks(tmp_path: Path) -> None:
+    """A workflow edit alone ran none of the checks on its permissions, pins and expressions."""
+    files = {
+        ".github/workflows/weekly.yml": "on: workflow_dispatch\n",
+        "tests/test_workflows.py": "import yaml\n",
+        "tests/test_other.py": "import os\n",
+    }
+
+    selected, _ = _select(tmp_path, files, ".github/workflows/weekly.yml")
+
+    assert selected == ["tests/test_workflows.py"]

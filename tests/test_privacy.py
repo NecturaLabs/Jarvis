@@ -313,6 +313,34 @@ def test_a_link_in_a_kept_folder_is_not_followed(tmp_path: Path) -> None:
     assert outside.exists()
 
 
+def test_wake_clips_expire_with_the_other_kept_files() -> None:
+    folder = paths.wake_clips_dir()
+    old = [_file(folder / "wake-1.wav", 40), _file(folder / "wake-1.json", 40)]
+    new = [_file(folder / "wake-2.wav", 10), _file(folder / "wake-2.json", 10)]
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 2
+
+    assert not any(path.exists() for path in old)
+    assert all(path.exists() for path in new)
+
+
+@pytest.mark.parametrize("kind", ["wake clips", "recordings", "transcript pictures"])
+def test_a_kept_folder_that_is_a_link_is_left_alone(tmp_path: Path, kind: str) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    victim = _file(elsewhere / ("pictures" if kind == "transcript pictures" else ".") / "a", 400)
+    folder = {
+        "wake clips": paths.wake_clips_dir(),
+        "recordings": paths.recordings_dir(),
+        "transcript pictures": paths.transcripts_dir(),
+    }[kind]
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.symlink_to(elsewhere)
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 0
+
+    assert victim.exists()
+
+
 # --- forgetting it all ------------------------------------------------------------------------
 
 
@@ -383,6 +411,17 @@ def test_forgetting_deletes_the_model_log_too() -> None:
     assert not log.exists()
 
 
+def test_wake_clips_are_listed_as_kept_and_forgotten_with_the_rest() -> None:
+    clip = _file(paths.wake_clips_dir() / "wake-1.wav", 1)
+
+    (only,) = privacy.present()
+
+    assert (only.what, only.places) == ("wake clips", (paths.wake_clips_dir(),))
+    assert privacy.forget_everything() == (["wake clips"], [])
+    assert not clip.exists()
+    assert not paths.wake_clips_dir().exists()
+
+
 def test_forgetting_removes_a_link_and_never_follows_it(tmp_path: Path) -> None:
     outside = tmp_path / "elsewhere"
     outside.mkdir()
@@ -450,3 +489,53 @@ def test_session_transcripts_and_their_pictures_expire_and_are_forgotten_with_ev
     assert any(folder in k.places for k in privacy.kept())
     privacy.forget_everything()
     assert not new.exists()
+
+
+# --- the copies set aside of a state file -----------------------------------------------------
+
+
+def _state_files() -> tuple[Path, ...]:
+    return (
+        paths.conversation_file(),
+        paths.chat_conversation_file(),
+        paths.notes_file(),
+        paths.schedule_file(),
+        paths.persona_file(),
+        paths.workspace_ledger_file(),
+        paths.actions_file(),
+        paths.audio_authority_file(),
+        paths.t3_pushed_file(),
+    )
+
+
+def test_forgetting_lists_and_deletes_the_copies_set_aside_of_every_kept_file() -> None:
+    names = [f"{path.name}.bad-20261101T000000Z-1" for path in _state_files()]
+    names += ["conversation.json.unreadable-20261101T000000", "schedule.json.damaged"]
+    copies = [_file(paths.state_dir() / name, 1) for name in names]
+
+    listed = {place for item in privacy.present() for place in item.places}
+    _, failed = privacy.forget_everything()
+
+    assert set(copies) <= listed
+    assert failed == []
+    assert not [copy for copy in copies if copy.exists()]
+
+
+def test_a_set_aside_conversation_expires_with_the_days_kept() -> None:
+    state = paths.state_dir()
+    old = [
+        _file(state / "conversation.json.bad-20261101T000000Z", 40),
+        _file(state / "conversation.json.unreadable-20261101T000000", 40),
+        _file(state / "chat-conversation.json.bad-20261101T000000Z", 40),
+    ]
+    stay = [
+        _file(state / "conversation.json.bad-20261220T000000Z", 10),
+        _file(state / "notes.json.bad-20261101T000000Z", 40),  # notes are never expired
+        _file(state / "schedule.json.damaged", 40),
+        _file(state / "persona.json.bad-20261101T000000Z", 40),
+    ]
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 3
+
+    assert not [path for path in old if path.exists()]
+    assert all(path.exists() for path in stay)

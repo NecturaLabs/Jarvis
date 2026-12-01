@@ -13,6 +13,7 @@ same lock, so none opens between the two and goes on from turns that are about t
 import contextlib
 import fcntl
 import logging
+import operator
 import os
 import re
 import time
@@ -116,16 +117,34 @@ def _delete_kept(store: Path) -> int:
     return gone
 
 
+def _sessions(store: Path) -> dict[str, float]:
+    """Return each session kept in `store` and when it was last written.
+
+    That is its meta file's time; for a session with no meta file (set aside as damaged, say) it
+    is the newest time of the files that are left.
+    """
+    newest: dict[str, float] = {}
+    metas: dict[str, float] = {}
+    for path in store.glob("jarvis-*"):
+        session = path.name.split(".", 1)[0]
+        if not SESSION_ID.fullmatch(session):
+            continue
+        try:
+            written = path.lstat().st_mtime
+        except FileNotFoundError:  # another process deleted it first
+            continue
+        newest[session] = max(written, newest.get(session, written))
+        if path.name == f"{session}.json":
+            metas[session] = written
+    return newest | metas
+
+
 def prune(store: Path) -> None:
     """Keep only the newest `MAX_KEPT` sessions' files in `store`."""
     try:
-        metas = sorted(
-            (p for p in store.glob("jarvis-*.json") if SESSION_ID.fullmatch(p.stem)),
-            key=lambda p: p.stat().st_mtime,
-        )
-        for old in metas[: max(0, len(metas) - MAX_KEPT)]:
-            for path in store.glob(f"{old.stem}.*"):
-                path.unlink(missing_ok=True)
+        oldest_first = sorted(_sessions(store).items(), key=operator.itemgetter(1))
+        for session, _ in oldest_first[: max(0, len(oldest_first) - MAX_KEPT)]:
+            forget_session(store, session)
     except OSError as exc:
         log.warning("old sessions could not be removed: %s", exc)
     try:
@@ -135,25 +154,24 @@ def prune(store: Path) -> None:
 
 
 def expire(store: Path, cutoff: float) -> int:
-    """Delete the sessions in `store` whose meta file was last written before `cutoff`.
+    """Delete the sessions in `store` last written before `cutoff` (`_sessions`).
 
     Return how many went; a file that cannot be deleted is logged and left. A session is written
     after each reply, so one that is still used is never this old.
     """
-    metas = [p for p in store.glob("jarvis-*.json") if SESSION_ID.fullmatch(p.stem)]
-    return sum(_expired(store, meta, cutoff) for meta in metas)
+    return sum(
+        _expired(store, session)
+        for session, written in _sessions(store).items()
+        if written < cutoff
+    )
 
 
-def _expired(store: Path, meta: Path, cutoff: float) -> bool:
-    """Delete the session whose meta file is `meta` when it is older than `cutoff`."""
+def _expired(store: Path, session: str) -> bool:
+    """Delete the old session `session`; return whether it went."""
     try:
-        if meta.stat().st_mtime >= cutoff:
-            return False
-        forget_session(store, meta.stem)
-    except FileNotFoundError:  # another process deleted it first
-        return False
+        forget_session(store, session)
     except OSError as exc:
-        log.warning("the old session %s could not be deleted: %s", meta.stem, exc)
+        log.warning("the old session %s could not be deleted: %s", session, exc)
         return False
     return True
 

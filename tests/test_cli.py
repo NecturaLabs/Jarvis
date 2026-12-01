@@ -58,8 +58,10 @@ from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis.pc.hearing import Listening, PcAudioAuthority, saved_authority
 from jarvis.secretfile import ensure_api_key, write_private, write_private_json
 from jarvis.services import strata_profile_file
+from jarvis.spotify.auth import SCOPES
 from jarvis.todos import TodoList
 from jarvis.voice import PcListener
+from jarvis.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
@@ -2249,6 +2251,30 @@ def _cmd_run(
     return run, main(["run"])
 
 
+@pytest.mark.parametrize("on", [False, True])
+def test_the_voice_service_keeps_wake_clips_only_when_asked_and_closes_them_as_it_stops(
+    monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    closed: list[WakeClips] = []
+    close = WakeClips.close
+
+    def closing(clips: WakeClips) -> None:
+        closed.append(clips)
+        close(clips)
+
+    monkeypatch.setattr(WakeClips, "close", closing)
+    cfg = config.Config(audio=config.AudioConfig(keep_wake_clips=on))
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        clips = run.loops[0]["clips"]
+        assert isinstance(clips, WakeClips) is on
+
+    run, code = _cmd_run(monkeypatch, body, cfg)
+
+    assert code == 0
+    assert closed == ([run.loops[0]["clips"]] if on else [])
+
+
 def test_a_second_voice_service_refuses_to_start_before_it_opens_the_microphone(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -4162,6 +4188,26 @@ def test_doctor_notes_a_spotify_login_without_the_playlist_permissions(
 
     assert len(notes) == 1
     assert "jarvis spotify-login" in notes[0]
+
+
+@pytest.mark.parametrize("changes", [False, True])
+def test_doctor_asks_for_the_playlist_changing_permissions_only_when_they_are_on(
+    home: Path, capsys: pytest.CaptureFixture[str], *, changes: bool
+) -> None:
+    spotify = config.SpotifyConfig(client_id="abc", playlist_changes=changes)
+    config.save(config.Config(data_dir=home / "models", spotify=spotify))
+    _login(9.5)
+    stored = json.loads(paths.spotify_token_file().read_text(encoding="utf-8"))
+    granted = " ".join(SCOPES)  # everything but changing playlists
+    write_private_json(paths.spotify_token_file(), {**stored, "scope": granted})
+
+    cli.main(["doctor"])
+    notes = [
+        line for line in _doctor_lines(capsys) if line.startswith("note ") and "Spotify" in line
+    ]
+
+    assert len(notes) == int(changes)
+    assert all("playlist-modify-private" in note for note in notes)
 
 
 @pytest.mark.parametrize(("limit", "noted"), [("8388608", True), ("infinity", False), ("", False)])

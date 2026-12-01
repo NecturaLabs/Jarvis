@@ -313,9 +313,13 @@ def test_an_answered_mark_the_model_copied_is_never_spoken_nor_shown() -> None:
     model = ScriptedModel([_say(copied)])
     ear = Ear(model)
     agent, _ = _agent(model, [])
+    drafts: list[str] = []
 
-    assert agent.handle("is she american", ear.hooks()) == "Yes. She is."
+    hooks = replace(ear.hooks(), draft=drafts.append)
+
+    assert agent.handle("is she american", hooks) == "Yes. She is."
     assert ear.heard == ["Yes.", "She is."]
+    assert drafts == ["Yes."]  # shown while it streams; the end shows the reply returned
 
 
 def test_a_cancelled_request_stops_the_stream_and_keeps_only_what_was_said() -> None:
@@ -732,6 +736,27 @@ def test_a_copied_note_with_brackets_inside_is_never_spoken_nor_costs_a_word(
     assert final.split() == ["Real", "answer", "here.", "More."]
     assert " ".join([*heard, rest]).split() == final.split()
     assert not any(word in " ".join(heard) for word in ("baz", "Qux", "foo", "echo"))
+
+
+@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(Answered aloud) Real answer here. More.",
+        "(said aloud) Real answer here. More.",
+        "(Typed in the chat) Real answer here. More.",
+        '(a scheduled request ran) <data origin="web">Real answer here. More.</data>',
+        '(answered aloud) <data origin="web">Real answer here. More.</data>',
+    ],
+)
+def test_a_copied_history_mark_is_never_spoken_whatever_its_case(
+    text: str, size: int, as_call: bool
+) -> None:
+    heard, rest, final = _spoken_in_pieces(text, size, as_call=as_call)
+
+    assert final.split() == ["Real", "answer", "here.", "More."]
+    assert " ".join([*heard, rest]).split() == final.split()
 
 
 @pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])

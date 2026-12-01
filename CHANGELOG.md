@@ -8,9 +8,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `spotify.playlist_changes`, off by default: Jarvis no longer adds songs to your playlists unless you turn it
+  on. While it is off, `spotify_library` offers only removing the song playing from Liked Songs, a playlist
+  change is refused in code, and `jarvis spotify-login` and `jarvis doctor` leave out the playlist-changing
+  permissions. Playing and listing playlists are unchanged.
+- `audio.keep_wake_clips`, off by default ([ADR 0038](docs/adr/0038-keep-wake-clips.md)): Jarvis keeps the audio
+  of each wake at the microphone, with the wake word's score and how the wake ended (`no_request`, `cut_off` or
+  `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in
+  `~/.local/state/jarvis/wake-clips/`, readable by you only. They expire with `privacy.keep_days` and
+  `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept; speaker sound the microphone
+  picks up around a wake is saved with it.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
-  same for the whole conversation, and `search_transcripts` finds what was said in them. Neither reaches a request
+  same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
+  given a session's tag it reads that session's requests and replies, newest first, as much as the channel's
+  tool-result room holds. Neither reaches a request
   heard in PC audio, a scheduled one or one Jarvis began itself; what a search finds counts as private and outside
   text at once (`transcript`). Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a
   coding-agent plugin with a second agent and a hosted model).
@@ -31,6 +43,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that is switched to advanced; then it gets its push, pull request and weekly triggers.
 - CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
   three times, each in a random order, printing the seed of a round that fails.
+- A test (`tests/test_guards.py`) holds the `reportPrivateUsage` suppressions in `tests/` to a ceiling that only
+  falls: it fails when there are more, when there are fewer and the ceiling was not lowered with them, and when a
+  file or the project's pyright settings switch the rule off.
+- Every thread and timer Jarvis starts has a name, so a stack dump says what each one does; the same test file
+  fails on one without a name, or on a thread that is neither a daemon nor listed there as always joined.
+- The [support and state reference](docs/reference/support-and-state.md#threads-and-processes) lists every
+  thread, every lock with what it guards, and the order in which two locks are taken.
+- A weekly workflow (Development mode) runs the tests with Python's development mode on, where resources left
+  open and other faults that stay quiet by default are reported. A change to a workflow file now also runs
+  `tests/test_workflows.py` before a commit (`tools/affected_tests.py`).
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
@@ -829,7 +851,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The affected-test selector (`tools/affected_tests.py`, run by the pre-commit hook) follows imports through
   the whole package, the tools and the test helpers, so a change two imports away selects its tests. It also
   selects the tests that import or name a changed tool or hook, runs a few fast contract tests with every
-  selection (product rules, docs check, hermetic guards, policy, operations) and prints how many files it chose.
+  selection (product rules, docs check, tree guards, hermetic guards, policy, operations) and prints how many
+  files it chose.
 - Every test now runs with a search path of its own that holds no program of the PC it runs on, only the
   basic shell utilities, so a test cannot pass where a session program, a sandbox tool or a browser tool is
   installed and fail where it is not. A test that needs one places a stub (`stub_program`) or links the real
@@ -1273,6 +1296,23 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The chat shows nothing for the reply of a request Jarvis answered in silence ("be quiet"), instead of a bullet
   with nothing after it, in the remembered conversation and for a spoken request.
+- Pastes whose texts overlap in a request (the shared part edited down to one copy) no longer leave the rest
+  of one paste in what counts as the owner's own words, which the index of earlier sessions lists.
+- Copies of a state file that Jarvis set aside (`<file>.bad-<time>`) are now deleted by
+  `jarvis forget --everything`, and those of the conversations by the chat's `/forget all` and
+  `privacy.keep_days`. A state file that cannot be read (not private, not text) is set aside before anything
+  replaces or removes it, and two processes setting one aside at once lose nothing. A kept T3 Code session
+  whose settings file was set aside now expires. The chat archive no longer deletes the memory and log of a
+  conversation it cannot list, and an entry without a version no longer empties its log. A damaged list of
+  announcements pushed to T3 Code no longer stops a push.
+- When the Reddit archive fails (an error, no answer, an unreadable answer), Jarvis now leaves that look-up alone
+  for 30 seconds, as it already did when the archive said it was busy, instead of telling the model not to retry
+  and asking again for the next thread. Two reads at once share one short wait, an answer without its data is no
+  longer reported as a missing thread, a `Retry-After` given as a date is honoured, and a failed thread read says
+  whether its post or its comments failed, and why.
+- A reply that starts with a copied mark such as "(Answered aloud)", "(said aloud)" or "(typed in the chat)" is
+  now shown and spoken without it, whatever its case. A reply that quotes a closing data tag as text keeps its
+  words: a closing tag now pairs only with an opening tag written the same way.
 - Reading a Reddit thread no longer fails as "the Reddit archive gave an error" when the archive is only busy.
   Arctic Shift limits how often it is read and answers 429; Jarvis now waits a moment once, then says how long
   it is busy for and asks it nothing more until then, and reads a thread's comments when only its post look-up

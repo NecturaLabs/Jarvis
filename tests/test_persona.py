@@ -240,3 +240,15 @@ def test_a_style_file_from_a_newer_jarvis_is_kept_aside(tmp_path: Path) -> None:
 
     assert not PersonaStore(path).style()
     assert len(list(tmp_path.glob("persona.json.bad-*"))) == 1
+
+
+def test_a_style_that_could_not_be_read_is_kept_aside_when_it_is_cleared(tmp_path: Path) -> None:
+    path = tmp_path / "persona.json"
+    path.write_bytes(b'{"style": "keep \xff me"}')
+    path.chmod(0o600)
+
+    PersonaStore(path).save("")
+
+    assert not path.exists()
+    (kept,) = tmp_path.glob("persona.json.bad-*")
+    assert kept.read_bytes() == b'{"style": "keep \xff me"}'

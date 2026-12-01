@@ -46,18 +46,23 @@ SCOPES = (
     "user-library-modify",
     "playlist-read-private",
     "playlist-read-collaborative",
-    "playlist-modify-private",  # add the song playing to a playlist (2026-11-25)
-    "playlist-modify-public",
     "user-top-read",
     "user-follow-read",
     "user-read-recently-played",
 )
+# Asked for only with `spotify.playlist_changes` on: adding the song playing to a playlist.
+PLAYLIST_CHANGE_SCOPES = ("playlist-modify-private", "playlist-modify-public")
 _EXPIRY_MARGIN_S = 60
 GRANT_LIFETIME_DAYS = 183
 _DAY_S = 86400.0
 _CALLBACK_IDLE_S = 5
 _SERVER_ERROR = 500
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
+
+
+def scopes(*, playlist_changes: bool) -> tuple[str, ...]:
+    """Return the permissions a login asks Spotify for."""
+    return SCOPES + PLAYLIST_CHANGE_SCOPES if playlist_changes else SCOPES
 
 
 def redirect_uri(port: int) -> str:
@@ -73,8 +78,10 @@ def make_pkce() -> tuple[str, str]:
     return verifier, challenge
 
 
-def authorize_url(client_id: str, port: int, challenge: str, state: str) -> str:
-    """Return the URL the owner opens to grant access."""
+def authorize_url(
+    client_id: str, port: int, challenge: str, state: str, asked: tuple[str, ...] = SCOPES
+) -> str:
+    """Return the URL the owner opens to grant access to the `asked` scopes."""
     query = {
         "client_id": client_id,
         "response_type": "code",
@@ -82,7 +89,7 @@ def authorize_url(client_id: str, port: int, challenge: str, state: str) -> str:
         "code_challenge_method": "S256",
         "code_challenge": challenge,
         "state": state,
-        "scope": " ".join(SCOPES),
+        "scope": " ".join(asked),
     }
     return f"{AUTHORIZE_URL}?{urllib.parse.urlencode(query)}"
 
@@ -159,8 +166,11 @@ def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test sea
     *,
     http: httpx.Client | None = None,
     clock: Callable[[], float] = time.time,
+    asked: tuple[str, ...] = SCOPES,
 ) -> None:
     """Run the PKCE flow: show the URL, wait for the loopback callback, store the tokens.
+
+    The login asks for the `asked` scopes (`scopes` gives them for the owner's settings).
 
     Requests that do not carry the login's own `state` (or are for another path) are answered
     and ignored; the login keeps waiting for the real answer.
@@ -180,11 +190,14 @@ def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test sea
         msg = f"the login's callback port {port} {why}; free it or change `spotify.redirect_port`"
         raise SpotifyAuthError(msg) from exc
     thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.05},
+        name="jarvis-spotify-login",
+        daemon=True,
     )
     thread.start()
     try:
-        show_url(authorize_url(client_id, port, challenge, state))
+        show_url(authorize_url(client_id, port, challenge, state, asked))
         if not done.wait(timeout_s):
             msg = "the login was not finished in time"
             raise SpotifyAuthError(msg)

@@ -7,10 +7,11 @@ import httpx
 import pytest
 from test_spotify_ops import LOW_TIDE, PC, FakeSpotify, build_ops, find_op, playing_state
 
-from jarvis.operations import Operation, OperationError, validate_args
+from jarvis.config import SpotifyConfig
+from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
 from jarvis.policy import OpClass, Origin
 from jarvis.secretfile import write_private_json
-from jarvis.spotify.auth import SCOPES
+from jarvis.spotify.auth import SCOPES, scopes
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -203,11 +204,17 @@ def test_now_playing_alone_asks_for_nothing_more(tmp_path: Path) -> None:
 # --- changing the library for the song playing -----------------------------------------------
 
 
-def _with_scopes(fake: FakeSpotify, tmp_path: Path, scopes: str) -> Operation:
-    ops = build_ops(fake, tmp_path)
+ALL_SCOPES = " ".join(scopes(playlist_changes=True))
+CHANGES_ON = SpotifyConfig(device_name="pc", playlist_changes=True)
+
+
+def _with_scopes(
+    fake: FakeSpotify, tmp_path: Path, granted: str, config: SpotifyConfig = CHANGES_ON
+) -> Operation:
+    ops = build_ops(fake, tmp_path, config)
     (token,) = tmp_path.glob("token-*.json")
     stored = json.loads(token.read_text(encoding="utf-8"))
-    write_private_json(token, {**stored, "scope": scopes})
+    write_private_json(token, {**stored, "scope": granted})
     return find_op(ops, "spotify_library")
 
 
@@ -235,7 +242,7 @@ def test_adding_to_a_playlist_of_the_owners_binds_it_first(
     tmp_path: Path, said: str, playlist: str
 ) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE, SHARED, THEIRS])
-    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     result, prepared = _run(library, {"change": "add_to_playlist", "playlist": said})
 
@@ -254,7 +261,7 @@ def test_two_equally_close_playlists_are_asked_about_not_picked_by_list_order(
     road_1 = {**MINE, "id": "p7", "name": "Road Trip 1"}
     road_2 = {**MINE, "id": "p8", "name": "Road Trip 2"}
     fake = FakeSpotify(state=playing_state(), playlists=[road_1, road_2])
-    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match=r"Road Trip 1 or Road Trip 2") as caught:
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
@@ -266,7 +273,7 @@ def test_two_equally_close_playlists_are_asked_about_not_picked_by_list_order(
 
 def test_a_playlist_someone_else_owns_is_not_offered(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE, THEIRS])
-    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match="Road Trip"):
         _run(library, {"change": "add_to_playlist", "playlist": "top hits"})
@@ -276,23 +283,53 @@ def test_a_playlist_someone_else_owns_is_not_offered(tmp_path: Path) -> None:
 def test_adding_to_a_playlist_needs_its_name(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
     with pytest.raises(OperationError, match="Ask the owner which playlist"):
-        _run(_with_scopes(fake, tmp_path, " ".join(SCOPES)), {"change": "add_to_playlist"})
+        _run(_with_scopes(fake, tmp_path, ALL_SCOPES), {"change": "add_to_playlist"})
 
 
 def test_a_login_from_before_playlists_could_be_changed_says_to_log_in_again(
     tmp_path: Path,
 ) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
-    old = " ".join(s for s in SCOPES if not s.startswith("playlist-modify"))
-    library = _with_scopes(fake, tmp_path, old)
+    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
 
     with pytest.raises(OperationError, match="log in again"):
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
     assert not [r for r in fake.requests if r.method == "POST"]
 
 
-def test_the_login_asks_for_changing_playlists() -> None:
-    assert {"playlist-modify-private", "playlist-modify-public"} <= set(SCOPES)
+def test_the_login_asks_for_changing_playlists_only_when_they_are_on() -> None:
+    changing = {"playlist-modify-private", "playlist-modify-public"}
+    assert changing <= set(scopes(playlist_changes=True))
+    assert not changing & set(scopes(playlist_changes=False))
+    assert "playlist-read-private" in scopes(playlist_changes=False)
+
+
+def test_playlist_changes_are_off_by_default() -> None:
+    assert SpotifyConfig().playlist_changes is False
+
+
+def test_with_playlist_changes_off_the_tool_offers_only_unlike(tmp_path: Path) -> None:
+    library = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_library")
+
+    assert library.parameters["properties"] == {"change": {"type": "string", "enum": ["unlike"]}}
+    assert "playlist" not in library.description
+    with pytest.raises(ArgumentError, match="unlike"):
+        validate_args(library, {"change": "add_to_playlist", "playlist": "road trip"})
+
+
+def test_with_playlist_changes_off_a_playlist_change_is_refused_in_code(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    off = SpotifyConfig(device_name="pc")
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES, off)
+    assert library.prepare is not None
+    asked = {"change": "add_to_playlist", "playlist": "road trip"}
+
+    with pytest.raises(OperationError, match="switched off"):
+        library.prepare(asked)
+    bound = {**asked, "uri": "spotify:track:lowtide", "name": "Low Tide", "playlist_id": "p1"}
+    with pytest.raises(OperationError, match="switched off"):
+        library.run(bound)
+    assert not [r for r in fake.requests if r.method == "POST"]
 
 
 def test_a_refused_change_is_said_plainly(tmp_path: Path) -> None:
@@ -300,7 +337,7 @@ def test_a_refused_change_is_said_plainly(tmp_path: Path) -> None:
     fake.script(
         "POST", "/playlists/p1/items", httpx.Response(403, json={"error": {"message": "nope"}})
     )
-    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(Exception, match="nope"):
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
@@ -352,7 +389,7 @@ def test_a_confirmed_unlike_removes_the_song_it_was_bound_to(tmp_path: Path) -> 
 def test_a_playlist_with_an_odd_id_is_not_offered(tmp_path: Path, playlist_id: str | None) -> None:
     odd = {**MINE, "id": playlist_id}
     fake = FakeSpotify(state=playing_state(), playlists=[odd])
-    library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match="none of the owner's playlists"):
         _run(library, {"change": "add_to_playlist", "playlist": "road trip"})

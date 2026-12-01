@@ -40,6 +40,7 @@ from jarvis.web.ops import (
     PAGE_KEPT_S,
     REMEMBERED,
     Clients,
+    Found,
     WebOps,
     spoken_date,
     spoken_time,
@@ -173,6 +174,7 @@ class Net:
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
         # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
         self.busy: dict[str, int] = {}
+        self.broken: set[str] = set()  # archive paths that answer 503 Service Unavailable
 
     def handle(self, request: httpx.Request) -> httpx.Response:  # ruff: ignore[too-many-return-statements] - one service per host
         self.seen.append(request)
@@ -203,7 +205,9 @@ class Net:
         )
 
     def _archive(self, request: httpx.Request) -> httpx.Response | None:
-        """Return the Reddit archive's answer (429 for a path set busy), else None."""
+        """Return the archive's answer (429 for a busy path, 503 for a broken one), else None."""
+        if any(request.url.path.endswith(path) for path in self.broken):
+            return httpx.Response(503)
         for path, seconds in self.busy.items():
             if request.url.path.endswith(path):
                 headers = {"x-ratelimit-reset": str(seconds)}
@@ -224,6 +228,8 @@ def _ops(
     shown: PictureCache | None = None,
     now: datetime = NOW,
     uptime: list[float] | None = None,
+    *,
+    found: Found | None = None,
 ) -> WebOps:
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
     seconds = uptime if uptime is not None else [0.0]
@@ -239,6 +245,7 @@ def _ops(
         local_zone=BERLIN,
         shown=shown,
         uptime=lambda: seconds[0],
+        found=found,
     )
 
 
@@ -1032,14 +1039,21 @@ def test_a_thread_from_the_search_is_read_with_its_top_comments() -> None:
 
 def test_a_thread_is_read_from_its_comments_when_the_archive_refuses_the_post() -> None:
     net = Net()
-    ops = _ops(net)
+    found = Found()
+    ops = _ops(net, found=found)
     _run(ops, "reddit_search", query="kettle")
     net.busy["/posts/ids"] = 20
 
     result = _run(ops, "reddit_read", post_id="abc123")
 
+    assert result.origin is Origin.WEB  # the title the search listed is outside text too
     assert result.text.startswith("r/Coffee: Kettle scale?")
     assert "- (score 9) Citric acid, every month." in result.text
+    assert found.post_heads
+
+    ops.reset()
+
+    assert not found.post_heads
 
 
 def test_a_busy_archive_says_how_long_and_is_not_asked_again_until_then() -> None:
@@ -1055,6 +1069,61 @@ def test_a_busy_archive_says_how_long_and_is_not_asked_again_until_then() -> Non
         _run(ops, "reddit_read", post_id="def456")
 
     assert len(net.seen) == asked
+
+
+def test_a_failing_archive_is_not_asked_about_another_thread_for_a_while() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+    net.broken.update({"/posts/ids", "/comments/tree"})
+
+    with pytest.raises(OperationError, match=r"HTTP 503\)\. Don't try it again"):
+        _run(ops, "reddit_read", post_id="abc123")
+    asked = len(net.seen)
+    with pytest.raises(OperationError, match=r"HTTP 503\), so it is left alone for about"):
+        _run(ops, "reddit_read", post_id="def456")
+
+    assert len(net.seen) == asked
+
+
+def test_a_thread_that_fails_both_ways_says_why_each_did() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+    net.busy["/posts/ids"] = 20
+    net.broken.add("/comments/tree")
+
+    with pytest.raises(OperationError) as failed:
+        _run(ops, "reddit_read", post_id="abc123")
+
+    said = str(failed.value)
+    assert said.startswith("the thread could not be read: ")
+    assert "busy" in said
+    assert "HTTP 503" in said
+    assert "HTTP 503" in str(failed.value.__cause__)
+
+
+def test_comments_that_fail_after_the_post_was_read_say_so() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+    net.broken.add("/comments/tree")
+
+    with pytest.raises(OperationError, match=r"^the thread's comments could not be read: .*503"):
+        _run(ops, "reddit_read", post_id="abc123")
+
+
+def test_a_refused_post_with_no_title_to_read_under_says_the_post_could_not_be_read() -> None:
+    net = Net()
+    ops = _ops(net)
+    net.busy["/posts/ids"] = 20
+    url = "https://www.reddit.com/r/Coffee/comments/abc123/x/"
+
+    with (
+        request_scope(foreign=False, words=f"read {url}"),
+        pytest.raises(OperationError, match=r"^the thread's post could not be read: .*busy"),
+    ):
+        _run(ops, "web_read", url=url)
 
 
 def test_an_archive_busy_for_a_moment_is_waited_for_once() -> None:

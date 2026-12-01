@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -27,6 +28,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.memory import (
     ANSWERED,
     CHARS_PER_TOKEN,
+    HOW,
     NOTED,
     PRIVATE_ORIGINS,
     SHED_TO,
@@ -386,9 +388,11 @@ _EDGES = "\"'\u201c\u201d\u2018)]"
 # notes, and the data wrapper of a reply that drew on outside text.
 _SENTENCE_STOP = re.compile(r"[.!?](?=\s|$)")
 _NOTE_OPEN = re.compile(r"\[(?:actions taken|looked up):", re.IGNORECASE)
-# How a turn of the shared session was answered (ADR 0035), which memory puts before the notes.
-_MARKS = tuple(f"({how})" for how in ANSWERED.values())
-_NOTE_STARTS = ("[actions taken:", "[looked up:", *_MARKS)
+# How a turn of the shared session was asked and answered (ADR 0035), which memory puts before
+# the request and before the reply: a model may copy either mark into a reply, in any case.
+_HISTORY_MARKS = tuple(f"({how})" for how in (*ANSWERED.values(), *HOW.values()))
+_HISTORY_MARK = re.compile("|".join(map(re.escape, _HISTORY_MARKS)), re.IGNORECASE)
+_NOTE_STARTS = ("[actions taken:", "[looked up:", *_HISTORY_MARKS)
 # A wrapper opens as a tag, or as the same tag made inert (`memory._inert`) when an earlier copy
 # of one was kept inside a remembered reply's own data.
 _WRAPPER_OPEN = re.compile(r'(?:<|&lt;)data origin="[a-z_]*"(?:>|&gt;)', re.IGNORECASE)
@@ -552,15 +556,17 @@ def _note_end(text: str, start: int) -> int | None:
     return None
 
 
-def _copied_head(text: str, *, whole: bool) -> tuple[int, int, bool]:
+def _copied_head(text: str, *, whole: bool) -> tuple[int, Counter[bool], bool]:
     """Return where what memory puts before a reply ends in `text`, with the data wrappers in it.
 
-    A note ends where its brackets are even again, so one that holds brackets is stripped whole.
-    The last value says the text stops inside a note or wrapper, or at the start of one, that is
+    The wrappers are counted by whether they are written escaped (`&lt;data ...&gt;`). A note
+    ends where its brackets are even again, so one that holds brackets is stripped whole. The
+    last value says the text stops inside a note or wrapper, or at the start of one, that is
     still arriving. With `whole`, the text is all there is: a note whose brackets never come
     even ends at its first "]", and one with no "]" is not a note.
     """
-    pos = wrappers = 0
+    pos = 0
+    wrappers: Counter[bool] = Counter()
     while True:
         if _NOTE_OPEN.match(text, pos):
             end = _note_end(text, pos)
@@ -572,10 +578,10 @@ def _copied_head(text: str, *, whole: bool) -> tuple[int, int, bool]:
                     return pos, wrappers, False
                 end = first + 1
         elif wrapper := _WRAPPER_OPEN.match(text, pos):
-            wrappers += 1
+            wrappers[wrapper.group().startswith("&")] += 1
             end = wrapper.end()
-        elif mark := next((m for m in _MARKS if text.startswith(m, pos)), None):
-            end = pos + len(mark)
+        elif mark := _HISTORY_MARK.match(text, pos):
+            end = mark.end()
         else:
             rest = text[pos:]
             starting = rest and (
@@ -586,26 +592,30 @@ def _copied_head(text: str, *, whole: bool) -> tuple[int, int, bool]:
         pos = len(text) - len(text[end:].lstrip())
 
 
-def _without_closings(rest: str, wrappers: int) -> str:
+def _without_closings(rest: str, wrappers: Counter[bool]) -> str:
     """Return `rest` without the closing tags of the `wrappers` stripped from before it.
 
-    A closing tag ends one of them unless it closes a tag the reply opened itself.
+    A tag closes only an opening tag written the same way, raw or escaped (the key of
+    `wrappers`). A closing tag ends one of the wrappers unless it closes a tag the reply opened
+    itself.
     """
     parts: list[str] = []
-    own = 0  # opening tags of the reply's own, whose closing tag is its own too
+    left = wrappers.copy()
+    own: Counter[bool] = Counter()  # opening tags of the reply's own, whose closing tag is too
     done = 0
     for tag in _DATA_TAG.finditer(rest):
+        escaped = rest[tag.end("space")] == "&"
         if tag.group("open"):
-            own += 1
-        elif own:
-            own -= 1
-        else:
+            own[escaped] += 1
+        elif own[escaped]:
+            own[escaped] -= 1
+        elif left[escaped]:
             gap = tag.group("space") + tag.group("after")
             joined = "" if tag.end() == len(rest) else "\n" if "\n" in gap else gap and " "
             parts.extend((rest[done : tag.start()], joined))
             done = tag.end()
-            wrappers -= 1
-            if not wrappers:
+            left[escaped] -= 1
+            if not left.total():
                 break
     return "".join((*parts, rest[done:]))
 
@@ -613,10 +623,10 @@ def _without_closings(rest: str, wrappers: int) -> str:
 def own_words(reply: str) -> str:
     """Return a reply without what the model copied from how memory shows an earlier reply.
 
-    That is the notes before it, the mark of how a turn of the shared session was answered and,
-    round a reply that drew on outside text, the data wrapper (or its inert copy from an earlier
-    reply kept as data): its opening tag at the start and the closing tag that pairs with it,
-    wherever that is.
+    That is the notes before it, the marks of how a turn of the shared session was asked and
+    answered and, round a reply that drew on outside text, the data wrapper (or its inert copy
+    from an earlier reply kept as data): its opening tag at the start and the closing tag that
+    pairs with it, written the same way, wherever that is.
     Only a reply that starts with them is changed: a tag further in is the reply's own words.
     """
     end, wrappers, _ = _copied_head(reply, whole=True)
@@ -1086,12 +1096,14 @@ def _cost(message: Mapping[str, Any]) -> int:
 
 
 def _own_words(text: str, outside: Sequence[str]) -> str:
-    """Return a request without the pastes that count as outside data (`_outside_pastes`)."""
+    """Return a request without the pastes that count as outside data (`_outside_pastes`).
+
+    Each stretch a paste covers becomes a space. The pastes are all found in the request as it
+    was sent, so ones that overlap there leave nothing of one another behind.
+    """
     if list(outside) == [text]:
         return ""
-    for paste in outside:
-        text = text.replace(paste, " ")
-    return text
+    return "".join(" " if pasted else piece for piece, pasted in _stretches(text, outside))
 
 
 # The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
@@ -1118,24 +1130,31 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     turn.public = turn.public or any(origin not in owners for origin in carried)
 
 
-def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
-    """Return a request with every stretch the owner pasted wrapped as inert outside data."""
+def _stretches(text: str, pastes: Sequence[str]) -> list[tuple[str, bool]]:
+    """Split `text` into the stretches some paste covers (True) and the ones none does."""
     pasted = [False] * len(text)
     for paste in pastes:
         start = text.find(paste)
         while start >= 0:
             pasted[start : start + len(paste)] = [True] * len(paste)
             start = text.find(paste, start + 1)
-    out: list[str] = []
+    out: list[tuple[str, bool]] = []
     index = 0
     while index < len(text):
         end = index
         while end < len(text) and pasted[end] == pasted[index]:
             end += 1
-        piece = text[index:end]
-        out.append(f'<data origin="paste">{inert(piece)}</data>' if pasted[index] else piece)
+        out.append((text[index:end], pasted[index]))
         index = end
-    return "".join(out)
+    return out
+
+
+def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
+    """Return a request with every stretch the owner pasted wrapped as inert outside data."""
+    return "".join(
+        f'<data origin="paste">{inert(piece)}</data>' if pasted else piece
+        for piece, pasted in _stretches(text, pastes)
+    )
 
 
 def _with_pictures(text: str, pictures: Sequence[Picture]) -> str:
@@ -1569,6 +1588,7 @@ class _Cues:
         self._timer = threading.Timer(
             self._still_waiting_s, self._say, args=(self._hooks.still_waiting,)
         )
+        self._timer.name = "jarvis-still-waiting"
         self._timer.daemon = True
         self._timer.start()
 

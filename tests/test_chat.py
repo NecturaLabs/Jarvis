@@ -2,9 +2,11 @@
 toolbar, and what Jarvis does, shown live at the chosen verbosity."""
 
 import asyncio
+import html
 import io
 import json
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -51,7 +53,7 @@ from jarvis.chat.widgets import (
 from jarvis.config import ChatConfig, ConfigError, FilesConfig
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
 from jarvis.operations import Notice, Registry
-from jarvis.paths import acp_sessions_dir, transcripts_dir
+from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
 from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
@@ -1418,10 +1420,22 @@ def test_every_setting_says_what_it_does_in_two_lines() -> None:
     assert max(len(text) for text in about) <= 140  # two lines of the footer at 80 columns
 
 
+SVG_CELL = 12.2  # the width of a cell in Textual's screenshot, in its units
+_SVG_TEXT = re.compile(
+    r'<text [^>]*?x="(?P<x>[\d.]+)"[^>]*?-line-(?P<row>\d+)\)">(?P<text>[^<]*)</text>'
+)
+
+
 def _row_of(app: ChatApp, y: int) -> str:
-    """Return one screen row as it is drawn, a character per cell."""
-    strips = app.screen._compositor.render_strips()  # pyright: ignore[reportPrivateUsage] - the cells as drawn
-    return "".join(segment.text for segment in strips[y])
+    """Return one screen row as it is drawn, a character per cell, read from a screenshot."""
+    cells = [" "] * app.size.width
+    for found in _SVG_TEXT.finditer(app.export_screenshot()):
+        if int(found["row"]) == y:
+            at = round(float(found["x"]) / SVG_CELL)
+            for n, char in enumerate(html.unescape(found["text"]).replace("\xa0", " ")):
+                if at + n < len(cells) and char != "\n":
+                    cells[at + n] = char
+    return "".join(cells)
 
 
 def test_the_input_sits_between_two_rules_in_the_transcripts_columns() -> None:
@@ -2503,19 +2517,22 @@ def test_an_earlier_conversation_is_shown_when_the_window_opens() -> None:
     _run(test, app)
 
 
-def test_a_remembered_turn_that_ended_in_silence_shows_no_empty_reply() -> None:
+def test_a_remembered_turn_that_ended_in_silence_shows_no_empty_reply(tmp_path: Path) -> None:
     """Regression: a `stay_quiet` turn came back as a bullet with nothing after it."""
     memory = Conversation(budget=1000)
     memory.add(Turn("be quiet now", "", "stay quiet -> ok", "", 1.0))
-    app = _app(session=FakeSession(memory=memory))
+    app = _app(session=FakeSession(memory=memory), services=Services(export_dir=tmp_path))
 
     async def test(pilot: Pilot[None]) -> None:
         await _until(pilot, lambda: _has(app, "be quiet now"))
         await pilot.pause(0.05)
         assert not [w for w in _transcript(app) if isinstance(w, Reply)]
-        assert app._exchanges == [("you", "be quiet now")]  # pyright: ignore[reportPrivateUsage] - what /export would write
+        await _type(pilot, "/export")
+        await _until(pilot, lambda: any(tmp_path.iterdir()))
 
     _run(test, app)
+    (saved,) = tmp_path.iterdir()
+    assert saved.read_text(encoding="utf-8").strip().endswith("**You:** be quiet now")
 
 
 def test_a_spoken_request_answered_in_silence_shows_no_empty_reply() -> None:
@@ -3447,6 +3464,41 @@ def test_forget_all_deletes_the_session_transcripts() -> None:
 
     _run(test, app)
     assert list(folder.glob("*.jsonl")) == []
+
+
+def test_forget_all_deletes_the_conversations_set_aside_earlier() -> None:
+    state = state_dir()
+    state.mkdir(parents=True)
+    gone = [
+        state / "conversation.json.bad-20261101T000000Z",
+        state / "conversation.json.unreadable-20261101T000000",
+        state / "chat-conversation.json.bad-20261101T000000Z",
+    ]
+    notes = state / "notes.json.bad-20261101T000000Z"  # not a conversation: it stays
+    for path in (*gone, notes):
+        path.write_text("{", encoding="utf-8")
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "No T3 Code sessions were kept"))
+
+    _run(test, app)
+    assert not [path for path in gone if path.exists()]
+    assert notes.exists()
+
+
+def test_forget_all_says_when_a_set_aside_conversation_cannot_be_deleted() -> None:
+    stuck = state_dir() / "conversation.json.bad-20261101T000000Z"
+    stuck.mkdir(parents=True)  # a folder: it cannot be unlinked
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "/forget all")
+        await _until(pilot, lambda: _has(app, "set aside earlier could not be deleted"))
+        assert _has(app, "No T3 Code sessions were kept")
+
+    _run(test, app)
 
 
 def test_forget_all_with_the_archive_off_and_nothing_kept_says_so() -> None:
@@ -4684,7 +4736,8 @@ def test_a_project_that_cannot_be_read_never_blanks_the_model() -> None:
     _run(test, app)
 
 
-def test_a_model_name_that_cannot_be_read_again_stays() -> None:
+def test_a_model_name_that_cannot_be_read_again_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chat_app, "IDENTITY_S", 0.05)  # the timer reads again soon
     reads: list[int] = []
 
     def choices() -> dict[str, tuple[str, str]]:
@@ -4700,9 +4753,8 @@ def test_a_model_name_that_cannot_be_read_again_stays() -> None:
     async def test(pilot: Pilot[None]) -> None:
         hints = app.query_one("#hints", Static)
         await _until(pilot, lambda: "Flash" in _plain(hints.content))
-        app._refresh_identity()  # pyright: ignore[reportPrivateUsage] - the timer's call, by hand
+        await _until(pilot, lambda: len(reads) > 1)
         await _identity_read(pilot, app)
-        assert len(reads) == 2
         assert "Flash" in _plain(hints.content)
 
     _run(test, app)
