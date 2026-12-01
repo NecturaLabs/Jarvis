@@ -957,8 +957,8 @@ def test_a_line_pushed_for_a_sessions_project_no_longer_waits_for_its_next_reply
         feed.push("Reminder: tea")
         assert pusher.done.wait(WAIT_S)
 
-        # The line was queued and let go again: the other test shows it stays.
-        assert wait_until(lambda: pending(client, session) == [])
+        settle(0.1)  # the line was queued and let go again: the other test shows it stays
+        assert pending(client, session) == []
 
 
 def test_a_line_that_could_not_be_pushed_still_waits_for_the_next_reply() -> None:
