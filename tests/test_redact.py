@@ -81,3 +81,9 @@ def test_every_string_in_a_nested_value_is_masked() -> None:
         "n": 3,
         "ok": True,
     }
+
+
+def test_a_token_used_as_a_key_is_masked_too() -> None:
+    token = "ghp_" + "a1B2c3D4e5" * 4
+
+    assert token not in str(redact_value({token: {"inner": [token]}}))

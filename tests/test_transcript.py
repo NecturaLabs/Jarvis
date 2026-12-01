@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import transcript
 from jarvis.operations import request_scope, validate_args
+from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.transcript import (
     CUT,
     MAX_BLOCK_CHARS,
     SESSION_ID,
-    Picture,
     Transcript,
     TranscriptSearch,
     index_note,
@@ -110,7 +110,9 @@ def test_the_files_are_the_owners_only(tmp_path: Path) -> None:
     folder = tmp_path / "transcripts"
     kept = _transcript(folder)
 
-    kept.user(SESSION, "hi", origin="owner_speech", pictures=[Picture("a.png", "image/png", b"x")])
+    kept.user(
+        SESSION, "hi", origin="owner_speech", pictures=[Picture("a.png", "image/png", b"x", 1, 1)]
+    )
 
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert stat.S_IMODE((folder / f"{SESSION}.jsonl").stat().st_mode) == 0o600
@@ -120,7 +122,7 @@ def test_the_files_are_the_owners_only(tmp_path: Path) -> None:
 
 def test_a_picture_is_kept_once_and_named_by_the_record(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
-    picture = Picture("shot.png", "image/png", b"\x89PNG same bytes")
+    picture = Picture("shot.png", "image/png", b"\x89PNG same bytes", 1, 1)
 
     kept.user(SESSION, "look", origin="owner_speech", pictures=[picture])
     kept.user(SESSION, "again", origin="owner_speech", pictures=[picture])
@@ -311,7 +313,7 @@ def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
 
 def test_a_picture_kept_again_is_fresh_for_the_expiry(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
-    shot = Picture("shot.png", "image/png", b"\x89PNG")
+    shot = Picture("shot.png", "image/png", b"\x89PNG", 1, 1)
     kept.user(SESSION, "look", origin="owner_speech", pictures=[shot])
     (picture,) = (tmp_path / "pictures").iterdir()
     os.utime(picture, (1_000_000, 1_000_000))

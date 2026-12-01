@@ -1349,3 +1349,35 @@ def test_a_request_begun_anew_in_coding_mode_is_kept_once_in_one_session() -> No
     requests = [r for r in transcript.records if r["type"] == "user" and "origin" in r]
     assert len(requests) == 1
     assert {r["sessionId"] for r in transcript.records} == {agent.memory.session}
+
+
+def test_a_request_switching_mode_after_an_idle_pause_keeps_its_new_session() -> None:
+    now = [1000.0]
+    model = _Model(
+        [_reply("Hi."), _call("switch_model", {"mode": "coding"}), _reply("Ready."), _reply("Ok.")]
+    )
+    normal_tools, coding_tools = _routed_modes([])
+    idle = Limits(memory_idle_s=60.0)
+    normal = Setup("normal prompt", normal_tools, idle)
+    kept = _Modes({"normal": normal, "coding": Setup("coding prompt", coding_tools, idle)})
+    transcript = Transcript(None, "chat")
+    agent = Agent(
+        model,
+        normal.registry,
+        normal.system_prompt,
+        AuditLog(None),
+        {},
+        clock=lambda: now[0],
+        limits=idle,
+        modes=kept,
+        bypass_consent=True,
+        transcript=transcript,
+    )
+
+    agent.handle("hi", HOOKS)
+    now[0] += 10_000
+    agent.handle("build me a site", HOOKS)
+    agent.handle("and now?", HOOKS)
+
+    # "hi" in one session; the switched request and the next one in one new session, not two.
+    assert len({r["sessionId"] for r in transcript.records}) == 2

@@ -484,6 +484,9 @@ def test_it_says_sessions_are_kept_whole_and_names_this_sessions_file() -> None:
     plain, details = _split(facts(Config(), "chat", LIMITS, session_file=here))
 
     assert "kept whole for 30 days" in plain
+    assert "kept whole with no time limit" in facts(
+        Config(privacy=PrivacyConfig(keep_days=0)), "chat", LIMITS
+    )
     assert "condensed as it grows" in plain
     assert str(here) in details
 

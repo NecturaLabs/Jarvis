@@ -52,9 +52,11 @@ the owner's, and the index changing in the middle of a conversation whenever ano
   `search_transcripts` refuses any other (ADR 0036's amendment). A request heard in PC audio, granted or not, a
   scheduled one and one Jarvis began itself get neither.
 - **Their own words.** A session is named by the owner's own words of its first request (the record's `words`,
-  `Request.words`): never a paste that counts as outside data, a scheduled job's words or a note's. Each line is
-  one line of printable characters. The list is `transcript` data.
+  `Request.words`): a request holding a paste of any length, a scheduled job's words or a note's names none.
+  Each line is one line of printable characters, wrapped as `transcript` data. Because the list holds only words
+  the owner typed or said, it does not mark the request as holding outside or private text (the reviews asked
+  whether it should: that would put every later side effect or search behind a question).
 - **Fixed for a conversation.** The agent takes the index as its own input (`earlier`, `TranscriptSearch.index`),
-  not folded into the notes, works it out once a conversation (`Agent._follow_index`) and keeps it byte for
-  byte until the conversation is forgotten or expires. It sits after the notes, at the end of the system
+  not folded into the notes, works it out when the conversation's session changes (`Agent._follow_index`: begun,
+  forgotten or expired) and keeps it byte for byte meanwhile. A watch check's prompt never has it. It sits after the notes, at the end of the system
   prompt, so a new one rereads only that tail.

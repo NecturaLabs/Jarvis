@@ -9,22 +9,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
-  requests' prompt lists the newest eight by date and the owner's own first words in each, the same for the whole
-  conversation, and `search_transcripts` finds what was said in them. Neither reaches a request heard in PC audio,
-  a scheduled one or one Jarvis began itself; a paste or a scheduled job's words never name a session; text read
-  back from a transcript counts as private and outside text at once (`transcript`). Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a coding-agent plugin
-  with a second agent and a hosted model).
+  requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
+  same for the whole conversation, and `search_transcripts` finds what was said in them. Neither reaches a request
+  heard in PC audio, a scheduled one or one Jarvis began itself; what a search finds counts as private and outside
+  text at once (`transcript`). Inspired by claude-mem's progressive disclosure; claude-mem itself is not used (a
+  coding-agent plugin with a second agent and a hosted model).
 - Session transcripts, kept the way Claude Code keeps its sessions ([ADR 0036](docs/adr/0036-session-transcripts.md)):
   one JSON Lines file per session in `~/.local/state/jarvis/transcripts/`, written as it happens, by voice and in
   the chat, with every request and its pictures, the model's thinking, words and tool calls, each tool's whole
-  result and the reply. A request and everything after it are kept in one session, the one the conversation
-  has once it was read: also after an idle pause, or when the other channel spoke or forgot first. Nothing heard
-  in PC audio is kept (a request heard there writes nothing; what a tool heard is kept as its length), and
-  token-shaped secrets are masked as in the audit log. A line a crash cut off never hides the next one, and a
-  search reads a bounded amount, newest first, from regular files only. Asked about itself, Jarvis says sessions are
-  kept and for how long, and names this session's file. Jarvis
-  searches earlier sessions with the new `search_transcripts` tool. On by default
-  (`privacy.transcripts`), kept for `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
+  result and the reply. Requests heard in PC audio are left out, and what a tool heard there is kept as its
+  length; token-shaped secrets are masked as in the audit log. Asked about itself, Jarvis says sessions are kept,
+  for how long, and names this session's file. On by default (`privacy.transcripts`), kept for
+  `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
 - The chat dates each request the way Discord dates a message ("Today at 16:16", "Yesterday at 21:56", "Nov 28 at
   09:05"), remembered ones too, instead of "earlier" or a bare clock time, also across a clock change. Turns now
   keep when their request began.

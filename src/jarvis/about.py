@@ -438,9 +438,11 @@ def _sessions_line(config: Config) -> str:
     if not config.privacy.transcripts:
         kept = "not kept (session transcripts are off)"
     else:
+        days = config.privacy.keep_days
+        how_long = f"for {days} days" if days else "with no time limit"
         kept = (
-            f"each kept whole for {config.privacy.keep_days} days in the session transcripts,"
-            " searchable with search_transcripts; nothing heard in PC audio is kept"
+            f"each kept whole {how_long} in the session transcripts, searchable with"
+            " search_transcripts; requests heard in PC audio are left out"
         )
     return f"Sessions: {kept}. The remembered conversation itself is condensed as it grows."
 

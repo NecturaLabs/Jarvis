@@ -14,7 +14,7 @@ in the audit log (`redact`). A picture is kept once, beside the files in `pictur
 SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
 never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvis forget --everything` and
 the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. Not
-`transcripts.py`, which exports an account of past requests from the audit log and the chat
+`archivezip.py`, which exports an account of past requests from the audit log and the chat
 archive (`jarvis archive`).
 """
 
@@ -32,7 +32,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs
@@ -43,6 +43,7 @@ from jarvis.operations import (
     Result,
     current_request,
     inert,
+    one_line,
 )
 from jarvis.policy import OpClass, Origin
 from jarvis.redact import redact_value
@@ -88,16 +89,26 @@ def _input(arguments: object) -> object:
         return arguments
     try:
         return json.loads(arguments)
-    except ValueError:
+    except ValueError, RecursionError:  # not JSON, or nested past what a reader takes
         return _cut(arguments)
 
 
-def assistant_content(message: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Return a model answer as content blocks: its thinking, its words, then its tool calls."""
+def _unkept(text: str) -> str:
+    return f"[written after PC audio was heard, not kept: {len(text)} characters]"
+
+
+def assistant_content(message: Mapping[str, Any], *, heard: bool = False) -> list[dict[str, Any]]:
+    """Return a model answer as content blocks: its thinking, its words, then its tool calls.
+
+    Once the request has heard PC audio (`heard`), its thinking and its tool calls' arguments,
+    which may repeat what was heard, are kept as their length; its words are its reply.
+    """
     blocks: list[dict[str, Any]] = []
     thought = message.get("reasoning_content")
     if isinstance(thought, str) and thought:
-        blocks.append({"type": "thinking", "thinking": _cut(thought)})
+        blocks.append(
+            {"type": "thinking", "thinking": _unkept(thought) if heard else _cut(thought)}
+        )
     text = message.get("content")
     if isinstance(text, str) and text:
         blocks.append({"type": "text", "text": _cut(text)})
@@ -108,19 +119,33 @@ def assistant_content(message: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "type": "tool_use",
                 "id": str(call.get("id", "")),
                 "name": str(function.get("name", "")),
-                "input": _input(function.get("arguments")),
+                "input": (
+                    _unkept(str(function.get("arguments", "")))
+                    if heard
+                    else _input(function.get("arguments"))
+                ),
             }
         )
     return blocks
 
 
-@dataclass(frozen=True, slots=True)
-class Picture:
-    """A picture sent with a request: its name, media type and bytes."""
+class Picture(Protocol):
+    """A picture sent with a request (`jarvis.pictures.Picture`): its name, media type and bytes."""
 
-    name: str
-    mime: str
-    data: bytes
+    @property
+    def name(self) -> str:
+        """The name it was shared under."""
+        ...
+
+    @property
+    def mime(self) -> str:
+        """Its media type."""
+        ...
+
+    @property
+    def data(self) -> bytes:
+        """Its bytes."""
+        ...
 
 
 @dataclass(slots=True)
@@ -169,15 +194,26 @@ class Transcript:
             record["steering"] = True
         self._write(session, record)
 
-    def assistant(
-        self, session: str, message: Mapping[str, Any], *, step: int, seconds: float, mode: str
+    def assistant(  # ruff: ignore[too-many-arguments] - the answer and where it stands
+        self,
+        session: str,
+        message: Mapping[str, Any],
+        *,
+        step: int,
+        seconds: float,
+        mode: str,
+        heard: bool = False,
     ) -> None:
-        """Keep one model answer whole: thinking, words, tool calls, why it stopped, token use."""
+        """Keep one model answer whole: thinking, words, tool calls, why it stopped, token use.
+
+        After PC audio was heard in the request (`heard`), its thinking and arguments are kept
+        as their length (`assistant_content`).
+        """
         usage = obj(message.get("usage"))
         timings = obj(message.get("timings"))
         kept: dict[str, Any] = {
             "role": "assistant",
-            "content": assistant_content(message),
+            "content": assistant_content(message, heard=heard),
             "stop_reason": str(message.get("finish_reason") or ""),
             "usage": {
                 "input_tokens": usage.get("prompt_tokens"),
@@ -232,6 +268,10 @@ class Transcript:
             record["stopped"] = True
         self._write(session, record)
 
+    def heard(self, session: str, text: str) -> None:
+        """Note that a reply was cut off: `text` is what of it was heard (`reply_cut`)."""
+        self._write(session, {"type": "system", "subtype": "reply_cut", "content": _cut(text)})
+
     def cleared(self, session: str) -> None:
         """Note that the conversation was forgotten: the session ends here.
 
@@ -268,8 +308,12 @@ class Transcript:
     def _write(self, session: str, record: dict[str, Any], *, create: bool = True) -> None:
         if not SESSION_ID.fullmatch(session):
             return  # no session yet (a request before the conversation has one): nothing to file
+        try:
+            masked = cast("dict[str, Any]", redact_value(record))
+        except RecursionError:  # nested past what can be walked: kept as a note of that alone
+            masked = {"type": record.get("type"), "unkept": "too deeply nested to keep"}
         entry = {
-            **cast("dict[str, Any]", redact_value(record)),
+            **masked,
             "uuid": str(uuid.uuid4()),
             "timestamp": self.clock().isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "sessionId": session,
@@ -373,7 +417,7 @@ def forget_all(folder: Path) -> int:
     A file that cannot be deleted stops it with an `OSError`; those before it are gone.
     """
     gone = 0
-    for path in sessions(folder):
+    for path in sessions(folder, strict=True):
         path.unlink(missing_ok=True)
         gone += 1
     pictures = folder / PICTURES
@@ -410,25 +454,40 @@ def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
         return [], 0
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or budget <= 0:
-            return [], 0
-        size = min(info.st_size, budget)
-        data = os.pread(fd, size, info.st_size - size if tail else 0)
+        size = min(info.st_size, budget) if stat.S_ISREG(info.st_mode) else 0
+        start = info.st_size - size if tail else 0
+        data = os.pread(fd, size, start) if size > 0 else b""
+        # Whether the budget cut through a line: at the tail, unless a newline sits just before it.
+        cut = 0 < size < info.st_size and not (tail and os.pread(fd, 1, start - 1) == b"\n")
     except OSError:
         return [], 0
     finally:
         os.close(fd)
     lines = data.split(b"\n")
-    if size < info.st_size:  # the line the budget cut through is not whole
+    if cut:
         lines = lines[1:] if tail else lines[:-1]
     return [line.decode("utf-8", "replace") for line in lines if line], len(data)
 
 
-def sessions(folder: Path) -> list[Path]:
-    """Return the kept transcripts, newest session first; nothing when the folder is not there."""
+def sessions(folder: Path, *, strict: bool = False) -> list[Path]:
+    """Return the kept transcripts, newest session first; nothing when the folder is not there.
+
+    A folder that is a link is not read. With `strict`, a folder that is there but cannot be
+    listed raises its `OSError` (deleting must not report nothing left when it saw nothing);
+    otherwise it reads as empty.
+
+    Raises:
+        OSError: with `strict`, the folder could not be listed.
+    """
+    if folder.is_symlink():
+        return []
     try:
         found = [p for p in folder.iterdir() if p.suffix == SUFFIX and SESSION_ID.fullmatch(p.stem)]
+    except FileNotFoundError:
+        return []
     except OSError:
+        if strict:
+            raise
         return []
     return sorted(found, key=lambda p: p.stem, reverse=True)
 
@@ -452,7 +511,7 @@ def _words(text: str, at: int, width: int) -> str:
     start, end = max(0, at - width), min(len(text), at + width)
     head = "..." if start else ""
     tail = "..." if end < len(text) else ""
-    return f"{head}{' '.join(text[start:end].split())}{tail}"
+    return f"{head}{one_line(text[start:end])}{tail}"
 
 
 def search(  # ruff: ignore[too-many-arguments] - what to look for, and where and how much
@@ -474,7 +533,7 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
         return []
     hits: list[Hit] = []
     budget = SEARCH_BYTES
-    for path in sessions(folder)[:max_files]:
+    for path in sessions(folder, strict=True)[:max_files]:
         if path.stem == skip:
             continue
         if budget <= 0:
@@ -489,10 +548,10 @@ def search(  # ruff: ignore[too-many-arguments] - what to look for, and where an
             for kind, text in _texts(record):
                 folded = text.casefold()
                 if all(w in folded for w in words):
-                    when = _one_line(str(record.get("timestamp", "")))[:32]
+                    when = one_line(str(record.get("timestamp", "")))[:32]
                     first = re.search(re.escape(query.split(maxsplit=1)[0]), text, re.IGNORECASE)
                     at = first.start() if first is not None else 0  # in the text, not its folding
-                    shown = _one_line(kind)[:MAX_KIND_CHARS]
+                    shown = one_line(kind)[:MAX_KIND_CHARS]
                     hits.append(Hit(path.stem, when, shown, _words(text, at, width)))
                     if len(hits) >= limit:
                         return hits
@@ -567,7 +626,7 @@ class TranscriptSearch:
             msg = "the transcripts could not be read"
             raise OperationError(msg) from exc
         if not found:
-            return Result(f"No earlier session mentions {query!r}.")
+            return Result(f"No earlier session searched mentions {query!r}.")
         lines = [f"Earlier sessions mentioning {query!r}, newest first:"]
         lines.extend(
             f"- {hit.when[:16].replace('T', ' ')} UTC, {hit.kind}: {hit.text}" for hit in found
@@ -580,6 +639,7 @@ class TranscriptSearch:
 INDEX_SESSIONS = 8  # earlier sessions the prompt names
 INDEX_CHARS = 100  # of each one's first request
 INDEX_LINES = 40  # lines of a transcript read for its first request
+INDEX_FILES = 64  # transcripts the index looks through for its eight
 
 
 def _head(path: Path) -> list[str]:
@@ -587,27 +647,24 @@ def _head(path: Path) -> list[str]:
     return _read(path, HEAD_BYTES, tail=False)[0][:INDEX_LINES]
 
 
-def _one_line(text: str) -> str:
-    """Return `text` as one line of printable characters: no breaks, controls or direction marks."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
-
-
 def first_request(path: Path) -> tuple[str, str] | None:
     """Return when a session began and the owner's own words of its first request.
 
     Only a request's `words` count (`Transcript.user`): a request heard in PC audio, a scheduled
-    one, one Jarvis began by itself or one that was all paste has none, and names no session.
+    one, one Jarvis began by itself or one that held a paste names no session.
     """
     for line in _head(path):
         try:
             record = obj(json.loads(line))
-        except ValueError:
+        except ValueError, RecursionError:
             continue
         if record.get("type") != "user" or record.get("steering") or "message" not in record:
             continue
         if record.get("origin") != "owner_speech" or "toolUseResult" in record:
             continue
-        if words := _one_line(str(record.get("words", ""))):
+        if record.get("pasted"):
+            return None  # pasted text, of any length: not the owner's own words alone
+        if words := one_line(str(record.get("words", ""))):
             cut = words if len(words) <= INDEX_CHARS else f"{words[:INDEX_CHARS]}..."
             return str(record.get("timestamp", "")), cut
     return None
@@ -630,7 +687,7 @@ def index_note(folder: Path, skip: str, *, zone: tzinfo | None = None) -> Index:
     """
     listed: list[str] = []
     named: set[str] = set()
-    for path in sessions(folder):
+    for path in sessions(folder)[:INDEX_FILES]:
         if len(listed) >= INDEX_SESSIONS:
             break
         if path.stem == skip or (found := first_request(path)) is None:

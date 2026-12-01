@@ -73,7 +73,6 @@ from jarvis.sentences import first_clause_end, looped_at, sentence_end
 from jarvis.speechlang import STATUS_LINES
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS, group_name
 from jarvis.transcript import Index, Transcript, new_session_id
-from jarvis.transcript import Picture as KeptPicture
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -1957,18 +1956,13 @@ class Agent:
         """Work out the index of earlier sessions once a conversation, and keep it as it is.
 
         Kept byte for byte while the conversation goes on, so a session started elsewhere does
-        not change the prompt in the middle of one; worked out again once it was forgotten or
-        expired (another session). One worked out before the conversation had a session (a
-        prime) is kept once it gets one, unless it names that session (the other channel's).
+        not change the prompt in the middle of one; worked out again whenever the session
+        changes: forgotten, expired, or begun (one worked out at a prime, before the session had
+        an id, is worked out again for it, the same unless a session ended meanwhile).
         """
         session = self._memory.session
-        if self._index is not None:
-            held, index = self._index
-            if held == session:
-                return
-            if not held and session not in index.sessions:
-                self._index = (session, index)
-                return
+        if self._index is not None and self._index[0] == session:
+            return
         index = self._earlier(session)
         changed = self._index is None or self._index[1].text != index.text
         self._index = (session, index)
@@ -2041,7 +2035,7 @@ class Agent:
         """Start the request's record in its session's transcript, with its pictures.
 
         With the owner's own words of it apart (`Request.words`) and how it came: scheduled,
-        begun by a note, or holding `pasted` characters that count as outside data.
+        begun by a note, or holding `pasted` characters (a paste of any length).
         """
         if self._transcript is None:
             return
@@ -2051,7 +2045,7 @@ class Agent:
             text,
             origin=origin.value,
             words=request.words,
-            pictures=[KeptPicture(p.name, p.mime, p.data) for p in pictures],
+            pictures=pictures,
             how={"scheduled": request.scheduled, "noted": request.noted, "pasted": pasted},
         )
 
@@ -2071,15 +2065,14 @@ class Agent:
         """
         text, origin, request = asked
         pictures, pasted = shared
+        if before is not None:  # the same request, begun anew: its conversation is already read
+            return before.session
         self._expire(started)
         self._take_shared(foreign=origin not in TRUSTED_ORIGINS)
-        if before is not None:
-            return before.session
         session = self._bind_session(foreign=origin not in TRUSTED_ORIGINS)
         self._follow_index()
         self._read_digest = self._prompt_digest()  # what this request's first call starts with
-        outside = sum(len(paste) for paste in self._outside_pastes(text, pasted))
-        self._keep_request(session, text, (origin, request, outside), pictures)
+        self._keep_request(session, text, (origin, request, sum(map(len, pasted))), pictures)
         return session
 
     def _unseen(self, session: str) -> str:
@@ -2872,6 +2865,8 @@ class Agent:
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
         if heard is not None:
             self._audit.record("reply_cut", heard=heard[:MAX_AUDIT_TEXT])
+            if self._transcript is not None:
+                self._transcript.heard(turn.session, heard)
             if kept is not None and any(t is kept for t in self._memory.turns):
                 kept.reply, kept.work = said, []
                 self._save_memory()
@@ -3058,6 +3053,15 @@ class Agent:
                 text=notice.text[:MAX_AUDIT_TEXT],
             )
             turn.messages.append({"role": "user", "content": f"{NOTED} {notice.text}"})
+            if self._transcript is not None:  # kept as the model read it; `words` are the owner's
+                self._transcript.user(
+                    turn.session,
+                    f"{NOTED} {notice.text}",
+                    origin=notice.origin.value,
+                    words="" if turn.foreign else notice.words,
+                    steering=True,
+                    how={"noted": notice.kind},
+                )
             turn.noted.append(notice.text)  # the note is not the owner's words, but `words` are
             if notice.words and turn.request is not None and not turn.foreign:
                 turn.request.added(notice.words)
@@ -3135,6 +3139,7 @@ class Agent:
                 step=step,
                 seconds=self._clock() - began,
                 mode=str(self._mode),
+                heard=turn.request is not None and Origin.PC_AUDIO.value in turn.request.outside,
             )
         calls = self._unique(objs(message.get("tool_calls")))
         if only_answer:
@@ -3267,7 +3272,7 @@ class Agent:
         with self._modes.answering():  # no mode switch restarts the model under this call
             message = self._model.chat(
                 [
-                    {"role": "system", "content": self._instructions()},
+                    {"role": "system", "content": self._instructions(owner=False)},
                     {"role": "user", "content": content},
                 ],
                 self._registry.tool_schemas() if forced else [],
