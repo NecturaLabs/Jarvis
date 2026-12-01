@@ -23,7 +23,7 @@ from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from jarvis.agent import Limits
     from jarvis.config import AudioConfig, Config, PersonaConfig
@@ -234,6 +234,12 @@ def section_of(text: str, section: str) -> str | None:
     return "\n\n".join(kept) if kept else None
 
 
+def section_names(text: str) -> list[str]:
+    """Return a file's section names, each once, in order (`[files.extra]` counts as `files`)."""
+    names = (heading.group(1).strip().split(".")[0] for heading in _SECTION.finditer(text))
+    return list(dict.fromkeys(names))
+
+
 def _memory(tokens: int | None) -> str:
     """Return how much of the conversation is remembered, in words."""
     return "as many tokens as the window leaves" if tokens is None else f"{tokens} tokens"
@@ -345,11 +351,14 @@ def _t3_facts(config: Config) -> tuple[str, str]:
     )
 
 
-def facts(config: Config, channel: str, limits: Limits) -> str:
+def facts(
+    config: Config, channel: str, limits: Limits, *, readable: Iterable[str] | None = None
+) -> str:
     """Return what Jarvis is and how it is set up: plain facts, then the details to give if asked.
 
     The details hold what only a question about the setup needs: paths, a port, setting names,
-    the licence and a link.
+    the licence and a link. `readable` names the files `read_jarvis_file` may read (default: every
+    file `jarvis_files` names).
     """
     audio, bounds, files = config.audio, config.boundaries, config.files
     wake, wake_detail = _wake_lines(audio)
@@ -406,7 +415,9 @@ def facts(config: Config, channel: str, limits: Limits) -> str:
             f" {paths.state_dir()}. Models and voices: {config.data_dir}."
         ),
         t3_details,
-        "Readable with read_jarvis_file: " + ", ".join(jarvis_files(config)) + ".",
+        "Readable with read_jarvis_file: "
+        + ", ".join(jarvis_files(config) if readable is None else readable)
+        + ".",
     ]
     return "\n".join([*plain, "Details, only if the owner asks:", *details])
 
@@ -461,7 +472,16 @@ class AboutOps:
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
-        return Result(facts(self._config(), self._channel, self._limits), Origin.TOOL_STATUS)
+        text = facts(self._config(), self._channel, self._limits, readable=self.readable())
+        return Result(text, Origin.TOOL_STATUS)
+
+    def readable(self) -> list[str]:
+        """Return the names of the files `read` may read: those set up and not refused."""
+        return [
+            name
+            for name, path in self._files().items()
+            if path != Path() and not self._refused(Path(os.path.realpath(path)))
+        ]
 
     def read(self, args: dict[str, Any]) -> Result:
         """Read one of Jarvis's own configuration files, or one section of it.
@@ -484,7 +504,8 @@ class AboutOps:
         if section:
             found = section_of(text, section)
             if found is None:
-                msg = f"{path} has no [{section.strip('[]')}] section"
+                have = ", ".join(section_names(text)) or "none"
+                msg = f"{path} has no [{section.strip('[]')}] section (it has: {have})"
                 raise OperationError(msg)
             text = found
         room = self._limits.tool_text_chars - len(str(path)) - 100
@@ -495,23 +516,31 @@ class AboutOps:
         return Result(f"{path}:\n{text}", Origin.FILE)
 
     def operations(self) -> list[Operation]:
-        """Return the two operations; neither changes anything."""
+        """Return `about_jarvis`, and `read_jarvis_file` when there is a file it may read.
+
+        The file argument is one of those names: a file that is not set up or that the `[files]`
+        boundary refuses is not offered, so the model cannot ask for it. Neither changes anything.
+        """
+        about = Operation(
+            "about_jarvis",
+            "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
+            "Paths and settings come last, to give only if the owner asks.",
+            {"type": "object", "properties": {}, "additionalProperties": False},
+            self.about,
+            side_effect=False,
+        )
+        readable = self.readable()
+        if not readable:
+            return [about]
         return [
-            Operation(
-                "about_jarvis",
-                "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
-                "Paths and settings come last, to give only if the owner asks.",
-                {"type": "object", "properties": {}, "additionalProperties": False},
-                self.about,
-                side_effect=False,
-            ),
+            about,
             Operation(
                 "read_jarvis_file",
                 "Read one of your own config files, or one [section] of it.",
                 {
                     "type": "object",
                     "properties": {
-                        "file": {"type": "string", "enum": list(jarvis_files(self._config()))},
+                        "file": {"type": "string", "enum": readable},
                         "section": {"type": "string", "maxLength": 60},
                     },
                     "required": ["file"],

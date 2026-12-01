@@ -1114,7 +1114,7 @@ links are read as usual. Writing never touches a hidden file or folder (no `~/.b
 never overwrites unless asked to replace, and never makes a file executable.
 
 Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed list whatever the read roots
-say: `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
+say (a file that `files.deny` keeps private is not offered to the model at all): `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
 change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed (plain facts first, then the paths and setting names to give only if you ask) without reading a

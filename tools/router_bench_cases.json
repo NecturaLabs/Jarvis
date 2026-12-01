@@ -424,6 +424,13 @@
       "expect": [{"tool": "read_jarvis_file", "args": {"file": "config"}}]
     },
     {
+      "id": "show_voice_unit",
+      "group": "jarvis",
+      "set": "typed",
+      "turns": ["Show me the service unit that runs your voice."],
+      "expect": [{"tool": "read_jarvis_file", "args": {"file": "voice_unit"}}]
+    },
+    {
       "id": "plain_knowledge",
       "group": "core",
       "set": "typed",

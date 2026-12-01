@@ -1126,6 +1126,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `read_jarvis_file` offers only the config files Jarvis may read (one your `files.deny` keeps private is left
+  out, as is a file that is not set up), `about_jarvis` names the same ones, and asking for a section a file
+  lacks answers with the sections it has.
 - `web_read` and `reddit_read` take `result`, the number a search listed a result under, so the model no
   longer copies an address a search never returned; an address the owner wrote still works, and the checks on
   what may be opened are unchanged.

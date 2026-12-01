@@ -25,7 +25,7 @@ from jarvis.config import (
     PersonaConfig,
     StrataConfig,
 )
-from jarvis.operations import OperationError, validate_args
+from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
 from jarvis.policy import Origin
 
 LIMITS = Limits(tool_text_chars=3000)
@@ -282,7 +282,15 @@ def test_a_section_the_file_lacks_is_refused(tmp_path: Path) -> None:
     config_file = tmp_path / "config.toml"
     config_file.write_text("[audio]\n", encoding="utf-8")
 
-    with pytest.raises(OperationError, match="no \\[weather\\] section"):
+    with pytest.raises(OperationError, match=r"no \[weather\] section \(it has: audio\)"):
+        _ops(Config(), {"config": config_file}).read({"file": "config", "section": "weather"})
+
+
+def test_a_missing_section_names_the_sections_the_file_has(tmp_path: Path) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[audio]\n[files]\n[files.extra]\n[audio.more]\n", encoding="utf-8")
+
+    with pytest.raises(OperationError, match=r"\(it has: audio, files\)"):
         _ops(Config(), {"config": config_file}).read({"file": "config", "section": "weather"})
 
 
@@ -336,6 +344,48 @@ def test_a_file_the_files_boundary_keeps_private_is_refused_through_a_link(tmp_p
 
     with pytest.raises(OperationError, match="kept private"):
         ops.read({"file": "config"})
+
+
+def _read_op(ops: AboutOps) -> Operation:
+    return next(op for op in ops.operations() if op.name == "read_jarvis_file")
+
+
+def test_the_file_argument_offers_only_the_files_that_may_be_read(tmp_path: Path) -> None:
+    ops = AboutOps(
+        Config(),
+        "chat",
+        LIMITS,
+        refused=lambda path: path.name == "private.toml",
+        files=lambda: {"config": tmp_path / "config.toml", "voxtype": tmp_path / "private.toml"},
+    )
+
+    assert _read_op(ops).parameters["properties"]["file"]["enum"] == ["config"]
+    with pytest.raises(ArgumentError, match="one of"):
+        validate_args(_read_op(ops), {"file": "voxtype"})
+
+
+def test_a_file_that_is_not_set_up_is_not_offered(tmp_path: Path) -> None:
+    ops = _ops(Config(), {"config": tmp_path / "config.toml", "strata_run_config": Path()})
+
+    assert _read_op(ops).parameters["properties"]["file"]["enum"] == ["config"]
+
+
+def test_with_nothing_to_read_only_the_facts_are_offered() -> None:
+    ops = AboutOps(Config(), "chat", LIMITS, refused=lambda _path: True)
+
+    assert [op.name for op in ops.operations()] == ["about_jarvis"]
+
+
+def test_the_facts_name_only_the_files_that_may_be_read(tmp_path: Path) -> None:
+    ops = AboutOps(
+        Config(),
+        "chat",
+        LIMITS,
+        refused=lambda path: path.name == "private.toml",
+        files=lambda: {"config": tmp_path / "config.toml", "voxtype": tmp_path / "private.toml"},
+    )
+
+    assert "Readable with read_jarvis_file: config." in ops.about({}).text
 
 
 def test_something_that_is_not_a_file_is_refused(tmp_path: Path) -> None:
