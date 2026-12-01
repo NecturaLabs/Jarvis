@@ -39,6 +39,8 @@ CLONE_S = 180
 GIT_S = 60
 FETCH_DEPTH = 100  # enough history to see that a new commit builds on the one held
 MAX_CLONE_BYTES = 50 * 2**20  # a repository bigger than this (`.git` included) is not used
+MAX_DEPTH = 1000  # the most commits of history fetched to show a commit is on the branch
+DEEPEN_STEP = 300  # commits added to a clone's history at a time, after the first FETCH_DEPTH
 MAX_AUDITED_FILES = 100  # changed file names one audit event lists (it says how many there were)
 MAX_REVIEW_CHARS = 30_000  # of skill text changes `jarvis plugins review` shows for one repository
 _OTHERS_WRITE = 0o022
@@ -81,7 +83,12 @@ INHERITED = (
 )
 _BLANKS = frozenset({0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0})
 _BLANK_RANGES = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF))  # variation selectors
-_PREFIX = re.compile(r"[0-9a-f]{12,64}")
+_PREFIX = re.compile(r"[0-9a-f]{32,64}")
+# The tree with no files, which a repository with nothing installed is compared with.
+_EMPTY_TREE = {
+    40: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    64: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
 _NOT_FOUND = "git is not installed (sudo pacman -S git)"
 _REF = re.compile(rf"{plugins.NAME.pattern}@{plugins.NAME.pattern}")
 
@@ -124,8 +131,9 @@ class Change:
             case "current":
                 return f"{self.name}: up to date at {self.after[:12]}"
             case "held":
+                what = "new commit" if self.before else "first download of"
                 return (
-                    f"{self.name}: new commit {self.after[:12]} is held until "
+                    f"{self.name}: {what} {self.after[:12]} is held until "
                     f"{_when(self.until)}; `jarvis plugins review` shows what changed"
                 )
             case "failed":
@@ -166,8 +174,10 @@ class Follow:
     audit: AuditLog
 
 
-def _env() -> dict[str, str]:
+def _env(*, local: bool = False) -> dict[str, str]:
     env = {name: os.environ[name] for name in INHERITED if name in os.environ}
+    if local:
+        env["GIT_NO_LAZY_FETCH"] = "1"  # a partial clone must not fetch what it is asked about
     env.update(
         GIT_TERMINAL_PROMPT="0",
         GIT_CONFIG_GLOBAL="/dev/null",
@@ -194,8 +204,11 @@ class Git:
         *args: str,
         timeout: float = GIT_S,
         abort_when: Callable[[], bool] | None = None,
+        local: bool = False,
     ) -> tuple[int, str]:
         """Return Git's exit status and its output (errors included).
+
+        With `local` Git answers from what the clone holds and never fetches a missing object.
 
         Raises:
             PluginError: Git is missing, ran past `timeout` or was stopped by `abort_when`.
@@ -203,7 +216,12 @@ class Git:
         watch = {} if abort_when is None else {"abort_when": abort_when}
         try:
             done = self._launch(
-                ("git", *SAFE, *args), cwd=cwd, timeout=timeout, env=_env(), show=False, **watch
+                ("git", *SAFE, *args),
+                cwd=cwd,
+                timeout=timeout,
+                env=_env(local=local),
+                show=False,
+                **watch,
             )
         except FileNotFoundError as error:
             raise PluginError(_NOT_FOUND) from error
@@ -306,42 +324,93 @@ def _partial(destination: Path) -> Path:
     return destination.parent / f".{destination.name}.partial"
 
 
-def _checkout(
+def ensure_on_branch(
     git: Git, partial: Path, commit: str, tip: str, abort_when: Callable[[], bool]
 ) -> None:
-    """Put the clone in `partial`, whose newest commit is `tip`, at `commit` (detached).
+    """Check that `commit` is the newest commit `tip` of the clone in `partial` or one before it.
+
+    The clone holds the newest `FETCH_DEPTH` commits, so a commit further back is not there yet:
+    the history is deepened by `DEEPEN_STEP` commits at a time, up to `MAX_DEPTH`, until the commit
+    is found or the whole history is. A commit that is in the history but is no ancestor of `tip`,
+    or that is not in the whole history (it was pushed away), is off the branch.
 
     Raises:
-        OffBranchError: `commit` is not among the newest `FETCH_DEPTH` commits leading to `tip`,
-            so it is not shown to be on the branch (a commit pushed away is not).
+        OffBranchError: `commit` is not on the branch.
+        PluginError: Git failed, `merge-base` failed for another reason than saying `commit` is no
+            ancestor, or `commit` is further back than `MAX_DEPTH` commits and cannot be told.
     """
-    if git.run(partial, "merge-base", "--is-ancestor", commit, tip)[0]:
-        msg = f"{commit[:12]} is not on the branch (or further back than {FETCH_DEPTH} commits)"
+    depth = FETCH_DEPTH
+    while git.run(partial, "cat-file", "-e", commit, local=True)[0]:  # not in the history yet
+        if git.read(partial, "rev-parse", "--is-shallow-repository") != "true":
+            msg = f"{commit[:12]} is not in the repository's history (it was pushed away)"
+            raise OffBranchError(msg)
+        if depth >= MAX_DEPTH:
+            msg = (
+                f"{commit[:12]} is further back than {MAX_DEPTH} commits, so it cannot be "
+                "shown to be on the branch"
+            )
+            raise PluginError(msg)
+        git.read(
+            partial,
+            *("fetch", "--deepen", str(DEEPEN_STEP), "--no-tags", "--no-recurse-submodules"),
+            "--quiet",
+            timeout=CLONE_S,
+            abort_when=abort_when,
+        )
+        depth += DEEPEN_STEP
+    code = git.run(partial, "merge-base", "--is-ancestor", commit, tip, local=True)[0]
+    if code == 1:
+        msg = f"{commit[:12]} is not on the branch"
         raise OffBranchError(msg)
-    git.read(
-        partial,
-        "checkout",
-        "--quiet",
-        "--detach",
-        commit,
-        "--",
-        timeout=CLONE_S,
-        abort_when=abort_when,
-    )
+    if code:
+        msg = f"git merge-base failed for {commit[:12]} (exit {code})"
+        raise PluginError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    """A clone made for a list of commits: the first of them that is on the branch, and the rest.
+
+    `commit` is empty when none was; `dropped` has each commit found off the branch with why.
+    """
+
+    commit: str
+    dropped: tuple[tuple[str, str], ...] = ()
+
+
+def _pick(
+    git: Git, partial: Path, commits: tuple[str, ...], tip: str, abort_when: Callable[[], bool]
+) -> tuple[str, list[tuple[str, str]]]:
+    """Return the first of `commits` that is on the branch (or ""), and each one found off it."""
+    dropped: list[tuple[str, str]] = []
+    for commit in commits:
+        try:
+            if commit != tip:
+                ensure_on_branch(git, partial, commit, tip, abort_when)
+        except OffBranchError as error:
+            dropped.append((commit, str(error)))
+        else:
+            return commit, dropped
+    return "", dropped
 
 
 def _fill(
-    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, commit: str
-) -> str:
-    """Clone `url` into `partial`, judge it and return its commit: `commit` when one is named.
+    git: Git,
+    url: str,
+    partial: Path,
+    check: Callable[[Path], None] | None,
+    commits: tuple[str, ...],
+) -> Fetched:
+    """Clone `url` into `partial`, judge it and return the commit it is at.
 
-    The newest commit alone is cloned, or with a `commit` the newest `FETCH_DEPTH` ones, and the
-    named one is checked out whatever the newest is, so what is used is the commit that was judged
-    ready and never one that arrived since.
+    The newest commit alone is cloned, or with `commits` (the ones ready, newest first) the newest
+    `FETCH_DEPTH` ones, and the first of them that is on the branch is checked out whatever the
+    newest is, so what is used is a commit that was judged ready and never one that arrived since.
+    One found off the branch is passed over and reported. With none chosen the copy is not judged.
 
     Raises:
-        OffBranchError: `commit` is not on the branch the clone follows.
-        PluginError: Git failed, or the copy is too big or did not pass `check`.
+        PluginError: Git failed, a commit could not be told to be on the branch, or the copy is too
+            big or did not pass `check`.
     """
 
     def too_big() -> bool:
@@ -349,53 +418,62 @@ def _fill(
 
     msg = f"the repository is bigger than {MAX_CLONE_BYTES // 2**20} MB and is not used"
     try:
-        git.read(
-            partial.parent,
-            "clone",
-            "--depth",
-            str(FETCH_DEPTH if commit else 1),
-            "--filter=blob:limit=1m",
-            "--no-recurse-submodules",
-            "--single-branch",
-            "--no-tags",
-            "--quiet",
-            "--",
-            url,
-            str(partial),
-            timeout=CLONE_S,
-            abort_when=too_big,  # stopped while it runs, not only judged when it is done
-        )
+        _git_clone(git, url, partial, FETCH_DEPTH if commits else 1, too_big)
+        tip = git.head(partial)[0]
+        chosen, dropped = _pick(git, partial, commits, tip, too_big) if commits else (tip, [])
+        if chosen and chosen != tip:
+            git.read(
+                partial,
+                *("checkout", "--quiet", "--detach", chosen, "--"),
+                timeout=CLONE_S,
+                abort_when=too_big,
+            )
     except PluginError:
         if too_big():
             raise PluginError(msg) from None
         raise
-    tip = git.head(partial)[0]
-    if commit and tip != commit:
-        try:
-            _checkout(git, partial, commit, tip, too_big)
-        except OffBranchError:
-            raise
-        except PluginError:
-            if too_big():
-                raise PluginError(msg) from None
-            raise
+    if not chosen:
+        return Fetched("", tuple(dropped))
     if too_big():
         raise PluginError(msg)
     _only_yours(partial)
     if check is not None:
         check(partial)
-    return git.head(partial)[0]
+    return Fetched(git.head(partial)[0], tuple(dropped))
+
+
+def _git_clone(git: Git, url: str, partial: Path, depth: int, too_big: Callable[[], bool]) -> None:
+    """Clone the newest `depth` commits of `url` into `partial`, stopped when it grows too big."""
+    git.read(
+        partial.parent,
+        "clone",
+        "--depth",
+        str(depth),
+        "--filter=blob:limit=1m",
+        "--no-recurse-submodules",
+        "--single-branch",
+        "--no-tags",
+        "--quiet",
+        "--",
+        url,
+        str(partial),
+        timeout=CLONE_S,
+        abort_when=too_big,  # stopped while it runs, not only judged when it is done
+    )
 
 
 def _download(
-    git: Git, url: str, partial: Path, check: Callable[[Path], None] | None, commit: str = ""
-) -> str:
-    """Clone `url` into the new folder `partial`, check it and return its commit.
+    git: Git,
+    url: str,
+    partial: Path,
+    check: Callable[[Path], None] | None,
+    commits: tuple[str, ...] = (),
+) -> Fetched:
+    """Clone `url` into the new folder `partial`, check it and return what it is at.
 
-    With `commit` the copy is at that commit, which must be among the newest `FETCH_DEPTH` or
-    reachable by name; without, it is at the newest.
-
-    A copy bigger than `MAX_CLONE_BYTES` or failing `check` is refused and removed.
+    With `commits` the copy is at the first of them that is on the branch, or removed when none
+    is (see `_fill`); without, it is at the newest. A copy bigger than `MAX_CLONE_BYTES` or
+    failing `check` is refused and removed.
 
     Raises:
         PluginError: Git failed, or the copy was refused.
@@ -404,10 +482,13 @@ def _download(
     _prepare(partial.parent)
     shutil.rmtree(partial, ignore_errors=True)
     try:
-        return _fill(git, url, partial, check, commit)
+        fetched = _fill(git, url, partial, check, commits)
     except PluginError, OSError:
         shutil.rmtree(partial, ignore_errors=True)
         raise
+    if not fetched.commit:
+        shutil.rmtree(partial, ignore_errors=True)
+    return fetched
 
 
 def _clone(
@@ -423,7 +504,7 @@ def _clone(
         OSError: a folder or permission could not be set, or the move failed.
     """
     partial = _partial(destination)
-    commit = _download(git, url, partial, check)
+    commit = _download(git, url, partial, check).commit
     try:
         partial.rename(destination)
     except OSError:
@@ -436,14 +517,18 @@ def _builds_on(git: Git, partial: Path, folder: Path, before: str, after: str) -
     """Check that the commit `after` in `partial` builds on the commit `before` held in `folder`.
 
     Raises:
-        PluginError: it does not.
+        PluginError: it does not, or that cannot be told within `MAX_DEPTH` commits.
     """
-    if git.run(partial, "merge-base", "--is-ancestor", before, after)[0]:
+    try:
+        ensure_on_branch(
+            git, partial, before, after, lambda: _tree_bytes(partial) > MAX_CLONE_BYTES
+        )
+    except OffBranchError:
         msg = (
-            f"upstream no longer builds on {before[:12]} (rewritten, or over {FETCH_DEPTH} "
+            f"upstream no longer builds on {before[:12]} (rewritten, or over {MAX_DEPTH} "
             f"commits ahead); delete {folder} and update again"
         )
-        raise PluginError(msg)
+        raise PluginError(msg) from None
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,23 +540,28 @@ class Delta:
     new_sources: tuple[str, ...] = ()  # repositories its marketplace names that the old one did not
 
 
-def _sources(folder: Path) -> set[str]:
-    """Return the plugin repositories the marketplace in `folder` names, none if it is none."""
+def _sources(folder: Path) -> set[tuple[str, str]]:
+    """Return each plugin and the repository the marketplace in `folder` says it lives in."""
     try:
         market = plugins.read_marketplace_at(folder.parent, folder.name)
     except FileNotFoundError, ValueError:
         return set()
-    return {entry.source.url for entry in market.entries if entry.source.url}
+    return {(entry.name, entry.source.url) for entry in market.entries if entry.source.url}
 
 
 def _changed(git: Git, folder: Path, partial: Path, before: str, after: str) -> Delta:
-    """Return what changed from the installed `folder` at `before` to `after` in `partial`."""
-    out = git.read(partial, "diff", "--name-only", "-z", "--no-renames", before, after, "--")
+    """Return what changed from the installed `folder` at `before` (none) to `after` in `partial`.
+
+    A plugin is new when the marketplace names it, or names it in another repository, where the
+    installed one did not.
+    """
+    base = before or _EMPTY_TREE[len(after)]  # nothing installed: everything is new
+    out = git.read(partial, "diff", "--name-only", "-z", "--no-renames", base, after, "--")
     names = tuple(sorted(name for name in out.split("\0") if name))
     return Delta(
         names,
         tuple(name for name in names if plugins.is_skill_file(name)),
-        tuple(sorted(_sources(partial) - _sources(folder))),
+        tuple(sorted({url for _, url in _sources(partial) - _sources(folder)})),
     )
 
 
@@ -504,6 +594,44 @@ def _remote_head(git: Git, folder: Path, url: str) -> str:
     return named[0]
 
 
+def _await_ready(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one repository: what it is called, where, from where
+    git: Git,
+    name: str,
+    url: str,
+    partial: Path,
+    check: Callable[[Path], None] | None,
+    follow: Follow,
+    *,
+    before: str,
+    head: str,
+) -> Change | str:
+    """Clone `partial` at the newest commit of `url` that may be used, or say it is held.
+
+    `head` is the commit the remote names as newest and `before` the installed one (none for a
+    first download). It is noted as seen now (its wait never restarts), and the commit used is the
+    newest seen one that has waited `follow.wait_s` or was accepted: that may be an older commit
+    than `head`. With none, nothing is downloaded and the held `Change` says when one will be
+    allowed. All ready commits are tried against one clone, newest first; one off the branch is
+    forgotten and audited as `dropped`. Returns the commit now in `partial`, or the held change.
+    Git failing, or a commit that cannot be told to be on the branch, raises `PluginError`.
+    """
+    now = follow.clock()
+    follow.heads.see(url, head, now)
+    ready = follow.heads.ready(url, before, now, follow.wait_s)
+    if ready:
+        fetched = _download(git, url, partial, check, tuple(ready))
+        for commit, why in fetched.dropped:
+            follow.heads.drop(url, commit)
+            follow.audit.record(
+                "plugin", name=name, result="dropped", before=before, after=commit, error=why
+            )
+        if fetched.commit:
+            return fetched.commit
+    until = follow.heads.next_allowed(url, before, now, follow.wait_s)
+    repeat = not follow.heads.announce(url, head, until)
+    return Change(name, "held", before, head, until=until, repeat=repeat)
+
+
 def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one repository: what it is called, where, from where
     git: Git,
     name: str,
@@ -514,13 +642,10 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
 ) -> Change:
     """Move a downloaded repository to the newest commit that has waited long enough.
 
-    The remote's newest commit is noted as seen now (its wait never restarts), and the commit moved
-    to is the newest seen one that has waited `follow.wait_s` or was accepted: that may be an older
-    commit than the remote's, and with none the repository is held, nothing is downloaded and the
-    change says when one will be allowed. The commit must be on the branch the clone follows; one
-    pushed away is forgotten and audited as `dropped`, and the next ready one is tried. The commit
-    is cloned into a new folder beside the old one, checked, and only then swapped in, so what is
-    read is always the old copy whole or the new one whole.
+    See `_await_ready` for which commit that is. The commit is cloned into a new folder beside the
+    old one, checked, and only then swapped in, so what is read is always the old copy whole or the
+    new one whole. A marketplace that now names a plugin repository it did not name before makes
+    that repository's first download wait too (`Heads.fresh`).
 
     Raises:
         PluginError: the remote or the clone failed, or the commit does not build on the old one.
@@ -531,31 +656,17 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     if head == before:
         follow.heads.clear(url)  # nothing is waiting
         return Change(name, "current", before, before)
-    now = follow.clock()
-    follow.heads.see(url, head, now)
     partial = _partial(folder)
-    while True:
-        target, until = follow.heads.choose(url, before, now, follow.wait_s)
-        if not target:
-            repeat = not follow.heads.announce(url, head, until)
-            return Change(name, "held", before, head, until=until, repeat=repeat)
-        try:
-            _download(git, url, partial, check, target)
-        except (
-            OffBranchError
-        ) as error:  # pushed away or too far back: never used, the next one may be
-            follow.heads.drop(url, target)
-            follow.audit.record(
-                "plugin", name=name, result="dropped", before=before, after=target, error=str(error)
-            )
-        else:
-            break
+    got = _await_ready(git, name, url, partial, check, follow, before=before, head=head)
+    if isinstance(got, Change):
+        return got
     try:
         after, delta = _replace(git, folder, partial, before)
     except PluginError, OSError:
         shutil.rmtree(partial, ignore_errors=True)
         raise
-    follow.heads.moved(url, target)
+    follow.heads.moved(url, got)
+    follow.heads.fresh.update(delta.new_sources)
     if after == before:
         return Change(name, "current", before, before)
     return Change(
@@ -567,6 +678,30 @@ def _refresh(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
         skill_files=delta.skill_files,
         new_sources=delta.new_sources,
     )
+
+
+def _first(git: Git, name: str, folder: Path, url: str, follow: Follow) -> Change:
+    """Download a plugin repository a marketplace update newly named, once its wait has passed.
+
+    The remote or the clone failing raises `PluginError`.
+
+    Raises:
+        OSError: a folder or permission could not be set, or the move failed.
+    """
+    _prepare(folder.parent)
+    partial = _partial(folder)
+    head = _remote_head(git, folder, url)
+    got = _await_ready(git, name, url, partial, None, follow, before="", head=head)
+    if isinstance(got, Change):
+        return got
+    try:
+        partial.rename(folder)
+    except OSError:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    follow.heads.moved(url, got)
+    follow.heads.fresh.discard(url)
+    return Change(name, "downloaded", after=got)
 
 
 def _old(folder: Path) -> Path:
@@ -632,12 +767,17 @@ def _bring(  # ruff: ignore[too-many-arguments] - one repository: where, from wh
     follow: Follow | None = None,
     check: Callable[[Path], None] | None = None,
 ) -> Change:
-    """Download a repository when it is missing, else (with `follow`) move it to the newest."""
+    """Download a repository when it is missing, else (with `follow`) move it to the newest.
+
+    With `follow`, a repository a marketplace update newly named is downloaded only after its wait.
+    """
     try:
         if folder.exists() or folder.is_symlink():
             if follow is None:
                 return Change(name, "current", after=git.head(folder)[0])
             return _refresh(git, name, folder, url, check, follow)
+        if follow is not None and url in follow.heads.fresh:
+            return _first(git, name, folder, url, follow)
         return Change(name, "downloaded", after=_clone(git, url, folder, check))
     except (PluginError, OSError) as error:
         return Change(name, "failed", error=plugins.tidy(str(error), 200))
@@ -703,6 +843,8 @@ def sync(  # ruff: ignore[too-many-arguments] - the settings, where, how to run 
             changes.append(change)
             if not change.repeat:
                 audit.record("plugin", **change.audit())
+            if follow is not None:
+                _save_heads(root, follow.heads)  # a source named by an update is not forgotten
         if follow is not None:
             follow.heads.keep_only(urls)
             _save_heads(root, follow.heads)
@@ -874,18 +1016,25 @@ class _Waiting:
 def _compare(git: Git, folder: Path, url: str, before: str, head: str) -> _Waiting:
     """Return what the remote's `head` changes from the installed `before` in `folder`.
 
-    The commit is cloned beside the installed copy for the comparison and the clone is removed
-    again. A commit that does not build on the installed one, or a Git failure, raises
-    `PluginError`.
+    With nothing installed (`before` empty) every file is a change. The commit is cloned beside
+    the installed copy for the comparison and the clone is removed again.
+
+    Raises:
+        PluginError: the commit is not on the branch or does not build on the installed one, or
+            Git failed.
     """
     partial = _partial(folder)
     try:
-        _download(git, url, partial, None, head)
-        _builds_on(git, partial, folder, before, head)
+        fetched = _download(git, url, partial, None, (head,))
+        if not fetched.commit:
+            raise PluginError(fetched.dropped[0][1])
+        base = before or _EMPTY_TREE[len(head)]
+        if before:
+            _builds_on(git, partial, folder, before, head)
         return _Waiting(
             _changed(git, folder, partial, before, head),
-            text_diff(git, partial, before, head, plugins.SKILL_PATHSPEC),
-            text_diff(git, partial, before, head, "/".join(plugins.MARKETPLACE_FILE)),
+            text_diff(git, partial, base, head, plugins.SKILL_PATHSPEC),
+            text_diff(git, partial, base, head, "/".join(plugins.MARKETPLACE_FILE)),
         )
     finally:
         shutil.rmtree(partial, ignore_errors=True)
@@ -915,7 +1064,7 @@ def _review_one(  # ruff: ignore[too-many-arguments] - one repository: what it i
     read as instructions, and what it says is only shown. A comparison that fails is a row with an
     `error` and accepts nothing.
     """
-    before = git.head(folder)[0]
+    before = git.head(folder)[0] if folder.is_dir() else ""
     row: dict[str, Any] = {"name": name, "installed": before, "state": "current"}
     now = follow.clock()
     try:
@@ -964,7 +1113,7 @@ def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, 
 
     Each row has the repository's `name`, its `state` (`current`, `held` or `failed`) and, when a
     commit waits, its skill text changes, the changes to its marketplace file and the names of the
-    files that changed. With `accept`, the first 12 or more characters of the commit the owner
+    files that changed. With `accept`, the first 32 or more characters of the commit the owner
     read about, and the name of one repository, the next update takes that commit at once; a row
     whose commit is another, or whose changes were too long to show, is `refused` instead.
     Nothing is changed otherwise.
@@ -978,7 +1127,10 @@ def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, 
         msg = "--accept needs the name of one repository"
         raise UsageError(msg)
     if accept and not _PREFIX.fullmatch(accept):
-        msg = "--accept takes the first 12 or more characters of the commit that review shows"
+        msg = (
+            "--accept takes the first 32 or more characters of the commit that review shows "
+            "(the full id is shown)"
+        )
         raise UsageError(msg)
     git = Git(launch)
     root = plugins.plugins_root(cfg.data_dir)
@@ -991,7 +1143,7 @@ def review(  # ruff: ignore[too-many-arguments] - the settings, how to run Git, 
         known: list[str] = []
         for name, folder, url, _market in _wanted(cfg.plugins, root):
             known.append(name)
-            if (only is None or only == name) and folder.is_dir():
+            if (only is None or only == name) and (folder.is_dir() or url in follow.heads.fresh):
                 row = _review_one(git, name, folder, url, follow, accept=accept)
                 rows.append(row)
                 if row.get("accepted"):
@@ -1017,7 +1169,7 @@ def _print_changes(label: str, text: str) -> None:
 
 def _show(row: dict[str, Any]) -> None:
     """Print one review row for a person."""
-    installed = row["installed"][:12]
+    installed = row["installed"][:12] or "nothing downloaded"
     match row["state"]:
         case "current":
             print(f"{row['name']}: nothing waits, it is at {installed}")
@@ -1035,7 +1187,7 @@ def _show(row: dict[str, Any]) -> None:
             )
             if row["new_sources"]:
                 print(f"  its marketplace now names: {', '.join(row['new_sources'])}")
-                print("  (a repository it names is downloaded without a wait once it is in use)")
+                print("  (a repository it names waits like an update before it is downloaded)")
             if row["market_diff"]:
                 _print_changes("  marketplace file changes:", row["market_diff"])
             _print_changes(
@@ -1049,7 +1201,7 @@ def _show(row: dict[str, Any]) -> None:
                 print(f"  not accepted: {row['refused']}", file=sys.stderr)
             elif not row["diff_cut"]:
                 print(
-                    f"  `jarvis plugins review {row['name']} --accept {row['waiting'][:12]}` "
+                    f"  `jarvis plugins review {row['name']} --accept {row['waiting']}` "
                     "takes it at the next update"
                 )
 

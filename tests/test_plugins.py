@@ -715,7 +715,7 @@ class FakeGit:
         self.history: dict[str, list[str]] = {}
         self.dates: dict[str, str] = {}  # the date a commit claims, by commit
         self.snapshots: dict[tuple[str, str], dict[str, str]] = {}
-        self.beyond_depth: set[str] = set()  # commits further back than a clone reaches
+        self.merge_base_fails: set[str] = set()  # commits `merge-base` cannot answer for
         self.calls: list[tuple[tuple[str, ...], dict[str, str]]] = []
         self.fail: set[str] = set()
         self.rewritten: set[str] = set()
@@ -762,16 +762,37 @@ class FakeGit:
         if words[0] == "log":
             out = f"{known} {self.dates.get(known, '2026-11-25T10:00:00+00:00')}"
         elif words[0] == "rev-parse":
-            out = known if words[-1] == "HEAD" else self.commits[url]
+            out = self.rev_parse(held, url, words, known)
         elif words[0] == "merge-base":
-            code = int(
-                words[-2] not in self.history[url]
-                or words[-2] in self.beyond_depth
-                or url in self.rewritten
-            )
+            code = self.merge_base(held, url, words[-2])
         else:
             return self.answer_more(args, words, cwd, url)
         return self.done(args, out, code)
+
+    def rev_parse(self, held: Path, url: str, words: tuple[str, ...], known: str) -> str:
+        if "--is-shallow-repository" in words:
+            return "true" if self.depth(held) <= self.tip_index(held, url) else "false"
+        return known if words[-1] == "HEAD" else self.commits[url]
+
+    @staticmethod
+    def depth(held: Path) -> int:
+        return int((held / "depth").read_text(encoding="utf-8"))
+
+    def tip_index(self, held: Path, url: str) -> int:
+        return self.history[url].index((held / "tip").read_text(encoding="utf-8"))
+
+    def reaches(self, held: Path, url: str, commit: str) -> bool:
+        """Whether the clone's history, as deep as it is, holds `commit`."""
+        if commit not in self.history[url]:
+            return False
+        return 0 <= self.tip_index(held, url) - self.history[url].index(commit) < self.depth(held)
+
+    def merge_base(self, held: Path, url: str, commit: str) -> int:
+        if not self.reaches(held, url, commit):
+            return 128  # no such commit in what was fetched
+        if commit in self.merge_base_fails:
+            return 128
+        return int(url in self.rewritten)
 
     def answer_more(
         self, args: tuple[str, ...], words: tuple[str, ...], cwd: Path, url: str
@@ -782,7 +803,12 @@ class FakeGit:
             AssertionError: a command no test expects.
         """
         out, code = "", 0
-        if words[0] == "checkout":
+        held = cwd / ".git"
+        if words[0] == "cat-file":
+            code = int(not self.reaches(held, url, words[-1]))
+        elif words[0] == "fetch":
+            write(held, {"depth": str(self.depth(held) + int(words[words.index("--deepen") + 1]))})
+        elif words[0] == "checkout":
             self.check_out(cwd, url, words[-2])
         elif words[0] == "diff":
             out = self.fake_diff(url, words)
@@ -806,7 +832,8 @@ class FakeGit:
         """Answer `git diff` between two commits: the changed names, or the skill files' text."""
         names_only = "--name-only" in words
         before_at, after_at = (-3, -2) if names_only else (-4, -3)
-        old, new = self.snapshots[url, words[before_at]], self.snapshots[url, words[after_at]]
+        old = self.snapshots.get((url, words[before_at]), {})  # the empty tree has no files
+        new = self.snapshots[url, words[after_at]]
         changed = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
         if names_only:
             return "\0".join(changed)
@@ -829,7 +856,16 @@ class FakeGit:
             return self.done(args, "fatal: unable to access", 128)
         where = Path(destination)
         write(where, self.repos[url])
-        write(where, {".git/commit": self.commits[url], ".git/url": url})
+        depth = args[args.index("--depth") + 1]
+        write(
+            where,
+            {
+                ".git/commit": self.commits[url],
+                ".git/tip": self.commits[url],
+                ".git/url": url,
+                ".git/depth": depth,
+            },
+        )
         return self.done(args, "")
 
     @staticmethod
@@ -1841,7 +1877,7 @@ def accept(
         git,
         AuditLog(paths.audit_file()),
         only=only,
-        accept=commit[:12],
+        accept=commit[:32],
         clock=clock,
     )
 
@@ -1981,23 +2017,61 @@ def test_a_remote_that_goes_back_to_the_installed_commit_leaves_nothing_waiting(
     assert update(git, data, waiting).action == "held"
 
 
-def test_a_commit_further_back_than_the_clone_reaches_is_dropped_and_not_used(
+def busy(git: FakeGit, commits: int) -> None:
+    """Give the repository `commits` more commits, none of them one a test installs."""
+    git.history[URL].extend(f"{n:040x}" for n in range(commits))
+
+
+def test_a_ready_commit_further_back_than_the_first_fetch_is_found_by_deepening(
     git: FakeGit, data: Path, waiting: Clock
 ) -> None:
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
-    waiting.days = 3
-    git.publish(URL, market_files(), C)
-    update(git, data, waiting)
-    git.beyond_depth.add(B)  # a busy repository: B cannot be shown to be on the branch
-    waiting.days = 8
+    busy(git, 110)  # a busy repository: B is now over a hundred commits back
+    git.publish(URL, market_files(NEW, NEWER), C)
+    waiting.days = WAIT
 
     change = update(git, data, waiting)
 
-    assert (change.action, change.after) == ("held", C)
+    assert (change.action, change.after) == ("updated", B)
+    asked = [c[1 + len(pluginsync.SAFE) :] for c, _ in git.calls]
+    assert any(w[:2] == ("fetch", "--deepen") for w in asked)
+
+
+def test_a_commit_beyond_the_deepest_fetch_is_neither_used_nor_forgotten(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    busy(git, pluginsync.MAX_DEPTH + 10)
+    git.publish(URL, market_files(NEW, NEWER), C)
+    waiting.days = WAIT
+
+    change = update(git, data, waiting)
+
+    assert change.action == "failed"
+    assert f"further back than {pluginsync.MAX_DEPTH} commits" in change.error
     assert installed_commit(data) == A
-    assert (audit_rows()[-2]["result"], audit_rows()[-2]["after"]) == ("dropped", B)
+    assert B in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+    assert "dropped" not in [r["result"] for r in audit_rows()]
     assert list(folder(data).parent.iterdir()) == [folder(data)]
+
+
+def test_a_merge_base_that_fails_for_another_reason_is_an_error_not_a_drop(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    git.publish(URL, market_files(NEW), B)
+    update(git, data, waiting)
+    git.publish(URL, market_files(NEW, NEWER), C)
+    git.merge_base_fails.add(B)
+    waiting.days = WAIT
+
+    change = update(git, data, waiting)
+
+    assert change.action == "failed"
+    assert "merge-base" in change.error
+    assert B in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+    assert "dropped" not in [r["result"] for r in audit_rows()]
 
 
 def test_a_commit_that_was_force_pushed_away_is_never_installed(
@@ -2016,7 +2090,7 @@ def test_a_commit_that_was_force_pushed_away_is_never_installed(
     assert {s.name for s in plugins.load(settings(), data).skills} == {"tidy:style"}
     dropped = audit_rows()[-2]
     assert (dropped["result"], dropped["after"]) == ("dropped", B)
-    assert "not on the branch" in str(dropped["error"])
+    assert "pushed away" in str(dropped["error"])
     waiting.days = 8 + WAIT
     assert (update(git, data, waiting).action, installed_commit(data)) == ("updated", C)
 
@@ -2034,11 +2108,13 @@ def test_when_the_newest_ready_commit_is_gone_the_next_older_ready_one_is_used(
     git.publish(URL, market_files(NEW, NEWER, ("README.md", "d")), "d" * 40)
     update(git, data, waiting)
     waiting.days = 9  # B and C are ready, D is not
+    git.calls.clear()
 
     change = update(git, data, waiting)
 
     assert (change.action, change.after) == ("updated", B)
     assert [r["result"] for r in audit_rows()][-2:] == ["dropped", "updated"]
+    assert sum("clone" in c for c, _ in git.calls) == 1  # both were tried against one clone
 
 
 def test_a_remote_that_names_no_commit_fails_without_downloading(
@@ -2366,11 +2442,11 @@ def test_the_review_command_prints_the_changes_and_accept_takes_them(
     assert "2 files changed, 1 of them skills; others (never read or run): README.md" in out
     assert "    +  New." in out
     assert "readme text" not in out
-    assert f"`jarvis plugins review acme/market --accept {B[:12]}`" in out
+    assert f"`jarvis plugins review acme/market --accept {B}`" in out
     assert cli.main(["plugins", "update"]) == 0
     assert "held until" in capsys.readouterr().out
 
-    assert cli.main(["plugins", "review", "acme/market", "--accept", B[:12]]) == 0
+    assert cli.main(["plugins", "review", "acme/market", "--accept", B[:32]]) == 0
     assert "accepted: the next `jarvis plugins update` takes it" in capsys.readouterr().out
     assert cli.main(["plugins", "update"]) == 0
     assert f"{A[:12]} → {B[:12]}" in capsys.readouterr().out
@@ -2398,7 +2474,7 @@ def test_accept_belongs_to_review_and_a_review_needs_an_enabled_plugin(
     cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings()))
-    assert cli.main(["plugins", "update", "--accept", B[:12]]) == 2
+    assert cli.main(["plugins", "update", "--accept", B[:32]]) == 2
     assert "--accept belongs to `jarvis plugins review`" in capsys.readouterr().err
 
     config.save(Config(data_dir=data))
@@ -2462,8 +2538,8 @@ def test_an_acceptance_needs_one_repository_and_a_long_enough_commit(
         accept(git, data, waiting, B, only=None)
 
     cfg = Config(data_dir=data, plugins=settings(cooldown_days=WAIT))
-    for short in ("b" * 11, "xyz", "B" * 12, "b" * 65):
-        with pytest.raises(pluginsync.PluginError, match="first 12 or more characters"):
+    for short in ("b" * 12, "b" * 31, "xyz", "B" * 32, "b" * 65):
+        with pytest.raises(pluginsync.PluginError, match="first 32 or more characters"):
             pluginsync.review(
                 cfg, git, AuditLog(paths.audit_file()), only="acme/market", accept=short
             )
@@ -2568,3 +2644,110 @@ def test_what_looks_like_blank_space_is_not_passed_on_as_blank() -> None:
     sneaky = "a\u3164b\u2800c\ufe0fd\U000e0100e\u200bf"
 
     assert pluginsync.shown(sneaky) == "a?b?c?d?e?f"
+
+
+# --- a source a marketplace update newly names waits like an update ------------------------------
+
+D = "d" * 40
+BOTH = ["tidy@market", "far@market"]
+FAR_FILES = {"skills/deep/SKILL.md": skill_text("deep", "Deep.", "# deep\n\nGo deeper.\n")}
+
+
+def repointed_market(git: FakeGit, data: Path, clock: Clock) -> None:
+    """`far@market` is enabled; an accepted marketplace update comes to name its repository."""
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    run_sync(git, data, update=False, clock=clock, enabled=BOTH)  # the marketplace alone
+    git.publish(URL, repointed(), B)
+    run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=WAIT)
+    accept(git, data, clock, B)
+
+
+def sync_both(git: FakeGit, data: Path, clock: Clock) -> list[pluginsync.Change]:
+    return run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=WAIT)
+
+
+def test_a_source_the_marketplace_update_newly_names_is_held_for_its_own_wait(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    repointed_market(git, data, waiting)
+
+    market, far = sync_both(git, data, waiting)
+
+    assert (market.action, far.action, far.name) == ("updated", "held", "far@market")
+    assert far.line().startswith("far@market: first download of " + D[:12])
+    assert not own_folder(data).exists()  # nothing of it was downloaded
+    assert not any(c[1 + len(pluginsync.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
+    assert {s.name for s in plugins.load(settings(enabled=BOTH), data).skills} == {"tidy:style"}
+    row = audit_rows()[-1]
+    assert (row["name"], row["result"], row["before"], row["after"]) == (
+        "far@market",
+        "held",
+        "",
+        D,
+    )
+    waiting.days = WAIT - 0.5
+    assert sync_both(git, data, waiting)[1].action == "held"
+    waiting.days = WAIT
+    (_, far) = sync_both(git, data, waiting)
+    assert (far.action, far.after) == ("downloaded", D)
+    assert "far:deep" in {s.name for s in plugins.load(settings(enabled=BOTH), data).skills}
+
+
+def test_the_review_shows_the_skill_text_of_a_source_that_is_not_downloaded_yet(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    repointed_market(git, data, waiting)
+    sync_both(git, data, waiting)
+    cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
+
+    (row,) = pluginsync.review(
+        cfg, git, AuditLog(paths.audit_file()), only="far@market", clock=waiting
+    )
+
+    assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
+    assert row["skill_files"] == ["skills/deep/SKILL.md"]
+    assert "+Go deeper." in str(row["diff"])
+    assert not own_folder(data).exists()
+
+
+def test_a_source_that_was_accepted_after_review_is_downloaded_at_once(
+    git: FakeGit, data: Path, waiting: Clock
+) -> None:
+    repointed_market(git, data, waiting)
+    sync_both(git, data, waiting)
+    cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
+
+    (row,) = pluginsync.review(
+        cfg, git, AuditLog(paths.audit_file()), only="far@market", accept=D[:32], clock=waiting
+    )
+    (_, far) = sync_both(git, data, waiting)
+
+    assert row["accepted"] is True
+    assert (far.action, far.after) == ("downloaded", D)
+
+
+def test_a_first_install_of_a_source_is_not_held(git: FakeGit, data: Path, clock: Clock) -> None:
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), A)  # the marketplace names it from the start
+
+    changes = run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=30)
+
+    assert [(c.name, c.action) for c in changes] == [
+        ("acme/market", "downloaded"),
+        ("far@market", "downloaded"),
+    ]
+
+
+def test_a_source_the_owner_enables_later_is_not_held_when_nothing_was_repointed(
+    git: FakeGit, data: Path, clock: Clock
+) -> None:
+    git.publish(ELSEWHERE, FAR_FILES, D)
+    git.publish(URL, repointed(), A)
+    run_sync(git, data, update=False, clock=clock)  # the marketplace, with only `tidy` enabled
+
+    changes = run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=WAIT)
+
+    assert [(c.name, c.action) for c in changes] == [
+        ("acme/market", "current"),
+        ("far@market", "downloaded"),
+    ]

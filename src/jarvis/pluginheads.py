@@ -98,6 +98,9 @@ class Heads:
     # What the last update said about a held repository (its newest commit and when one may be
     # used), so a poll that finds the same thing is not audited again.
     held: dict[str, tuple[str, float]] = field(default_factory=dict[str, tuple[str, float]])
+    # Plugin repositories an updated marketplace named that it did not before, not yet downloaded:
+    # their first download waits like an update.
+    fresh: set[str] = field(default_factory=set[str])
     changed: bool = False
 
     @classmethod
@@ -111,6 +114,12 @@ class Heads:
         if not isinstance(table, dict) or len(cast("dict[str, Any]", table)) > MAX_URLS:
             return cls()
         heads = cls()
+        fresh = cast("dict[str, Any]", raw).get("fresh", [])
+        if not isinstance(fresh, list) or not all(
+            isinstance(url, str) and len(url) <= MAX_ADDRESS for url in cast("list[object]", fresh)
+        ):
+            return cls()
+        heads.fresh = set(cast("list[str]", fresh)[:MAX_URLS])
         for url, row in cast("dict[object, object]", table).items():
             if not isinstance(url, str) or len(url) > MAX_ADDRESS or not _fill(heads, url, row):
                 return cls()
@@ -127,7 +136,7 @@ class Heads:
             if url in self.held:
                 row["held"] = list(self.held[url])
             urls[url] = row
-        return json.dumps({"urls": urls}, indent=1) + "\n"
+        return json.dumps({"urls": urls, "fresh": sorted(self.fresh)}, indent=1) + "\n"
 
     def see(self, url: str, commit: str, now: float) -> None:
         """Record `commit` as seen at `now`; one seen before keeps its first time.
@@ -161,19 +170,24 @@ class Heads:
             del rows[:-MAX_PER_URL]
             self.changed = True
 
-    def choose(self, url: str, installed: str, now: float, wait_s: float) -> tuple[str, float]:
-        """Return the commit to move to, or `("", when)`: the next time one will be allowed.
+    def ready(self, url: str, installed: str, now: float, wait_s: float) -> list[str]:
+        """Return the commits an update may move to, the newest seen first.
 
-        The commit is the newest head seen (by when it was first seen) that is not the installed
-        one and has either waited `wait_s` seconds or been accepted. A newer head seen later does
-        not delay an older one that has waited long enough.
+        They are the heads seen, other than the installed one, that have waited `wait_s` seconds
+        or were accepted. A newer head seen later does not delay an older one that has waited.
         """
-        pending = [(when, c) for c, when in self.seen.get(url, []) if c != installed]
         accepted = set(self.accepted.get(url, []))
-        ready = [(when, c) for when, c in pending if c in accepted or now - when >= wait_s]
-        if ready:
-            return max(ready)[1], 0.0
-        return "", min((when for when, _ in pending), default=now) + wait_s
+        found = [
+            (when, c)
+            for c, when in self.seen.get(url, [])
+            if c != installed and (c in accepted or now - when >= wait_s)
+        ]
+        return [c for _, c in sorted(found, reverse=True)]
+
+    def next_allowed(self, url: str, installed: str, now: float, wait_s: float) -> float:
+        """Return when the oldest head seen, other than the installed one, has waited enough."""
+        pending = [when for c, when in self.seen.get(url, []) if c != installed]
+        return min(pending, default=now) + wait_s
 
     def announce(self, url: str, commit: str, until: float) -> bool:
         """Note that `commit` is held until `until`; return whether that is news."""
@@ -209,6 +223,9 @@ class Heads:
         """Forget every repository not in `urls`."""
         for url in [url for url in self.seen if url not in urls]:
             self.clear(url)
+        if not self.fresh <= urls:
+            self.fresh &= urls
+            self.changed = True
 
 
 def load(root: Path) -> Heads:

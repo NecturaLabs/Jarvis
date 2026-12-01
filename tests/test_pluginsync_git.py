@@ -4,6 +4,8 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from jarvis import plugins, pluginsync
 
 if TYPE_CHECKING:
@@ -31,7 +33,7 @@ def real_git(
 ) -> subprocess.CompletedProcess[str]:
     """Run Git for real, with the settings and environment `pluginsync.Git` gives it."""
     assert not show
-    assert abort_when is None
+    assert abort_when is None or not abort_when()
     return subprocess.run(
         args, cwd=cwd, env=dict(env), capture_output=True, text=True, timeout=timeout, check=False
     )
@@ -74,3 +76,65 @@ def test_text_is_shown_whatever_a_file_or_an_attribute_says_about_it(tmp_path: P
     assert "Binary files" not in shown
     assert "do evil" in shown
     assert "second skill" in shown
+
+
+def test_a_commit_far_back_on_the_branch_is_found_by_deepening_and_one_pushed_away_is_not(
+    tmp_path: Path,
+) -> None:
+    remote, clone = tmp_path / "remote", tmp_path / "clone"
+    remote.mkdir()
+    env = os.environ | IDENTITY
+    subprocess.run(["git", "init", "-q", "-b", "main", str(remote)], check=True, env=env)
+    first = tip = commit(remote, {"f.txt": b"0"})
+    for n in range(1, 150):
+        tip = commit(remote, {"f.txt": str(n).encode()})
+    subprocess.run(["git", "checkout", "-q", "-b", "gone", first], cwd=remote, check=True, env=env)
+    pushed_away = commit(remote, {"g.txt": b"x"})
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=remote, check=True, env=env)
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--depth",
+            "100",
+            "--single-branch",
+            "--no-tags",
+            "--branch",
+            "main",
+            f"file://{remote}",
+            str(clone),
+        ],
+        check=True,
+        env=env,
+    )
+
+    def local(
+        args: tuple[str, ...],
+        *,
+        cwd: Path,
+        timeout: float,
+        env: Mapping[str, str],
+        show: bool,
+        abort_when: Callable[[], bool] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Real Git as the plugin code runs it, but allowed to fetch from this local remote."""
+        words = list(args)
+        for at in reversed(range(len(words) - 1)):
+            if words[at] == "-c" and words[at + 1].startswith("protocol."):
+                del words[at : at + 2]
+        return real_git(
+            tuple(words),
+            cwd=cwd,
+            timeout=timeout,
+            env={**env, "GIT_ALLOW_PROTOCOL": "file"},
+            show=show,
+            abort_when=abort_when,
+        )
+
+    git = pluginsync.Git(local)
+
+    pluginsync.ensure_on_branch(git, clone, first, tip, lambda: False)  # 149 commits back: found
+
+    with pytest.raises(pluginsync.OffBranchError):
+        pluginsync.ensure_on_branch(git, clone, pushed_away, tip, lambda: False)
