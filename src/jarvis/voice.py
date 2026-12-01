@@ -561,19 +561,19 @@ class EarlyTranscript:
         self._transcribe = transcribe
         self._min_speech_s = 0.0
         self._lock = threading.Lock()
-        self._last = 0  # the frames heard at the capture's last pause
-        self._run: tuple[int, threading.Thread, list[str | AudioError]] | None = None
+        self._last: object | None = None  # the capture's last pause, told apart by identity
+        self._run: tuple[object, threading.Thread, list[str | AudioError]] | None = None
         self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
 
     def begin(self, min_speech_s: float) -> None:
         """Start a capture whose request needs at least `min_speech_s` of speech."""
         with self._lock:
-            self._min_speech_s, self._last = min_speech_s, 0
+            self._min_speech_s, self._last = min_speech_s, None
 
     def pause(self, samples: NDArray[np.int16], speech_s: float) -> None:
         """Start transcribing `samples`, the speech so far, unless one runs or it is too short."""
         with self._lock:
-            self._last = len(samples)
+            self._last = pause = object()
             running = self._run is not None and self._run[1].is_alive()
             if running or speech_s < self._min_speech_s:
                 return
@@ -581,7 +581,7 @@ class EarlyTranscript:
             thread = threading.Thread(
                 target=self._work, args=(samples, out), name="jarvis-stt-early", daemon=True
             )
-            self._run = (len(samples), thread, out)
+            self._run = (pause, thread, out)
             thread.start()
 
     def _work(self, samples: NDArray[np.int16], out: list[str | AudioError]) -> None:
@@ -596,9 +596,9 @@ class EarlyTranscript:
             run = self._run
             ended = heard.reason == END_OF_SPEECH and heard.samples is not None
             self._ready = (
-                heard.samples if ended and run is not None and run[0] == self._last else None
+                heard.samples if ended and run is not None and run[0] is self._last else None
             )
-            self._last = 0
+            self._last = None
 
     def take(self, samples: NDArray[np.int16]) -> str | None:
         """Return the early transcript of `samples`, waiting for it; None when there is none.

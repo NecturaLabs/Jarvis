@@ -6111,3 +6111,24 @@ def test_a_pause_after_too_little_speech_for_the_request_is_not_transcribed_earl
 
     assert early.take(request) is None
     assert calls == []
+
+
+def test_an_early_run_from_a_dropped_capture_is_never_used_for_the_next_one() -> None:
+    release = threading.Event()
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        release.wait(WAIT_S)
+        return "what the dropped capture said"
+
+    early = voice.EarlyTranscript(transcribe)
+    dropped = np.concatenate([SPEECH] * 3)
+    early.begin(0.0)
+    early.pause(dropped, 0.3)  # still running when that capture is dropped (dictation took it)
+    early.settle(voice.Utterance(None, "stream ended"))
+    request = np.concatenate([SPEECH] * 3)  # the next request pauses at the same length
+    early.begin(0.0)
+    early.pause(request, 0.3)  # one is running: not started
+    early.settle(voice.Utterance(request, voice.END_OF_SPEECH, 0.3))
+    release.set()
+
+    assert early.take(request) is None
