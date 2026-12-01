@@ -54,6 +54,18 @@ def verdict(command: str) -> tuple[Verdict, str]:
     return "silent", output["updatedInput"]["command"]
 
 
+def test_a_denial_names_only_the_variables_the_guard_checks() -> None:
+    _, reason = verdict("XDG_CONFIG_HOME=/scratch-root/c jarvis run")
+    assert "XDG_STATE_HOME" in reason
+    assert "XDG_DATA_HOME" not in reason
+
+
+def test_a_quoted_payload_is_scanned_for_a_sandbox_and_gets_the_silent_prefix() -> None:
+    command = f'bash -c "{SANDBOX} jarvis ask hi"'
+    assert verdict(command) == ("silent", SILENT + command)
+    assert verdict('bash -c "jarvis ask hi"')[0] == "deny"
+
+
 def test_the_guard_needs_jq() -> None:
     assert shutil.which("jq") is not None, "agent-guard.sh reads and writes JSON with jq"
 
@@ -66,6 +78,14 @@ DENIED = {
         "cd /x && pkill -f strata",
         "pgrep -f strata | xargs kill",
         "kill $(pgrep -f jarvis)",
+        "timeout 10 pkill jarvis",
+        "nice -n 5 killall x",
+        "env FOO=1 pkill x",
+        "nohup pkill -f x &",
+        "command pkill x",
+        'bash -c "pkill jarvis"',
+        "sh -c 'killall x'",
+        "eval 'killall x'",
     ],
     "explicit paths": [
         "git add -A",
@@ -73,6 +93,10 @@ DENIED = {
         "git add --all",
         "git -C /x add -A && git commit -m x",
         "git add src/a.py .",
+        'git add "."',
+        "git add '-A'",
+        "stdbuf -oL git add -A",
+        'bash -c "git add -A && git commit -m x"',
     ],
     "by path": [
         "git clean -fd",
@@ -80,12 +104,22 @@ DENIED = {
         "git checkout .",
         "git checkout -- .",
     ],
-    "skip the hooks": ["git commit --no-verify -m x", "git push --no-verify"],
+    "skip the hooks": [
+        "git commit --no-verify -m x",
+        "git push --no-verify",
+        'bash -lc "git commit --no-verify -m x"',
+        "timeout 60 git push --no-verify",
+    ],
     "user units": [
         "uv run jarvis setup --enable",
         "jarvis start",
         ".venv/bin/jarvis restart",
         "XDG_CONFIG_HOME=/scratch-root/c jarvis stop",
+        "jarvis --config x restart",
+        "jarvis --agent restart",
+        "uv run jarvis --agent=1 setup",
+        'bash -c "jarvis start"',
+        "timeout 5 jarvis stop",
     ],
     "XDG_CONFIG_HOME": [
         "jarvis run",
@@ -127,6 +161,17 @@ def test_a_forbidden_command_is_denied_with_its_reason(command: str, reason: str
         "uv run jarvis status --json",
         "uv run pytest -q tests/test_cli.py",
         "uv run jarvis consent",
+        'bash -c "echo hello"',
+        "sh -c 'git status --short'",
+        "timeout 10 uv run pytest -q",
+        "env FOO=1 uv run pytest -q",
+        "nice -n 5 uv run pytest -q",
+        "git ls-files | xargs grep -n pkill",
+        'echo "git add -A"',
+        'git commit -m "$(cat <<\'EOF\'\nuse bash -c "git add -A" never\nEOF\n)"',
+        'bash -c "echo pkill is refused"',
+        "jarvis --agent doctor",
+        "jarvis --config x status",
     ],
 )
 def test_an_ordinary_command_passes_unchanged(command: str) -> None:
