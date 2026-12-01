@@ -1268,6 +1268,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The chat shows nothing for the reply of a request Jarvis answered in silence ("be quiet"), instead of a bullet
+  with nothing after it, in the remembered conversation and for a spoken request.
 - Reading a Reddit thread no longer fails as "the Reddit archive gave an error" when the archive is only busy.
   Arctic Shift limits how often it is read and answers 429; Jarvis now waits a moment once, then says how long
   it is busy for and asks it nothing more until then, and reads a thread's comments when only its post look-up

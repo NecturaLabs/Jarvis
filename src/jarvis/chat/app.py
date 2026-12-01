@@ -864,8 +864,9 @@ class ChatApp(App[None]):
                 else:
                     self._mount(Request(words, _when(turn.when)))
                     self._exchanges.append(("you", words))
-            self._mount(Reply(turn.reply))
-            self._exchanges.append(("jarvis", turn.reply))
+            if turn.reply:  # a turn that ended in silence (`stay_quiet`) has none
+                self._mount(Reply(turn.reply))
+                self._exchanges.append(("jarvis", turn.reply))
 
     @staticmethod
     def _labelled(label: str, text: str) -> Table:
@@ -955,17 +956,19 @@ class ChatApp(App[None]):
                 continue
             if self._chained(entry, shown):
                 continue
-            if shown.kind in {"you", "pc"}:
-                pc = shown.kind == "pc"  # the request itself says "PC audio"
-                self._mount(
-                    Request(shown.text, _joined("" if pc else shown.note, shown.time), pc=pc)
-                )
-                self._exchanges.append(("you", shown.text))
-            elif shown.kind == "jarvis":
-                self._mount(Reply(shown.text, self._worked_note(entry)))
-                self._exchanges.append(("jarvis", shown.text))
-            else:
-                self._mount(Entry(shown))
+            self._show_event(entry, shown)
+
+    def _show_event(self, entry: dict[str, object], shown: Shown) -> None:
+        """Add one event's own row: a request, a reply or anything else."""
+        if shown.kind in {"you", "pc"}:
+            pc = shown.kind == "pc"  # the request itself says "PC audio"
+            self._mount(Request(shown.text, _joined("" if pc else shown.note, shown.time), pc=pc))
+            self._exchanges.append(("you", shown.text))
+        elif shown.kind != "jarvis":
+            self._mount(Entry(shown))
+        elif shown.text:  # a request answered in silence (`stay_quiet`) has no reply to show
+            self._mount(Reply(shown.text, self._worked_note(entry)))
+            self._exchanges.append(("jarvis", shown.text))
 
     def _chained(self, entry: dict[str, object], shown: Shown) -> bool:
         """Fold a call into the chain of calls of its tool, or start one; True when it is shown.

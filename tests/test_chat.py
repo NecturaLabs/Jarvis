@@ -2443,6 +2443,37 @@ def test_an_earlier_conversation_is_shown_when_the_window_opens() -> None:
     _run(test, app)
 
 
+def test_a_remembered_turn_that_ended_in_silence_shows_no_empty_reply() -> None:
+    """Regression: a `stay_quiet` turn came back as a bullet with nothing after it."""
+    memory = Conversation(budget=1000)
+    memory.add(Turn("be quiet now", "", "stay quiet -> ok", "", 1.0))
+    app = _app(session=FakeSession(memory=memory))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: _has(app, "be quiet now"))
+        await pilot.pause(0.05)
+        assert not [w for w in _transcript(app) if isinstance(w, Reply)]
+        assert app._exchanges == [("you", "be quiet now")]  # pyright: ignore[reportPrivateUsage] - what /export would write
+
+    _run(test, app)
+
+
+def test_a_spoken_request_answered_in_silence_shows_no_empty_reply() -> None:
+    """Regression: the voice's `stay_quiet` reply was drawn as a bullet with nothing after it."""
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        spoken: dict[str, object] = {"via": "voice", "ts": "2026-11-21T10:00:00+00:00"}
+        tail.entries.append({"event": "request", "text": "be quiet now", **spoken})
+        tail.entries.append({"event": "reply", "text": "", "seconds": 0.4, **spoken})
+        await _until(pilot, lambda: _has(app, "be quiet now") and not tail.entries)
+        await pilot.pause(0.05)
+        assert not [w for w in _transcript(app) if isinstance(w, Reply)]
+
+    _run(test, app)
+
+
 def test_the_toolbar_shows_the_pcs_load_and_the_context() -> None:
     gib = 1024**3
 
