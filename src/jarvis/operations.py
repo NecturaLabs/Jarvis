@@ -387,6 +387,8 @@ class Operation:
     conversation, once, and again after the conversation is forgotten.
     `slow` marks an operation that usually takes more than a second (it waits on the web or a
     picture): a voice says what it is doing as it starts, rather than leave the owner in silence.
+    `in_parts` says how a call too long for one answer is sent as several ("one verse in each
+    call"), for an operation whose text has no `append`; "" when it cannot be split.
     """
 
     name: str
@@ -411,6 +413,7 @@ class Operation:
     unasked: Callable[[dict[str, Any]], str] | None = None
     first_note: str = ""
     slow: bool = False
+    in_parts: str = ""
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

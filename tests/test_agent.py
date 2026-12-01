@@ -2227,7 +2227,7 @@ def test_a_cut_call_that_cannot_be_split_is_held_to_the_tools_own_limit_when_sma
 
 def test_a_cut_call_of_a_tool_without_parts_is_told_only_to_send_less() -> None:
     model = ScriptedModel([_cut_write(), _say("Too long, sorry.")])
-    agent, _ = _agent(model, [Counter().op("write")])
+    agent, _ = _agent(model, [Counter().op("write")], limits=Limits(reply_tokens=400))
 
     agent.handle("build a game", NO_CONFIRM)
 
@@ -2238,6 +2238,19 @@ def test_a_cut_call_of_a_tool_without_parts_is_told_only_to_send_less() -> None:
     assert (
         "at most about 900 characters in all" in told
     )  # most of the 1200 an answer holds, not half
+
+
+def test_a_cut_call_of_a_tool_that_splits_its_own_way_is_told_to_send_parts() -> None:
+    song = replace(Counter().op("write"), in_parts="one verse in each call, sung in order")
+    model = ScriptedModel([_cut_write(), _say("Here it comes in verses.")])
+    agent, _ = _agent(model, [song], limits=Limits(reply_tokens=400))
+
+    agent.handle("sing me a long song", NO_CONFIRM)
+
+    told = model.seen[1][-1]["content"]
+    assert "Send it in parts: one verse in each call, sung in order" in told
+    assert "at most about 600 characters" in told  # half the 1200 an answer holds
+    assert "Make it shorter" not in told
 
 
 def test_a_second_cut_call_ends_the_request_with_a_clear_reply() -> None:

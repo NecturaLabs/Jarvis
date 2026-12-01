@@ -827,6 +827,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A spoken answer may be up to 1024 tokens (`agent.reply_tokens`, was 400), and a long song is sung in
+  verses, one `sing` call each, played in order. A `sing` call the cap cuts off is told to send the song in
+  verses, so Jarvis no longer gives up with "too long for one answer".
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

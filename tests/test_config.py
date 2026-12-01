@@ -114,7 +114,7 @@ def test_shipped_defaults_are_the_safe_ones() -> None:
     assert cfg.audio.confirm_blocks_on_pc_speech is True
     assert cfg.audio.pc_audio_cooldown_s == pytest.approx(5.0)
     assert not cfg.model.base_url
-    assert cfg.agent.reply_tokens == 400
+    assert cfg.agent.reply_tokens == 1024
     assert cfg.chat.reply_tokens == 2048
     assert cfg.chat.resume is True
 
@@ -122,7 +122,7 @@ def test_shipped_defaults_are_the_safe_ones() -> None:
 def test_a_saved_reply_cap_from_an_older_version_still_loads(tmp_path: Path) -> None:
     cfg = _load_text(tmp_path, "[model]\nmax_tokens = 200\n")
 
-    assert cfg.agent.reply_tokens == 400
+    assert cfg.agent.reply_tokens == 1024
 
 
 @pytest.mark.parametrize("section", ["agent", "chat"])
