@@ -1178,6 +1178,90 @@ def test_a_note_on_a_failure_follows_its_text() -> None:
     )
 
 
+ESSENTIALS = "Answer from the snippets when they do."
+
+
+def _introduced(origin: Origin = Origin.WEB, error: Exception | None = None) -> Operation:
+    return replace(
+        Counter().op("look", origin=origin, error=error, text="found it", side_effect=False),
+        first_note=ESSENTIALS,
+    )
+
+
+def _look(agent: Agent, model: ScriptedModel, query: str) -> str:
+    """Make one request that calls `look` and return what the model was handed for it."""
+    model.replies.extend([_call("look", {"q": query}), _say("Done.")])
+    agent.handle(f"look up {query}", NO_CONFIRM)
+    return str(next(m for m in reversed(model.seen[-1]) if m["role"] == "tool")["content"])
+
+
+def test_the_first_result_of_a_tool_carries_its_essentials_after_the_data_wrapper() -> None:
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced()])
+
+    assert _look(agent, model, "a") == f'<data origin="web">found it</data>\n{ESSENTIALS}'
+
+
+def test_the_essentials_come_once_per_conversation_not_with_every_call() -> None:
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced()])
+    _look(agent, model, "a")
+
+    assert _look(agent, model, "b") == '<data origin="web">found it</data>'
+    assert _look(agent, model, "c") == '<data origin="web">found it</data>'
+
+
+def test_a_new_conversation_gets_the_essentials_again() -> None:
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced()])
+    _look(agent, model, "a")
+
+    agent.forget()
+
+    assert _look(agent, model, "b").endswith(ESSENTIALS)
+
+
+def test_a_conversation_that_expired_gets_the_essentials_again() -> None:
+    clock = Clock()
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced()], clock=clock, limits=Limits(memory_idle_s=60.0))
+    _look(agent, model, "a")
+
+    clock.now += 61
+
+    assert _look(agent, model, "b").endswith(ESSENTIALS)
+
+
+def test_essentials_are_the_tools_own_words_even_after_trusted_text() -> None:
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced(Origin.TOOL_STATUS)])
+
+    assert _look(agent, model, "a") == f"found it\n{ESSENTIALS}"
+
+
+def test_a_failed_first_call_leaves_the_essentials_for_the_next() -> None:
+    model = ScriptedModel([])
+    broken, _ = _agent(model, [_introduced(error=OperationError("no luck"))])
+
+    assert ESSENTIALS not in _look(broken, model, "a")
+
+    model = ScriptedModel([])
+    agent, _ = _agent(model, [_introduced()])
+    assert ESSENTIALS in _look(agent, model, "a")
+
+
+def test_the_essentials_follow_a_note_of_the_result_itself() -> None:
+    noted = replace(_noted(Origin.WEB), first_note=ESSENTIALS)
+    model = ScriptedModel([_call("page"), _say("Here.")])
+    agent, _ = _agent(model, [noted])
+
+    agent.handle("read it", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == (
+        f'<data origin="web">first part</data>\n(More follows: page with part 2.)\n{ESSENTIALS}'
+    )
+
+
 def test_history_records_what_was_actually_done() -> None:
     model = ScriptedModel(
         [_call("pause"), _say("Paused."), _call("no_action"), _say("You're welcome.")]

@@ -382,6 +382,9 @@ class Operation:
     own class for the operation, and outside text in the conversation, still win over it.
     A call that runs on that reason gets it back in its arguments (`UNASKED_ARG`) for `prepare`
     and `run`, which must then do only what the reason said (a "new file" fails if one appeared).
+    `first_note` is Jarvis's own word on how to use the tool (the two lines of its skill that decide
+    a call): the agent adds it after the data wrapper of the tool's first successful result in a
+    conversation, once, and again after the conversation is forgotten.
     """
 
     name: str
@@ -404,6 +407,7 @@ class Operation:
     serious: Callable[[dict[str, Any]], str] | None = None
     offered: Callable[[], bool] | None = None
     unasked: Callable[[dict[str, Any]], str] | None = None
+    first_note: str = ""
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

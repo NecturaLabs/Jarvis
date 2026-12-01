@@ -1741,11 +1741,14 @@ class Agent:
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         self._styled, self._system_read, self._answering = "", "", threading.RLock()
-        self._forget_next = False  # forget the conversation once this request ends
-        self._fixed = tokens(system_prompt) + self._schemas
+        # Forget the conversation once this request ends, and what the prompt and tools take.
+        self._forget_next, self._fixed = False, tokens(system_prompt) + self._schemas
         # How many tokens the server counted for each estimated one (`_calibrate`), at least 1.
         self._ratio = 1.0
-        self._used: list[Registry] = [registry]  # every mode's operations this agent worked with
+        # Every mode's operations this agent worked with, and the tools whose `first_note` this
+        # conversation has had.
+        self._used: list[Registry] = [registry]
+        self._introduced: set[str] = set()
         # One conversation with the chat (`shared`) is a session: it has no idle reset (ADR 0035).
         self._memory = Conversation(
             self._memory_budget(),
@@ -1918,8 +1921,16 @@ class Agent:
         self._replace_shared()  # one conversation: the other channel forgets it too
         self._save_memory()
 
+    def _essentials(self, op: Operation | None, result: Result) -> str:
+        """Return the tool's own note on using it, the first time it works in this conversation."""
+        if op is None or not op.first_note or not result.ok or op.name in self._introduced:
+            return ""
+        self._introduced.add(op.name)
+        return op.first_note
+
     def _reset_operations(self) -> None:
         """Make the operations of every mode used forget what they kept from the conversation."""
+        self._introduced.clear()
         for registry in self._used:
             registry.reset()
 
@@ -3426,7 +3437,7 @@ class Agent:
             _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)
-        note = f"\n{result.note}" if result.note else ""
+        note = "".join(f"\n{line}" for line in (result.note, self._essentials(op, result)) if line)
         cap = max(0, self._limits.tool_text_chars - len(note))
         body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:

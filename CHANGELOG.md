@@ -1126,6 +1126,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The file tools, `web_search`, `reddit_search` and `pc_stats` add a short note of how to use them to their
+  first result in a conversation (once, after the data and outside the system prompt), since the model
+  rarely reads the skill that says it.
 - A tool call the reply cap cuts off, where the text cannot be sent in parts (a song, a command), is now told
   to make it shorter, not to send it in parts.
 - The lines that decide a call in the files, web-search and PC-stats skills (start a path with `~/`, list a

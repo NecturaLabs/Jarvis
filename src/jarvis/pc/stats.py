@@ -394,11 +394,18 @@ class StatsOps:
                 },
                 self.stats,
                 side_effect=False,
+                first_note=STATS_NOTE,
                 spoken_summary=lambda _a: "check the PC",
                 shortcuts=_STATS,
             )
         ]
 
+
+# What the tool says of itself the first time it works in a conversation (`first_note`).
+STATS_NOTE = (
+    "Answer the question asked, not the whole report, and call something a problem only when the "
+    "first line does."
+)
 
 # The disks by name in a verdict, which is also spoken: a voice would read "~" and "/" as signs.
 _DISK_WORDS = {"~": "the home disk", "/": "the root disk"}

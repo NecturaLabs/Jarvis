@@ -118,6 +118,12 @@ _COUNT = {
 }
 
 
+# What each search says of itself the first time it works in a conversation (`first_note`).
+SEARCH_NOTE = (
+    "When the snippets answer, stop there; otherwise web_read the page most likely to. Answer from "
+    "what you read and say where it came from."
+)
+REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
 _RESULT = {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS}
 
 
@@ -979,6 +985,7 @@ class WebOps:
                 },
                 self.web_search,
                 side_effect=False,
+                first_note=SEARCH_NOTE,
                 concurrent=True,
                 outbound=True,
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
@@ -1025,6 +1032,7 @@ class WebOps:
                 },
                 self.reddit_search,
                 side_effect=False,
+                first_note=REDDIT_NOTE,
                 concurrent=True,
                 outbound=True,
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
