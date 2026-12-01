@@ -60,6 +60,10 @@ class _Clip:
     outcome: WakeEnd | None = None  # None while the wake has not ended
 
 
+def _wait(event: threading.Event, seconds: float) -> bool:
+    return event.wait(seconds)
+
+
 class TappedMic:
     """A microphone whose frames the wake clips see too: what follows a wake is part of it."""
 
@@ -102,7 +106,10 @@ class TappedMic:
         if dictated or self._dictated:
             self._forget()
         self._dictated = dictated
-        self._clips.feed(frame)
+        if dictated:
+            self._clips.cut()
+        else:
+            self._clips.feed(frame)
 
     def drain(self) -> None:
         """Drop the frames captured so far, which no clip is given."""
@@ -114,11 +121,18 @@ class TappedMic:
 class WakeClips:
     """Holds each microphone wake until it has ended, then writes it to `folder`."""
 
-    def __init__(self, folder: Path, *, settle_s: float = SETTLE_S) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        *,
+        settle_s: float = SETTLE_S,
+        wait: Callable[[threading.Event, float], bool] = _wait,
+    ) -> None:
         """Keep clips in `folder`, each written `settle_s` after its wake ended."""
         super().__init__()
         self._folder = folder
         self._settle_s = settle_s
+        self._wait = wait
         self._lock = threading.Lock()
         self._clips: list[_Clip] = []  # not yet written, oldest first
         self._closing = threading.Event()
@@ -170,14 +184,18 @@ class WakeClips:
                     self._writer.submit(self._write, clip, due)
 
     def close(self) -> None:
-        """Write every clip held now, a wake not ended yet as cut off, and take no more."""
-        self.end("cut_off")
+        """Take no more wakes; write those settled, and drop the rest unwritten.
+
+        A wake not yet `settle_s` past its end may still be one PC audio is about to report.
+        """
         with self._lock:
             self._closing.set()
         self._writer.shutdown(wait=True)
 
     def _write(self, clip: _Clip, due: float) -> None:
-        self._closing.wait(max(0.0, due - time.monotonic()))
+        left = due - time.monotonic()
+        if left > 0 and self._wait(self._closing, left):
+            return  # closed before it settled: never written
         with self._lock:
             if clip not in self._clips:
                 return  # dropped meanwhile

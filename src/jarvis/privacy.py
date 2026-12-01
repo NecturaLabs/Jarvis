@@ -101,7 +101,14 @@ def _expire_files(files: Iterable[Path], cutoff: float) -> int:
 
 
 def _folder(path: Path) -> list[Path]:
-    """Return what is in the folder at `path`, nothing when it is not there."""
+    """Return what is in the folder at `path`, nothing when it is not there.
+
+    Nothing too when the folder, or one between it and the state folder, is a link: what a link
+    points at is not Jarvis's to delete.
+    """
+    state = paths.state_dir()
+    if any(part.is_symlink() for part in (path, path.parent) if part != state):
+        return []
     try:
         return list(path.iterdir())
     except OSError:

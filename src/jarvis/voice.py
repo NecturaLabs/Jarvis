@@ -1107,8 +1107,7 @@ class VoiceLoop:
                         heard, wake_at, time.perf_counter() - started, held_by=held_by
                     )
                     if self._barged_request is None:  # else `handle_wake` ends its clip
-                        none_said = isinstance(heard, Utterance)
-                        self._end_clip("no_request" if none_said else "cut_off", wake_at)
+                        self._end_held_clip(heard, wake_at)
         finally:  # the agent goes on now, and sees the request to stop if there is one
             if self._barged_request is not None or heard is None:
                 self._speaker.hush()
@@ -1118,6 +1117,13 @@ class VoiceLoop:
                 log.info("%s without a request (%s): going on", what, why)
                 self._speaker.resume()
         return self._barged_request is not None
+
+    def _end_held_clip(self, heard: Utterance | Literal["failed"] | None, wake_at: float) -> None:
+        """End the clip of a wake whose held speech brought no request."""
+        if heard is None:  # dictation took what was said: its audio is dictation
+            self._drop_clip(wake_at)
+        else:
+            self._end_clip("no_request" if isinstance(heard, Utterance) else "cut_off", wake_at)
 
     def _take_held_request(
         self,
@@ -1874,6 +1880,8 @@ class VoiceLoop:
             self._note_dictation_ignored(
                 "a request being captured", reason="dictation started mid-request"
             )
+            if self._mic_wake is not None:  # what its clip holds may be dictation
+                self._drop_clip(self._mic_wake.at)
             return None
         if slept[0]:
             log.info("the PC slept after the wake word; dropping the request and listening afresh")
@@ -1897,7 +1905,7 @@ class VoiceLoop:
         mic = self._mic_wake
         if mic is not None and _same_wake(mic.at, wake_at):
             mic.echoed = True
-        if self._clips is not None:  # nothing PC audio heard is kept
+        if self._clips is not None:  # a wake PC audio heard too is not kept
             self._clips.drop(functools.partial(_same_wake, wake_at))
 
     def _keep_clip(self, wake_at: float) -> None:
@@ -1914,7 +1922,12 @@ class VoiceLoop:
         clips.heard(wake_at, detection)
         # Asked once it is held: a PC wake noted after this drops it itself (`_note_pc_wake`).
         if self._heard_on_pc(wake_at):
-            clips.drop(lambda at: at == wake_at)
+            self._drop_clip(wake_at)
+
+    def _drop_clip(self, wake_at: float) -> None:
+        """Forget, unwritten, the clip of the wake at `wake_at`."""
+        if self._clips is not None:
+            self._clips.drop(lambda at: at == wake_at)
 
     def _forget_wake_audio(self) -> None:
         """Drop the audio the detector kept, so that it leads no later wake's clip."""

@@ -48,11 +48,12 @@ has both keys.
 Audio is held in memory. Each request is written to a private temporary file for Voxtype to transcribe and
 deleted straight after. Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
 clears that queue.
-Wake clips are the exception you choose: `audio.keep_wake_clips` is off by default, and on, it saves the
-microphone audio around each wake. It never records the PC-audio stream, and it drops a wake that PC audio
-heard too, as well as a wake in the follow-up window or at the confirm key while PC audio held speech. What
-your speakers play still reaches the microphone, and with `listen_to_pc` off Jarvis cannot tell it from your
-voice.
+Wake clips are the exception you choose: `audio.keep_wake_clips` is off by default, and on, it saves what the
+microphone heard in about the 3 s before and the second after each wake. That includes whatever your speakers
+played then and the microphone picked up, other people's voices in a call among it, also with `listen_to_pc`
+on: turn it on only if you accept that. No clip takes audio from the PC-audio stream, and Jarvis drops a wake
+its PC wake word heard too, one in the follow-up window or at the confirm key while PC audio held speech, and
+one that dictation takes. A wake not yet 2 s past its end when Jarvis stops is not written.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
 `audio.pc_audio_recall_s` set (0, off, by default), the last that many seconds of PC audio (60 at most) are

@@ -43,12 +43,17 @@ model is a later decision.
   request is `answered`.
 - **Where.** `~/.local/state/jarvis/wake-clips/` (`paths.wake_clips_dir`), 0700 with files 0600, the newest 200.
   Expired with `privacy.keep_days`, listed and deleted by `jarvis forget --everything`.
-- **Never kept.** The PC-audio stream; a wake PC audio heard too; a wake in the follow-up window or at the
-  confirm key while PC audio held speech, since the PC wake word is not listened for then; a wake said while
-  the owner dictates; a wake ignored while Jarvis is idle at the lock screen (one dropped at the lock screen
-  after a reply is kept as `cut_off`); a wake the Azure model heard, which has no score.
-- **Writing** (`wakeclips.WakeClips`) is on a thread of its own, two seconds after the wake ended; a failure is
-  logged and the voice loop goes on.
+- **What it records besides you.** A clip is microphone audio. Whatever the speakers play that the microphone
+  picks up in about the 3 s before and the second after a wake is saved, a call's voices among it, also with
+  `listen_to_pc` on. Accepting that is the owner's decision when turning the setting on.
+- **Not kept.** Audio taken from the PC-audio stream; a wake the PC wake word heard too; a wake in the
+  follow-up window or at the confirm key while PC audio held speech, since the PC wake word is not listened for
+  then; a wake said while the owner dictates or whose request dictation takes; a wake ignored while Jarvis is
+  idle at the lock screen (one dropped at the lock screen after a reply is kept as `cut_off`); a wake the Azure
+  model heard, which has no score. The audio before a wake never reaches back past the follow-up window, a
+  point where the microphone was drained or failed, or dictation.
+- **Writing** (`wakeclips.WakeClips`) is on a thread of its own, two seconds after the wake ended; a wake not
+  that far past its end when Jarvis stops is dropped. A failure is logged and the voice loop goes on.
 
 Jarvis does not send, play or train on the clips by itself.
 

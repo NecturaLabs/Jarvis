@@ -324,6 +324,23 @@ def test_wake_clips_expire_with_the_other_kept_files() -> None:
     assert all(path.exists() for path in new)
 
 
+@pytest.mark.parametrize("kind", ["wake clips", "recordings", "transcript pictures"])
+def test_a_kept_folder_that_is_a_link_is_left_alone(tmp_path: Path, kind: str) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    victim = _file(elsewhere / ("pictures" if kind == "transcript pictures" else ".") / "a", 400)
+    folder = {
+        "wake clips": paths.wake_clips_dir(),
+        "recordings": paths.recordings_dir(),
+        "transcript pictures": paths.transcripts_dir(),
+    }[kind]
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.symlink_to(elsewhere)
+
+    assert privacy.expire_kept(PrivacyConfig(keep_days=30), now=NOW) == 0
+
+    assert victim.exists()
+
+
 # --- forgetting it all ------------------------------------------------------------------------
 
 

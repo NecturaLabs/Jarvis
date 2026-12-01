@@ -92,9 +92,29 @@ def detector(monkeypatch: pytest.MonkeyPatch) -> Callable[[], WakeWord]:
     return lambda: WakeWord([Path("hey_jarvis.onnx")], 0.5, over_speech=0.4)
 
 
+class Clips(WakeClips):
+    """Clips whose time to settle passes when the test says so, not on the wall clock."""
+
+    def __init__(self) -> None:
+        self.settled = threading.Event()
+        super().__init__(paths.wake_clips_dir(), settle_s=60.0, wait=self._until_settled)
+
+    def _until_settled(self, closing: threading.Event, _seconds: float) -> bool:
+        while not self.settled.wait(0.002):
+            if closing.is_set():
+                return True
+        return False
+
+    def finish(self) -> None:
+        """End every wake still open, let them all settle, and close."""
+        self.end("cut_off")
+        self.settled.set()
+        self.close()
+
+
 @pytest.fixture
-def clips() -> WakeClips:
-    return WakeClips(paths.wake_clips_dir(), settle_s=60.0)
+def clips() -> Clips:
+    return Clips()
 
 
 def _loop(
@@ -139,7 +159,9 @@ def _run(loop: VoiceLoop, clips: WakeClips | None = None) -> None:
         loop.run(stop.is_set)
     finally:
         stop.set()
-        if clips is not None:
+        if isinstance(clips, Clips):
+            clips.finish()
+        elif clips is not None:
             clips.close()
 
 
@@ -191,7 +213,7 @@ def test_nothing_is_kept_unless_the_setting_is_on(detector: Callable[[], WakeWor
 
 
 def test_a_microphone_wake_keeps_a_private_wav_and_what_is_known_of_it(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     before = datetime.now(UTC) - timedelta(seconds=1)
     mic = Mic(SILENCE, SILENCE, *ASKED, *[SPEECH] * 3)
@@ -246,7 +268,7 @@ def test_a_detection_not_taken_is_gone_after_a_reset(detector: Callable[[], Wake
     assert wake.take_detection() is None
 
 
-def test_a_capture_that_fails_ends_the_audio_after_a_wake(clips: WakeClips) -> None:
+def test_a_capture_that_fails_ends_the_audio_after_a_wake(clips: Clips) -> None:
     def paused() -> None:
         raise MicPausedError
 
@@ -255,20 +277,20 @@ def test_a_capture_that_fails_ends_the_audio_after_a_wake(clips: WakeClips) -> N
     with pytest.raises(AudioError):
         list(mic.frames())
     clips.feed(SPEECH)  # after the pause: it does not follow on
-    clips.close()
+    clips.finish()
 
     ((wav, about),) = _kept()
     assert _frames(wav) == [2, 1]
     assert about["outcome"] == "cut_off"  # a wake the service stopped during
 
 
-def test_drained_frames_end_the_audio_after_a_wake(clips: WakeClips) -> None:
+def test_drained_frames_end_the_audio_after_a_wake(clips: Clips) -> None:
     mic = Mic()
     tapped = clips.tap(mic)
     clips.heard(1.0, _detection())
     tapped.drain()
     clips.feed(SPEECH)
-    clips.close()
+    clips.finish()
 
     ((wav, _about),) = _kept()
     assert _frames(wav) == [2]
@@ -280,7 +302,7 @@ def test_drained_frames_end_the_audio_after_a_wake(clips: WakeClips) -> None:
 
 @pytest.mark.parametrize("greeting_s", [0.0, 0.4])
 def test_a_wake_with_nothing_said_after_it_is_a_no_request(
-    detector: Callable[[], WakeWord], clips: WakeClips, greeting_s: float
+    detector: Callable[[], WakeWord], clips: Clips, greeting_s: float
 ) -> None:
     cfg = END.model_copy(update={"wake_greeting_s": greeting_s})
     agent = Agent()
@@ -293,7 +315,7 @@ def test_a_wake_with_nothing_said_after_it_is_a_no_request(
 
 @pytest.mark.parametrize("heard", ["", "Thank you."])
 def test_a_transcript_with_no_words_of_a_request_is_a_no_request(
-    detector: Callable[[], WakeWord], clips: WakeClips, heard: str
+    detector: Callable[[], WakeWord], clips: Clips, heard: str
 ) -> None:
     assert not heard or audio.is_phantom(heard)
     agent = Agent()
@@ -306,7 +328,7 @@ def test_a_transcript_with_no_words_of_a_request_is_a_no_request(
 
 
 def test_a_request_that_could_not_be_transcribed_is_cut_off(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     def failing(_samples: NDArray[np.int16]) -> str:
         msg = "speech to text failed"
@@ -317,8 +339,8 @@ def test_a_request_that_could_not_be_transcribed_is_cut_off(
     assert _outcomes() == ["cut_off"]
 
 
-def test_a_request_dictation_took_is_cut_off(
-    detector: Callable[[], WakeWord], clips: WakeClips
+def test_a_request_dictation_took_keeps_nothing(
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     dictating = threading.Event()
     mic = Mic(WAKE, dictating.set, *[SPEECH] * 4, *[SILENCE] * 9)
@@ -327,19 +349,88 @@ def test_a_request_dictation_took_is_cut_off(
     _run(_loop(detector(), mic, clips, agent=agent, dictating=dictating.is_set), clips)
 
     assert agent.calls == []
-    assert _outcomes() == ["cut_off"]
+    assert not paths.wake_clips_dir().exists()
 
 
-def test_a_wake_while_dictating_is_not_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+def test_dictation_over_held_speech_keeps_nothing_of_that_wake(
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
+    dictating = threading.Event()
+    speaker = Playing()
+    mic = Mic(*ASKED, until(lambda: speaker.busy), WAKE, dictating.set, *[SPEECH] * 4)
+
+    loop = _loop(detector(), mic, clips, speaker=speaker, dictating=dictating.is_set)
+    _run(loop, clips)
+
+    ((_wav, about),) = _kept()  # the first wake, whose reply dictation ended
+    assert about["outcome"] == "cut_off"
+
+
+def test_a_dictated_frame_is_not_added_to_a_clip(clips: Clips) -> None:
+    dictating = threading.Event()
+    mic = clips.tap(
+        Mic(SPEECH, dictating.set, ECHO, dictating.clear, ECHO), dictating=dictating.is_set
+    )
+    clips.heard(1.0, _detection())
+    list(mic.frames())
+    clips.finish()
+
+    ((wav, _about),) = _kept()
+    assert _frames(wav) == [2, 1]
+
+
+def test_a_wake_at_an_idle_locked_screen_keeps_nothing(
+    detector: Callable[[], WakeWord], clips: Clips
+) -> None:
+    agent = Agent()
+
+    _run(_loop(detector(), Mic(*ASKED), clips, agent=agent, locked=lambda: True), clips)
+
+    assert agent.calls == []
+    assert not paths.wake_clips_dir().exists()
+
+
+def test_a_confirm_key_wake_while_pc_audio_held_speech_is_not_kept(
+    detector: Callable[[], WakeWord], clips: Clips
+) -> None:
+    asked: list[object] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        if not asked:
+            assert hooks.confirm_key is not None
+            asked.append(hooks.confirm_key("Should I stop it?", "digest"))
+        return "Okay."
+
+    holder: list[VoiceLoop] = []
+    waiting, pc_spoke = threading.Event(), threading.Event()
+    pc_audio = PcAudio(until(waiting.is_set), SPEECH, SPEECH, pc_spoke.set)
+    mic = Mic(
+        *ASKED,
+        Idle(lambda: holder[0].state is State.CONFIRM),
+        SILENCE,
+        waiting.set,  # the wait for the key has begun
+        until(pc_spoke.is_set),
+        *ASKED,
+    )
+    pc = PcListener(pc_audio, detector(), Vad())
+    agent = Agent(reply)
+    loop = _loop(detector(), mic, clips, agent=agent, pc=pc, keys=ConfirmKey(clock=Clock()))
+    holder.append(loop)
+
+    _run(loop, clips)
+
+    assert len(agent.calls) == 2
+    assert _outcomes() == ["cut_off"]  # the first wake only
+
+
+def test_a_wake_while_dictating_is_not_kept(detector: Callable[[], WakeWord], clips: Clips) -> None:
     _run(_loop(detector(), Mic(*ASKED), clips, dictating=lambda: True), clips)
 
     assert not paths.wake_clips_dir().exists()
 
 
 def test_a_wake_over_jarvis_while_dictating_is_not_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     dictating = threading.Event()
     speaker = Playing()
@@ -353,7 +444,7 @@ def test_a_wake_over_jarvis_while_dictating_is_not_kept(
 
 
 def test_a_request_ended_by_a_pause_is_cut_off(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     def paused() -> None:
         raise MicPausedError
@@ -365,7 +456,7 @@ def test_a_request_ended_by_a_pause_is_cut_off(
     assert _frames(wav) == [2, 1]
 
 
-def test_a_hushed_reply_is_cut_off(detector: Callable[[], WakeWord], clips: WakeClips) -> None:
+def test_a_hushed_reply_is_cut_off(detector: Callable[[], WakeWord], clips: Clips) -> None:
     holder: list[VoiceLoop] = []
 
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
@@ -380,9 +471,7 @@ def test_a_hushed_reply_is_cut_off(detector: Callable[[], WakeWord], clips: Wake
     assert _outcomes() == ["cut_off"]
 
 
-def test_a_request_that_failed_is_cut_off(
-    detector: Callable[[], WakeWord], clips: WakeClips
-) -> None:
+def test_a_request_that_failed_is_cut_off(detector: Callable[[], WakeWord], clips: Clips) -> None:
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
         msg = "the agent failed"
         raise RuntimeError(msg)
@@ -439,7 +528,7 @@ def test_a_request_dropped_after_it_was_said_over_jarvis_is_cut_off(
 
 
 def test_a_reply_spoken_over_is_cut_off_and_the_new_request_answered(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     replies = iter(("Here is a long answer.", "Skipped."))
     speaker = Playing()
@@ -456,7 +545,7 @@ def test_a_reply_spoken_over_is_cut_off_and_the_new_request_answered(
 
 
 def test_a_wake_over_a_reply_with_no_request_is_a_no_request_and_the_reply_answered(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     speaker = Playing()
 
@@ -485,7 +574,7 @@ def test_a_wake_over_a_reply_with_no_request_is_a_no_request_and_the_reply_answe
 
 
 def test_a_wake_in_the_follow_up_window_is_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     agent = Agent()
 
@@ -496,7 +585,7 @@ def test_a_wake_in_the_follow_up_window_is_kept(
 
 
 def test_a_wake_instead_of_the_confirm_key_is_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     asked: list[object] = []
 
@@ -522,7 +611,7 @@ def test_a_wake_instead_of_the_confirm_key_is_kept(
 
 
 def test_a_request_heard_only_in_pc_audio_keeps_nothing(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     agent = Agent()
     pc_wake = detector()
@@ -539,7 +628,7 @@ def test_a_request_heard_only_in_pc_audio_keeps_nothing(
 
 @pytest.mark.parametrize("when", ["before", "while the request is heard", "after it ended"])
 def test_a_microphone_wake_pc_audio_heard_too_is_dropped(
-    detector: Callable[[], WakeWord], clips: WakeClips, when: str
+    detector: Callable[[], WakeWord], clips: Clips, when: str
 ) -> None:
     clock = Clock()
     holder: list[VoiceLoop] = []
@@ -559,7 +648,7 @@ def test_a_microphone_wake_pc_audio_heard_too_is_dropped(
 
 
 def test_a_pc_wake_long_before_does_not_drop_a_microphone_wake(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     clock = Clock()
     holder: list[VoiceLoop] = []
@@ -576,7 +665,7 @@ def test_a_pc_wake_long_before_does_not_drop_a_microphone_wake(
 
 
 def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     holder: list[VoiceLoop] = []
     pc_spoke = threading.Event()
@@ -604,7 +693,7 @@ ECHO = np.full(FRAME, 7, dtype=np.int16)  # sound that must not reach a later wa
 
 
 def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     holder: list[VoiceLoop] = []
     pc_spoke = threading.Event()
@@ -633,7 +722,7 @@ def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
 
 
 def test_audio_scored_before_the_microphone_was_drained_is_not_kept(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     wake = detector()
     loop = _loop(wake, Mic(), clips)
@@ -648,7 +737,7 @@ def test_audio_scored_before_the_microphone_was_drained_is_not_kept(
 
 
 def test_dictated_audio_is_not_kept_with_a_later_wake(
-    detector: Callable[[], WakeWord], clips: WakeClips
+    detector: Callable[[], WakeWord], clips: Clips
 ) -> None:
     dictating = threading.Event()
     mic = Mic(SILENCE, dictating.set, ECHO, ECHO, dictating.clear, *ASKED)
@@ -711,7 +800,7 @@ def test_a_fallback_wake_word_keeps_nothing_unless_asked(
 # --- the folder ---------------------------------------------------------------------------------
 
 
-def test_the_oldest_clip_goes_once_there_are_more_than_are_kept(clips: WakeClips) -> None:
+def test_the_oldest_clip_goes_once_there_are_more_than_are_kept(clips: Clips) -> None:
     folder = paths.wake_clips_dir()
     folder.mkdir(mode=0o700, parents=True)
     older = [folder / f"wake-{1_000_000_000_000_000_000 + n}" for n in range(KEPT)]
@@ -719,7 +808,7 @@ def test_the_oldest_clip_goes_once_there_are_more_than_are_kept(clips: WakeClips
         stem.with_suffix(".wav").write_bytes(b"clip")
         stem.with_suffix(".json").write_text("{}", encoding="utf-8")
     clips.heard(1.0, _detection())
-    clips.close()
+    clips.finish()
 
     assert KEPT == 200
     kept = _kept()
@@ -729,15 +818,34 @@ def test_the_oldest_clip_goes_once_there_are_more_than_are_kept(clips: WakeClips
     assert older[1].with_suffix(".wav").exists()
 
 
-def test_only_the_newest_wakes_are_held_in_memory(clips: WakeClips) -> None:
+def test_only_the_newest_wakes_are_held_in_memory(clips: Clips) -> None:
     for n in range(MAX_PENDING + 3):
         clips.heard(float(n), _detection())
-    clips.close()
+    clips.finish()
 
     assert len(_kept()) == MAX_PENDING
 
 
-def test_a_closed_store_takes_nothing_more(clips: WakeClips) -> None:
+def test_a_wake_not_settled_when_jarvis_stops_is_dropped() -> None:
+    clips = WakeClips(paths.wake_clips_dir(), settle_s=60.0)
+    clips.heard(1.0, _detection())
+    clips.end("answered", 1.0)
+    clips.heard(2.0, _detection())  # and one that never ended
+    clips.close()
+
+    assert not paths.wake_clips_dir().exists()
+
+
+def test_a_wake_settled_when_jarvis_stops_is_written() -> None:
+    clips = WakeClips(paths.wake_clips_dir(), settle_s=0)
+    clips.heard(1.0, _detection())
+    clips.end("answered", 1.0)
+    clips.close()
+
+    assert _outcomes() == ["answered"]
+
+
+def test_a_closed_store_takes_nothing_more(clips: Clips) -> None:
     clips.close()
     clips.heard(1.0, _detection())
     clips.end("answered", 1.0)
@@ -763,7 +871,7 @@ def test_a_folder_that_cannot_be_written_never_stops_the_loop(
 
 
 def test_a_link_in_the_folder_s_place_is_neither_filled_nor_changed(
-    tmp_path: Path, clips: WakeClips
+    tmp_path: Path, clips: Clips
 ) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -771,23 +879,23 @@ def test_a_link_in_the_folder_s_place_is_neither_filled_nor_changed(
     paths.wake_clips_dir().parent.mkdir(parents=True, exist_ok=True)
     paths.wake_clips_dir().symlink_to(elsewhere)
     clips.heard(1.0, _detection())
-    clips.close()
+    clips.finish()
 
     assert list(elsewhere.iterdir()) == []
     assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o755
 
 
-def test_an_open_folder_is_narrowed_before_a_clip_goes_in(clips: WakeClips) -> None:
+def test_an_open_folder_is_narrowed_before_a_clip_goes_in(clips: Clips) -> None:
     paths.wake_clips_dir().mkdir(parents=True)
     paths.wake_clips_dir().chmod(0o755)
     clips.heard(1.0, _detection())
-    clips.close()
+    clips.finish()
 
     assert stat.S_IMODE(paths.wake_clips_dir().stat().st_mode) == 0o700
 
 
 def test_a_clip_whose_json_file_fails_leaves_no_audio_behind(
-    clips: WakeClips, monkeypatch: pytest.MonkeyPatch
+    clips: Clips, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def full(_path: Path, _data: str) -> None:
         msg = "no space left"
@@ -795,7 +903,7 @@ def test_a_clip_whose_json_file_fails_leaves_no_audio_behind(
 
     monkeypatch.setattr(wakeclips, "write_private", full)
     clips.heard(1.0, _detection())
-    clips.close()
+    clips.finish()
 
     assert list(paths.wake_clips_dir().iterdir()) == []
 

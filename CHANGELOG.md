@@ -12,7 +12,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   of each wake at the microphone, with the wake word's score and how the wake ended (`no_request`, `cut_off` or
   `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in
   `~/.local/state/jarvis/wake-clips/`, readable by you only. They expire with `privacy.keep_days` and
-  `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept.
+  `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept; speaker sound the microphone
+  picks up around a wake is saved with it.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
   same for the whole conversation, and `search_transcripts` finds what was said in them. Neither reaches a request
