@@ -112,7 +112,8 @@ CI runs the full non-local suite under coverage, prints the table and the 25 slo
 branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
 the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
 when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
-a random order, and prints the seed of a round that fails. Rerun `tools/install-hooks.sh` after updating to refresh
+a random order, and prints the seed of a round that fails, and the Development mode workflow runs the non-local
+tests with Python's [development mode](https://docs.python.org/3/library/devmode.html) (`PYTHONDEVMODE=1`). Rerun `tools/install-hooks.sh` after updating to refresh
 the installed hooks. A committed CodeQL workflow (`.github/workflows/codeql.yml`) analyses the Python code and
 the workflows; it runs by hand until the repository's CodeQL default setup is switched to advanced, after which
 it runs on every push, pull request and week. Its findings are in the repository's Security tab.

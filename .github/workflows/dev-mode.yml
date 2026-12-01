@@ -1,0 +1,54 @@
+name: Development mode
+
+# Python's development mode turns on checks that are off by default: warnings for resources left open,
+# asyncio's debug mode and the memory allocator's hooks (https://docs.python.org/3/library/devmode.html).
+# pytest turns every warning into an error, so each week the tests run under it and one it finds fails here.
+on:
+  schedule:
+    - cron: "29 4 * * 4"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    name: Tests in development mode
+    # GitHub-hosted only, as in ci.yml: a pull request can change this file.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      UV_PYTHON_PREFERENCE: managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # One pin per tool, as in ci.yml: bump the version and its sha256 together.
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          tools=$RUNNER_TEMP/ci-tools
+          mkdir -p "$tools/bin"
+          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
+          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/"
+          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Sync the locked environment
+        run: uv sync --locked
+
+      # The variable, not `python -X dev`, so the programs the tests start run in the mode too. The first
+      # line fails the job if the mode is not on.
+      - name: Unit tests, in development mode
+        env:
+          PYTHONDEVMODE: "1"
+        run: |
+          set -euo pipefail
+          uv run --no-sync python -c 'import sys; assert sys.flags.dev_mode, "development mode is off"'
+          uv run --no-sync pytest -q -m "not local"

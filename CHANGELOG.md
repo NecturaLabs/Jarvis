@@ -29,6 +29,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   fails on one without a name, or on a thread that is neither a daemon nor listed there as always joined.
 - The [support and state reference](docs/reference/support-and-state.md#threads-and-processes) lists every
   thread, every lock with what it guards, and the order in which two locks are taken.
+- A weekly workflow (Development mode) runs the tests with Python's development mode on, where resources left
+  open and other faults that stay quiet by default are reported.
 - Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
   every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
   them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
