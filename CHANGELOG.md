@@ -15,7 +15,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Session transcripts, kept the way Claude Code keeps its sessions ([ADR 0036](docs/adr/0036-session-transcripts.md)):
   one JSON Lines file per session in `~/.local/state/jarvis/transcripts/`, written as it happens, by voice and in
   the chat, with every request and its pictures, the model's thinking, words and tool calls, each tool's whole
-  result and the reply. Jarvis searches earlier sessions with the new `search_transcripts` tool. On by default
+  result and the reply. A request and everything after it are kept in one session, the one the conversation
+  has once it was read: also after an idle pause, or when the other channel spoke or forgot first. Jarvis
+  searches earlier sessions with the new `search_transcripts` tool. On by default
   (`privacy.transcripts`), kept for `privacy.keep_days`, deleted by `/forget all` and `jarvis forget --everything`.
 - The chat dates each request the way Discord dates a message ("Today at 16:16", "Yesterday at 21:56", "Nov 28 at
   09:05"), remembered ones too, instead of "earlier" or a bare clock time. Turns now keep when they were made.
