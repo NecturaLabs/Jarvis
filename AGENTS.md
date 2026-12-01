@@ -64,6 +64,8 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
 - Everything an agent runs is silent: start Jarvis, a voice or any audio test with
   `PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent` (or the process's own mute). Tests that
   need the real mic or speakers are `local` and are run with the owner.
+  Claude Code enforces this and the git rules below by a hook (`tools/hooks/agent-guard.sh`, registered in
+  `.claude/settings.json`): it refuses the commands that break them and adds the silent audio environment.
 - Open nothing on the owner's screen: run windows and terminals hidden; only if that is impossible, on
   workspace 1. Stop only processes you started, by their recorded PID.
 - The installed Jarvis runs from the main checkout's `.venv`: keep that checkout on `dev` and do topic work in a
@@ -81,7 +83,8 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   model or voice, `run-silent` before any `jarvis` command other than `--help`, `doctor` or `status` (it lists
   which ones act on the owner's setup), `jarvis-cli` to read a command's answer (`--agent`, one JSON line) or change
   what one prints, `merge-to-dev` to land a reviewed branch, `audit-log-review` to read the audit log for
-  numbers. Skills live in `.claude/skills/` with a byte-identical copy in
+  numbers, `release` when the owner asks for one, `add-adr` to record a decision, `split-module` to break up a
+  large module, `safe-model-bench` before any second Strata server. Skills live in `.claude/skills/` with a byte-identical copy in
   `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.
 
 ## Git
@@ -112,7 +115,7 @@ contributions follow `CONTRIBUTING.md` (DCO sign-off).
 - **Never** edit managed lint files by hand. Sync them with `lint.py sync` from lint-standards. Put overrides in
   `ruff.toml` and `pyrightconfig.json`.
 - **Security-sensitive**: the policy engine, confirmation flow, the Spotify OAuth flow, the PC-operation
-  tools and the web tools; `.github/CODEOWNERS` lists their files. Changes there get a security pass and a review
-  before merging into `dev`.
+  tools and the web tools; `.github/CODEOWNERS` lists their files. Changes there get a security pass by the
+  `jarvis-security-reviewer` agent and a review before merging into `dev`.
 - **Never** weaken `tests/test_product_rules.py`, `tests/conftest.py` or the `banned-api` table in `ruff.toml`
   to get green: they enforce the product rules above.

@@ -1,12 +1,12 @@
-# 0033. Serious actions, bypass as "skip permissions", and commands for coding work
+# ADR: Serious actions, bypass as "skip permissions", and commands for coding work
 
-Status: accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
-makes a coding command serious, and git's own configuration is read-only in the sandbox  
-Date: 2026-11-29  
-Amends: [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
+**Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
+makes a coding command serious, and git's own configuration is read-only in the sandbox
+**Date:** 2026-11-29
+**Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
 
-## Context
+## Context and problem statement
 
 With `boundaries.bypass_consent` on (the owner's choice), Jarvis still stopped to ask about some
 actions: every browser click or typing (`browser_act` asked even with bypass on, ADR 0016), and
@@ -17,7 +17,7 @@ actions are serious enough to need the owner's yes even then, a restart or a shu
 and Jarvis should be able to do those too. The coding work needs a terminal of its own: `git`,
 `bun`, tests and builds in a project folder.
 
-## Decision
+## Decision outcome
 
 **A serious tier.** An operation can say which of its calls are serious (`Operation.serious`,
 which returns why in a few words, or nothing). A serious call:

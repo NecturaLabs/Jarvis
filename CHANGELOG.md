@@ -23,6 +23,35 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - CI runs the unit tests under branch coverage, prints the coverage table, and fails when
   the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls
   below the floor recorded in `pyproject.toml` (`tools/check_coverage.py`). Nothing is uploaded.
+- Four recipes for agents working on Jarvis, each with a done condition: `release`, `add-adr`, `split-module`
+  and `safe-model-bench`, listed in AGENTS.md.
+- `tools/release.py` prepares a release: the version in `pyproject.toml` and `uv.lock`, the Unreleased changelog
+  section cut into a dated one with one heading per type, and the release notes; it prints the tag commands and
+  never tags or pushes.
+- `jarvis update` names the old and new version (`version 0.1.0 → 0.2.0`) in its preview, beside the commits.
+- The pull request template asks for a table of benchmark results before and after when prompts or tool
+  descriptions change, and GOVERNANCE.md records that review by an agent that did not write the change is the
+  practice while there is one maintainer.
+- A read-only `jarvis-security-reviewer` agent, with its Codex copy, for changes to the files `.github/CODEOWNERS`
+  lists as security-sensitive: an injection matrix by origin, consent mode and class, the rule for private data,
+  outside text and sending off the PC, path and address checks, and a yes bound to the exact action.
+- A committed Claude Code hook (`.claude/settings.json`, `tools/hooks/agent-guard.sh`) turns the agent rules that
+  were only prose into checks on every Bash call: no process stopped by name, no sweeping git commands, no
+  `--no-verify`, no `jarvis` command that acts on the owner's services, and the silent audio environment added to
+  the audio commands it allows.
+- `docs/playbook/owner-runs.md`: the owner's ten-minute checks in order (voice latency, wake feedback,
+  interruption, confirmation, then the hardware checks the roadmap lists as open), and a rule in CONTRIBUTING.md
+  that a new feature area starts after the previous area's run is recorded or waived.
+- The practices audit (`docs/playbook/practices-audit.md`) is now run at each release, has a result column so
+  its last cell is always the date, and names the sources for voice experience, agent evaluation, coding-agent
+  setup, retention and releases; the areas the 2026-12-01 audit covered carry that date.
+- ADR 0022 records that any future tool routing keeps every tool schema in the prompt and restricts the choice
+  at decode time, since editing the list at the prompt's start cost 5.8 s to the first reply.
+- `docs/adr/template.md` and a docs check for the decision records: each has the common heading, a known
+  status and a date, its amendments are dated sections, and the index gives its status. Records 0019, 0023,
+  0032, 0033 and 0034 take the common format, their text unchanged.
+- `tests/test_docs_facts.py` fails when a default the docs quote (every key table in
+  `docs/configuration.md`, and the figures other documents say in a sentence) differs from the shipped one.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -486,6 +515,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The pull request commit check says a subject is too long (with its length) instead of that its form is wrong,
+  which is what it said, and sent people to rewrite a subject that was already in the right form.
 - Saving the settings waits 5 s at most for another save to finish, then fails with a message, instead of
   hanging the chat's settings screen when the other one never ends.
 - When the model's answer reached its length limit before a call's arguments came, it is told to make the call

@@ -1,10 +1,10 @@
-# 0032. Jarvis keeps the local Strata current
+# ADR: Jarvis keeps the local Strata current
 
-Status: accepted (2026-11-29)  
-Date: 2026-11-29  
-Amends: [ADR 0019](0019-install-and-update.md)
+**Status:** accepted (2026-11-29)
+**Date:** 2026-11-29
+**Amends:** [ADR 0019](0019-install-and-update.md)
 
-## Context
+## Context and problem statement
 
 ADR 0019 left Strata to its own setup procedure, so a local Strata stayed on whatever version was
 installed. Fixes Jarvis relies on then never arrived: Strata before 0.2.22 decoded a request that
@@ -12,7 +12,7 @@ names no sampling greedily when its engine drafts with MTP. Strata keeps every e
 installed and the Control before the one in use, so old versions also pile up on disk, several
 gigabytes each.
 
-## Decision
+## Decision outcome
 
 `jarvis doctor` asks Strata whether its engine or Control is behind (`strata update --check
 --json`, which reads only Strata's signed update feed) and warns with the versions when it is. The doctor on a backend-only machine asks too; a remote client has no local Strata to ask about.

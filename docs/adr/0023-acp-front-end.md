@@ -1,9 +1,9 @@
-# 0023. Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own
+# ADR: Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own
 
-Status: accepted (2026-11-26)  
-Date: 2026-11-26
+**Status:** accepted (2026-11-26)
+**Date:** 2026-11-26
 
-## Context
+## Context and problem statement
 
 The owner wants to talk to Jarvis from T3 Code, which takes any agent that speaks the Agent Client
 Protocol (ACP) over standard input and output (Settings, Providers, Add provider, Local ACP command).
@@ -14,7 +14,7 @@ boundaries in code ([ADR 0002](0002-typed-operation-policy.md)) unchanged.
 T3 Code answers ACP's `session/request_permission` by itself in its default Full access mode, and in
 Auto modes too. Its answer says nothing about what the owner wants.
 
-## Decision
+## Decision outcome
 
 Add `jarvis acp`, a front end to the agent `jarvis chat` already has.
 

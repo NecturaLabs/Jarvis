@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import time
+import tomllib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -148,6 +149,26 @@ def _read_git(root: Path, *args: str) -> str:
         msg = f"Git could not read the checkout ({args[0]})"
         raise UpdateError(msg)
     return done.stdout.strip()
+
+
+def _version_at(root: Path, revision: str) -> str | None:
+    """The project version `pyproject.toml` names at `revision`, or None when it names none."""
+    done = _git(root, "show", f"{revision}:pyproject.toml")
+    if done.returncode:
+        return None
+    try:
+        version = tomllib.loads(done.stdout)["project"]["version"]
+    except tomllib.TOMLDecodeError, KeyError:
+        return None
+    return version if isinstance(version, str) else None
+
+
+def _version_line(root: Path, before: str, target: str) -> str | None:
+    """`version 0.1.0 → 0.2.0`, or `version 0.1.0 (unchanged)`; None when either side names none."""
+    old, new = _version_at(root, before), _version_at(root, target)
+    if old is None or new is None:
+        return None
+    return f"version {old} → {new}" if old != new else f"version {old} (unchanged)"
 
 
 def _root() -> Path:
@@ -789,6 +810,8 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         return 0
     if not args.quiet:
         print(f"jarvis: {checkout.remote}/{checkout.branch} {before[:12]} → {target[:12]}")
+        if version := _version_line(checkout.root, before, target):
+            print(f"jarvis: {version}")
         print(_read_git(checkout.root, "log", "--oneline", f"{before}..{target}"))
         print(_read_git(checkout.root, "diff", "--stat", before, target))
     if args.apply:

@@ -1,9 +1,9 @@
-# 0034. A configurable AI-assistant persona
+# ADR: A configurable AI-assistant persona
 
-Status: accepted (2026-11-30)  
-Date: 2026-11-30
+**Status:** accepted (2026-11-30)
+**Date:** 2026-11-30
 
-## Context
+## Context and problem statement
 
 Jarvis's prompt described it as "the owner's assistant" with a tone "like a capable butler". The owner wants an
 AI assistant that helps with whatever they need, not a butler, and wants its name, personality and traits to be
@@ -11,7 +11,7 @@ settings, defaulting to Jarvis. Jarvis is public, so the shipped default describ
 film, studio or character. The prompt was also filled by a chain of text replacements, so braces in filled text
 (a tone, a plugin's skill description) could expand into another fill.
 
-## Decision
+## Decision outcome
 
 - `[persona]` holds `name`, `personality` (one line: what it is), `traits` (up to 8, how it comes across) and
   `address` (a form of address used now and then, empty by default so the public default stays neutral). Each is

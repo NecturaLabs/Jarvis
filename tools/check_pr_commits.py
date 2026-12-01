@@ -67,7 +67,7 @@ class Violation(NamedTuple):
     sha: str
     subject: str
     kind: str  # "subject" or "signoff"
-    author: str
+    reason: str  # one line saying what to change, printed after the commit's id
 
 
 def git(repo: Path, *args: str) -> str:
@@ -84,9 +84,18 @@ def git(repo: Path, *args: str) -> str:
     ).stdout
 
 
+def subject_problem(subject: str) -> str | None:
+    """What is wrong with a subject (its form, else its length), or None when it passes."""
+    if SUBJECT.fullmatch(subject) is None:
+        return "the subject is not 'type(scope): summary'."
+    if len(subject) > MAX_SUBJECT:
+        return f"the subject is {len(subject)} characters, at most {MAX_SUBJECT}."
+    return None
+
+
 def subject_ok(subject: str) -> bool:
     """Whether a subject is a Conventional Commit with a listed type, short enough."""
-    return len(subject) <= MAX_SUBJECT and SUBJECT.fullmatch(subject) is not None
+    return subject_problem(subject) is None
 
 
 def signed_off(name: str, email: str, trailers: str) -> bool:
@@ -96,6 +105,11 @@ def signed_off(name: str, email: str, trailers: str) -> bool:
         if signer and signer["name"] == name and signer["email"].lower() == email.lower():
             return True
     return False
+
+
+def plain(text: str) -> str:
+    """Text from a commit, safe to print: a control character becomes U+FFFD."""
+    return "".join(char if char.isprintable() else "�" for char in text)
 
 
 def violations(repo: Path, base: str, head: str, *, require_signoff: bool) -> list[Violation]:
@@ -116,17 +130,15 @@ def violations(repo: Path, base: str, head: str, *, require_signoff: bool) -> li
             "--",
         )
         subject, name, email, trailers = metadata.split("\0", 3)
-        author = f"{name} <{email}>"
-        if not subject_ok(subject):
-            found.append(Violation(sha, subject, "subject", author))
+        problem = subject_problem(subject)
+        if problem is not None:
+            found.append(Violation(sha, subject, "subject", problem))
         if require_signoff and not signed_off(name, email, trailers):
-            found.append(Violation(sha, subject, "signoff", author))
+            author = plain(f"{name} <{email}>")
+            found.append(
+                Violation(sha, subject, "signoff", f"no 'Signed-off-by: {author}' trailer.")
+            )
     return found
-
-
-def plain(text: str) -> str:
-    """Text from a commit, safe to print: a control character becomes U+FFFD."""
-    return "".join(char if char.isprintable() else "�" for char in text)
 
 
 def report(found: Sequence[Violation]) -> list[str]:
@@ -135,14 +147,7 @@ def report(found: Sequence[Violation]) -> list[str]:
     The subject and author come from the pull request's author. They are printed after the id,
     never at the start of a line, so none can start a workflow command such as `::error::`.
     """
-    lines: list[str] = []
-    for v in found:
-        if v.kind == "subject":
-            lines.append(f"{v.sha} {plain(v.subject)} - the subject is not 'type(scope): summary'.")
-        else:
-            lines.append(
-                f"{v.sha} {plain(v.subject)} - no 'Signed-off-by: {plain(v.author)}' trailer."
-            )
+    lines = [f"{v.sha} {plain(v.subject)} - {v.reason}" for v in found]
     for kind, hint in (("subject", SUBJECT_HINT), ("signoff", SIGNOFF_HINT)):
         if any(v.kind == kind for v in found):
             lines.extend(("", *hint))
