@@ -591,10 +591,11 @@ def _toolbar(
     right = _context(use, fit) if use is not None and use.window else Text()
     if not right:
         return left
-    if width is None or not left:
+    if width is None:
         gap = GAP if left else ""
         return Text.assemble(left, gap, right)
-    pad = max(len(GAP), width - left.cell_len - right.cell_len)
+    least = len(GAP) if left else 0  # with nothing at the left, the right still ends at the edge
+    pad = max(least, width - left.cell_len - right.cell_len)
     return Text.assemble(left, " " * pad, right)
 
 

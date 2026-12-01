@@ -47,6 +47,8 @@ SUBPROCESS_FILES = {
     "--extended`), `wpctl` and `playerctl` with the fixed arguments of `pc_volume` and "
     "`pc_media`, and the "
     "Azure keyword helper, only inside `unshare --net` (ADR 0010)",
+    "chat/project.py": "`git rev-parse --show-toplevel`, `git grep -c` and `gh run list --json` "
+    "with fixed arguments, for coding mode's project line in the chat's footer",
     "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "
     "owner's request, 2026-11-21)",
     "pc/screenshot.py": "`grim` (the screen, a monitor by name or a window by its Hyprland id, "

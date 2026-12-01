@@ -71,6 +71,7 @@ from jarvis.chat.settings import (
 )
 from jarvis.chat.widgets import (
     CHEVRON,
+    SEPARATOR,
     STAR,
     AskList,
     Chain,
@@ -109,6 +110,7 @@ if TYPE_CHECKING:
     from jarvis.chat.archive import Archived, ChatArchive
     from jarvis.chat.clipboard import Clip
     from jarvis.chat.history import InputHistory
+    from jarvis.chat.project import Project
     from jarvis.memory import Conversation
     from jarvis.operations import Notice
     from jarvis.pictures import Picture, PictureCache
@@ -144,6 +146,8 @@ MENU_HINTS = (
     "tab completes · enter runs",
     "tab · enter · esc",
 )
+IDENTITY_S = 30.0  # how often the footer reads the mode, the model and coding mode's project
+CI_SHOWN = {"pass": "✓ passing", "fail": "✗ failing", "running": "running"}
 FOOTER_MARGIN = 4  # the footer's margins: the input's text column, and the box's right edge
 SHORTCUTS = (
     ("enter", "send"),
@@ -253,6 +257,9 @@ class Services:
     switch_model: Callable[[str, Callable[[str], None], Callable[[], bool]], str] | None = None
     # each mode's model name and purpose, as the /model menu lists them
     model_choices: Callable[[], dict[str, tuple[str, str]]] | None = None
+    mode: Callable[[], str] = lambda: ""  # the mode Jarvis is in, for the footer
+    # coding mode's project, CI state and tests, read off the window's thread (`chat.project`)
+    project: Callable[[], Project | None] | None = None
     stats: Callable[[], Stats] | None = None  # the PC's load
     save_settings: Callable[[ChatConfig], None] | None = None
     system_prompt: Callable[[ChatConfig], str] | None = None  # the model's instructions for them
@@ -574,7 +581,6 @@ class ChatApp(App[None]):
         background: ansi_default; color: ansi_default; text-style: none;
     }
     OptionList > .option-list--option-hover { background: ansi_default; }
-    #shortcuts { height: auto; margin: 0 3; color: ansi_bright_black; }
     #footer { height: 1; margin: 0 1 0 3; }
     #hints { width: 1fr; color: ansi_bright_black; text-wrap: nowrap; text-overflow: ellipsis; }
     #status {
@@ -650,6 +656,8 @@ class ChatApp(App[None]):
         self._ticker: Timer | None = None
         self._status = ""
         self._stats: Stats | None = None
+        self._who: tuple[str, str] = ("", "")  # the mode Jarvis is in and its model's name
+        self._project: Project | None = None
         self._quit_armed = float("-inf")
         self._exchanges: list[tuple[str, str]] = []  # ("you" or "jarvis", words), for /export
         self._history = self._services.history
@@ -686,11 +694,12 @@ class ChatApp(App[None]):
                 id="input",
             )
         yield Static("", id="pictures", markup=False)
-        yield Static("", id="shortcuts", markup=False)
+        # Under the input, as Claude Code's status rows: the PC's load and the context, then
+        # the model and its effort (and the project, in coding mode) with Jarvis's state.
+        yield Static("", id="toolbar", markup=False)
         with Horizontal(id="footer"):
             yield Static("", id="hints", markup=False)
             yield Static("", id="status", markup=False)
-        yield Static("", id="toolbar", markup=False)
 
     def on_mount(self) -> None:
         """Open with the welcome card and the remembered conversation, then follow the log."""
@@ -702,7 +711,6 @@ class ChatApp(App[None]):
             "#question",
             "#settings",
             "#menu",
-            "#shortcuts",
             "#pictures",
         ):
             self.query_one(widget).display = False
@@ -729,8 +737,10 @@ class ChatApp(App[None]):
         self.set_interval(self._poll_s, self._poll)
         self.set_interval(self._status_s, self._refresh_status)
         self.set_interval(self._stats_s, self._refresh_stats)
+        self.set_interval(IDENTITY_S, self._refresh_identity)
         self._refresh_status()
         self._refresh_stats()
+        self._refresh_identity()
         self._tick()
 
     def _follow_announcements(self) -> None:
@@ -807,7 +817,7 @@ class ChatApp(App[None]):
     def _welcome(self) -> RenderableType:
         lines = [
             Text(
-                "Ask anything, or tell me what to do. /help lists the commands, ? the shortcuts.",
+                "Ask anything, or tell me what to do. /help lists the commands and keys.",
                 style="bright_black",
             )
         ]
@@ -1032,6 +1042,42 @@ class ChatApp(App[None]):
             with contextlib.suppress(NoMatches):  # a timer's call, as the window closes
                 self._draw_toolbar()
 
+    def _refresh_identity(self) -> None:
+        self.run_worker(self._read_identity, thread=True, group="identity", exclusive=True)
+
+    def _read_identity(self) -> None:
+        """Read the mode, its model's name and, in coding mode, the project (slow: off-thread)."""
+        try:
+            mode = self._services.mode()
+            choices = self._services.model_choices() if self._services.model_choices else {}
+            project = (
+                self._services.project()
+                if mode == "coding" and self._services.project is not None
+                else None
+            )
+        except Exception:  # ruff: ignore[blind-except] - the footer leaves the figures out
+            mode, choices, project = "", {}, None
+        name = choices.get(mode, ("", ""))[0] if mode else ""
+        self._from_worker(self._set_identity, (mode, name), project)
+
+    def _set_identity(self, who: tuple[str, str], project: Project | None) -> None:
+        self._who, self._project = who, project
+        self._tick()
+
+    def _identity(self) -> tuple[str, ...]:
+        """Return the footer's left side, longest wording first: model, effort, project."""
+        mode, name = self._who
+        model = name or (f"{mode} mode" if mode else "")
+        effort = f"effort {self._settings.thinking}"
+        head = SEPARATOR.join(part for part in (model, effort) if part)
+        project = self._project
+        if project is None:
+            return (head, model) if model else (head,)
+        ci = CI_SHOWN.get(project.ci, "")
+        tests = f"{project.tests:,} tests" if project.tests else ""
+        whole = SEPARATOR.join(p for p in (head, project.name, ci and f"CI {ci}", tests) if p)
+        return (whole, SEPARATOR.join(p for p in (head, project.name) if p), head, model)
+
     def _read_stats(self) -> None:
         sample = self._services.stats
         if sample is None:
@@ -1082,16 +1128,14 @@ class ChatApp(App[None]):
             self._from_worker(update, *args)
 
     def _bottom(self) -> None:
-        """While the shortcuts are open, let them take the footer's place.
+        """Show the toolbar as its setting says; the newest entry stays in view.
 
-        The newest entry stays in view. The command menu is drawn over the transcript instead,
-        as in Claude Code, so it moves nothing.
+        The command menu is drawn over the transcript instead, as in Claude Code, so it moves
+        nothing.
         """
-        shortcuts = self.query_one("#shortcuts").display
-        footer, toolbar = self.query_one("#footer"), self.query_one("#toolbar")
-        wanted = (not shortcuts, self._settings.toolbar and not shortcuts)
-        if (footer.display, toolbar.display) != wanted:
-            footer.display, toolbar.display = wanted
+        toolbar = self.query_one("#toolbar")
+        if toolbar.display != self._settings.toolbar:
+            toolbar.display = self._settings.toolbar
             self.call_after_refresh(self._follow_down)
 
     def _tick(self) -> None:
@@ -1107,7 +1151,6 @@ class ChatApp(App[None]):
         work = self._work
         working = self.query_one("#working", Static)
         hints = self.query_one("#hints", Static)
-        level = self._settings.verbosity
         status = self.query_one("#status", Static)
         width = max(0, self.size.width - FOOTER_MARGIN)
         if work is None:
@@ -1119,11 +1162,7 @@ class ChatApp(App[None]):
                 if self.query_one("#settings").display
                 else MENU_HINTS
                 if self.query_one("#menu").display
-                else (
-                    f"? for shortcuts · {VERBOSITY_ABOUT[level]} (ctrl+o)",
-                    f"? for shortcuts · ctrl+o: {level}",
-                    "? for shortcuts",
-                )
+                else self._identity()
             )
             hint, said = footer_line(variants or ("",), self._status, width)
             hints.update(hint)
@@ -1160,30 +1199,7 @@ class ChatApp(App[None]):
             self._pastes = []
         if self._attached:
             self._show_pictures()
-        if value == "?":
-            self._input().set_text("")
-            shortcuts = self.query_one("#shortcuts", Static)
-            shortcuts.update(self._shortcuts())
-            shortcuts.display = not shortcuts.display
-            self._tick()
-            return
         self._menu(value)
-
-    @staticmethod
-    def _shortcuts() -> Table:
-        grid = Table.grid(padding=(0, 2))
-        grid.add_column(no_wrap=True)
-        grid.add_column()
-        grid.add_column(no_wrap=True)
-        grid.add_column()
-        rows = list(SHORTCUTS)
-        half = (len(rows) + 1) // 2
-        right_column = rows[half:] + [("", "")] * (half - len(rows[half:]))
-        for left, right in zip(rows[:half], right_column, strict=True):
-            grid.add_row(
-                Text(left[0], style="bold"), Text(left[1]), Text(right[0], style="bold"), right[1]
-            )
-        return grid
 
     def _menu(self, value: str) -> None:
         menu = self.query_one("#menu", PointerList)
@@ -1274,11 +1290,10 @@ class ChatApp(App[None]):
             if not self.query_one("#settings", SettingsPanel).escape():
                 self._close_settings()
             return
-        for widget in ("#menu", "#shortcuts"):
-            if self.query_one(widget).display:
-                self.query_one(widget).display = False
-                self._tick()
-                return
+        if self.query_one("#menu").display:
+            self.query_one("#menu").display = False
+            self._tick()
+            return
         work = self._work
         if work is not None and not work.stop.is_set():
             work.stop.set()
@@ -1367,7 +1382,6 @@ class ChatApp(App[None]):
                 return  # a command that takes an argument: the menu now offers them
         self._input().set_text("")
         self.query_one("#menu").display = False
-        self.query_one("#shortcuts").display = False
         self._tick()
         self._recall = 0
         if not text:
@@ -1625,12 +1639,15 @@ class ChatApp(App[None]):
                 Text(f"{command.name} {command.hint}".strip(), style="bold"),
                 Text(command.about, style="bright_black"),
             )
+        grid.add_row("", "")
+        for key, about in SHORTCUTS:
+            grid.add_row(Text(key, style="bold"), Text(about, style="bright_black"))
         self._note(
             self._panel(
                 "Commands",
                 grid,
                 "Type a request as you would say it. What you say to Jarvis out loud shows here "
-                "too. ? lists the keyboard shortcuts.",
+                "too.",
             )
         )
 

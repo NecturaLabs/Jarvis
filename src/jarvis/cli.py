@@ -69,6 +69,7 @@ from jarvis.app import (
 )
 from jarvis.audit import AuditLog
 from jarvis.chat import clipboard
+from jarvis.chat import project as chat_project
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.history import InputHistory
 from jarvis.confirmkey import ConfirmKey
@@ -2001,6 +2002,8 @@ def _run_chat_window() -> int:
             config.load(), to, say, "chat", only_if=only_if
         ),
         model_choices=_model_choices,
+        mode=lambda: str(modes.current()),
+        project=lambda: chat_project.project(Path.cwd()),
         shared=_shared_settings,
         set_shared=_set_shared,
         apply=_apply_from_chat,

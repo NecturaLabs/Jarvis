@@ -33,6 +33,7 @@ from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.clipboard import Clip, ClipboardError
 from jarvis.chat.history import InputHistory
+from jarvis.chat.project import Project
 from jarvis.chat.settings import SettingsPanel
 from jarvis.chat.widgets import (
     ACCENT,
@@ -1067,7 +1068,7 @@ def test_the_menu_points_at_the_highlighted_command_and_says_how_to_use_it() -> 
         assert _pointed(app, "#menu").startswith("/compact")
         assert "tab" in _plain(app.query_one("#hints", Static).content)
         await pilot.press("escape")
-        assert "? for shortcuts" in _plain(app.query_one("#hints", Static).content)
+        assert "effort" in _plain(app.query_one("#hints", Static).content)
 
     _run(test, app)
 
@@ -1098,22 +1099,6 @@ def test_ctrl_c_clears_the_input_and_twice_leaves() -> None:
 
     _run(test, app)
     assert app.return_code is not None
-
-
-def test_a_question_mark_shows_the_shortcuts() -> None:
-    app = _app(session=FakeSession())
-
-    async def test(pilot: Pilot[None]) -> None:
-        shortcuts = app.query_one("#shortcuts", Static)
-        await pilot.press("question_mark")
-        await _until(pilot, lambda: shortcuts.display)
-        assert "ctrl+o" in _plain(shortcuts.content)
-        assert not _input(app).text
-
-    _run(test, app)
-
-
-# Commands
 
 
 def test_clear_starts_a_new_conversation_and_keeps_the_welcome() -> None:
@@ -2500,7 +2485,7 @@ def test_the_footer_hint_fits_a_narrow_window_whole() -> None:
             await _until(pilot, lambda: "voice on" in _plain(status.content))
             await pilot.pause(0.05)
             assert len(_plain(hints.content).strip()) <= hints.size.width
-            assert "ctrl+o" in _plain(hints.content)
+            assert "effort" in _plain(hints.content)
 
     asyncio.run(body())
 
@@ -4478,3 +4463,50 @@ def test_a_question_written_after_reading_outside_text_says_so() -> None:
         flagged.questions.dismiss(question)
 
     _run(test_flagged, flagged.app)
+
+
+def test_the_footer_names_the_model_and_effort_and_the_coding_project() -> None:
+    project = Project("jarvis", ci="pass", tests=8407)
+    services = Services(
+        model_choices=lambda: {"coding": ("Qwen3.8 Flash Next Coder", "code")},
+        mode=lambda: "coding",
+        project=lambda: project,
+    )
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: "jarvis" in _plain(app.query_one("#hints", Static).content))
+        hints = _plain(app.query_one("#hints", Static).content)
+        assert hints.startswith("Qwen3.8 Flash Next Coder · effort ")
+        assert "CI ✓ passing · 8,407 tests" in hints
+
+    _run(test, app)
+
+
+def test_the_project_line_is_coding_modes_alone() -> None:
+    asked: list[str] = []
+
+    def project() -> Project:
+        asked.append("project")
+        return Project("jarvis")
+
+    services = Services(mode=lambda: "normal", project=project)
+    app = _app(session=FakeSession(), services=services)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: "effort" in _plain(app.query_one("#hints", Static).content))
+        assert "jarvis" not in _plain(app.query_one("#hints", Static).content)
+        assert asked == []
+
+    _run(test, app)
+
+
+def test_a_question_mark_is_typed_like_any_other_character() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await pilot.press("?")
+        assert _input(app).text == "?"
+        assert not app.query("#shortcuts")
+
+    _run(test, app)
