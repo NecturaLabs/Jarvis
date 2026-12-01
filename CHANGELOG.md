@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Four recipes for agents working on Jarvis, each with a done condition: `release`, `add-adr`, `split-module`
+  and `safe-model-bench`, listed in AGENTS.md.
 - `tools/release.py` prepares a release: the version in `pyproject.toml` and `uv.lock`, the Unreleased changelog
   section cut into a dated one with one heading per type, and the release notes; it prints the tag commands and
   never tags or pushes.
