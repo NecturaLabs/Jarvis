@@ -803,6 +803,49 @@ def _sides(items: Sequence[FooterItem], kept: list[int], short: set[int]) -> tup
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Working:
+    """What the working line says: the verb, how long, the work's figures and its last action."""
+
+    frame: str  # the spinner's frame
+    verb: str
+    seconds: float
+    tokens: str = ""  # "1.8k", written so far
+    rate: str = ""  # "153 tok/s"
+    step: str = ""  # "step 2"
+    last: str = ""  # the last action's sentence, "Created game.js"
+    interrupt: bool = True  # esc stops it
+
+
+def working_rows(work: Working, width: int) -> Text:
+    """Return the working line in the `width` cells it has: at most two rows, neither wrapping.
+
+    The verb in the accent, then the facts dim: the time, the tokens, the rate and how to stop.
+    The last action is on a second dim row, under an elbow. Whole items go when the row is too
+    narrow, the rate first, then the tokens; never the verb, the time or how to stop. The last
+    action goes before the step does.
+    """
+    head = Text(f"{work.frame} {work.verb}\N{HORIZONTAL ELLIPSIS}", style=ACCENT)
+    optional = [f"\N{DOWNWARDS ARROW} {work.tokens} tokens" if work.tokens else "", work.rate]
+    optional = [item for item in optional if item]
+    facts = Text()
+    for kept in range(len(optional), -1, -1):
+        items = [duration(work.seconds), *optional[:kept]]
+        if work.interrupt:
+            items.append("esc to interrupt")
+        facts = Text(f" ({SEPARATOR.join(items)})", style="bright_black")
+        if head.cell_len + facts.cell_len <= width:
+            break
+    line = Text.assemble(head, facts)
+    if not (work.step or work.last):
+        return line
+    elbow = f"  {ELBOW}  "
+    words = SEPARATOR.join(part for part in (work.step, work.last) if part)
+    if len(elbow) + cell_len(words) > width:
+        words = work.step or work.last  # the last action goes before the step
+    return Text.assemble(line, "\n", (elbow + words, "bright_black"))
+
+
 class PointerList(OptionList):
     """Options in aligned columns, the highlighted one pointed at, as in Claude Code's menus.
 

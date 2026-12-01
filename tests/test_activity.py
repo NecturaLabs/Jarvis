@@ -343,20 +343,20 @@ def test_the_working_line_is_said_as_a_short_line_of_speech(label: str | None, l
 
 
 @pytest.mark.parametrize(
-    ("step", "last", "line"),
+    ("step", "last", "parts"),
     [
-        (9, "Created game.js.", "step 9 · Created game.js · Thinking"),
-        (1, "", "step 1 · Thinking"),
-        (0, "", "Thinking"),
-        (0, "Created game.js.", "Created game.js · Thinking"),
-        (2, "Created\x1b[31m a\nfile.", "step 2 · Created [31m a file · Thinking"),
-        (3, "x" * 100, f"step 3 · {'x' * 59}… · Thinking"),
+        (9, "Created game.js.", ("step 9", "Created game.js")),
+        (1, "", ("step 1", "")),
+        (0, "", ("", "")),
+        (0, "Created game.js.", ("", "Created game.js")),
+        (2, "Created\x1b[31m a\nfile.", ("step 2", "Created [31m a file")),
+        (3, "x" * 100, ("step 3", f"{'x' * 59}…")),
     ],
 )
 def test_the_working_line_says_the_step_and_the_last_action(
-    step: int, last: str, line: str
+    step: int, last: str, parts: tuple[str, str]
 ) -> None:
-    assert working_line("Thinking", step, last) == line
+    assert working_line(step, last) == parts
 
 
 def test_the_time_is_shown_in_local_time() -> None:

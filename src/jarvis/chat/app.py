@@ -48,7 +48,7 @@ from jarvis.activity import (
     call_target,
     describe,
     full_text,
-    progress_label,
+    progress_parts,
     when_said,
     working_label,
     working_line,
@@ -86,6 +86,7 @@ from jarvis.chat.widgets import (
     Reply,
     Request,
     TodoPanel,
+    Working,
     fit_footer,
     footer_items,
     footer_line,
@@ -95,6 +96,7 @@ from jarvis.chat.widgets import (
     toolbar,
     welcome,
     worked_line,
+    working_rows,
 )
 from jarvis.config import ChatConfig
 from jarvis.handoff import HandoffError, State
@@ -335,6 +337,8 @@ class _Question:
 class _Work:
     started: float
     label: str = "Thinking"
+    tokens: str = ""  # what is written so far and how fast, while an answer is written
+    rate: str = ""
     step: int = 0  # the model call the request is on, and the last action it did (`Progress`)
     last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
@@ -346,6 +350,10 @@ class _Work:
     running: bool = True  # the agent still works on the conversation: it is not archived now
     began: bool = False  # its worker started: it archives at close, once the agent is done
     archive: bool = False  # it was asked to be archived meanwhile: once the agent is done
+
+    def relabel(self, label: str) -> None:
+        """Say what it does now, with no figures of an answer being written."""
+        self.label, self.tokens, self.rate = label, "", ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,7 +568,10 @@ class ChatApp(App[None]):
     Screen.-steps .level-steps { display: block; }
     Screen.-everything .level-steps, Screen.-everything .level-everything { display: block; }
 
-    #working { height: auto; margin: 1 1 0 1; color: ansi_cyan; }
+    #working {
+        height: auto; max-height: 2; margin: 1 1 0 1; color: ansi_cyan;
+        text-wrap: nowrap; text-overflow: ellipsis;
+    }
     #question, #settings, #ask {
         height: auto; margin: 1 1 0 1; padding: 0 1;
         border: round ansi_yellow; border-title-color: ansi_yellow;
@@ -1055,7 +1066,7 @@ class ChatApp(App[None]):
         work = self._work
         label = working_label(entry)
         if work is not None and label is not None:
-            work.label = label
+            work.relabel(label)
 
     # The footer, the toolbar and the working line
 
@@ -1223,22 +1234,22 @@ class ChatApp(App[None]):
         if work is None:
             working.display = False
             return
-        seconds = int(self._clock() - work.started)
-        frame = SPINNER[int(self._clock() / TICK_S) % len(SPINNER)]
         stopping = work.stop.is_set()
         asking = self._question is not None or (self._ask is not None and self._ask.wait)
-        label = (
-            "Stopping"
-            if stopping
-            else "Waiting for your answer"
-            if asking
-            else working_line(work.label, work.step, work.last)
+        verb = "Stopping" if stopping else "Waiting for your answer" if asking else work.label
+        only = stopping or asking  # nothing else is known to say
+        step, last = ("", "") if only else working_line(work.step, work.last)
+        line = Working(
+            SPINNER[int(self._clock() / TICK_S) % len(SPINNER)],
+            verb,
+            self._clock() - work.started,
+            tokens="" if only else work.tokens,
+            rate="" if only else work.rate,
+            step=step,
+            last=last,
+            interrupt=not only,
         )
-        line = Text.assemble((f"{frame} {label}…", "cyan"), (f" ({seconds}s", "bright_black"))
-        if not stopping and not asking:
-            line.append(" · esc to interrupt", style="bright_black")
-        line.append(")", style="bright_black")
-        working.update(line)
+        working.update(working_rows(line, working.size.width or self.size.width))
         working.display = True
 
     # Typing
@@ -2530,11 +2541,12 @@ class ChatApp(App[None]):
 
     @staticmethod
     def _relabel(work: _Work, label: str) -> None:
-        work.label = label
+        work.relabel(label)
 
     @staticmethod
     def _progress(work: _Work, progress: Progress) -> None:
-        work.label = progress_label(progress.doing, progress.tokens, progress.rate)
+        doing = progress_parts(progress.doing, progress.tokens, progress.rate)
+        work.label, work.tokens, work.rate = doing.verb, doing.tokens, doing.rate
         work.step, work.last = progress.step, progress.last
 
     # A question

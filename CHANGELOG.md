@@ -840,6 +840,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   commands get no input and no prompts, share one 10 s deadline, and end with the window, which does not wait
   for them; one that fails leaves only its own part out. `chat.project_line = false` turns the
   project part and its `git` and GitHub calls off.
+- The chat's working line is one cyan verb and dim facts, as Claude Code's: `✽ Thinking… (47s · ↓ 1.8k tokens ·
+  153 tok/s · esc to interrupt)`, with the request's step and last action on a second dim row under an elbow.
+  It never wraps: in a narrow window the rate goes first, then the tokens, then the last action, and never the
+  verb, the time or how to stop.
 - Jarvis's JSON state files (the conversation, the archive's index, the schedule, notes, style, mode, the PC audio
   grant, the workspace's record, a kept ACP session's settings, the unproven Strata engines) are read and written
   one way (`statefile.py`): each carries a `version`, a damaged file or one a newer Jarvis wrote is kept aside as

@@ -570,8 +570,20 @@ _LABELS = {
 THOUSAND = 1000  # token counts from here on are shown in thousands
 
 
-def progress_label(doing: str, tokens: int, rate: float) -> str:
-    """Return the working line while an answer is written: what, about how much, how fast.
+@dataclass(frozen=True, slots=True)
+class Doing:
+    """What the work in hand is: what Jarvis does, the tokens so far and how fast.
+
+    The tokens read "1.2k" and the rate "66 tok/s"; each is "" when not known.
+    """
+
+    verb: str
+    tokens: str = ""
+    rate: str = ""
+
+
+def progress_parts(doing: str, tokens: int, rate: float) -> Doing:
+    """Return the working line's parts while an answer is written: what, about how much, how fast.
 
     `doing` is "thinking", "reply" or the tool call being written (`agent.Progress`).
     """
@@ -583,24 +595,31 @@ def progress_label(doing: str, tokens: int, rate: float) -> str:
         else f"Preparing {_plain(doing.replace('_', ' '))}"
     )
     count = f"{tokens / THOUSAND:.1f}k" if tokens >= THOUSAND else str(tokens)
-    speed = f" · {rate:.0f} tok/s" if rate > 0 else ""
-    return f"{what} · about {count} tokens{speed}"
+    return Doing(what, count, f"{rate:.0f} tok/s" if rate > 0 else "")
+
+
+def progress_label(doing: str, tokens: int, rate: float) -> str:
+    """Return the same as one line of words, for a front end that shows only text."""
+    parts = progress_parts(doing, tokens, rate)
+    speed = f" · {parts.rate}" if parts.rate else ""
+    return f"{parts.verb} · about {parts.tokens} tokens{speed}"
 
 
 MAX_LAST_CHARS = 60  # the most of the last action's sentence the working line shows
 
 
-def working_line(label: str, step: int, last: str) -> str:
-    """Return the working line's words: which step the request is on, its last action, then `label`.
+def working_line(step: int, last: str) -> tuple[str, str]:
+    """Return the working line's second row in parts: which step the request is on, its last action.
 
     `step` is the number of the model call (0 when not known) and `last` the sentence the last
-    action done gave ("Created game.js."), "" before any. They come from outside the window's own
-    text (a file name), so `last` is shown as plain characters, cut short.
+    action done gave ("Created game.js."), "" before any. Each part is "" when not known. They
+    come from outside the window's own text (a file name), so `last` is shown as plain
+    characters, cut short.
     """
     words = " ".join("".join(c if c.isprintable() else " " for c in last).split()).rstrip(".")
     if len(words) > MAX_LAST_CHARS:
         words = words[: MAX_LAST_CHARS - 1] + "…"
-    return " · ".join(part for part in (f"step {step}" if step else "", words, label) if part)
+    return (f"step {step}" if step else "", words)
 
 
 _THINKING_LABELS = frozenset({"Thinking", "Thinking harder", "Writing"})

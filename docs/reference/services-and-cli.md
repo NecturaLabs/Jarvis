@@ -204,7 +204,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `activity.py`
 
-**Owns.** `AuditTail` (follows the audit log) and how the chat window shows each event: its kind, words (a request and a reply whole, a step on one line), a quiet note, whether it belongs to the step above, the verbosity that shows it, and what the working line says (while the model writes, what it writes and roughly how many tokens at what speed: `progress_label`, from the agent's `Progress` hook), led by the step the request is on and its last action (`working_line`). `VOICE_VIA`, the `via` tag of the voice service's audit events.
+**Owns.** `AuditTail` (follows the audit log) and how the chat window shows each event: its kind, words (a request and a reply whole, a step on one line), a quiet note, whether it belongs to the step above, the verbosity that shows it, and what the working line says (while the model writes, what it writes and roughly how many tokens at what speed, in parts: `progress_parts`, from the agent's `Progress` hook, and as one line of words for T3 Code: `progress_label`), and the step the request is on with its last action (`working_line`, in parts for the second row of the chat's line, which `chat/widgets.py` fits to the width). `VOICE_VIA`, the `via` tag of the voice service's audit events.
 
 **Must not.** Write the log.
 

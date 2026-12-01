@@ -10,7 +10,7 @@ from scripted_model import call
 from test_agent import Clock, Counter, ScriptedModel
 
 from jarvis.acp import PACE_EVERY_S, Pace
-from jarvis.activity import progress_label
+from jarvis.activity import Doing, progress_label, progress_parts
 from jarvis.agent import Agent, Hooks, Progress
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
@@ -137,6 +137,14 @@ def test_the_working_line_says_what_how_much_and_how_fast() -> None:
     assert (
         progress_label("write_file", 512, 60.0)
         == "Preparing write file · about 512 tokens · 60 tok/s"
+    )
+
+
+def test_the_working_line_comes_in_parts_for_the_chat_to_fit() -> None:
+    assert progress_parts("thinking", 1240, 66.4) == Doing("Thinking", "1.2k", "66 tok/s")
+    assert progress_parts("reply", 80, 0.0) == Doing("Writing the reply", "80", "")
+    assert progress_parts("write_file", 512, 60.0) == Doing(
+        "Preparing write file", "512", "60 tok/s"
     )
 
 

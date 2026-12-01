@@ -41,6 +41,7 @@ from jarvis.chat.settings import SettingsPanel
 from jarvis.chat.widgets import (
     ACCENT,
     CHEVRON,
+    ELBOW,
     Chain,
     Entry,
     PictureView,
@@ -668,7 +669,12 @@ def test_the_working_line_says_how_far_a_long_answer_is() -> None:
     async def test(pilot: Pilot[None]) -> None:
         working = app.query_one("#working", Static)
         await _type(pilot, "build it")
-        await _until(pilot, lambda: "about 1.3k tokens · 66 tok/s" in _plain(working.content))
+        await _until(
+            pilot,
+            lambda: (
+                "\N{DOWNWARDS ARROW} 1.3k tokens \N{MIDDLE DOT} 66 tok/s" in _plain(working.content)
+            ),
+        )
         release.set()
         await _until(pilot, lambda: not working.display)
 
@@ -694,14 +700,98 @@ def test_the_working_line_keeps_the_step_and_the_last_action_while_the_work_chan
     async def test(pilot: Pilot[None]) -> None:
         working = app.query_one("#working", Static)
         await _type(pilot, "build it")
-        await _until(
-            pilot, lambda: "step 9 · Created game.js · Thinking" in _plain(working.content)
-        )
+        second = f"{ELBOW}  step 9 \N{MIDDLE DOT} Created game.js"
+        await _until(pilot, lambda: second in _plain(working.content))
+        assert "Thinking\N{HORIZONTAL ELLIPSIS}" in _plain(working.content).splitlines()[0]
         shown.set()
         await _until(pilot, lambda: "Searching the web" in _plain(working.content))
-        assert "step 9 · Created game.js · Searching the web" in _plain(working.content)
+        assert second in _plain(working.content).splitlines()[1]  # the last action stays
         release.set()
         await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+@pytest.mark.parametrize(
+    ("width", "first", "second"),
+    [
+        (
+            120,
+            (
+                "Thinking\N{HORIZONTAL ELLIPSIS} (47s | \N{DOWNWARDS ARROW} 1.8k tokens | "
+                "153 tok/s | esc to interrupt)"
+            ),
+            "step 2 | Created notes/upgrade-notes.md",
+        ),
+        (  # the rate goes first
+            60,
+            (
+                "Thinking\N{HORIZONTAL ELLIPSIS} (47s | \N{DOWNWARDS ARROW} 1.8k tokens | "
+                "esc to interrupt)"
+            ),
+            "step 2 | Created notes/upgrade-notes.md",
+        ),
+        (  # then the tokens, then the last action
+            44,
+            "Thinking\N{HORIZONTAL ELLIPSIS} (47s | esc to interrupt)",
+            "step 2",
+        ),
+    ],
+)
+def test_the_working_line_never_wraps_and_drops_whole_items(
+    width: int, first: str, second: str
+) -> None:
+    release = threading.Event()
+    clock = Clock()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1836, 12.0, 2, "Created notes/upgrade-notes.md."))
+        release.wait(5)
+        return ""
+
+    app = _app(session=FakeSession(answer), clock=clock)
+
+    async def body() -> None:
+        async with app.run_test(size=(width, 30)) as pilot:
+            working = app.query_one("#working", Static)
+            await _type(pilot, "build it")
+            await _until(pilot, lambda: "step 2" in _plain(working.content))
+            clock.now += 47
+            await _until(pilot, lambda: "47s" in _plain(working.content))
+            await pilot.pause(0.05)
+            assert working.region.height == 2
+            rows = [_row_of(app, working.region.y + n).strip() for n in (0, 1)]
+            assert [row.replace(" \N{MIDDLE DOT} ", " | ") for row in rows] == [
+                f"{rows[0][0]} {first}",
+                f"{ELBOW}  {second}",
+            ]
+            release.set()
+
+    asyncio.run(body())
+
+
+def test_the_working_line_lights_the_verb_alone() -> None:
+    release = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.progress is not None
+        hooks.progress(Progress("thinking", 1836, 12.0))
+        release.wait(5)
+        return ""
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        await _type(pilot, "build it")
+        await _until(pilot, lambda: "tokens" in _plain(working.content))
+        line = working.content
+        assert isinstance(line, Text)
+        lit = "".join(line.plain[s.start : s.end] for s in line.spans if str(s.style) == "cyan")
+        assert lit.endswith("Thinking\N{HORIZONTAL ELLIPSIS}")
+        assert "(" not in lit  # the facts are dim
+        release.set()
 
     _run(test, app)
 
