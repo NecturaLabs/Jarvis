@@ -973,6 +973,25 @@ def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offer
     assert ("sing" in names) is offered
 
 
+def test_the_schedule_tool_promises_a_check_by_the_agents_current_consent_mode() -> None:
+    ensure_api_key(strata_key_file())
+    agent = build(Config(), via="ask").agent
+    op = agent._registry.get("schedule_add")  # pyright: ignore[reportPrivateUsage] - what the model is given
+    assert op is not None
+
+    def spoken() -> str:
+        with request_scope(foreign=False) as request:
+            request.saw("web")
+            return op.run(
+                validate_args(op, {"text": "pause", "action": "do", "in_minutes": 5})
+            ).spoken
+
+    agent.set_bypass_consent(on=True)
+    assert "check with you" not in spoken()
+    agent.set_bypass_consent(on=False)  # a live `jarvis consent ask`
+    assert "check with you" in spoken()
+
+
 def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no_file() -> None:
     ensure_api_key(strata_key_file())
     config = Config(spotify=SpotifyConfig(client_id="id"))

@@ -393,14 +393,7 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             "",
         ),
         "spoken_before_tool_call": ("detail", "spoke before a tool call", True, ""),
-        "control": (
-            "note",
-            _CONTROL_LINES.get(
-                str(entry.get("command")), f"jarvis {_plain(entry.get('command', ''))}"
-            ),
-            False,
-            "",
-        ),
+        "control": _control_line(entry),
         "wake_ignored": (
             "note",
             "Dropped a request: you started dictating"
@@ -423,7 +416,9 @@ def _simple(entry: dict[str, object]) -> _Line | None:
         ),
         "control_refused": (
             "warn",
-            "refused the confirm key from a program Jarvis started"
+            _REFUSED_FROM_JARVIS.get(
+                str(entry.get("command")), "refused a control command from a program Jarvis started"
+            )
             if entry.get("reason") == "started by Jarvis"
             else "refused a control command from another user",
             False,
@@ -491,6 +486,29 @@ _CONTROL_LINES = {
     "resume": "Listening again (jarvis resume)",
     "hush": "Hushed (jarvis hush)",
 }
+
+_REFUSED_FROM_JARVIS = {
+    "confirm": "refused the confirm key from a program Jarvis started",
+    "apply": "refused a changed setting from a program Jarvis started",
+}
+
+
+def _control_line(entry: dict[str, object]) -> _Line:
+    """Return the line for a `control` event: a command the service carried out."""
+    command = str(entry.get("command"))
+    if command != "apply":
+        return "note", _CONTROL_LINES.get(command, f"jarvis {_plain(command)}"), False, ""
+    if entry.get("applied") is True:
+        return "note", "A changed setting was applied without a restart", False, ""
+    if "error" in entry:
+        return (
+            "warn",
+            "Applying a changed setting failed; the service restarts to take it",
+            False,
+            "",
+        )
+    return "note", "A changed setting is taken at start; the service restarts to take it", False, ""
+
 
 _EVENTS = {
     "request": _request,

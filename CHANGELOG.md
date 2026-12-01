@@ -98,6 +98,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   read. A newer file than the release reads is refused with how to recover.
 - `boundaries.bypass_floor` (`"trifecta"` by default): with consent bypassed, a call that sends words off the
   PC while the conversation holds both outside text and the owner's own data still asks.
+- The voice service records `service_ready` in the audit log once it listens, with the seconds of each start
+  phase and their total, so a slower start shows; a local test fails when the latest start took over 2 s.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears
@@ -1255,6 +1257,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A new install asks before acting (`boundaries.bypass_consent` defaults to `false`, schema 2), and a
   first `jarvis setup` on a terminal asks which you want (`--consent ask|bypass`). A config from before
   that left the key out keeps acting without asking: the migration writes `bypass_consent = true` into it.
+- `jarvis consent ask|bypass` takes effect in the running voice service at once, without a restart: the command
+  saves the setting, then asks the service over its control socket to apply it (only the setting's name is sent;
+  the service reads the saved value). A service that cannot (an older one, an error, no answer) is restarted as
+  before, and a stopped one is left stopped. `docs/configuration.md` now lists which commands restart the
+  service.
 - A spoken request answers after three web look-ups at most (`agent.max_lookups`), from what it found,
   instead of searching on to the step limit; the chat reads on as before, and file reads do not count.
 - When Jarvis's instructions changed since the model last read them (a style, a note), the model reads them

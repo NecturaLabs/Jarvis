@@ -1943,6 +1943,11 @@ class Agent:
         # An answer's room includes its thinking.
         self._set_budgets()
 
+    @property
+    def bypass_consent(self) -> bool:
+        """Whether questions are off now: the config's setting or what `set_bypass_consent` set."""
+        return self._bypass_consent
+
     def set_bypass_consent(self, *, on: bool) -> None:
         """Ask before acting again (`on` False), or stop asking, from the next decision on.
 

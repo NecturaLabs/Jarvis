@@ -34,6 +34,7 @@ from jarvis import (
     app,
     cli,
     config,
+    control,
     models,
     modes,
     paths,
@@ -2149,6 +2150,7 @@ class _Run:
         default_factory=list[voices.VoiceControl | None]
     )
     watch: object = field(default_factory=object)  # the service's screen watches, as built
+    consent: list[bool] = field(default_factory=list[bool])  # each `set_bypass_consent(on=...)`
 
     def part(self, *args: object, **kwargs: object) -> _Part:
         made = _Part(*args, **kwargs)
@@ -2203,7 +2205,13 @@ def _cmd_run(
         file_missing=lambda: False,
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
-    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
+
+    def set_bypass_consent(*, on: bool) -> None:
+        run.consent.append(on)
+
+    agent = SimpleNamespace(
+        prime=run.primed.set, prime_if_changed=lambda: False, set_bypass_consent=set_bypass_consent
+    )
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,
@@ -3027,6 +3035,138 @@ def test_a_consent_change_whose_restart_failed_exits_with_an_error(
     assert "asks" in capsys.readouterr().out
 
 
+@contextlib.contextmanager
+def _service(apply: Callable[[str], dict[str, object]] | None) -> Generator[None]:
+    """Serve the control socket as a running voice service does, taking settings with `apply`."""
+    server = control.ControlServer(
+        lambda _command: {}, apply=apply, started_by_jarvis=lambda _pid: False
+    )
+    server.start()
+    try:
+        yield
+    finally:
+        server.close()
+
+
+def _running_unit(monkeypatch: pytest.MonkeyPatch, *, active: bool = True) -> list[tuple[str, ...]]:
+    """Make the voice unit read as running (or not) and record each `systemctl` call."""
+
+    def state(_unit: str) -> str:
+        return "active" if active else "inactive"
+
+    monkeypatch.setattr(cli, "_unit_state", state)
+    calls: list[tuple[str, ...]] = []
+
+    def systemctl(*args: str) -> int:
+        calls.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    return calls
+
+
+def test_a_consent_change_takes_effect_in_the_running_service_without_a_restart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _running_unit(monkeypatch)
+    applied: list[str] = []
+
+    def apply(setting: str) -> dict[str, object]:
+        applied.append(setting)
+        return {"applied": True}
+
+    with _service(apply):
+        assert main(["consent", "ask"]) == 0
+
+    assert applied == ["boundaries.bypass_consent"]  # only the name is sent, never the value
+    assert config.load().boundaries.bypass_consent is False
+    assert [call for call in calls if call[0] in {"restart", "reset-failed"}] == []
+    assert "asks" in capsys.readouterr().out
+
+
+def _cannot_take_it_live(_setting: str) -> dict[str, object]:
+    return {"applied": False}
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        pytest.param(_cannot_take_it_live, id="cannot take it live"),
+        pytest.param(None, id="an older service that does not know apply"),
+    ],
+)
+def test_a_consent_change_the_service_cannot_take_live_restarts_it(
+    monkeypatch: pytest.MonkeyPatch, service: Callable[[str], dict[str, object]] | None
+) -> None:
+    calls = _running_unit(monkeypatch)
+
+    with _service(service):
+        assert main(["consent", "bypass"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+    assert config.load().boundaries.bypass_consent is True
+
+
+def test_a_consent_change_the_service_does_not_answer_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _running_unit(monkeypatch)
+
+    def no_answer(_setting: str) -> dict[str, object]:
+        return {"ok": False, "error": "Jarvis did not answer in time"}
+
+    monkeypatch.setattr(control, "apply", no_answer)
+
+    assert main(["consent", "bypass"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+
+
+def test_a_consent_change_with_no_service_running_does_nothing_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _running_unit(monkeypatch, active=False)
+
+    assert main(["consent", "ask"]) == 0
+
+    assert calls == []
+    assert config.load().boundaries.bypass_consent is False
+
+
+def test_a_consent_change_while_the_service_is_still_starting_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The unit runs but serves no socket yet, so it may have read the config before the change.
+    calls = _running_unit(monkeypatch)
+
+    assert main(["consent", "ask"]) == 0
+
+    assert ("restart", cli.JARVIS_UNIT) in calls
+
+
+def test_the_running_service_takes_the_saved_consent_mode_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    served: list[control.Controls] = []
+
+    def serve(handler: control.Controls, _audit: object) -> object:
+        served.append(handler)
+        return types.SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(cli, "_serve_controls", serve)
+    run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
+    (handler,) = served
+    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=False)))
+
+    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
+    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=True)))
+    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
+
+    assert run.consent == [False, True]  # what the file held each time, not what was sent
+    assert handler.apply("audio.speech_speed") == {"applied": False}
+    assert run.consent == [False, True]
+
+
 def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
@@ -3047,9 +3187,39 @@ def test_the_voice_service_records_its_consent_mode_when_it_starts(
     run, code = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
 
     assert code == 0
-    assert [(e["event"], e["bypass_consent"]) for e in run.audit.events][:1] == [
+    assert [(e["event"], e["bypass_consent"]) for e in run.audit.events[:1]] == [
         ("service_started", False)  # a new install asks first (S-01)
     ]
+
+
+def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_listens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        # It is recorded before the loop listens, so nothing here ran first.
+        assert [e["event"] for e in run.audit.events][-1] == "service_ready"
+
+    run, code = _cmd_run(monkeypatch, body)
+
+    assert code == 0
+    ready = [e for e in run.audit.events if e["event"] == "service_ready"]
+    assert len(ready) == 1
+    phases = {name: value for name, value in ready[0].items() if name not in {"ts", "event"}}
+    assert set(phases) == {*cli.START_PHASES, "total"}
+    seconds = [value for value in phases.values() if isinstance(value, float)]
+    assert len(seconds) == len(phases)  # every phase is a number
+    assert min(seconds) >= 0
+    assert phases["total"] == max(seconds)
+
+
+def test_the_start_clock_names_each_phase_and_the_whole() -> None:
+    now = iter([0.0, 0.5, 1.25, 4.0])
+    start = cli._StartClock(lambda: next(now))  # pyright: ignore[reportPrivateUsage] - the run's own timer
+
+    start.phase("config")
+    start.phase("agent")
+
+    assert start.seconds() == {"config": 0.5, "agent": 0.75, "total": 4.0}
 
 
 def test_a_systemctl_call_that_hangs_is_given_up(

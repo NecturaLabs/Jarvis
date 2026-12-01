@@ -399,6 +399,76 @@ def test_a_confirm_key_press_from_a_program_jarvis_started_is_a_warning() -> Non
     )
 
 
+def test_a_setting_applied_to_the_running_service_shows_as_a_note() -> None:
+    shown = describe(
+        {
+            "ts": "2026-11-22T10:00:00+00:00",
+            "event": "control",
+            "command": "apply",
+            "setting": "boundaries.bypass_consent",
+            "applied": True,
+        }
+    )
+
+    assert shown is not None
+    assert (shown.kind, shown.text) == ("note", "A changed setting was applied without a restart")
+
+
+def test_an_apply_the_service_could_not_take_is_a_warning() -> None:
+    shown = describe(
+        {
+            "ts": "2026-11-22T10:00:00+00:00",
+            "event": "control",
+            "command": "apply",
+            "setting": "boundaries.bypass_consent",
+            "applied": False,
+            "error": "ConfigError",
+        }
+    )
+
+    assert shown is not None
+    assert (shown.kind, shown.text) == (
+        "warn",
+        "Applying a changed setting failed; the service restarts to take it",
+    )
+
+
+def test_a_setting_the_service_takes_only_at_start_shows_as_a_note() -> None:
+    shown = describe(
+        {
+            "ts": "2026-11-22T10:00:00+00:00",
+            "event": "control",
+            "command": "apply",
+            "applied": False,
+        }
+    )
+
+    assert shown is not None
+    assert (shown.kind, shown.text) == (
+        "note",
+        "A changed setting is taken at start; the service restarts to take it",
+    )
+
+
+def test_an_apply_from_a_program_jarvis_started_is_a_warning_that_names_the_setting_change() -> (
+    None
+):
+    shown = describe(
+        {
+            "ts": "2026-11-22T10:00:00+00:00",
+            "event": "control_refused",
+            "command": "apply",
+            "reason": "started by Jarvis",
+        }
+    )
+
+    assert shown is not None
+    assert (shown.kind, shown.text) == (
+        "warn",
+        "refused a changed setting from a program Jarvis started",
+    )
+
+
 def test_a_refused_control_connection_is_a_warning() -> None:
     shown = describe({"ts": "2026-11-21T10:00:00+00:00", "event": "control_refused"})
 

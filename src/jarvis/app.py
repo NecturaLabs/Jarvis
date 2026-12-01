@@ -1023,6 +1023,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     channel: Channel,
     voice_running: Callable[[], bool] = lambda: True,
     *,
+    bypass_consent: Callable[[], bool] | None = None,
     coding: bool = False,
     listening: Listening | None = None,
     audio_authority: PcAudioAuthority | None = None,
@@ -1042,7 +1043,9 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     A read page fills the chat's room for one result; spoken requests keep the configured length.
     Resetting the registry forgets what the web operations' searches returned, which are those of
     the channel's other mode too when both are given the same `found`. `voice_running`
-    says whether a voice service is there to say the reminders set here. Where `auto` in
+    says whether a voice service is there to say the reminders set here. `bypass_consent` says
+    whether questions are off now, for what the scheduling tools promise (the agent's own, which
+    `jarvis consent` can change while it runs; by default the config's). Where `auto` in
     `[coding.chat]` or `[coding.voice]` lets the model switch modes itself, `switch_model` is
     offered: into coding mode, or with `coding` (the registry of coding mode) back out of it. With
     `audio.listen_to_pc` on, the voice channel also has `pc_audio_listen`, which hears through
@@ -1089,7 +1092,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
-            bypass_consent=config.boundaries.bypass_consent,
+            bypass_consent=bypass_consent or (lambda: config.boundaries.bypass_consent),
         ).operations(),
         *([read_skill(shipped)] if shipped else []),
         *(
@@ -1372,6 +1375,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     via: str | None,
     can_switch: bool,
     voice_running: Callable[[], bool] = lambda: True,
+    bypass_consent: Callable[[], bool] | None = None,
     listening: Listening | None = None,
     audio_authority: PcAudioAuthority | None = None,
     recording: OutputRecorder | None = None,
@@ -1409,6 +1413,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         channel_limits(config, channel),
         channel,
         voice_running=voice_running,
+        bypass_consent=bypass_consent,
         coding=coding,
         listening=listening,
         audio_authority=audio_authority,
@@ -1583,6 +1588,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             via=via,
             can_switch=units is not None,
             voice_running=voice_service_running if elsewhere else lambda: True,
+            bypass_consent=lambda: agent.bypass_consent,
             listening=listening,
             audio_authority=audio_authority,
             recording=recording,
