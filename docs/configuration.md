@@ -48,7 +48,10 @@ current file. The running voice service reads it once, when it starts.
 A command or the chat that saves a setting (`jarvis setup`, `consent`, `pc-audio`, `wake`, the chat's
 `/config`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
 never writes a default the file does not already hold, and takes out a key set back to its default, so a
-changed default in a later version reaches you.
+changed default in a later version reaches you. Each writes only what it changed, on top of the file as it is
+then, so two saving at once keep both changes. `consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`
+then restart a running voice service; when that restart fails the setting stays saved, the command exits
+with an error, and the voice service keeps the old setting until it restarts.
 
 ## Top level
 

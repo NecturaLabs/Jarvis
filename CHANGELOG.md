@@ -471,8 +471,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   same request.
 - `jarvis setup` no longer saves a run config it then fails to serve: it checks the usual and the coding
   profile and renders the units first, and a refused setup leaves your saved settings as they were.
-- `jarvis consent ask` and `jarvis consent bypass` now exit with an error when the voice service could not
-  restart, so a script or you can tell that the old consent setting still holds; the setting itself is saved.
+- `jarvis consent`, `jarvis speed`, `jarvis voice`, `jarvis tools`, `jarvis pc-audio` and `jarvis wake` now
+  exit with an error when the voice service could not restart, so a script or you can tell that the old
+  setting still holds; the new setting itself is saved.
 - A Strata run config that names its model by a relative path is refused with a clear message, instead of
   reaching the Strata unit, the RAM check and the doctor as different places.
 - Two commands that save the settings at the same moment no longer undo each other: a `jarvis speed` or `jarvis

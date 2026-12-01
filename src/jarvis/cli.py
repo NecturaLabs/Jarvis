@@ -4159,7 +4159,9 @@ def cmd_speed(args: argparse.Namespace) -> int:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
         before, cfg = cfg, cfg.model_copy(update={"audio": audio})
         config.save(cfg, base=before)
-        _restart_if_running()
+        restarted = _restart_if_running()  # it says why on its own when it could not
+        print(f"speech speed: {cfg.audio.speech_speed:g}")
+        return 0 if restarted else 1
     print(f"speech speed: {cfg.audio.speech_speed:g}")
     return 0
 
@@ -4176,9 +4178,9 @@ def cmd_voice(args: argparse.Namespace) -> int:
             )
             return 2
         config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
-        _restart_if_running()
+        restarted = _restart_if_running()
         print(f"voice: {chosen.choice} ({chosen.summary})")
-        return 0
+        return 0 if restarted else 1
     current = cfg.audio.voice
     print(f"voice: {current.removeprefix(voices.KOKORO)}")
     for v in voices.VOICES:
@@ -4199,13 +4201,11 @@ def _tool_settings(cfg: config.Config) -> list[ToolSetting]:
     return tool_settings(cfg, spotify_operations(cfg))
 
 
-def set_tool(
-    name: str, cls: OpClass | None, *, source: str = "cli", restart: bool = True
-) -> ToolSetting:
-    """Set one tool's class in the config on disk (None: as shipped), audit it, restart voice.
+def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSetting:
+    """Set one tool's class in the config on disk (None: as shipped) and audit it.
 
-    `source` says where the change came from in the audit log; the chat passes `restart=False`
-    and restarts the voice service once, when its settings close.
+    `source` says where the change came from in the audit log. The caller restarts the voice
+    service: `jarvis tools` at once, the chat once, when its settings close.
 
     Returns the tool's new setting.
 
@@ -4223,8 +4223,6 @@ def set_tool(
     AuditLog(paths.audit_file()).record(
         "tool_class_changed", op=name, was=found.state.value, to=now.state.value, source=source
     )
-    if restart:
-        _restart_if_running()
     return now
 
 
@@ -4241,7 +4239,7 @@ def _next_tool_setting(name: str, by: int = 1) -> ToolSetting:
         msg = f"no tool is called {name!r}"
         raise config.ConfigError(msg)
     moved = found.following() if by > 0 else found.preceding()
-    return set_tool(name, moved, source="chat", restart=False)
+    return set_tool(name, moved, source="chat")
 
 
 def cmd_tools(args: argparse.Namespace) -> int:
@@ -4258,8 +4256,9 @@ def cmd_tools(args: argparse.Namespace) -> int:
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
+        restarted = _restart_if_running()
         print(f"{now.name}: {now.label}")
-        return 0
+        return 0 if restarted else 1
     rows = _tool_settings(cfg)
     width = max(len(s.name) for s in rows)
     label = max(len(s.label) for s in rows)
@@ -4297,8 +4296,7 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
             "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
         )
     print(f"pc audio: {_pc_audio_summary(new.audio)}")
-    _restart_if_running()
-    return 0
+    return 0 if _restart_if_running() else 1
 
 
 def cmd_wake(args: argparse.Namespace) -> int:
@@ -4329,8 +4327,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
             "no Azure keyword model file found: Jarvis listens with LiveKit's until "
             "`jarvis wake azure --model FILE` names one"
         )
-    _restart_if_running()
-    return 0
+    return 0 if _restart_if_running() else 1
 
 
 def _wake_summary(audio: config.AudioConfig) -> str:

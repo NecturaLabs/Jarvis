@@ -451,7 +451,7 @@ def test_pc_audio_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["pc-audio", "on"]) == 0
     assert config.load().audio.listen_to_pc
@@ -470,7 +470,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
     assert main(["pc-audio", "--authority", "on"]) == 0
     assert "authority on, for when listening is on" in capsys.readouterr().out
     assert main(["pc-audio", "on"]) == 0
@@ -3341,7 +3341,7 @@ def test_setup_refuses_an_invalid_persona_and_writes_nothing(
 
 def test_the_chat_sets_the_persona_as_text_and_audits_it(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     cli._set_shared("persona.name", "  Friday ")  # pyright: ignore[reportPrivateUsage] - the chat's hook
     cli._set_shared("persona.traits", "calm; precise ;; warm, but brief")  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -3368,7 +3368,7 @@ def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
     shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     cli._set_shared("persona.traits", str(shown["persona.traits"].value))  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -3390,7 +3390,7 @@ def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
     monkeypatch: pytest.MonkeyPatch, key: str, value: str, said: str
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
     before = paths.config_file().read_text(encoding="utf-8")
 
     with pytest.raises(config.ConfigError, match=f"^{said}"):
@@ -4032,7 +4032,7 @@ def test_tools_sets_one_saves_audits_and_restarts_the_voice_service(
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["tools", "reddit_search", "off"]) == 0
     assert capsys.readouterr().out.strip() == "reddit_search: off"
@@ -4060,7 +4060,7 @@ def test_tools_refuses_what_it_cannot_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], said: str
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     assert main(argv) == 2
     assert said in capsys.readouterr().err
@@ -4072,7 +4072,7 @@ def test_speed_shows_and_sets_how_fast_jarvis_speaks(
 ) -> None:
     config.save(config.Config())
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["speed"]) == 0
     assert capsys.readouterr().out.strip() == "speech speed: 1"
@@ -4106,7 +4106,7 @@ def test_a_tool_changed_from_the_chat_is_audited_as_such_and_restarts_nothing_ye
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True))
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
 
     now = cli._next_tool_setting("write_file")  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
@@ -4120,7 +4120,7 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     back = cli._next_tool_setting("write_file", -1)  # pyright: ignore[reportPrivateUsage] - the chat's hook
     on = cli._next_tool_setting("write_file")  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -4133,7 +4133,7 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
 
 def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     cli._set_shared("audio.speech_speed", 1.5)  # pyright: ignore[reportPrivateUsage] - the chat's hook
     cli._set_shared("boundaries.bypass_consent", False)  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -4155,7 +4155,7 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: None)
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
 
     cli._set_shared("agent.browser", True)  # pyright: ignore[reportPrivateUsage] - the chat's hook
     cli._set_shared("browser.idle_close_s", 300.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -4513,3 +4513,46 @@ def test_doctor_says_to_move_an_old_tone_into_traits() -> None:
     assert cli.persona_notes(config.PersonaConfig()) == []
     (note,) = cli.persona_notes(config.PersonaConfig(tone="Calm."))
     assert "move it into traits" in note
+
+
+def _speed_saved(c: config.Config) -> bool:
+    return c.audio.speech_speed == pytest.approx(1.5)
+
+
+def _voice_saved(c: config.Config) -> bool:
+    return c.audio.voice == "kokoro:af_heart"
+
+
+def _tool_saved(c: config.Config) -> bool:
+    return c.boundaries.classes == {"reddit_search": "deny"}
+
+
+def _pc_audio_saved(c: config.Config) -> bool:
+    return c.audio.listen_to_pc
+
+
+def _wake_saved(c: config.Config) -> bool:
+    return c.audio.wake_words == ["hey_jarvis"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "saved"),
+    [
+        (["speed", "1.5"], _speed_saved),
+        (["voice", "af_heart"], _voice_saved),
+        (["tools", "reddit_search", "off"], _tool_saved),
+        (["pc-audio", "on"], _pc_audio_saved),
+        (["wake", "--words", "hey_jarvis.onnx"], _wake_saved),
+    ],
+)
+def test_a_setting_whose_restart_failed_is_saved_and_exits_with_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    saved: Callable[[config.Config], bool],
+) -> None:
+    config.save(config.Config())
+    monkeypatch.setattr(cli, "_restart_if_running", lambda: False)
+
+    assert main(argv) == 1
+
+    assert saved(config.load())  # saved, and taken once the voice service restarts
