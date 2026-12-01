@@ -104,6 +104,60 @@ def test_preview_then_apply(
     assert _results() == ["available", "applied"]
 
 
+def _release(folder: Path, version: str) -> None:
+    (folder / "pyproject.toml").write_text(
+        f'[project]\nname = "jarvis"\nversion = "{version}"\n', encoding="utf-8"
+    )
+    _git(folder, "add", "pyproject.toml")
+    _commit(folder, f"release {version}")
+
+
+def test_the_preview_says_which_version_an_update_brings(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    remote, local, _previous = checkout
+    _release(remote, "0.1.0")
+    _git(local, "pull", "--ff-only")
+    _release(remote, "0.2.0")
+
+    assert cli.main(["update"]) == 0
+
+    assert "jarvis: version 0.1.0 → 0.2.0" in capsys.readouterr().out
+    assert not called
+
+
+def test_the_preview_says_when_the_version_stays_the_same(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    remote, local, _previous = checkout
+    _release(remote, "0.1.0")
+    _git(local, "pull", "--ff-only")
+    _commit(remote, "a change that is no release")
+
+    assert cli.main(["update"]) == 0
+
+    assert "jarvis: version 0.1.0 (unchanged)" in capsys.readouterr().out
+    assert not called
+
+
+def test_the_preview_names_no_version_when_either_side_has_none(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    remote, _local, _previous = checkout
+    _commit(remote, "new release")
+
+    assert cli.main(["update"]) == 0
+
+    assert "version" not in capsys.readouterr().out
+    assert not called
+
+
 @pytest.mark.parametrize("reason", ["dirty", "branch", "diverged", "ahead"])
 def test_refuses_unsafe_checkout(
     checkout: tuple[Path, Path, str], called: list[tuple[str, ...]], reason: str

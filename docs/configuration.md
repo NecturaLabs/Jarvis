@@ -68,7 +68,8 @@ with an error, and the voice service keeps the old setting until it restarts.
 | `branch` | `main` | Release branch. The installed checkout must have this branch checked out, tracking the same branch on a named Git remote. |
 | `auto` | `false` | Allows the automatic update timer to apply updates. Use `jarvis update --auto on` to create and enable it, or `jarvis update --auto off` to disable and remove it. |
 
-Run `jarvis update` to fetch and preview the release commits and file changes.
+Run `jarvis update` to fetch and preview the release commits and file changes, and the version Jarvis would go from
+and to (`version 0.1.0 → 0.2.0`, or `(unchanged)`; nothing when either side names no version).
 `jarvis update --apply` first updates the enabled plugins ([`[plugins]`](#plugins-skills-from-plugin-marketplaces))
 and a local Strata (below), then fast-forwards a clean checkout, syncs the checkout's `.venv` from the lockfile,
 and regenerates its Strata profile and user units when needed. It restarts a running voice service

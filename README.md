@@ -238,7 +238,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | Command | What it does |
 |---|---|
 | `jarvis setup` | Write the config, the Strata profile and the user units (`--enable` also starts them). |
-| `jarvis update` | Preview an update, install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
+| `jarvis update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
 | `jarvis spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
 | `jarvis start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
 | `jarvis status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. |

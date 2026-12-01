@@ -8,6 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis update` names the old and new version (`version 0.1.0 → 0.2.0`) in its preview, beside the commits.
 - The pull request template asks for the benchmark table when prompts or tool descriptions change, and
   GOVERNANCE.md records that review by an agent that did not write the change is the practice while there is one
   maintainer.
