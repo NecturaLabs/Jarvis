@@ -240,6 +240,62 @@ exercise real confirmation timing or desktop actions. The chat benchmark has no 
 This comparison uses synthetic requests and stubbed tools. The microphone, speaker and the
 recorded speech-test set were outside the run.
 
+### Register benchmark
+
+`tools/register_bench.py` measures how replies read, not which tools they call. It sends the requests in
+`tools/register_bench_cases.json` (generic questions of fact, how-to, a short opinion, small talk, requests that
+need a tool and then words, and depth requests such as "explain in detail" that get higher bounds) through the
+same agent, prompt, stubbed tools and empty home folders as the router benchmark, and reuses its server
+connection, key file and `--tokenizer` / `--opener-bias` options. It needs a running model server and starts
+nothing.
+
+```sh
+uv run tools/register_bench.py --base-url http://127.0.0.1:PORT/v1 \
+    --key-file ~/.local/state/jarvis/strata.env --model MODEL_NAME --out DIR --runs 3 --sample 12
+```
+
+`--channel`, `--only` (a case id or a kind such as `depth`), `--thinking` and `--context` narrow or set the run.
+It writes one JSON file per channel into `DIR` (every reply with the checks it failed and why) and prints a table
+of passes per case and check, then each failing reply. Exit 0 means measured, 2 refused and 3 that a request
+failed (it is left out of the counts). A failed check is a result, not an exit status.
+
+Each reply goes through pure checks, each with its own tests:
+
+| Check | Fails when | Channel |
+|---|---|---|
+| `length` | the reply is empty, or has more characters or sentences than the case allows on that channel (voice bounds are tighter than chat) | both |
+| `opener` | it opens with a stock interjection (`replyguard`'s lead pattern or one of `replyguard.OPENERS`), or the guard had to drop one | both |
+| `closer` | its last sentence is a closing offer (`replyguard.is_offer`), or the guard had to drop one | both |
+| `answer_first` | its first sentence is only a preamble | both |
+| `markdown` | it holds a heading, bullet, numbered list, emphasis, code, table or link | voice |
+| `paths` | it holds a file path or web address | voice |
+| `tool_names` | it says a tool's name: any name with an underscore, a plain-word name only as code | voice |
+
+The guard drops an opener and a closing offer before Jarvis returns a reply, so `opener` and `closer` also read the
+guard's `reply_trimmed` audit event: they count what the model wrote, not only what the owner hears.
+`answer_first` is an approximation, narrow on purpose. It flags a first sentence of at most 14 words that opens
+with an announcing phrase ("Let me check", "I'll look that up", "One moment", "Here's how it works:") and holds
+no figure, quotation or text after a colon. It misses a preamble in other words and a long one, and it cannot
+tell whether the first sentence is the right answer, only that it is not a bare announcement. Sentence bounds
+count a line break as a sentence end, so a chat list counts one sentence per item.
+
+With `--runs 2` or more, the table also gives the variety of first words for each case: distinct first words over
+runs, and its mean per channel. It is a report, not a pass or fail.
+
+`--sample N` writes N answered replies, chosen at random (`--seed`), to `DIR/<label>-register-sample.md` and prints
+its path, for a `jarvis-slop-check` reading. The script calls no agent itself.
+
+**Baseline.** `--baseline-audit PATH` reads a Jarvis audit log instead of a server (`--baseline-last` sets how
+many of the newest replies per channel, 300 by default) and applies the checks that need no case to the `reply`
+events: the opener and offer counts (and how many the guard dropped), preamble, Markdown, paths and tool names in
+voice replies, length percentiles and first-word variety. It prints counts only, never a reply's text, so its
+output holds no personal data. Run it on the owner's PC over their own recent replies; neither the log nor its
+counts belong in the repository.
+
+```sh
+uv run tools/register_bench.py --baseline-audit ~/.local/state/jarvis/audit.jsonl
+```
+
 ### Size of the model file
 
 Qwen3.8-Flash-Next comes in several ISTA-DASLab sizes. Strata's own quality table
@@ -370,8 +426,12 @@ arguments, and the model still wrote an album title that starts with one of the 
 (`play_title_opener`): it spells such a word with other tokens when it must.
 
 Jarvis marks the system prompt and the tools as Strata's shared prefix (`strata_prefix`) on every request that
-sends tools. The prompt's last line is today's date, so the mark ends just before it (`{"message": 0, "chars": N}`,
-which Strata 0.1.70 takes): a new day reads only that line again, not the whole prompt and every tool schema. Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
+sends tools. Today's date follows the fixed prompt, and the project folder's and style's notes follow the date,
+so the mark ends just before the date (`{"message": 0, "chars": N}`, which Strata 0.1.70 takes): a new day, or a
+new style, reads only those lines again, not the whole prompt and every tool schema. Measured on 2026-12-01 with
+fresh agents on one server: the first request after the date changed reused 4,918 of its 4,953 prompt tokens
+(0.73 s, against 0.54 s warm). Before the notes moved after the date, the first request after a style change, and
+after a start (the read-ahead had no style note), reused nothing (5 to 8 s). Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
 Qwen3.6 engine in Strata 0.1.62 does not use that mark, so every request still reads the whole prompt. An engine that ignores the mark is harmless; the 4.5 s above is that cost.
 Strata's own tracker has it as [issue #5145](https://github.com/Niko1221/Strata/issues/5145): the Qwen3.6
 engine drops the mark and keeps no checkpoints between requests, which its author calls a new feature, not

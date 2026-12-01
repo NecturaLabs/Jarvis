@@ -32,7 +32,7 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   names in one place and a test fails for an operation no group names, so a new tool cannot be left out.
   Nothing matches the owner's words against a group: the model reads the summaries and decides.
 - **Core** is what every request may need: `no_action`, `stay_quiet` and `chat_hand_off` (how Jarvis
-  answers; the hand-off only while a chat window is open, [ADR 0028](0028-voice-and-chat-as-two-channels.md)),
+  answers; the hand-off is refused while no chat window is open, [ADR 0028](0028-voice-and-chat-as-two-channels.md)),
   `think_harder` and `switch_model` (ways to go on; `switch_model` must be the first and only call of its reply, so a
   detour through `use_tools` would only cost a call), `read_skill` (since 2026-11-28, below) and `use_tools`.
   Everything else is a group.
@@ -57,7 +57,9 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   is never refused for its group, and a refused call is no action tried: the model may still ask for the group,
   call the tool or switch modes. Loading never lowers a check: a request heard from PC audio that
   loads `apps` still gets the same verdict for `stop_process` as before. Without `use_tools` in the registry,
-  `routed` offers everything.
+  `routed` offers everything. In every mode, a call to a tool whose `Operation.offered` says no right now
+  (`chat_hand_off` with no chat window open) is not run either: the model is told there is no tool with that
+  name, and the refusal is audited the same way (amended 2026-12-01).
 - **Argument type.** The tool's `groups` is the first array argument: `validate_args` accepts a list of
   scalars checked against `items` and `maxItems`.
 

@@ -180,4 +180,7 @@ def _changed(args: dict[str, Any], style: str, language: str) -> Result:
         if news
         else "Say so in a few words or not at all."
     )
-    return Result(f"From now on {' and '.join(parts)}. {step}")
+    # A style can name someone with a voice of their own: say what this call never changes, so
+    # a voice asked for in the same breath still needs its own tool.
+    scope = "This changes only your words, not the voice you speak in."
+    return Result(f"From now on {' and '.join(parts)}. {scope} {step}")

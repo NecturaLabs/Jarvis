@@ -1,40 +1,112 @@
-"""What a request heard in PC audio opened, which is all such a request may close or stop.
+"""What a request heard in PC audio opened, which is all such a request may change or stop.
 
-Under the owner's grant the people in a call may open programs (`open_app`); they may close a
-window or stop a program only when one of their own requests opened it (#81). The record lives
-as long as the voice service, and only `open_app` adds to it.
+Under the owner's grant the people in a call may open programs (`open_app`); they may move,
+focus, float or close a window, or stop a program, only when one of their own requests opened it
+(#81, ADR 0031). The record lives as long as the voice service, and only `open_app` adds to it.
+
+Each entry is an identity, not a label: Hyprland reuses window addresses and the kernel reuses
+PIDs, so a window is known by its address, stable id, class and PID, and a program by its PID and
+start time. A PID that was already running before the program was asked to open (a
+single-instance program that only showed a new window) is not the call's to stop.
 """
 
+import os
 import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+PROC = Path("/proc")
+STAT_START = 19  # the start time's place among the fields after the command name in /proc/PID/stat
+
+
+@dataclass(frozen=True, slots=True)
+class WindowId:
+    """What tells one window apart from a later one at the same address."""
+
+    address: str
+    stable: str  # Hyprland's stable id, "" when it gave none
+    klass: str
+    pid: int
+
+
+def process_start(pid: int, proc: Path = PROC) -> int | None:
+    """Return when `pid` started, in clock ticks since boot (as /proc says); None once gone."""
+    try:
+        stat = (proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    fields = stat.rpartition(")")[2].split()
+    try:
+        return int(fields[STAT_START])
+    except IndexError, ValueError:
+        return None
+
+
+def boot_ticks() -> int:
+    """Return the time since boot in the clock ticks /proc counts a process's start in."""
+    return int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
 
 
 class CallerSpawns:
-    """The windows (by address) and processes (by PID) that requests heard in PC audio opened."""
+    """The windows and programs that requests heard in PC audio opened, by identity."""
 
-    def __init__(self) -> None:
-        """Start with nothing opened from PC audio."""
+    def __init__(
+        self,
+        *,
+        started: Callable[[int], int | None] = process_start,
+        now: Callable[[], int] = boot_ticks,
+    ) -> None:
+        """Start with nothing opened; `started` and `now` read the process clock (tests fake it)."""
         super().__init__()
         self._lock = threading.Lock()
-        self._windows: set[str] = set()
-        self._pids: set[int] = set()
+        self._started = started
+        self._now = now
+        self._windows: set[WindowId] = set()
+        self._pids: dict[int, int] = {}  # PID: its start time
 
-    def add(self, address: str, pid: int) -> None:
-        """Remember a window a request heard in PC audio opened, and its program's PID."""
-        with self._lock:
-            if address:
-                self._windows.add(address)
-            if pid > 1:
-                self._pids.add(pid)
+    def moment(self) -> int:
+        """Return now, to pass to `add` as `since`: taken just before the program is started."""
+        return self._now()
 
-    def opened_window(self, address: str) -> bool:
-        """Whether a request heard in PC audio opened the window at `address`."""
-        with self._lock:
-            return address in self._windows
+    def add(self, window: WindowId, *, since: int) -> None:
+        """Remember a window a request heard in PC audio opened, and its program if it is new.
 
-    def opened_process(self, pid: int) -> bool:
-        """Whether a request heard in PC audio opened the program with `pid`."""
+        The program is remembered only when it started at or after `since`: one already running
+        was the owner's before the call asked for anything.
+        """
+        start = self._started(window.pid) if window.pid > 1 else None
         with self._lock:
-            return pid in self._pids
+            if window.address:
+                self._windows.add(window)
+            if start is not None and start >= since:
+                self._pids[window.pid] = start
+
+    def opened_window(self, window: WindowId) -> bool:
+        """Whether a request heard in PC audio opened this very window."""
+        with self._lock:
+            return window in self._windows
+
+    def opened_process(self, pid: int, start: int) -> bool:
+        """Whether a request heard in PC audio opened the program `pid` that started at `start`.
+
+        An entry for the same PID with another start time is a program that ended: forgotten.
+        """
+        with self._lock:
+            known = self._pids.get(pid)
+            if known is not None and known != start:
+                del self._pids[pid]
+            return known == start
+
+    def keep_only(self, listed: Iterable[WindowId]) -> None:
+        """Forget the windows that are no longer open, given every window open now."""
+        now = set(listed)
+        with self._lock:
+            self._windows &= now
 
 
 SPAWNS = CallerSpawns()  # the voice service's own record, shared by the tools that read it

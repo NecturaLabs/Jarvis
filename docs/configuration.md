@@ -127,6 +127,10 @@ then `jarvis plugins install ponytail@ponytail` (or `update`) downloads it. An a
 from the context window, so the remembered conversation (`chat.memory_tokens`) gives way automatically;
 plugin text is read once per process, so a change counts from the next chat window or `jarvis restart`.
 
+Skills are named `plugin:skill`, without the marketplace. When plugins of two enabled marketplaces give the same
+name, neither skill is read (`jarvis doctor` says so), so an `always_on` or `hide` entry never lands on a skill you
+did not choose: enable the plugin from one of them only.
+
 An always-on skill is part of the system prompt, which the model trusts, because you chose to put it there:
 Jarvis writes a heading above it and a closing line below it saying it is third-party text that grants
 nothing, and every boundary still applies. A skill the model reads on request (`read_skill`) is outside text
@@ -183,10 +187,10 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) is kept apart and outlives the reset. `jarvis ask` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. It is also how far back the voice and the chat read each other's turns ([ADR 0030](adr/0030-one-conversation-across-voice-and-chat.md)); `0` reads all the shared file keeps. |
 | `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks before each answer at the start of a request (Strata's reasoning effort). `none` answers at once; on everyday requests thinking made answers slower and no more accurate ([models.md](models.md#thinking)). Thinking is never spoken or shown, and costs time: at about 65 tokens a second, the full cap below is about 3 s more before the first words of each model call. |
 | `thinking_tokens` | `192` | 32 to 8192 | The most the model thinks before each answer at `thinking`; Strata then closes the thinking and lets it answer. It comes on top of `reply_tokens`, so the reply keeps all its room, and the context keeps room for both. |
-| `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
+| `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. A request that comes with a picture, or takes a screenshot, is read at this effort from then on without the model asking: small text in a picture was misread with confidence at less, so a picture question takes longer. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
 | `thinking_raised_tokens` | `768` | 32 to 8192 | The most the model thinks before each answer once it raised its effort: about 12 s at most for speech. A raised call never gets less than `thinking_tokens` when a request starts above `none`. The context keeps room for the larger of the two. |
 | `browser` | `false` | `true`, `false` | Offer the headless browser tools (`browser_open`, `browser_act`; see [`[browser]`](#browser-the-headless-browser)) to spoken requests and `jarvis ask`, when agent-browser is installed. Off by default: speech is for quick commands, and clicking or typing on a page always waits for your spoken yes. |
-| `tools` | `all` | `all`, `routed` | Which tools each model call offers. `all`: every tool, every call. `routed`: a request starts with only the core tools (`no_action`, `stay_quiet`, `set_persona`, `forget_conversation`, `chat_hand_off` while a chat window is open, `todo_write` in the chat window and `jarvis acp`, `ask_owner` in the chat window, `think_harder`, `switch_model`, `read_skill` when skills are listed, `pc_audio_authority` by voice with PC audio on, `use_tools`), the system prompt holds a toolbox of the tool groups, and the model calls `use_tools` with the groups the request needs; their tools are offered from its next call on, for the rest of the conversation (a follow-up starts with them; a new or forgotten conversation, and a request heard from PC audio, start with the core again), and a tool of a group it has not asked for is not run. It sends about 6,600 fewer tokens a call, and the model server re-reads the prompt after the system text when the tools change, so it is an experiment ([ADR 0022](adr/0022-tool-router.md)). `use_tools` is a `safe` tool like any other and cannot be switched off while `routed`. Also valid in `[chat]`. |
+| `tools` | `all` | `all`, `routed` | Which tools each model call offers. `all`: every tool, every call. `routed`: a request starts with only the core tools (`no_action`, `stay_quiet`, `set_persona`, `forget_conversation`, `chat_hand_off` (refused while no chat window is open), `todo_write` in the chat window and `jarvis acp`, `ask_owner` in the chat window, `think_harder`, `switch_model`, `read_skill` when skills are listed, `pc_audio_authority` by voice with PC audio on, `use_tools`), the system prompt holds a toolbox of the tool groups, and the model calls `use_tools` with the groups the request needs; their tools are offered from its next call on, for the rest of the conversation (a follow-up starts with them; a new or forgotten conversation, and a request heard from PC audio, start with the core again), and a tool of a group it has not asked for is not run. It sends about 6,600 fewer tokens a call, and the model server re-reads the prompt after the system text when the tools change, so it is an experiment ([ADR 0022](adr/0022-tool-router.md)). `use_tools` is a `safe` tool like any other and cannot be switched off while `routed`. Also valid in `[chat]`. |
 
 A spoken reply that drew on outside text (a web page, a song name) is remembered as data, as in the chat: a
 follow-up such as "what was the second one?" has it, and while it is remembered an action the model chooses
@@ -209,7 +213,7 @@ tools. Only the voice service and chat windows share; `jarvis ask` and ACP sessi
 keeps them apart, as below.
 
 With sharing off, a spoken request is the voice agent's own: it is done and spoken, and does not show in an open chat window.
-`chat_hand_off` (class `safe`, offered to spoken requests only while a chat window is open) hands the owner's
+`chat_hand_off` (class `safe`, offered to spoken requests, refused while no chat window is open) hands the owner's
 spoken words to the open window instead, for work that belongs to the chat's own request or conversation: see
 [ADR 0028](adr/0028-voice-and-chat-as-two-channels.md). `boundaries.classes` can name it like any tool
 (`chat_hand_off = "deny"` switches it off). `jarvis pause` frees the model only once no request in any process is
@@ -339,7 +343,8 @@ characters in all and Jarvis asks first (`boundaries.bypass_consent = false`): t
 as data, and in that request, and while the conversation remembers it, an action the model chooses needs
 your yes. Several short pastes count together, and the same text pasted twice counts twice. Shorter
 pastes and what you type stay your own words. With consent bypassed a paste is your own words whatever
-its length. If you edit a paste in the box and the pastes together are long, the whole request counts.
+its length, and turning asking back on does not mark again what the conversation already remembers:
+forget the conversation (ask Jarvis to) to drop such a paste. If you edit a paste in the box and the pastes together are long, the whole request counts.
 A request brought back with ↑ keeps what was pasted into it, so a long paste sent again still counts.
 
 When a question is about writing a file, the chat shows the first three lines of the new text under it;
@@ -799,14 +804,17 @@ a request came from. Pausing or suspending clears the queue.
 PC-audio requests are separate from the conversation that your microphone and chat share.
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool is `safe`. `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
+tool is `strong` for a grant (it waits for the confirm key, even with `bypass_consent` on, because a
+caller's voice played through the speakers can reach the microphone and say a yes) and runs without a
+question for a revoke. Where there is no confirm key (the chat window, `jarvis ask`), a grant is refused.
+`jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
 The explicit grant stays on until you revoke it, including across service restarts.
 It applies only to the source configuration you granted. Any caller or recording played on those
 sources can make requests during the grant. Requests heard earlier and scheduled requests use the
 normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes
 and confirmations, and a serious action (below) heard there is refused even with the grant. Under the
-grant, callers may never change the volume, and may close a window or stop a program only when a
-request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
+grant, callers may never change the volume, and may move, close or otherwise change a window, or
+stop a program, only when a request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
 can change the grant or hand your words off to chat.
 See [ADR 0031](adr/0031-pc-audio-authority.md).
 See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance and confirmation rules.
@@ -1123,7 +1131,7 @@ hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis never asks for a yes. Every action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
+| `bypass_consent` | `true` | `true`, `false` | `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
@@ -1133,7 +1141,9 @@ rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other p
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
 work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
 into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
-`sh -c`). A command Jarvis cannot read for certain counts as serious. The list is a safety net: a
+`sh -c`). A command Jarvis cannot read for certain counts as serious. So does a request to run later
+(`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
+heard in PC audio; a reminder never is. The list is a safety net: a
 harmful command it does not know runs unasked with questions off. One heard in PC audio is
 refused. With no answer it is a no: a question in the chat closes after `chat.ask_timeout_s`, and the
 model goes on without the action. A `strong` serious action still needs the confirm key, so the chat
@@ -1222,7 +1232,7 @@ Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
 where it is. A request heard in PC audio opens a program only under your grant, and only what such a
-request opened may later be closed or stopped from PC audio. `open_app` is `safe`: your own request needs
+request opened may later be changed, moved, closed or stopped from PC audio. `open_app` is `safe`: your own request needs
 no yes, while outside text in the request raises it to `confirm` as for any action.
 
 ```toml
@@ -1242,8 +1252,9 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 `pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
 asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
 refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
-or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. One change waits at a
-time.
+or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. A cancel is not asked
+about, whatever `bypass_consent` says, unless you give `pc_power` a stricter class in
+`boundaries.classes`; giving it `safe` still leaves every change asked, as each one is serious. One change waits at a time.
 
 ## Seeing what is running
 
@@ -1281,11 +1292,16 @@ ask for one. Jarvis says whether it ended within 3 seconds.
 In code, whatever the model says:
 
 - `stop_process` takes only a PID that `find_processes` listed in the same request, never a name or pattern.
-- A request heard in PC audio stops nothing, even with the key pressed and questions bypassed. Nor does
-  a request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
-  shell command's output, or such text remembered from earlier): ask again in a request of its own.
+- A request heard in PC audio stops only a program one of its own requests opened (`open_app`, under your
+  grant), never one of yours, even with the key pressed and questions bypassed ([ADR 0031](adr/0031-pc-audio-authority.md)).
+- A request that also read outside text (a web page, a file, a picture, a long paste, Spotify names, a
+  shell command's output, or such text remembered from earlier) stops nothing: ask again in a request of its own.
 - A program matched only by one window's title (a browser tab's, say) is marked so, and the question
   names that title and says all its windows close.
+- A program with a window on the same workspace as another program's fullscreen window is not stopped
+  (a fullscreen game can crash when the windows around it change), and neither is any program while Hyprland
+  does not answer, since a fullscreen window cannot then be ruled out. The fullscreen program itself can
+  still be stopped: a frozen game is a reason to, and the question names it.
 - Only your own processes are listed. Never matched by name or stopped (and marked when every program is
   listed): PID 1, kernel threads, other users'
   processes and set-user-ID programs, processes another user started (or whose parent cannot be seen) and
@@ -1337,7 +1353,7 @@ coding mode works as the chat does in coding mode: the coding prompt, `[coding.c
 model's instructions, so "the project" or "this repo" means that folder; whether Jarvis may read or write
 there is still `[files]`'s and `coding.write_roots`' to decide, so add the projects you code in to
 `coding.write_roots`. Each tool call Jarvis makes, and how it ended, shows as a thought line beside the reply
-(T3 Code's own tool display is not used), so what was really done can be read next to what the reply says.
+(T3 Code's own tool display is not used; the call that carries the reply is not shown), so what was really done can be read next to what the reply says.
 `jarvis acp --coding` makes coding mode the first choice. On the first request, the provider reloads the configuration and compares the resolved
 `strata.run_config` and `strata.coding_run_config` paths. On a local Strata setup with a separate coding
 run config, the first request uses the same switch as `/model coding` and reports the result; every later
@@ -1360,7 +1376,9 @@ is said after.
 `jarvis acp` can show an announcement (a reminder) as soon as it is
 made, once you turn `push_to_t3` on, by sending it into the newest open T3 Code thread of the project a session was opened in whose
 provider runs `jarvis acp` or `jarvis acp --coding`, with T3 Code's own `t3 thread send`. The thread's turn comes back to `jarvis acp`
-carrying a tag only Jarvis can make, and Jarvis answers it with the line itself: no model, no tool.
+carrying a tag only Jarvis can make, and Jarvis answers it with the line itself: no model, no tool. A reminder on time is shown
+without its "Reminder: " label, as "Jarvis: <what you asked to be reminded of>", in the pushed message, in
+`jarvis acp`'s own line and in the chat window.
 
 ```toml
 [acp]

@@ -523,6 +523,22 @@ def progress_label(doing: str, tokens: int, rate: float) -> str:
     return f"{what} · about {count} tokens{speed}"
 
 
+MAX_LAST_CHARS = 60  # the most of the last action's sentence the working line shows
+
+
+def working_line(label: str, step: int, last: str) -> str:
+    """Return the working line's words: which step the request is on, its last action, then `label`.
+
+    `step` is the number of the model call (0 when not known) and `last` the sentence the last
+    action done gave ("Created game.js."), "" before any. They come from outside the window's own
+    text (a file name), so `last` is shown as plain characters, cut short.
+    """
+    words = " ".join("".join(c if c.isprintable() else " " for c in last).split()).rstrip(".")
+    if len(words) > MAX_LAST_CHARS:
+        words = words[: MAX_LAST_CHARS - 1] + "…"
+    return " · ".join(part for part in (f"step {step}" if step else "", words, label) if part)
+
+
 _THINKING_LABELS = frozenset({"Thinking", "Thinking harder", "Writing"})
 
 

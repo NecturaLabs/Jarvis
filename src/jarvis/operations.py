@@ -1,6 +1,7 @@
 """Typed operations: a name, a JSON schema for its arguments, a class and an executor."""
 
 import math
+import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -367,8 +368,9 @@ class Operation:
     is always asked about, even while the owner has consent bypassed
     (`boundaries.bypass_consent`), is refused for a request heard in PC audio, and is never lowered
     by `unasked` (ADR 0033).
-    `offered` says whether the model is offered the operation now (`chat_hand_off`, only while a
-    chat window is open); without it the operation is always offered.
+    `offered` says whether the model is offered the operation now; without it the operation is
+    always offered. A tool list that changes between requests makes the server read the whole
+    prompt again, so use it only for what changes rarely.
     `unasked` says, for one call's validated arguments, why that call needs no question although
     the operation is `confirm` ("a new file in the workspace"), or "" to ask as usual. The owner's
     own class for the operation, and outside text in the conversation, still win over it.
@@ -431,9 +433,16 @@ class Operation:
         }
 
 
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
 def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: bool = False) -> str:
     if not isinstance(value, str):
         raise ArgumentError(f"{name} must be a string")
+    if _LONE_SURROGATE.search(value):  # half a UTF-16 pair: it cannot be written, sent or shown
+        raise ArgumentError(
+            f"{name} holds a broken character: write an emoji whole, or leave it out"
+        )
     text = value if verbatim else value.strip()
     least = spec.get("minLength", 0)
     if not text.strip() and least > 0:

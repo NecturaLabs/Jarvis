@@ -7,6 +7,7 @@ answer is read whole, up to `MAX_HYPR_BYTES`, within `HYPR_TIMEOUT_S`.
 
 import json
 import os
+import re
 import socket
 from pathlib import Path
 from typing import cast
@@ -14,6 +15,7 @@ from typing import cast
 from jarvis.jsonutil import objs
 
 HYPR_TIMEOUT_S = 0.5
+STABLE_ID = re.compile(r"[0-9a-f]{1,16}")  # a window's stable id, as `grim -T` takes it
 MAX_HYPR_BYTES = 4 * 1024 * 1024
 
 

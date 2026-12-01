@@ -6,7 +6,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.activity import NO_REASON_WORDS, AuditTail, describe, spoken_working, working_label
+from jarvis.activity import (
+    NO_REASON_WORDS,
+    AuditTail,
+    describe,
+    spoken_working,
+    working_label,
+    working_line,
+)
 from jarvis.agent import NoReason
 from jarvis.audit import AuditLog
 from jarvis.memory import NOTED
@@ -329,6 +336,23 @@ def test_the_working_line_follows_what_jarvis_does(
 )
 def test_the_working_line_is_said_as_a_short_line_of_speech(label: str | None, line: str) -> None:
     assert spoken_working(label) == line
+
+
+@pytest.mark.parametrize(
+    ("step", "last", "line"),
+    [
+        (9, "Created game.js.", "step 9 · Created game.js · Thinking"),
+        (1, "", "step 1 · Thinking"),
+        (0, "", "Thinking"),
+        (0, "Created game.js.", "Created game.js · Thinking"),
+        (2, "Created\x1b[31m a\nfile.", "step 2 · Created [31m a file · Thinking"),
+        (3, "x" * 100, f"step 3 · {'x' * 59}… · Thinking"),
+    ],
+)
+def test_the_working_line_says_the_step_and_the_last_action(
+    step: int, last: str, line: str
+) -> None:
+    assert working_line("Thinking", step, last) == line
 
 
 def test_the_time_is_shown_in_local_time() -> None:

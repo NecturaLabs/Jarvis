@@ -222,7 +222,9 @@ def _agent(
 
 
 def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_mode() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("The game is written.")])
+    model = _Model(
+        [_call("switch_model", {"mode": "coding"}), _reply("Here is how the game will work.")]
+    )
     agent, kept = _agent(model)
     drafted: list[str] = []
 
@@ -230,7 +232,7 @@ def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_
         "build me a small game", Hooks(confirm=lambda _q: True, draft=drafted.append)
     )
 
-    assert reply == "The game is written."
+    assert reply == "Here is how the game will work."
     assert kept.switched == ["coding"]
     assert model.systems == ["normal prompt", "coding prompt"]
     assert model.max_tokens == [400, 8192]

@@ -162,7 +162,7 @@ def _mac(key: bytes, number: int, at: int, words: str) -> str:
 
 def message(item: Announcement) -> str:
     """Return the message that pushes `item`: its words, then a tag only Jarvis can make."""
-    words = clean(item.text)
+    words = clean(announce.written(item))
     at = int(item.at)
     return f"{MARK}{words}\n[announcement {item.id}-{at}-{_mac(_key(), item.id, at, words)}]"
 

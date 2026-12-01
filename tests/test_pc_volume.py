@@ -189,3 +189,11 @@ def test_the_description_names_spotifys_own_tools_for_turning_spotify_up_or_down
 
     assert "spotify_change_volume" in op.description
     assert "spotify_set_volume" in op.description
+
+
+def test_the_description_sends_a_request_that_names_spotify_to_spotifys_tools() -> None:
+    # "Volume up to 75 percent on Spotify" changed the PC's volume instead.
+    (op,) = VolumeOps(FakeWpctl()).operations()
+
+    assert "names Spotify" in op.description
+    assert "not Spotify's" in op.description

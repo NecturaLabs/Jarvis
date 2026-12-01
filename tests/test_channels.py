@@ -8,6 +8,7 @@ work except where the owner's words call for it (a pause, a mode switch).
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import os
 import signal
@@ -241,19 +242,30 @@ def test_with_two_windows_the_newest_gets_the_words(window: Chat) -> None:
 # The tool
 
 
-def test_the_tool_is_offered_only_while_a_chat_window_is_open() -> None:
+def test_the_tool_is_offered_whether_or_not_a_chat_window_is_open() -> None:
+    # Regression (owner's sessions, 2026-11-29/30): offered only while a window was open, the
+    # tool list changed as one opened or closed, and the next request read the whole prompt
+    # again (5-8 s). Without a window the call is refused instead.
     registry = Registry([handoff.operation()])
-    assert registry.tool_schemas() == []
+    closed = [t["function"]["name"] for t in registry.tool_schemas()]
 
     listener = ChatListener("w1", Chat().take, allowed=_any_peer)
     listener.start()
     try:
-        names = [t["function"]["name"] for t in registry.tool_schemas()]
+        opened = [t["function"]["name"] for t in registry.tool_schemas()]
     finally:
         listener.close()
 
-    assert names == [handoff.NAME]
-    assert [t["function"]["name"] for t in registry.tool_schemas(every=True)] == [handoff.NAME]
+    assert closed == opened == [handoff.NAME]
+    assert "only while a chat window is open" in handoff.ABOUT
+
+
+def test_without_a_chat_window_the_tool_says_so_and_hands_nothing_over() -> None:
+    with (
+        request_scope(foreign=False, words=SPOKEN),
+        pytest.raises(OperationError, match="no chat window"),
+    ):
+        handoff.operation().run({})
 
 
 def test_the_tool_takes_no_words_of_the_models() -> None:
@@ -370,6 +382,7 @@ def test_the_voice_request_ends_with_one_short_line_after_a_hand_off() -> None:
     sent: list[str] = []
     model = _Model([_call(handoff.NAME)])
     op = handoff.operation(lambda said: sent.append(said) or Sent(State.STEERED))
+    op = dataclasses.replace(op, offered=lambda: True)  # a chat window is open: it is offered
     agent = Agent(model, Registry([op, no_action_operation()]), "system", AuditLog(None), {})
     spoken: list[str] = []
 
@@ -852,7 +865,8 @@ def _hand_off_model(model: _Model) -> Agent:
     )
 
 
-def test_the_model_is_offered_the_tool_only_while_a_chat_answers() -> None:
+def test_the_model_is_offered_the_tool_whether_or_not_a_chat_answers() -> None:
+    # The tool list stays the same as a window opens, so the prompt the server keeps still fits.
     model = _Model([_reply_of("No."), _reply_of("Still no."), _reply_of("Now.")])
     agent = _hand_off_model(model)
     handoff.forget_chat_probe()
@@ -865,7 +879,7 @@ def test_the_model_is_offered_the_tool_only_while_a_chat_answers() -> None:
     finally:
         listener.close()
 
-    assert [handoff.NAME in names for names in model.offered] == [False, True]
+    assert [handoff.NAME in names for names in model.offered] == [True, True]
 
 
 def _reply_of(text: str) -> dict[str, Any]:
@@ -879,9 +893,10 @@ def test_a_hand_off_the_window_may_have_taken_is_neither_resent_nor_done_by_the_
         raise UncertainOutcomeError("the window did not answer")
 
     model = _Model([_call(handoff.NAME), _reply_of("I can't tell if it arrived.")])
+    op = dataclasses.replace(handoff.operation(deliver), offered=lambda: True)  # a chat is open
     agent = Agent(
         model,
-        Registry([handoff.operation(deliver), no_action_operation()]),
+        Registry([op, no_action_operation()]),
         "system",
         audit,
         {},
