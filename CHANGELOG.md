@@ -10,6 +10,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `tools/affected_replay.py`, for the maintainer: replays the diffs of the last failed CI runs through the
   affected-test selector and reports how many of the failing test files it would have chosen.
+- A committed CodeQL workflow for the Python code and the workflows, so OpenSSF Scorecard's SAST check finds
+  it. GitHub refuses its results while the repository's CodeQL default setup is on, so it runs by hand until
+  that is switched to advanced; then it gets its push, pull request and weekly triggers.
+- CI lists the 25 slowest tests of every run, and a weekly workflow (Repeat tests) runs the voice and stream tests
+  three times, each in a random order, printing the seed of a round that fails.
+- Property tests (Hypothesis) for the code that reads hostile text: a serious shell command is caught through
+  every wrapper, separator, block and quoting form the check reads (the four escapes the logic audit found fail
+  them when their fixes are reverted), tool-call arguments pass `validate_args` exactly as the schema says, and a
+  half-written reply reads as a start of its words at every cut. Atheris fuzz harnesses for the same three in
+  `fuzz/`, run for a minute on every push and pull request and for ten minutes a week by the Fuzz workflow.
+- CI runs the unit tests under branch coverage, prints the coverage table, and fails when
+  the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls
+  below the floor recorded in `pyproject.toml` (`tools/check_coverage.py`). Nothing is uploaded.
 - A soft falling chime says a spoken request was taken, before it is answered (`audio.heard_cue`), and Jarvis
   says what it is doing after 3 s of silence instead of 6 (`audio.working_line_s`).
 - Say the wake word and wait, and Jarvis now answers aloud ("Yes?", "Go ahead.") after the chime, then hears

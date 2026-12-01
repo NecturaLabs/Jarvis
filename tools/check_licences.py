@@ -98,6 +98,15 @@ class Override:
 # Keyed by the normalised distribution name (lower case, runs of - _ . as one -). Used only when
 # the metadata gives no usable licence; one the metadata has outgrown is reported for removal.
 OVERRIDES: Final[dict[str, Override]] = {
+    "atheris": Override(
+        "Apache-2.0",
+        (
+            "metadata names no licence; LICENSE in atheris-3.1.0.dist-info/licenses is the Apache "
+            "License 2.0 text. Its wheel carries LLVM's libFuzzer (Apache-2.0 with the LLVM "
+            "exception, unsure: not read in the wheel). A development tool for the fuzz harnesses, "
+            "never distributed with Jarvis"
+        ),
+    ),
     "justext": Override(
         "BSD-2-Clause",
         (

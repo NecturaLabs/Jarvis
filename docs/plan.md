@@ -258,8 +258,8 @@ enforced in code before any tool runs.
 - Lifecycle: units bound to the graphical session; defined behavior on lock (keep listening, configurable),
   suspend/resume (re-open mic, re-check Strata), mic unplug/replug (wait and re-open), missing model disk
   (Strata unit fails cleanly, Jarvis says the model is unavailable).
-- Repo `NecturaLabs/Jarvis` (public); CI on GitHub-hosted runners: ruff, pyright, pytest (unit only, no audio/GPU),
-  REUSE and pip-audit.
+- Repo `NecturaLabs/Jarvis` (public); CI on GitHub-hosted runners: ruff, pyright, pytest (unit only, no audio/GPU) under
+  branch coverage with a floor for the security-sensitive files, REUSE and pip-audit.
 
 ## Open-source readiness (from day one)
 

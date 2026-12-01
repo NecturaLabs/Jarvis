@@ -47,6 +47,9 @@ jarvis = "jarvis.cli:main"
 
 [dependency-groups]
 dev = [
+    "atheris==3.1.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "coverage==7.17.5",
+    "hypothesis==6.170.17",
     "pip-audit==2.10.1",
     "pyright[nodejs]==1.1.414",
     "pytest==9.2.0",
@@ -76,3 +79,18 @@ filterwarnings = ["error"]
 markers = [
     "local: needs this PC's hardware or services (Strata, Voxtype, audio, Spotify); never runs in CI",
 ]
+
+[tool.coverage.run]
+branch = true
+source = ["src/jarvis"]
+
+[tool.coverage.report]
+# CI prints the whole table; tools/check_coverage.py holds the security-sensitive files to a floor.
+sort = "Cover"
+
+# Branch coverage the security-sensitive files (the /src/jarvis/ entries of .github/CODEOWNERS) must keep,
+# in percent, checked by tools/check_coverage.py. Measured 93.50 on 2026-12-01 with the 105 test files that
+# import those modules (the full suite can only add to it); raise the floor with the tests, never lower it
+# to get green.
+[tool.jarvis.coverage]
+security_floor = 92.0

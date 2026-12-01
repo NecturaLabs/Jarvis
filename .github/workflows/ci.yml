@@ -93,8 +93,17 @@ jobs:
       - name: Lint and type check
         run: uv run .lint/check.sh
 
-      - name: Unit tests
-        run: uv run pytest -q -m "not local"
+      # Branch coverage, and the 25 slowest tests so a test that grows slow shows up; nothing is uploaded, the
+      # table is in this log.
+      - name: Unit tests, under coverage
+        run: uv run coverage run -m pytest -q -m "not local" --durations=25
+
+      - name: Coverage table
+        run: uv run coverage report
+
+      # The floor is in pyproject.toml; the files are the source entries of .github/CODEOWNERS.
+      - name: Coverage floor of the security-sensitive files
+        run: uv run python tools/check_coverage.py
 
       - name: Licence information (REUSE)
         run: uv run reuse lint

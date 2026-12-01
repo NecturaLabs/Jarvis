@@ -88,6 +88,7 @@ tools/check.sh           # everything CI runs: lint, types, workflows, tests, RE
 uv run .lint/check.sh    # lint only: Ruff (every rule), format check, pyright strict, shell and editorconfig
 actionlint               # the workflow files in .github/workflows/, with shellcheck over their run: steps
 uv run pytest -q -m "not local"   # tests only
+uv run coverage run -m pytest -q -m "not local" && uv run coverage report   # CI's run, with the branch coverage table
 tools/install-hooks.sh   # optional: install lint, affected-test and commit-message checks
 ```
 
@@ -105,8 +106,21 @@ The pre-commit hook runs lint and selects non-local tests from staged paths: the
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
 when only CI-only files (`tests/conftest.py`, `pyproject.toml`, `uv.lock`) are staged. To see the selection and
 the number of files, run `uv run python tools/affected_tests.py --staged`.
-CI runs the full non-local suite. Rerun `tools/install-hooks.sh` after updating to refresh the installed
-hooks.
+CI runs the full non-local suite under coverage, prints the table and the 25 slowest tests, and fails when the
+branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
+the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
+when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
+a random order, and prints the seed of a round that fails. Rerun `tools/install-hooks.sh` after updating to refresh
+the installed hooks. A committed CodeQL workflow (`.github/workflows/codeql.yml`) analyses the Python code and
+the workflows; it runs by hand until the repository's CodeQL default setup is switched to advanced, after which
+it runs on every push, pull request and week. Its findings are in the repository's Security tab.
+
+Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
+`tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses
+in `fuzz/` (`uv run python fuzz/fuzz_serious.py -max_total_time=60`; also `fuzz_partial_reply.py` and
+`fuzz_validate_args.py`). The Fuzz workflow runs each harness for a minute on every push and pull request and
+for ten minutes a week. A new reader of text the model or a web page wrote gets a property test, and a harness
+when its input is free text.
 
 Tests marked `local` need this project's real hardware or services (Strata, Voxtype, audio, Spotify) and
 never run in CI. You do not need to run them; if your change touches that code, say in the pull request that

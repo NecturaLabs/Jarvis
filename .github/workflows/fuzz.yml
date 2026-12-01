@@ -1,0 +1,63 @@
+name: Fuzz
+
+# Coverage-guided fuzzing (Atheris, which bundles libFuzzer) of the code that reads hostile text:
+# the serious-command check, the half-written reply and the arguments of a tool call. A short run
+# on every pull request and push, a longer one each week. A crash prints the input that caused it.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  schedule:
+    - cron: "41 4 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.harness }}
+    # GitHub-hosted only, as in ci.yml: a pull request can change this file.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [serious, partial_reply, validate_args]
+    env:
+      UV_PYTHON_PREFERENCE: managed
+      # The weekly run goes on for ten minutes, the others for one.
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 600 || 60 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # One pin per tool, as in ci.yml: bump the version and its sha256 together.
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          tools=$RUNNER_TEMP/ci-tools
+          mkdir -p "$tools/bin"
+          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
+          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/"
+          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Sync the locked environment
+        run: uv sync --locked
+
+      - name: Fuzz
+        env:
+          HARNESS: ${{ matrix.harness }}
+        run: uv run --no-sync python "fuzz/fuzz_${HARNESS}.py" "-max_total_time=${FUZZ_SECONDS}" -rss_limit_mb=2048
