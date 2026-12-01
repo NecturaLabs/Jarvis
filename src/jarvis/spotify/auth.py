@@ -180,7 +180,10 @@ def login(  # ruff: ignore[too-many-arguments] - `http` and `clock` are test sea
         msg = f"the login's callback port {port} {why}; free it or change `spotify.redirect_port`"
         raise SpotifyAuthError(msg) from exc
     thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.05},
+        name="jarvis-spotify-login",
+        daemon=True,
     )
     thread.start()
     try:

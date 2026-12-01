@@ -388,11 +388,10 @@ def test_a_file_written_while_the_old_one_is_set_aside_is_not_lost(
 ) -> None:
     path = tmp_path / "notes.json"
     _put(path, "garbage")
-    narrow = statefile._narrow  # pyright: ignore[reportPrivateUsage] - the step to slip into
 
-    def another_process_writes(moved: Path) -> None:
+    def another_process_writes(moved: Path) -> None:  # slips in where the copy is narrowed
         _state(path).write({"colour": "new"})
-        narrow(moved)
+        moved.chmod(0o600)
 
     monkeypatch.setattr(statefile, "_narrow", another_process_writes)
 

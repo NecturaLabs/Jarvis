@@ -822,9 +822,15 @@ STUBS: dict[str, Stub] = {
     "web_read": _say(
         "A short article: the main point is that the new schedule starts in spring.", Origin.WEB
     ),
-    "search_transcripts": _say(
-        "Earlier sessions mentioning the query, newest first:\n"
-        "- 2026-11-24 18:02 UTC, reply: Simmer it for twenty minutes, then blend.",
+    "search_transcripts": _of(
+        lambda a: (
+            f"Session [{a['session']}], newest first.\n\n"
+            "[2026-11-27 09:15 UTC] Asked: plan a weekend trip to the coast\n"
+            "  Answered: Leave Friday morning, stay at the harbour inn, back Sunday night."
+            if a.get("session")
+            else "Earlier sessions mentioning the query, newest first:\n"
+            "- 2026-11-24 18:02 UTC [a1b2c3], reply: Simmer it for twenty minutes, then blend."
+        ),
         Origin.TRANSCRIPT,
     ),
     "reddit_search": _say(

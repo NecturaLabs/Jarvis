@@ -1588,6 +1588,7 @@ class _Cues:
         self._timer = threading.Timer(
             self._still_waiting_s, self._say, args=(self._hooks.still_waiting,)
         )
+        self._timer.name = "jarvis-still-waiting"
         self._timer.daemon = True
         self._timer.start()
 

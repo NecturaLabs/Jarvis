@@ -106,7 +106,9 @@ def run_in_scope(argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran
         bufsize=0,
     )
     kept = bytearray()
-    reader = threading.Thread(target=_drain, args=(process.stdout, kept, keep), daemon=True)
+    reader = threading.Thread(
+        target=_drain, args=(process.stdout, kept, keep), name="jarvis-shell-output", daemon=True
+    )
     reader.start()
     status: int | None = None
     ended = False

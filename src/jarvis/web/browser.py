@@ -1053,5 +1053,6 @@ def chrome_found(home: Path) -> bool:
 
 def _daemon_timer(seconds: float, action: Callable[[], None]) -> threading.Timer:
     timer = threading.Timer(seconds, action)
+    timer.name = "jarvis-browser-idle"
     timer.daemon = True
     return timer

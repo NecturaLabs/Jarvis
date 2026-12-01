@@ -101,6 +101,8 @@ programs Jarvis drives, so a test cannot reach your own setup. A test that needs
 pull request can merge; fix findings rather than silencing them. Where a suppression is deliberate, put it on
 the narrowest line and give the reason beside it, as the existing `# ruff: ignore[...] - reason` comments do.
 Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig.json`.
+The `reportPrivateUsage` suppressions in `tests/` have a ceiling (`tests/test_guards.py`) that only falls: test
+through a public name, and when you remove suppressions, lower the ceiling in the same commit.
 
 The pre-commit hook runs lint and selects non-local tests from staged paths: the tests that reach a changed
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
@@ -110,10 +112,12 @@ CI runs the full non-local suite under coverage, prints the table and the 25 slo
 branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
 the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
 when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
-a random order, and prints the seed of a round that fails. Rerun `tools/install-hooks.sh` after updating to refresh
-the installed hooks. A committed CodeQL workflow (`.github/workflows/codeql.yml`) analyses the Python code and
-the workflows; it runs by hand until the repository's CodeQL default setup is switched to advanced, after which
-it runs on every push, pull request and week. Its findings are in the repository's Security tab.
+a random order, and prints the seed of a round that fails. The Development mode workflow runs the non-local tests
+each week with Python's [development mode](https://docs.python.org/3/library/devmode.html) on (`PYTHONDEVMODE=1`).
+Rerun `tools/install-hooks.sh` after updating to refresh the installed hooks. A committed CodeQL workflow
+(`.github/workflows/codeql.yml`) analyses the Python code and the workflows; it runs by hand until the
+repository's CodeQL default setup is switched to advanced, after which it runs on every push, pull request and
+week. Its findings are in the repository's Security tab.
 
 Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
 `tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses
