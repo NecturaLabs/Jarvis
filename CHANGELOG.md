@@ -1416,6 +1416,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A caller heard in PC audio can no longer change how Jarvis talks for good: with the owner's consent a
+  caller's style holds for the call only, is never saved, and ends 5 minutes after the call's last request or
+  when the owner sets their own.
 - The owner's spoken answer to a question counts while a call or other PC audio talks beside it: only an answer
   that is PC audio played through the speakers is lost. When one is lost, Jarvis says the PC spoke over it and
   that the request can be made again once it is quiet, or in the chat window, rather than reporting a plain no.
