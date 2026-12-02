@@ -111,6 +111,66 @@ def test_a_run_of_digits_past_python_s_limit_is_skipped_and_the_rest_read() -> N
     assert _read(f"1e{paste} and 365") == {Fraction(365)}
 
 
+def test_a_zero_padded_run_past_python_s_limit_is_read_by_its_value() -> None:
+    # Review 4: the length was checked without the zeroes, then int() got all 4,500 of them.
+    padded = "0" * 4500
+    assert _read(f"{padded}365, then double 456") == {Fraction(365), Fraction(456)}
+    assert _read(f"{padded}365") == {Fraction(365)}
+    assert _read(f"{padded}.5 and 365") == {Fraction(365)}
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["365,0.125", "365 0.125", "365\u00a00.125", "365\u202f0.125", "365'0.125", "365,00.125"],
+)
+def test_a_comma_or_space_before_a_decimal_below_one_starts_a_new_number(written: str) -> None:
+    # Review 4: `365,0.125` was one grouped token, so 365 was kept and 0.125 was not.
+    assert _read(written) == {Fraction(365), Fraction(1, 8)}
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [
+        ("1,000.25", "1000.25"),
+        ("1 000.5", "1000.5"),
+        ("1 000,25", "1000.25"),
+        ("12,000.5", "12000.5"),
+    ],
+)
+def test_a_group_of_three_zeroes_before_a_decimal_is_still_a_group(
+    written: str, value: str
+) -> None:
+    assert Fraction(value) in _read(written)
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [
+        ("1_234", "1234"),
+        ("12_345_678", "12345678"),
+        ("0xAB_CD", "43981"),
+        ("0x_ff", "255"),
+        ("0b1111_1111", "255"),
+        ("0o3_77", "255"),
+        ("125.e1", "1250"),
+        ("125.", "125"),
+        ("1_25.0_5", "125.05"),
+        ("1.25e1_0", "12500000000"),
+        (".125e1_0", "1250000000"),
+        ("0_0.125", "0.125"),
+    ],
+)
+def test_a_literal_in_python_s_number_grammar_is_read_as_its_value(
+    written: str, value: str
+) -> None:
+    # Review 4: the calculator reads `1_234`, `0xAB_CD` and `125.e1`; only fragments were read.
+    assert Fraction(value) in _read(f"it is {written} now")
+
+
+def test_the_parts_of_an_underscored_number_are_given_too() -> None:
+    assert {Fraction(123), Fraction(456), Fraction(123456)} <= _read("job_123_456")
+
+
 def test_numbers_with_fewer_than_three_significant_digits_are_not_kept() -> None:
     assert _read("7, 42, 100, 2500, 0.5, 1000") == set()
 

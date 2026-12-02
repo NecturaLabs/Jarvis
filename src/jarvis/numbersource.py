@@ -30,11 +30,15 @@ MAX_EXPONENT = 60  # an exponent past it gives a number far too long to keep
 
 # A number as people write it: digits in groups (comma, point, space, apostrophe), an exponent, a
 # decimal below one (0.125, .125: the digits after the point are a fraction, not a number of their
-# own) and the forms the calculator reads too (0xFF).
-_BASED = r"0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+"
-_EXPONENT = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[eE][+-]?[0-9]+"
-_FRACTION = r"(?<![0-9])(?:0+[.,]|\.)[0-9]+"
-_GROUPED = r"[0-9]+(?:[.,' \u00a0\u202f][0-9]+)*"
+# own) and every form the calculator reads, which is Python's own number grammar (`ast.parse`):
+# single underscores between digits (1_234), 0xFF with its binary and octal kin, 125.e1.
+_DIGITS = r"[0-9](?:_?[0-9])*"
+_BASED = r"0[xX](?:_?[0-9a-fA-F])+|0[bB](?:_?[01])+|0[oO](?:_?[0-7])+"
+_EXPONENT = rf"(?:{_DIGITS}(?:\.(?:{_DIGITS})?)?|\.{_DIGITS})[eE][+-]?{_DIGITS}"
+_FRACTION = rf"(?<![0-9])(?:0(?:_?0)*[.,]|\.){_DIGITS}"
+# After a comma or a space, 0.125 starts a number of its own; only 000 can be a thousands group.
+_NEW_NUMBER = r"(?!000[.,])0(?:_?0)*[.,][0-9]"
+_GROUPED = rf"{_DIGITS}(?:(?:\.|[,' \u00a0\u202f](?!{_NEW_NUMBER})){_DIGITS})*"
 _TOKEN = re.compile(
     rf"(?P<based>{_BASED})|(?P<exponent>{_EXPONENT})|(?P<fraction>{_FRACTION})|(?P<grouped>{_GROUPED})"
 )
@@ -51,17 +55,21 @@ def _digits(text: str) -> int:
 
 def _runs(token: str) -> Iterator[Fraction]:
     for run in _RUN.findall(token):
-        if _digits(run) >= MIN_DIGITS and len(run.lstrip("0")) <= MAX_DIGITS:  # int() has a limit
-            yield Fraction(int(run))
+        written = run.lstrip("0")  # int() has a limit, and a run of zeroes is not one to be read
+        if _digits(run) >= MIN_DIGITS and len(written) <= MAX_DIGITS:
+            yield Fraction(int(written))
 
 
 def _readings(token: str) -> Iterator[Fraction]:
     """Yield what a reader could take a number written `token` to be, each part and the whole."""
     yield from _runs(token)
+    plain = token.replace("_", "")  # 1_234 is 1234, and its parts are given as well
+    if plain != token:
+        yield from _runs(plain)
     if len(token) > MAX_TOKEN:
         return
-    parts = _RUN.findall(token)
-    marks = _SEPARATORS.findall(token)
+    parts = _RUN.findall(plain)
+    marks = _SEPARATORS.findall(plain)
     if not marks:  # one digit run is all there is
         return
     if len(set(marks)) == 1 and marks[0] in _THOUSANDS and all(len(p) == _GROUP for p in parts[1:]):
@@ -94,7 +102,8 @@ def numbers_in(text: str) -> Iterator[Fraction]:
         elif found["based"]:
             candidates = iter((Fraction(int(token, 0)),))
         elif found["fraction"]:
-            candidates = iter((Fraction(f"0.{_RUN.findall(token)[-1]}"),))
+            digits = _RUN.findall(token.replace("_", ""))[-1]
+            candidates = iter((Fraction(f"0.{digits}"),))
         else:
             mantissa, _, power = token.lower().partition("e")
             if abs(int(power)) > MAX_EXPONENT:

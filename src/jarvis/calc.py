@@ -564,7 +564,7 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
         try:
             key = ast.dump(tree)
         except ValueError:  # a number too long for Python to write out: its text will do
-            key = str(args["expression"]).strip()
+            key = "".join(str(args["expression"]).split())  # whatever the spacing
         if request.unsourced(operands(tree)) and request.refuse_once(f"calculate:{key}"):
             raise OperationNudgeError(UNSOURCED)
         return args

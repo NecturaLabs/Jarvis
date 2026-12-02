@@ -3,10 +3,11 @@
 import math
 import subprocess
 import sys
+from fractions import Fraction
 
 import pytest
 
-from jarvis import calc
+from jarvis import calc, numbersource
 from jarvis.calc import CalcError, evaluate, operations
 from jarvis.config import FormatConfig
 from jarvis.operations import (
@@ -648,6 +649,74 @@ def test_a_short_literal_of_thousands_of_digits_is_refused_once_by_its_text() ->
         request.next_message()
 
         assert _prepare("1.23e-5000 * 2") == {"expression": "1.23e-5000 * 2"}
+
+
+def test_a_zero_padded_paste_of_thousands_of_digits_does_not_break_a_sum() -> None:
+    # Review 4: 4,500 zeroes before 365 raised from int() while the owner's words were read.
+    with request_scope(foreign=False, words="0" * 4500 + "365, then double 456") as request:
+        request.next_message()
+
+        assert _prepare("456 * 2") == {"expression": "456 * 2"}
+        assert _prepare("365 * 2") == {"expression": "365 * 2"}
+        _refused("366 * 2")
+
+
+@pytest.mark.parametrize("said", ["365,0.125", "365 0.125"])
+def test_a_decimal_after_a_comma_or_space_is_given_with_the_number_before_it(said: str) -> None:
+    # Review 4: `Add 365,0.125` kept 125 and 365 but not 0.125, so the sum was refused.
+    with request_scope(foreign=False, words=f"Add {said}") as request:
+        assert _prepare("365 + 0.125") == {"expression": "365 + 0.125"}
+        request.next_message()
+        _refused("125 * 2")
+
+
+_SAMPLE_LITERALS = [
+    "365",
+    "12345",
+    "1_234",
+    "12_345_678",
+    "0xFF",
+    "0XfF",
+    "0xAB_CD",
+    "0x_ff",
+    "0b1111_1111",
+    "0B1_0101_0101",
+    "0o3_77",
+    "0O377",
+    "125.e1",
+    "125.",
+    "1_25.0_5",
+    "3.14159",
+    ".125",
+    "0.125",
+    "0_0.125",
+    "1.234E5",
+    "1.2345e4",
+    "1.25e1_0",
+    ".125e1_0",
+    "12345e-2",
+    "1_0.2_5e1_0",
+]
+
+
+@pytest.mark.parametrize("literal", _SAMPLE_LITERALS)
+def test_every_literal_the_calculator_reads_is_given_when_the_owner_wrote_it(literal: str) -> None:
+    assert numbersource.needs_source(Fraction(calc.evaluate(literal)))  # worth a source...
+    with request_scope(foreign=False, words="what time is it"):
+        _refused(f"{literal} + 1")  # ...so another request's words do not ground it
+    with request_scope(foreign=False, words=f"work out {literal} plus 1"):
+        assert _prepare(f"{literal} + 1") == {"expression": f"{literal} + 1"}
+
+
+def test_a_refused_sum_is_not_refused_again_for_a_change_of_spacing() -> None:
+    # Review 4: the fallback key was the text, so `1.23e-5000*2` was refused after `1.23e-5000 * 2`.
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        _refused("1.23e-5000 * 2")
+        request.next_message()
+
+        assert _prepare("1.23e-5000*2") == {"expression": "1.23e-5000*2"}
+        assert _prepare("1.23e-5000  *  2") == {"expression": "1.23e-5000  *  2"}
 
 
 def test_a_refused_sum_is_a_nudge_the_agent_does_not_count_as_a_failed_target() -> None:

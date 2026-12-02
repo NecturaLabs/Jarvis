@@ -1392,7 +1392,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   product of two numbers nobody had said (#89). A number with 3 or more significant digits (365, 1024, 12345;
   not 100, 250, 3600 or 0.5) must be in your words of the request, in text you pasted or attached, in a result
   the model read before the call, or in the conversation Jarvis remembers, in any common spelling (`12,345`,
-  `12 345`, `12'345`, `1.2345e4`, `0xFF`); if none is, the call is refused once with a note, and the same call
+  `12 345`, `12'345`, `1.2345e4`, `0xFF`, `1_234`); if none is, the call is refused once with a note, and the same call
   made again in a later message runs, so numbers you said in words, or showed in a picture, still work. A number
   the model wrote itself, in a call, an error or the answer line of an earlier sum, is never a source. It is a
   nudge, not a boundary: after 64 refusals in one request a new sum runs unchecked, and a number cut from a
