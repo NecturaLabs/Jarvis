@@ -52,6 +52,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Keep what was heard in PC audio after its request.
 
+### `agent/endings.py`
+
+**Owns.** What a reply says of how its request went: the status of each action (`with_status`), what failed and never succeeded, and the words for a request that stopped, failed, ran out of time or took too many steps.
+
+**Must not.** Claim an action that did not succeed.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.

@@ -35,8 +35,6 @@ from jarvis.agent.claims import (
     whole_sentences,
 )
 from jarvis.agent.constants import (
-    ACTED_FIRST,
-    ACTED_THEN_TOO_LONG,
     AFTER_ACTION_CALL_S,
     CALL_AS_TEXT,
     CALL_IDLE_S,
@@ -59,7 +57,6 @@ from jarvis.agent.constants import (
     LOOPED,
     MAX_AUDIT_TEXT,
     MAX_CARRY_ON,
-    MAX_DONE_SHOWN,
     MAX_LOOK_UPS_KEPT,
     MAX_LOOKED,
     MAX_SIDE_BY_SIDE,
@@ -67,15 +64,12 @@ from jarvis.agent.constants import (
     MAX_STREAMED_CHARS,
     MAX_TOKEN_RATIO,
     MAYBE_DONE,
-    MAYBE_FIRST,
     MIN_CALL_S,
     MORE_THAN_DONE_REMINDER,
     NO_ACTION,
     NO_ACTION_REMINDER,
-    NO_ANSWER,
     NO_SOUND,
     NOT_ALL,
-    NOT_CLEAN,
     OPEN_TASKS_REMINDER,
     PART_FAILED_REMINDER,
     PART_SECONDS,
@@ -83,23 +77,18 @@ from jarvis.agent.constants import (
     PRIME_S,
     PRIME_WORDS,
     QUIET_OVERRULED,
-    RAN_OUT,
     RATIO_STEP,
     SEEN_NEXT,
     STILL_WAITING_S,
     STOPPED,
-    STOPPED_AFTER_LOOKING,
-    STOPPED_REPLY,
     SUMMARY_PROMPT,
     SUMMARY_TOKENS,
     SWITCH_MODEL,
     THINK_HARDER,
     THINKING,
-    TOO_LONG,
     TOO_LONG_ALONE,
     TOO_LONG_ALONE_AFTER,
     TOO_LONG_WORK,
-    TOO_MANY_STEPS,
     UNCERTAIN_REMINDER,
     UNDONE,
     WATCH_ANSWER_TOKENS,
@@ -122,7 +111,18 @@ from jarvis.agent.content import (
     with_pictures,
     wrapped_data,
 )
-from jarvis.agent.hooks import ContextUse, Hooks, Outcome, audit_args
+from jarvis.agent.endings import (
+    after_acting,
+    missed_actions,
+    nothing_said,
+    out_of_time,
+    outcome_of,
+    stopped_words,
+    tally,
+    too_many_steps,
+    with_status,
+)
+from jarvis.agent.hooks import ContextUse, Hooks, audit_args
 from jarvis.agent.limits import Limits, Modes, Setup, call_name, tell_owner
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import REPEATED, ApprovedCall, Cues, TurnState, count_steered, kept_work
@@ -212,99 +212,6 @@ _VOLUME_HEARD = Result(
     "Say so in a few words.",
     ok=False,
 )
-
-
-def tally(turn: TurnState, name: str, result: Result, *, known: bool) -> None:
-    """Count an action tried in `turn` as one that succeeded, or one that did not."""
-    if known and (result.ok or result.acted):
-        turn.succeeded = True
-        turn.wins += 1
-        turn.won.add(name)
-        if result.spoken:
-            turn.done.append(result.spoken)
-    elif name not in turn.lost:
-        turn.lost.append(name)
-
-
-def with_status(reply: str, turn: TurnState, lines: Mapping[str, str]) -> str:
-    """Return a reply with Jarvis's own word on an action that did not go through.
-
-    The checks on what a reply claims read English only, so after an action that failed, was
-    refused or may not have gone through, a reply in another language ends with a sentence that
-    says so in that language (`lines`, from `speechlang.STATUS_LINES`), whatever it claims
-    (practices audit A-05).
-    """
-    if turn.uncertain:
-        status = lines["maybe"]
-    elif missed_actions(turn):
-        status = lines["not_all" if turn.succeeded else "undone"]
-    elif turn.tried and not turn.succeeded:
-        status = lines["undone"]
-    else:
-        return reply
-    return f"{reply} {status}".strip()
-
-
-def missed_actions(turn: TurnState) -> list[str]:
-    """Return the actions tried in `turn` that failed and never succeeded on a later try."""
-    return [name for name in turn.lost if name not in turn.won]
-
-
-def outcome_of(turn: TurnState) -> Outcome:
-    """Say how a request ended: stopped, failed or completed."""
-    if turn.stopped:
-        return "stopped"
-    return "failed" if turn.failed else "completed"
-
-
-def out_of_time(turn: TurnState) -> str:
-    """Say that the request ran out of time, and what it did first if it acted."""
-    if not turn.succeeded:
-        said = TOO_LONG
-    elif turn.done:
-        said = f"{turn.done[-1]} {RAN_OUT}"
-    else:
-        said = ACTED_THEN_TOO_LONG
-    return f"{said} {MAYBE_FIRST}" if turn.uncertain else said
-
-
-def nothing_said(turn: TurnState) -> str:
-    """Say what the owner hears when the model had no words after a request's work."""
-    if turn.uncertain:
-        return MAYBE_DONE
-    if turn.clean:
-        return "Done."
-    return NOT_CLEAN if turn.succeeded else NO_ANSWER
-
-
-def too_many_steps(turn: TurnState) -> str:
-    """Say that the request took too many steps, and what it did first if it acted."""
-    return (
-        after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
-    )
-
-
-def after_acting(turn: TurnState, said: str) -> str:
-    """Put what an action already did, or may have done, before `said`: it is not asked twice."""
-    first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
-    return " ".join([*first, *([MAYBE_FIRST] if turn.uncertain else []), said])
-
-
-def stopped_words(turn: TurnState, hooks: Hooks) -> str:
-    """Say what a request the owner stopped had done, for a window that shows the reply.
-
-    The sentences of the actions that went through, the newest few. A request that only looked
-    things up says nothing was changed. "" when it had done nothing, and for a voice, where a
-    stopped request goes quiet.
-    """
-    if hooks.draft is None or hooks.speak is not None:
-        return ""
-    if turn.done:
-        shown = turn.done[-MAX_DONE_SHOWN:]
-        earlier = len(turn.done) - len(shown)
-        before = f" ({earlier} earlier not listed)" if earlier else ""
-        return f"{STOPPED_REPLY} Done so far{before}: {' '.join(shown)}"
-    return STOPPED_AFTER_LOOKING if turn.actions and not turn.tried else ""
 
 
 def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, list[object]]:
