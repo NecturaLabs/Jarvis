@@ -873,6 +873,7 @@ class ScheduleOps:
                     "additionalProperties": False,
                 },
                 self.add,
+                clamped=frozenset({"every_minutes", "in_minutes", "in_seconds"}),
                 spoken_summary=self.add_summary,
                 serious=_serious_add,
             ),

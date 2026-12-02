@@ -1,17 +1,16 @@
 """tools/prompt_size.py: the estimate of the fixed prompt and the ceiling that holds it (A-10)."""
 
 import json
-from typing import TYPE_CHECKING
+import tempfile
+from pathlib import Path
 
 import pytest
 from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
+from router_bench import Variant, isolated, offering_everything, settings_for
 
 from jarvis import app
 from jarvis.config import Config
 from jarvis.memory import tokens
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 # What the voice's first call may carry: the system prompt and every tool's schema, in estimated
 # tokens (`jarvis.memory.tokens`) with every optional tool on, as `tools/prompt_size.py` prints it.
@@ -114,3 +113,45 @@ def test_an_unreadable_config_is_refused(
 
     assert main(["--config", str(bad)]) == 2
     assert "prompt_size:" in capsys.readouterr().err
+
+
+def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
+    # An amount out of range runs at the nearest end (owner, 2026-12-02); an id, a PID or a
+    # listed number must still be refused, so a new clamped argument is added here on purpose.
+    clamped: set[tuple[str, str]] = set()
+    with tempfile.TemporaryDirectory(prefix="jarvis-clamped-") as folder:
+        for channel in CHANNELS:
+            cfg = settings_for(Config(), Variant(channel, "all"))
+            root = Path(folder) / channel
+            with isolated(root), offering_everything():
+                registry = registry_for(cfg, channel, root, everything=True)
+                for name in registry.names():
+                    op = registry.get(name)
+                    assert op is not None
+                    clamped |= {(name, arg) for arg in op.clamped}
+
+    assert clamped == {
+        ("find_processes", "count"),
+        ("image_search", "count"),
+        ("pc_audio_listen", "seconds"),
+        ("pc_volume", "delta"),
+        ("pc_volume", "percent"),
+        ("pc_watch", "every_s"),
+        ("pc_watch", "for_min"),
+        ("reddit_search", "count"),
+        ("schedule_add", "every_minutes"),
+        ("schedule_add", "in_minutes"),
+        ("schedule_add", "in_seconds"),
+        ("search_files", "context"),
+        ("search_files", "limit"),
+        ("sing", "tempo_bpm"),
+        ("sing", "times"),
+        ("spotify_change_volume", "delta"),
+        ("spotify_next", "count"),
+        ("spotify_previous", "count"),
+        ("spotify_queue", "count"),
+        ("spotify_seek", "by_s"),
+        ("spotify_seek", "to_s"),
+        ("spotify_set_volume", "percent"),
+        ("web_search", "count"),
+    }

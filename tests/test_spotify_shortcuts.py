@@ -20,7 +20,7 @@ from test_spotify_ops import (
 from jarvis import shortcuts
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.operations import ArgumentError, Registry, Result, validate_args
+from jarvis.operations import Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 
@@ -442,14 +442,14 @@ def test_no_two_operations_share_a_phrasing(registry: Registry) -> None:
         assert set(hits) == {operation}, phrase
 
 
-def test_a_volume_above_a_hundred_matches_but_is_refused_by_validation(registry: Registry) -> None:
+def test_a_volume_above_a_hundred_matches_and_is_set_to_a_hundred(registry: Registry) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     hit = shortcuts.match("volume 101", registry.shortcuts(), names=["Jarvis"])
 
     assert hit is not None
     op = registry.get(hit.operation)
     assert op is not None
-    with pytest.raises(ArgumentError):
-        validate_args(op, hit.arguments)
+    assert validate_args(op, hit.arguments) == {"percent": 100}
 
 
 # --- The whole request through the agent, without the model ---
@@ -553,15 +553,16 @@ def test_a_shortcut_that_fails_goes_on_to_the_model(tmp_path: Path) -> None:
     assert reply != "Paused."
 
 
-def test_a_volume_that_validation_refuses_goes_on_to_the_model(tmp_path: Path) -> None:
+def test_a_volume_past_the_top_is_set_to_the_top_without_the_model(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     fake = FakeSpotify(state=playing_state())
     model = ScriptedModel([{"role": "assistant", "content": "That's too loud."}])
     agent = _agent(build_ops(fake, tmp_path), model)
 
     agent.handle("volume 101", SPOKEN)
 
-    assert model.calls == 1
-    assert not fake.calls("PUT", "/me/player/volume")
+    assert model.calls == 0
+    assert fake.calls("PUT", "/me/player/volume")[0].url.params["volume_percent"] == "100"
 
 
 @pytest.mark.parametrize("typed", ["continue", "next", "stop", "play", "previous"])

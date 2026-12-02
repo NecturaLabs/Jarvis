@@ -339,3 +339,50 @@ def test_a_result_never_holds_a_broken_character() -> None:
         "**caf�**",
     )
     assert Result("plain").text == "plain"
+
+
+# --- amounts out of range (`Operation.clamped`) ------------------------------------------------
+
+
+@pytest.mark.parametrize(("given", "kept"), [(200, 100), (-3, 0), (55, 55), (100.0, 100)])
+def test_a_clamped_integer_out_of_range_is_brought_to_the_nearest_end(
+    given: float, kept: int
+) -> None:
+    # Owner, 2026-12-02: "volume at 200 when max is 100: just do it on 100".
+    op = replace(PLAY, clamped=frozenset({"percent"}))
+
+    assert validate_args(op, {"query": "a", "percent": given})["percent"] == kept
+
+
+def test_a_clamped_number_out_of_range_is_brought_to_the_nearest_end() -> None:
+    op = _op({"beats": {"type": "number", "minimum": 0.25, "maximum": 8}}, [])
+    op = replace(op, clamped=frozenset({"beats"}))
+
+    assert validate_args(op, {"beats": 20}) == {"beats": 8.0}
+    assert validate_args(op, {"beats": 0}) == {"beats": 0.25}
+
+
+@pytest.mark.parametrize("given", [float("nan"), "loud", True, 40.5])
+def test_a_clamped_argument_that_is_no_number_is_still_refused(given: object) -> None:
+    op = replace(PLAY, clamped=frozenset({"percent"}))
+
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"query": "a", "percent": given})
+
+
+def test_a_number_that_picks_something_is_never_clamped() -> None:
+    # An id past the last one is no id: the nearest one is another thing, so it stays refused.
+    with pytest.raises(ArgumentError, match="between"):
+        validate_args(PLAY, {"query": "a", "percent": 200})
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [{"type": "string"}, {"type": "integer", "minimum": 1}, None],
+    ids=["text", "open", "gone"],
+)
+def test_clamped_names_only_a_number_with_a_range(spec: dict[str, Any] | None) -> None:
+    properties = {} if spec is None else {"x": spec}
+
+    with pytest.raises(ValueError, match="clamped"):
+        replace(_op(properties, []), clamped=frozenset({"x"}))

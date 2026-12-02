@@ -111,7 +111,9 @@ it works, it should stop to listen, then act): a request stops the work and is a
 work goes on, where it used to be cancelled at once.
 
 When a request said over the reply stops it, Jarvis remembers only the reply's sentences that began to
-play, with the note that the owner stopped it there, in its conversation and in the shared file. The
+play, with the note that the owner stopped it there, in its conversation and in the shared file, and
+so does a call's own conversation for a reply to PC audio (2026-12-02: a caller's next words had answered
+a question the cut left unheard). The
 audit keeps the reply as written (`reply`) and what was heard of it (`reply_cut`). The agent keeps the
 turn as soon as the reply is written and condenses the conversation while it plays (a summary is a
 model call), then waits for playback to end (the `heard_reply` hook) before it cuts the turn and shares

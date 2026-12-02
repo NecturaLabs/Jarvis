@@ -231,8 +231,10 @@ def test_the_limits_are_in_the_schema() -> None:
     assert props["every_s"]["default"] == 20
     assert (props["for_min"]["maximum"], props["for_min"]["default"]) == (720, 120)
     assert props["repeat"]["default"] is True
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    assert validate_args(op, {"of": "screen", "condition": "x", "every_s": 5})["every_s"] == 10
     with pytest.raises(ArgumentError, match="every_s"):
-        validate_args(op, {"of": "screen", "condition": "x", "every_s": 5})
+        validate_args(op, {"of": "screen", "condition": "x", "every_s": "often"})
 
 
 def _bare() -> ScreenWatch:

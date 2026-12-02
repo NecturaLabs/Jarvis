@@ -654,6 +654,7 @@ class ScreenWatch:
                     "additionalProperties": False,
                 },
                 self.start,
+                clamped=frozenset({"every_s", "for_min"}),
                 spoken_summary=_summary,
                 prepare=self._prepare,
                 hashed=frozenset({"window_identity"}),

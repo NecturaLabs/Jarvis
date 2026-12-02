@@ -278,7 +278,10 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    scheduled one or one Jarvis began itself.
 5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `_attempt`):
    - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
-     argument is refused and audited.
+     argument is refused and audited. An amount past either end of its range (`Operation.clamped`:
+     a volume, a skip count, a timer's minutes) is brought to that end instead: a volume of 200 is
+     set to 100, and the audit log records it (`tool_clamped`, what was asked and what was used). A
+     number that picks something (an id, a PID) is never clamped.
    - **The policy decides** here: `policy.decide` returns run or deny from the operation's class (the
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and

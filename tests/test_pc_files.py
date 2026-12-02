@@ -1423,13 +1423,17 @@ def test_the_search_arguments_are_checked_before_it_runs(tree: Path) -> None:
         {},
         {"path": "~", "extra": 1},
         {"path": "~", "pattern": "x", "mode": "everything"},
-        {"path": "~", "pattern": "x", "context": 4},
-        {"path": "~", "pattern": "x", "limit": 0},
-        {"path": "~", "pattern": "x", "limit": 1000},
         {"path": "~", "pattern": "x", "regex": "yes"},
     ):
         with pytest.raises(ArgumentError):
             validate_args(op, bad)
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    clamped = validate_args(op, {"path": "~", "pattern": "x", "context": 4, "limit": 1000})
+    assert (clamped["context"], clamped["limit"]) == (
+        3,
+        op.parameters["properties"]["limit"]["maximum"],
+    )
+    assert validate_args(op, {"path": "~", "pattern": "x", "limit": 0})["limit"] == 1
 
 
 # What is never found, in any mode.

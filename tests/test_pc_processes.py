@@ -1674,8 +1674,8 @@ def test_the_listing_arguments_are_checked() -> None:
     validate_args(op, {})
     with pytest.raises(ArgumentError):
         validate_args(op, {"sort": "size"})
-    with pytest.raises(ArgumentError):
-        validate_args(op, {"count": 0})
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    assert validate_args(op, {"count": 0})["count"] == 1
 
 
 def test_cpu_is_a_share_of_the_whole_processor(proc: FakeProc) -> None:

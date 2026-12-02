@@ -774,6 +774,31 @@ def test_invalid_arguments_never_run() -> None:
     assert "tool_rejected" in _events(audit)
 
 
+def test_an_amount_out_of_range_runs_at_the_end_and_is_audited() -> None:
+    counter = Counter()
+    ran: list[dict[str, Any]] = []
+    volume = Operation(
+        "set_volume",
+        "Set the volume.",
+        {
+            "type": "object",
+            "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
+            "required": ["percent"],
+            "additionalProperties": False,
+        },
+        lambda args: ran.append(args) or Result("set", Origin.TOOL_STATUS),
+        clamped=frozenset({"percent"}),
+    )
+    model = ScriptedModel([_call("set_volume", {"percent": 200}), _say("Done.")])
+    agent, audit = _agent(model, [volume, counter.op("pause")])
+
+    agent.handle("volume 200", NO_CONFIRM)
+
+    assert ran == [{"percent": 100}]
+    (moved,) = [e for e in audit.events if e["event"] == "tool_clamped"]
+    assert (moved["op"], moved["args"]) == ("set_volume", {"percent": [200, 100]})
+
+
 def _ended(agent: Agent, text: str, cancelled: Callable[[], bool] = lambda: False) -> list[str]:
     outcomes: list[str] = []
     agent.handle(text, Hooks(finished=outcomes.append, cancelled=cancelled))
@@ -6638,3 +6663,27 @@ def test_a_sound_earns_no_more_time_than_one_part_takes() -> None:
     assert len(played) == 1
     assert reply is not None
     assert "ran out of time" in reply
+
+
+def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> None:
+    """Regression (owner, 2026-12-02): a caller's next words answered a question never heard.
+
+    The reply asked "Want me to play that one instead?", the next request cut it before that
+    part played, and the call's conversation still held the whole reply: "No selfies. Yeah."
+    was read as a yes, and the song played.
+    """
+    heard = "The closest is another song, which I didn't play."
+    model = ScriptedModel([_say(f"{heard} Want me to play that one instead?"), _say("Okay.")])
+    agent, audit = _agent(model, [])
+
+    agent.handle(
+        "play the first one",
+        Hooks(heard_reply=lambda: heard),
+        origin=Origin.PC_AUDIO,
+    )
+    agent.handle("yeah", Hooks(), origin=Origin.PC_AUDIO)
+
+    told = json.dumps(model.seen[-1])
+    assert "Want me to play that one instead" not in told
+    assert json.dumps(f"{heard} {STOPPED}")[1:-1] in told  # what was heard, and the cut there
+    assert "reply_cut" in _events(audit)

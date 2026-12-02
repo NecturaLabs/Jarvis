@@ -868,6 +868,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- An amount asked past either end of its range is done at that end instead of refused: a volume of 200 is
+  set to the most, 100, and a skip, a timer, a repeat, a result count or a watch past its limit runs at the
+  limit (`Operation.clamped`). A volume step reaches either end ("up by 80" from 20 is 100), and the audit
+  log records each moved amount (`tool_clamped`). A number that picks something, such as a memory's number
+  or a PID, is still refused when out of range.
+
 - With `boundaries.bypass_consent` on, Jarvis never asks (owner): serious actions, the confirm key, the
   bypass floor and a request that came while PC audio played all run unasked now. `bypass_floor` is no
   longer read. `deny` still refuses, and a caller heard in PC audio still needs your grant.
@@ -1441,6 +1447,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A file in the workspace with a second name on disk (a hard link) is refused for reading and adding to,
   as under home. With a workspace outside home, adding to such a file changed the file behind its other
   name, which can be outside the write roots; the question that used to stop it went with ADR 0041.
+- A reply to a caller heard in PC audio that a new request cut short is remembered in the call as far as it
+  was heard. A question the cut left unheard ("Want me to play that one instead?") was taken as answered by
+  the caller's next words, and the song played.
+- Jarvis sings only when asked to: a caller humming "na na na" at it is no request to sing.
 - A true reply about something done in an earlier request ("I saved it in memory") was taken for a claim
   that nothing in this request backed, and replaced with "That was not done.". Jarvis telling of
   something it kept or told in an earlier request, said as earlier ("I saved it earlier", "yesterday", "last

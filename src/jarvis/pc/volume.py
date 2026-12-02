@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 SINK = "@DEFAULT_AUDIO_SINK@"  # wpctl's name for the default output, whichever device it is
 MAX_PERCENT = 100  # never above full: wpctl allows more, and that distorts
-MAX_DELTA = 50
+MAX_DELTA = MAX_PERCENT  # a step as large as the whole range, so any asked step reaches an end
 _VOLUME = re.compile(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)(\s*\[MUTED\])?")
 _WAYS = ("percent", "delta", "mute")
 
@@ -136,6 +136,7 @@ class VolumeOps:
                     "additionalProperties": False,
                 },
                 self.run,
+                clamped=frozenset({"delta", "percent"}),
                 spoken_summary=self.summary,
                 prepare=self.prepare,
             )

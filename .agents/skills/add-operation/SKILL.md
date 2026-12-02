@@ -28,6 +28,10 @@ agent before merging.
     and the schema;
   - `side_effect=False` only for a pure read (a request heard in PC audio without the owner's grant may still
     run it; a side effect is refused there);
+  - `clamped`: the amounts (a volume, a count, a timer's minutes) that run at the nearest end of their range
+    instead of being refused (owner, 2026-12-02), each with both a `minimum` and a `maximum`; never a number
+    that picks something (an id, a PID, a listed number); add it to the pinned set in
+    `tests/test_prompt_size.py`;
   - `concurrent=True` on a pure read that waits on the network, when its `run` is safe in several threads at
     once (shared state behind a lock): calls of one model message to such reads then run side by side;
   - `hashed` for arguments the audit log must keep only as a SHA-256 and a length, and `audit_text=False` when a
@@ -74,7 +78,8 @@ tests below show it.
 
 Mirror the existing tests of the module (`tests/test_spotify_ops.py`, `tests/test_agent.py`, `tests/test_policy.py`):
 
-- argument validation: a missing, extra and out-of-range argument are refused before `run`;
+- argument validation: a missing, extra and out-of-range argument are refused before `run`, except a
+  `clamped` amount, which runs at the end of its range;
 - a refused case (an owner `deny` override, a side effect heard in ungranted PC audio, a serious call from PC
   audio or a scheduled job) runs nothing and is audited;
 - for `prepare`: the call runs on the bound target;

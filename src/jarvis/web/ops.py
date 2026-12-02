@@ -1277,6 +1277,7 @@ class WebOps:
                 first_note=SEARCH_NOTE,
                 concurrent=True,
                 slow=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
@@ -1325,6 +1326,7 @@ class WebOps:
                 first_note=REDDIT_NOTE,
                 concurrent=True,
                 slow=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
@@ -1368,6 +1370,7 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 slow=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"
                 ),
