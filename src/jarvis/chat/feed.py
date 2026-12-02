@@ -36,6 +36,7 @@ VOICE_STATES = {
     "follow-up": "Listening for a follow-up, no wake word needed",
 }
 PC_HEARD = "Making out what PC audio said"
+PC_WOKE = "Heard the wake word in PC audio, listening"
 
 
 def _segments(request: str) -> list[tuple[str, str]]:
@@ -145,8 +146,8 @@ class ChatFeed(ChatBase):
             if label is None:  # idle, or no microphone: nothing runs
                 self._heard = None
                 return
-            if state == "transcribe" and entry.get("origin") == "pc_audio":
-                label = PC_HEARD
+            if entry.get("origin") == "pc_audio":
+                label = {"transcribe": PC_HEARD, "capture": PC_WOKE}.get(state, label)
             if heard is None:
                 self._heard = Heard(state, now, now, label)
             else:

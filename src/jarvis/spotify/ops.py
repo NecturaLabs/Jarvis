@@ -220,6 +220,9 @@ _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
 _UP_NEXT = 5  # queued songs named by now_playing(more=true)
 SKIP_POLLS = 4  # how often the player is read for the new track after a skip
 SKIP_SETTLE_S = 0.3  # the wait before each of those reads: Spotify updates a moment late
+# After a play, the player is read for this long before the play is sent again: a device just
+# woken can take a few seconds to start, and a play sent twice starts the song twice.
+PLAY_POLLS = 10
 
 
 def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[T] | None:
@@ -1392,22 +1395,22 @@ class SpotifyOps:
             return None
 
     def _took(self, kind: str, uri: str) -> bool:
-        """Whether the player shows the `kind` at `uri` started, read up to `SKIP_POLLS` times.
+        """Whether the player shows the `kind` at `uri` started, read up to `PLAY_POLLS` times.
 
         A track counts by its URI or the one it was relinked from; a playlist, album or artist
         by the context playing, or by none named (Spotify leaves some contexts out). A player
-        that cannot be read at all is taken as started: only a state that shows something else
-        says it did not.
+        that cannot be read, or shows an ad or no track, is taken as started: only a state that
+        shows something else says it did not.
         """
         read = False
-        for _ in range(SKIP_POLLS):
+        for _ in range(PLAY_POLLS):
             try:
                 state = self._api.player()
             except SpotifyError, UncertainOutcomeError:
                 state = None
-            if state:
+            item = obj(state.get("item")) if state else {}
+            if state and item.get("uri") and state.get("currently_playing_type") != "ad":
                 read = True
-                item = obj(state.get("item"))
                 linked = obj(item.get("linked_from")).get("uri")
                 shown: set[object] = {item.get("uri"), linked} if kind == "track" else set()
                 context = obj(state.get("context")).get("uri")

@@ -95,6 +95,7 @@ class FakeSpotify:
     lag_reads: int = 0  # state reads after a skip that still show the state from before it
     ignored_plays: int = 0  # plays Spotify answers but does not start (it happens)
     hidden_context: bool = False  # a started context Spotify's player does not name
+    start_lag: int = 0  # player reads after a play that still show what played before it
     _arriving: list[dict[str, Any] | None] = field(
         default_factory=list[dict[str, Any] | None], repr=False
     )
@@ -159,6 +160,13 @@ class FakeSpotify:
         if self.ignored_plays:
             self.ignored_plays -= 1
             return
+        before = self.state
+        self._show_play(body)
+        if self.start_lag:
+            self._arriving, self.state = [self.state], before
+            self._lag_left = self.start_lag
+
+    def _show_play(self, body: dict[str, Any]) -> None:
         if body.get("uris"):
             uri = str(body["uris"][0])
             item = next(
@@ -563,6 +571,33 @@ def test_a_play_spotify_never_starts_says_what_plays_instead(tmp_path: Path) -> 
     assert "Emily by Someone Else" in result.text
     assert result.origin is Origin.SPOTIFY
     assert "did not start" in (result.note or "")
+
+
+def test_a_play_spotify_starts_slowly_is_not_sent_again(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]},
+        start_lag=5,  # about two seconds of reads before the player shows it
+        state={"is_playing": True, "item": _track("Emily", "Else", "spotify:track:emily")},
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert result.ok
+    assert len(fake.played) == 1
+
+
+def test_an_ad_playing_after_a_play_is_not_taken_as_a_failure(tmp_path: Path) -> None:
+    ad = {"is_playing": True, "item": None, "currently_playing_type": "ad", "context": None}
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]},
+        ignored_plays=2,
+        state=ad,
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert result.ok
+    assert len(fake.played) == 1
 
 
 def test_a_context_that_started_is_known_by_its_uri(tmp_path: Path) -> None:
