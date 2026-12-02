@@ -187,7 +187,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py` | The Textual window for `jarvis chat`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py` | The Textual window for `jarvis chat`, a chain of layer classes from `base` up to `ChatApp`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept chat conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
