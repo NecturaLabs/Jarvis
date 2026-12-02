@@ -748,6 +748,12 @@ class ScheduleOps:
         if not self._voice_running():
             sentence += " The voice service isn't running, so it won't be said until it is started."
         text = f'Added {_kind(job)} {job.id}: "{job.text}", {self._when(job)}.'
+        if job.action != "remind":
+            text += (
+                " It runs as a scheduled request: anything serious (turning the PC off, a"
+                " command that deletes or publishes) is refused then, so tell the owner if they"
+                " asked for one."
+            )
         return Result(text, Origin.TOOL_STATUS, spoken=sentence)
 
     def _last_run(self, ran: Ran) -> str:

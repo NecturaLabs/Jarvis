@@ -39,7 +39,8 @@ asked is code a later change could wake.
   migration drops them with a note. `jarvis consent` and `jarvis confirm`, the confirm key, the chat's
   question panel and the ACP permission request are removed.
 - **What still refuses.** A tool set to `deny`. A request heard in PC audio without the owner's grant
-  (ADR 0031): it may look things up and changes nothing. A serious call (ADR 0033) heard in PC audio,
+  (ADR 0031): it may look things up and changes nothing. A request heard in PC audio under the grant
+  runs no shell command: the confirm key was the only thing between it and the shell. A serious call (ADR 0033) heard in PC audio,
   made while PC audio had just played (#86), or made by a scheduled job: refused, since nothing can ask
   and the caller may not be the owner. A shell command the owner did not say. Every file, web and
   boundary check that refused before still refuses. A refusal is never a question.
@@ -56,8 +57,19 @@ asked is code a later change could wake.
 - **Bad:** an instruction planted in outside text (a page, a file, a song title, a transcript) can now
   steer a side effect the model makes, within the boundaries: write a file in the write roots, send words
   off the PC, act in the browser, change a memory. Only the owner's `deny` classes, the boundaries and
-  the model's own judgement stand in its way. A request the speakers played that the microphone took for
-  the owner's is caught only by the echo check (#86).
+  the model's own judgement stand in its way. That includes a hidden file in the workspace (`.envrc`,
+  `.vscode/tasks.json`), which another program may act on when the owner opens the folder, and the
+  PC-audio grant itself, which the owner's own request gives without a key (it is still refused after
+  fresh outside text and for anyone but the owner). It also includes what outlives the request: a
+  note, the owner's details or the persona, all written into the system prompt, a memory, and a
+  repeating scheduled job; the action rate limit is the only brake on how many. A paste is the owner's
+  words, so a pasted instruction can drive even a shell command or an address to open.
+- **The echo check is off by default.** A request the speakers played that the microphone took for the
+  owner's is caught only by the echo check (#86), which compares against the PC audio Jarvis hears and
+  so works only with `audio.listen_to_pc` on. With it off (the default), a serious call from such a
+  request runs; before, it was asked about.
+- **Scheduled jobs.** A scheduled request runs unasked like any other, and its serious calls are
+  refused; adding one tells the model so, so it can tell the owner.
 
 ## Related
 

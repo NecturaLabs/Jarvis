@@ -126,6 +126,20 @@ def test_a_file_from_schema_2_whose_sections_are_not_tables_is_left_for_the_load
     assert raw["audio"] == 3
 
 
+def test_a_class_that_is_not_a_string_is_left_for_the_loader() -> None:
+    # Regression (security review): a hand-edited `x = ["confirm"]` raised TypeError in the
+    # migration (a list cannot be looked up in a set) instead of the loader's own error.
+    raw: dict[str, object] = {
+        "schema_version": 2,
+        "boundaries": {"classes": {"x": ["confirm"], "y": "strong"}},
+    }
+
+    done = config_migrate.migrate(raw)
+
+    assert raw["boundaries"] == {"classes": {"x": ["confirm"]}}
+    assert len(done.notes) == 1
+
+
 def test_the_schema_2_fixture_loads_with_nothing_that_asks(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text(

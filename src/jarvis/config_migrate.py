@@ -76,7 +76,9 @@ def _drop_asking(raw: Table) -> list[str]:
     )
     if isinstance(classes, MutableMapping):
         table = cast("Table", classes)
-        asking = [name for name, cls in table.items() if cls in _ASKING_CLASSES]
+        asking = [
+            name for name, cls in table.items() if isinstance(cls, str) and cls in _ASKING_CLASSES
+        ]
         notes.extend(
             f'boundaries.classes.{name} = "{table.pop(name)}" removed: it runs now'
             for name in asking

@@ -48,7 +48,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `web/browserops.py`
 
-**Owns.** `browser_open` (an address `WebOps.admit` allows, or the open preview's own address, opened in the preview, a link the page shows, or another part of the page), `browser_act` (`confirm`, never lower, run unasked with consent bypassed, `outbound` when it types; `prepare` binds the element, its page and link destination before the question) and, in the chat, `browser_screenshot`; closing the browser when the conversation is forgotten.
+**Owns.** `browser_open` (an address `WebOps.admit` allows, or the open preview's own address, opened in the preview, a link the page shows, or another part of the page), `browser_act` (runs at once, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md); `prepare` binds the element, its page and link destination, so the audit and the act name the same one) and, in the chat, `browser_screenshot`; closing the browser when the conversation is forgotten.
 
 **Must not.** Pass page text on as trusted, or open an address `web_read` would not.
 

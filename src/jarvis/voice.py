@@ -1,4 +1,4 @@
-"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> CONFIRM? -> SPEAK -> IDLE.
+"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE.
 
 One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
 speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
@@ -895,8 +895,8 @@ class VoiceLoop:
         self._words_lock = threading.Lock()
         self._work_label: str | None = None  # what the request is doing, from its audit events
         self._work_topic = ""  # what the request's first search looked for, said while researching
-        # A line about waiting was said, or a question asked: Jarvis has spoken, so the working
-        # line is not.
+        # A line about waiting was said, or the owner asked for quiet: the working line is not
+        # said.
         self._told = False
         self._progress: list[str] = []  # the working lines said in this request
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
@@ -913,7 +913,7 @@ class VoiceLoop:
         """Move the loop to `state`, and audit the move (`voice_state`), never any words.
 
         The chat follows the whole spoken process from these: the wake word heard, the words
-        being made out, the answer, a question, speech, the follow-up window, and back to idle,
+        being made out, the answer, speech, the follow-up window, and back to idle,
         which ends it however the request ended.
         """
         if state is self._state:
@@ -969,7 +969,7 @@ class VoiceLoop:
 
     def _watch_work(self) -> None:
         if not self._cancelled():
-            # Let a reply or a confirmation that is ready immediately take the microphone first.
+            # Let a reply that is ready immediately take the microphone first.
             # Frames stay queued so a wake heard during that first frame is still available.
             self._work_wake_at = time.monotonic() + FRAME_S
             self.state = State.THINK
@@ -992,8 +992,7 @@ class VoiceLoop:
     def _watch_speech(self, done: threading.Event) -> None:
         """Listen for the wake word while Jarvis works or speaks; on it, hear what follows.
 
-        The loop joins the watcher before taking the microphone for an answer to a question,
-        or for the next request.
+        The loop joins the watcher before taking the microphone for the next request.
         """
         try:
             self._listen_while_working(done)
@@ -1258,7 +1257,7 @@ class VoiceLoop:
                 self._first_words = time.perf_counter()
 
     def _note_told(self) -> None:
-        """Note that Jarvis said a line or asked a question, so the working line is not said."""
+        """Note that Jarvis said a line or was asked for quiet, so the working line is not said."""
         with self._words_lock:
             self._told = True
 
@@ -2666,7 +2665,7 @@ class VoiceLoop:
         if not self._queue_pc(_PcRequest(None, wake_at, generation, answered=answered)):
             return
         # Keep monitoring the stream while the greeting waits its turn, in case the owner
-        # starts a request that needs confirmation before the loop can greet the caller.
+        # starts a request before the loop can greet the caller.
         until = time.monotonic() + PC_PROMPT_WAIT_S
         early: deque[NDArray[np.int16]] = deque(maxlen=math.ceil(PC_PROMPT_WAIT_S / FRAME_S))
         while not answered.is_set():

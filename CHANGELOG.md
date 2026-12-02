@@ -1444,6 +1444,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`): the confirm
+  key was the only thing in its way, so with ADR 0041 any command that is not serious, copying your files
+  off the PC included, would have run.
+- Adding a scheduled request tells the model that a serious action (turning the PC off, a command that
+  deletes or publishes) is refused when it runs, so "I'll do that" is not promised for one.
+- A config class written as something other than a word (`x = ["confirm"]`) no longer crashes the schema 3
+  migration; the loader reports it.
 - A file in the workspace with a second name on disk (a hard link) is refused for reading and adding to,
   as under home. With a workspace outside home, adding to such a file changed the file behind its other
   name, which can be outside the write roots; the question that used to stop it went with ADR 0041.

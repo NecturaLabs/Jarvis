@@ -139,7 +139,7 @@ def test_a_config_file_is_read_as_file_text(tmp_path: Path) -> None:
 
     read = _ops(Config(), {"config": config_file}).read({"file": "config"})
 
-    assert read.origin is Origin.FILE  # outside text: an action after it needs a yes
+    assert read.origin is Origin.FILE  # outside text, kept as data
     assert 'voice = "kokoro:bm_george"' in read.text
     assert str(config_file) in read.text
 

@@ -1223,7 +1223,8 @@ and one you switched off (`deny`) is never offered. What refuses is code, never 
 
 **Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused where Jarvis
 cannot be sure the request is yours: heard in PC audio, made at the microphone while PC audio had just played
-(#86), or run by a scheduled job. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
+(#86; only with `audio.listen_to_pc` on, since that check compares against the PC audio Jarvis hears), or run
+by a scheduled job. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
 your tools (`pc_audio_authority`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
@@ -1368,7 +1369,8 @@ midnight") is carried out then as if you had just asked, except that a serious a
 you may not be there. A time is minutes from now (up to a week) or a time of day today, tomorrow or on a
 weekday; a job is once, daily, on weekdays, at weekends, weekly, or every 5 to 1,440 minutes. Ask what is set
 to hear the list by number, and cancel one by its number or all of them. Times are said as `[clock]` sets.
-The list also says how each job last ran and when: done (or said), stopped part way, declined, failed,
+The list also says how each job last ran and when: done (or said), stopped part way, declined (before
+ADR 0041), failed,
 missed, or started with the end not known (Jarvis stopped while it ran; it is never run again for that
 time). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
 for a day.

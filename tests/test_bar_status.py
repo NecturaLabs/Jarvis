@@ -325,7 +325,8 @@ class _Model:
         return True
 
 
-LOOP_STATES = ("idle", "capture", "follow-up", "confirm", "transcribe", "think", "speak", "no-mic")
+# Changed on purpose (ADR 0041): the loop has no "confirm" state any more.
+LOOP_STATES = ("idle", "capture", "follow-up", "transcribe", "think", "speak", "no-mic")
 
 
 @pytest.mark.parametrize("loop", LOOP_STATES)

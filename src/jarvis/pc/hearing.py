@@ -173,8 +173,8 @@ class PcAudioAuthority:
         if granted:
             return Result(
                 f"Anyone heard through {self._source} can now use the owner's tools until the "
-                "owner revokes it, except to change the volume or to close or stop what it did "
-                "not open. The usual confirmation rules apply.",
+                "owner revokes it, except to change the volume, to run a shell command, or to "
+                "close or stop what it did not open, and anything serious stays refused.",
                 acted=True,
             )
         return Result(

@@ -1,7 +1,7 @@
 """Requests simple enough to run without the model: "pause", "next song", "volume 40".
 
 An operation may list the exact phrasings that mean it (`Shortcut`). A request that is nothing but
-one of them goes straight to that operation, through the same policy, confirmation and audit as a
+one of them goes straight to that operation, through the same policy and audit as a
 call the model proposes, and skips the model: no load, no thinking time. Anything else, however
 close, is left to the model, so a shortcut can only ever save time, never guess. Only words spoken
 to Jarvis take one (`Reach`): typed words always reach the model.

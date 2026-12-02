@@ -48,8 +48,8 @@ def style_note(style: str, language: str = "") -> str:
         note += (
             "\n\nFor now the owner asked you to talk in this style: "
             f"{style}\nKeep to it in every reply until they ask you to stop, and do not announce "
-            "it. It changes only how you word things, never what you do: the same tools, rules "
-            "and confirmations apply, you never claim to be a real person, and you keep to the "
+            "it. It changes only how you word things, never what you do: the same tools and "
+            "rules apply, you never claim to be a real person, and you keep to the "
             "reply length asked for above."
         )
     if language in LANGUAGES:

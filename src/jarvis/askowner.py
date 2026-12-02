@@ -10,8 +10,7 @@ visible note and the model is told, as Jarvis's own status text, to go on with t
 that needs nothing more from the owner, and to say at the end what is left for them.
 
 An answer is never consent (ADR 0026). It reaches the model as a note or a tool result and goes
-nowhere else: the confirmation flow of an action is a separate question of its own, asked of the
-owner by the window's yes-or-no choice, and the timer waits while one is open.
+nowhere else; nothing asks before an action (ADR 0041), so an answer approves nothing.
 """
 
 import threading

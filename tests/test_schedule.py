@@ -377,6 +377,19 @@ def test_adding_a_reminder_says_when_it_will_be_said(tmp_path: Path) -> None:
     assert [job.text for job in store.jobs()] == ["Take the bread out"]
 
 
+def test_adding_a_request_tells_the_model_a_serious_action_will_be_refused(tmp_path: Path) -> None:
+    # Regression (ADR 0041 review): a scheduled serious call is refused when it runs, yet adding
+    # "suspend the PC at 11" said only "I'll do that", a promise the run cannot keep.
+    ops, _ = _ops(tmp_path)
+
+    done = _run(ops, "schedule_add", text="suspend the PC", action="do", at="23:00")
+    reminder = _run(ops, "schedule_add", text="stretch", in_minutes=5)
+
+    assert "serious" in done.text
+    assert "refused" in done.text
+    assert "serious" not in reminder.text
+
+
 def test_adding_one_says_so_when_no_voice_service_will_say_it(tmp_path: Path) -> None:
     ops, _ = _ops(tmp_path, running=False)
 

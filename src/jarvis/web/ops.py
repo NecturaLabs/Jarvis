@@ -802,10 +802,10 @@ class WebOps:
         Return the address to open: the one the search returned, when `url` is another spelling
         of it (`_canonical`), so what is requested is always an address a search listed. An
         address the owner wrote counts only as written, in their own words of a request
-        (`Request.words`): never one in a paste, a page, a file or PC audio, where anyone could
-        have put an address that carries data off in its query. Once written it is remembered
-        like a search result, until the conversation is forgotten. `web_read` and the browser
-        both open only what this allows.
+        (`Request.words`, a paste included since ADR 0041): never one in a page, a file or PC
+        audio, where anyone could have put an address that carries data off in its query. Once
+        written it is remembered like a search result, until the conversation is forgotten.
+        `web_read` and the browser both open only what this allows.
 
         Raises:
             OperationRefusedError: the address came from no search and not from the owner.

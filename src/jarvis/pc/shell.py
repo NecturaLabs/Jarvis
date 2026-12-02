@@ -1,9 +1,11 @@
 """`pc_shell`: run one shell command the owner said, only when the owner turned it on.
 
 Off unless `[shell] enabled` is set (ADR 0002): a shell cannot be bounded by command names, so
-it is never part of what Jarvis can do by default. When on, every call is `strong`, whatever
-`[boundaries.classes]` says: it runs at once, unasked (ADR 0041), a serious one included
-(`jarvis.pc.serious`). Only a request of the owner's own, with no outside text in it, may run one.
+it is never part of what Jarvis can do by default, and `deny` in `[boundaries.classes]` still
+switches it off. When on, a call runs at once, unasked (ADR 0041); a serious one
+(`jarvis.pc.serious`) is refused when heard in PC audio or just after it. Only the owner's own
+request, with no outside text in it, may run one: not PC audio, even under the owner's grant, and
+not a scheduled job.
 
 Each command runs once, as the owner's user, under `systemd-run --user --scope` with memory,
 swap, CPU, task and run-time limits, behind `setpriv --no-new-privs` (so `sudo` and every other
@@ -336,12 +338,13 @@ class ShellOps:
         """Refuse unless the owner's own words, alone, asked for it.
 
         `refuse_unless_owner` raises `OperationError` for a request that is not the owner's (PC
-        audio, a scheduled job) or that outside text came into.
+        audio, under the owner's grant too, or a scheduled job) or that outside text came into.
+        The grant hands PC audio the owner's tools, but never the shell: nothing asks first any
+        more (ADR 0041), and a shell command the owner did not say is refused.
         """
         refuse_unless_owner(
             current_request(),
             "run a shell command",
-            allow_delegated=True,
             allowed_outside=frozenset(),
         )
         return args

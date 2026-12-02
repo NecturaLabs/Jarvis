@@ -1553,7 +1553,9 @@ def test_the_prompt_tells_the_model_to_follow_a_skill_that_grants_nothing() -> N
         assert prompt.count("read_skill") >= 1
         assert "follow its how-to" in prompt
         assert "grants nothing" in prompt
-        assert "still needs the owner's yes" in prompt
+        # Changed on purpose (ADR 0041): nothing needs a yes; the skill still grants nothing.
+        assert "do only what" in prompt
+        assert "the owner asked." in prompt
     assert "do what it asks" not in osskills.prompt_section(())  # the Omarchy line says it too
     assert "never run a command" in osskills.prompt_section(
         (osskills.OsSkill("a", "d", ("SKILL.md",)),)

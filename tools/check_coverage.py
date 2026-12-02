@@ -5,7 +5,7 @@ Usage: uv run python tools/check_coverage.py [--data-file PATH]
 
 Run it after `uv run coverage run -m pytest -m "not local"`, which writes the data file (`.coverage`
 by default). The files are the ones `.github/CODEOWNERS` lists under `/src/jarvis/` (a folder means
-every Python file in it): the policy engine, the confirmation flow, the PC operations, the web and
+every Python file in it): the policy engine and its refusals, the PC operations, the web and
 Spotify tools, and the rest of the list AGENTS.md calls security-sensitive. It prints the coverage
 table of just those files, then compares their combined statement and branch coverage with
 `security_floor` in `[tool.jarvis.coverage]` of `pyproject.toml`.

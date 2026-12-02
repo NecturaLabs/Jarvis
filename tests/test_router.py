@@ -190,8 +190,8 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose (owner, 2026-12-02: never ask, ADR 0041): the prompt and the tool
 # descriptions lost their words about asking first.
 _PROMPT_SHA256 = {
-    "voice": "73f0cf93a26acb284744e843690a6767b0c63f9d9e9f6ded5e4a2b530a0bf19e",
-    "chat": "d8412268a92f836327acfa60d669f59a23a506e0ac19a544284bc6a7dbc0a2c7",
+    "voice": "e0ce5814a3892cd2f9ecb691f127af57e3ed26550e924bcf6390c2c253cc9d01",
+    "chat": "83e93644a88677587d24a6944d7c46b933754f081d4d255943125d4e8aa139bd",
 }
 
 

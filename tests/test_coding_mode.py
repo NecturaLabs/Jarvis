@@ -539,7 +539,7 @@ def test_the_switch_tool_offers_only_the_other_mode() -> None:
 
     assert into["parameters"]["properties"]["mode"]["enum"] == ["coding"]
     assert out["parameters"]["properties"]["mode"]["enum"] == ["normal"]
-    assert switch_operation(cfg, coding=False).side_effect  # outside text needs a yes for it
+    assert switch_operation(cfg, coding=False).side_effect  # PC audio needs the grant for it
 
 
 @pytest.mark.parametrize("coding", [False, True])
