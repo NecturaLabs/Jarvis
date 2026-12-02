@@ -1353,6 +1353,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
+  the result says not to try it again in this request, gives what the search said of that page and up to
+  three results of the same search not read yet, by number, so the model can answer from a snippet or read
+  another page. A site that answered 403 is not asked again for any of its pages until the conversation is
+  forgotten. Both come as outside text (#88).
+- A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
+  is read when a search returned its post id: the thread comes from the archive by that id and nothing is
+  requested from the address. A post id no search returned is still refused (#88).
+- An address the model writes a little differently from the one a search printed (capitals in the host, the
+  default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
+  address is the one requested; any other change is still refused. A refusal lists up to three addresses
+  recent searches returned on the same site, so the model can pick one instead of searching again (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

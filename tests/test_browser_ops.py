@@ -162,6 +162,17 @@ def test_a_search_result_opens(tmp_path: Path) -> None:
     assert result.origin == "web"
 
 
+def test_another_spelling_of_a_search_result_opens_the_address_the_search_returned(
+    tmp_path: Path,
+) -> None:
+    setup = Setup(tmp_path)
+    _searched(setup)
+
+    setup.op("browser_open").run({"url": "HTTPS://Site.Example:443#top"})
+
+    assert ["open", URL] in setup.fake.commands()
+
+
 def test_a_page_too_big_to_check_tells_the_model_why_nothing_is_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
