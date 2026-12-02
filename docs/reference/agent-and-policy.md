@@ -22,6 +22,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run or call anything; decide policy.
 
+### `agent/hooks.py`
+
+**Owns.** `Hooks`: everything a front end gives one request (speech, progress, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
+
+**Must not.** Hold state between requests.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
