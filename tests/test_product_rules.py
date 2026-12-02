@@ -54,7 +54,8 @@ SUBPROCESS_FILES = {
     "restart and `reset-failed` the commands ask for",
     "audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and `playerctl` "
     "with the fixed arguments of `pc_volume` and `pc_media`",
-    "audio/speaker.py": "pw-record, pw-play, `voxtype transcribe`, `voxtype status` and "
+    "audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` records",
+    "audio/speaker.py": "pw-play, `voxtype transcribe`, `voxtype status` and "
     "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
     "--extended`), and the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
     "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "

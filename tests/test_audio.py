@@ -60,6 +60,7 @@ from jarvis.audio import (
     voxtype_settings,
 )
 from jarvis.audio import graph as audio_graph
+from jarvis.audio import mic as audio_mic
 from jarvis.audio import speaker as audio_speaker
 
 if TYPE_CHECKING:
@@ -701,7 +702,7 @@ def test_a_full_buffer_survives_a_concurrent_drain() -> None:
 def test_stop_ends_a_capture_tool_that_ignores_the_polite_signal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(audio_speaker, "STOP_WAIT_S", 0.2)
+    monkeypatch.setattr(audio_mic, "STOP_WAIT_S", 0.2)
     ignores_term = f"trap '' TERM; head -c {FRAME * 2} /dev/zero; while :; do sleep 0.05; done"
     mic = Microphone(command=["sh", "-c", ignores_term])
     mic.start()
@@ -1712,9 +1713,9 @@ def test_a_stop_between_the_two_halves_of_a_start_does_not_touch_the_new_capture
             if getattr(target, "__name__", "") == "_read":
                 mic.stop()
 
-    monkeypatch.setattr(audio_speaker.threading, "Thread", StopsWhileStarting)
+    monkeypatch.setattr(audio_mic.threading, "Thread", StopsWhileStarting)
     mic.start()
-    monkeypatch.setattr(audio_speaker.threading, "Thread", real_thread)
+    monkeypatch.setattr(audio_mic.threading, "Thread", real_thread)
     try:
         assert started_processes[-1].stdout is not None
         assert not started_processes[-1].stdout.closed
