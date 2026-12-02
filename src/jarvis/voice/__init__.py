@@ -1,5 +1,11 @@
 """The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE."""
 
+from jarvis.voice.capture import EarlyTranscript as EarlyTranscript
+from jarvis.voice.capture import capture_utterance as capture_utterance
+from jarvis.voice.capture import keep_for_debugging as keep_for_debugging
+from jarvis.voice.capture import same_wake as same_wake
+from jarvis.voice.capture import why_no_request as why_no_request
+from jarvis.voice.capture import with_lead as with_lead
 from jarvis.voice.constants import BARGE_SPEECH_S as BARGE_SPEECH_S
 from jarvis.voice.constants import EARLY_AFTER_S as EARLY_AFTER_S
 from jarvis.voice.constants import END_OF_SPEECH as END_OF_SPEECH
@@ -27,13 +33,7 @@ from jarvis.voice.constants import WAKE_DEDUPE_S as WAKE_DEDUPE_S
 from jarvis.voice.constants import WAKING as WAKING
 from jarvis.voice.constants import State as State
 from jarvis.voice.constants import time_asleep as time_asleep
-from jarvis.voice.loop import EarlyTranscript as EarlyTranscript
 from jarvis.voice.loop import VoiceLoop as VoiceLoop
-from jarvis.voice.loop import capture_utterance as capture_utterance
-from jarvis.voice.loop import keep_for_debugging as keep_for_debugging
-from jarvis.voice.loop import same_wake as same_wake
-from jarvis.voice.loop import why_no_request as why_no_request
-from jarvis.voice.loop import with_lead as with_lead
 from jarvis.voice.parts import HearingSource as HearingSource
 from jarvis.voice.parts import MicWake as MicWake
 from jarvis.voice.parts import PcListener as PcListener

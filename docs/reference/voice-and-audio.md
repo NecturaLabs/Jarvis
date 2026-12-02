@@ -28,6 +28,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Hold behaviour: these are shapes, with no logic of the loop's own.
 
+### `voice/capture.py`
+
+**Owns.** `capture_utterance` (speech from the first frame the detector rates as speech until trailing silence, a no-speech timeout or the length cap; the wake word's own tail is kept only when speech follows it at once), `EarlyTranscript` (a request transcribed at its last pause while the end of speech is still waited for, used only when nothing more was said), `with_lead` (the frames a late wake word kept), `same_wake` (two wake words heard at these times are one), `why_no_request` and `keep_for_debugging` (the owner's utterance saved when `JARVIS_DEBUG_AUDIO_DIR` is set).
+
+**Must not.** Open a microphone or a speaker, or know the loop's state: it is given frames and returns what they held.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.

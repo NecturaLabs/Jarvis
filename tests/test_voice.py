@@ -38,6 +38,7 @@ from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
 from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
+from jarvis.voice import capture as voice_capture
 from jarvis.voice import loop as voice_loop
 
 if TYPE_CHECKING:
@@ -1136,7 +1137,7 @@ def test_a_failed_wav_write_leaves_no_recording_to_export(
         msg = "write failed"
         raise OSError(msg)
 
-    monkeypatch.setattr(voice_loop, "write_wav", interrupted)
+    monkeypatch.setattr(voice_capture, "write_wav", interrupted)
     agent = Agent()
 
     _run(_loop(agent, Mic(*REQUEST), Speaker()))
