@@ -22,6 +22,10 @@ agent before merging.
     (a `pattern` for a closed form: it must match the whole value, as `re.fullmatch` checks it), bounds for
     every number (`integer` or `number`), and a list as an array of flat objects whose keys are named;
     `validate_args` enforces it before the policy sees the call;
+  - `clamped`: the amounts (a volume, a count, a timer's minutes) that run at the nearest end of their range
+    instead of being refused (owner, 2026-12-02), each with both a `minimum` and a `maximum`; never a number
+    that picks something (an id, a PID, a listed number); add it to the pinned set in
+    `tests/test_prompt_size.py`;
   - `default_class`: `SAFE`, `CONFIRM`, `STRONG` or `DENY` (`src/jarvis/policy.py`); anything irreversible or that
     spends money is at least `CONFIRM`;
   - `side_effect=False` only for a pure read (it is then not raised to confirm by outside text);
@@ -71,7 +75,8 @@ tests below show it.
 
 Mirror the existing tests of the module (`tests/test_spotify_ops.py`, `tests/test_agent.py`, `tests/test_policy.py`):
 
-- argument validation: a missing, extra and out-of-range argument are refused before `run`;
+- argument validation: a missing, extra and out-of-range argument are refused before `run`, except a
+  `clamped` amount, which runs at the end of its range;
 - a refused case (the `deny` class or an owner override) runs nothing and is audited;
 - an unconfirmed case (no answer, or anything but a clear yes) runs nothing;
 - for `prepare`: the confirmed call runs on the bound target even if the current one changed;

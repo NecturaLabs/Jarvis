@@ -1743,7 +1743,7 @@ class SpotifyOps:
                 "the owner names Spotify or the music.",
                 {
                     "type": "object",
-                    "properties": {"delta": {"type": "integer", "minimum": -50, "maximum": 50}},
+                    "properties": {"delta": {"type": "integer", "minimum": -100, "maximum": 100}},
                     "required": ["delta"],
                     "additionalProperties": False,
                 },

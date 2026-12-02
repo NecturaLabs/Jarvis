@@ -284,7 +284,8 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
      argument is refused and audited. An amount past either end of its range (`Operation.clamped`:
      a volume, a skip count, a timer's minutes) is brought to that end instead: a volume of 200 is
-     set to 100. A number that picks something (an id, a PID) is never clamped.
+     set to 100, and the audit log records it (`tool_clamped`, what was asked and what was used). A
+     number that picks something (an id, a PID) is never clamped.
    - **The policy decides** here: `policy.decide` returns run, confirm, strong or deny from the
      operation's class (the owner's override, else the default), with the rule that any side effect
      while outside text is in the conversation needs at least a confirmation.

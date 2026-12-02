@@ -785,6 +785,31 @@ def test_invalid_arguments_never_run() -> None:
     assert "tool_rejected" in _events(audit)
 
 
+def test_an_amount_out_of_range_runs_at_the_end_and_is_audited() -> None:
+    counter = Counter()
+    ran: list[dict[str, Any]] = []
+    volume = Operation(
+        "set_volume",
+        "Set the volume.",
+        {
+            "type": "object",
+            "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
+            "required": ["percent"],
+            "additionalProperties": False,
+        },
+        lambda args: ran.append(args) or Result("set", Origin.TOOL_STATUS),
+        clamped=frozenset({"percent"}),
+    )
+    model = ScriptedModel([_call("set_volume", {"percent": 200}), _say("Done.")])
+    agent, audit = _agent(model, [volume, counter.op("pause")])
+
+    agent.handle("volume 200", NO_CONFIRM)
+
+    assert ran == [{"percent": 100}]
+    (moved,) = [e for e in audit.events if e["event"] == "tool_clamped"]
+    assert (moved["op"], moved["args"]) == ("set_volume", {"percent": [200, 100]})
+
+
 def test_declined_confirmation_runs_nothing() -> None:
     counter = Counter()
     questions: list[str] = []

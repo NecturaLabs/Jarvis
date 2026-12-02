@@ -1285,6 +1285,7 @@ class WebOps:
                 concurrent=True,
                 slow=True,
                 outbound=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
@@ -1334,6 +1335,7 @@ class WebOps:
                 concurrent=True,
                 slow=True,
                 outbound=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
             ),
             Operation(
@@ -1378,6 +1380,7 @@ class WebOps:
                 concurrent=True,
                 slow=True,
                 outbound=True,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"
                 ),

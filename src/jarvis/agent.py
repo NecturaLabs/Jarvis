@@ -1075,6 +1075,18 @@ class _ReplyStream:
                 self._hooks.draft(self.spoken)
 
 
+def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, list[object]]:
+    """Return each amount `validate_args` moved to the end of its range: name, [asked, used]."""
+    if not op.clamped or not isinstance(asked, dict):
+        return {}
+    given = cast("dict[str, object]", asked)
+    return {
+        key: [given[key], args[key]]
+        for key in sorted(op.clamped)
+        if key in given and key in args and given[key] != args[key]
+    }
+
+
 def _uncertain(op: Operation, args: dict[str, Any]) -> str:
     """Return what the model is told when `op` may or may not have taken effect: what it was."""
     try:
@@ -4523,7 +4535,8 @@ class Agent:
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
             return Result(_NO_SUCH_TOOL, ok=False)
         try:
-            args = validate_args(op, self._arguments(function))
+            asked = self._arguments(function)
+            args = validate_args(op, asked)
         except ArgumentError as exc:
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
@@ -4536,6 +4549,9 @@ class Agent:
                 "Not run: the arguments were not valid JSON. Call it again with valid JSON.",
                 ok=False,
             )
+        moved = _clamped(op, asked, args)
+        if moved:
+            self._audit.record("tool_clamped", op=name, args=moved)
         return op, args
 
     def _decided(

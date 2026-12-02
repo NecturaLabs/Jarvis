@@ -36,6 +36,7 @@ from jarvis.web import ops as web_ops
 from jarvis.web.arctic import ArcticShift
 from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis.web.ops import (
+    MAX_RESULTS,
     NO_HOME,
     PAGE_KEPT_S,
     REMEMBERED,
@@ -298,7 +299,6 @@ def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
     [
         ("web_search", {}),
         ("web_search", {"query": "x", "extra": 1}),
-        ("web_search", {"query": "x", "count": 9}),
         ("web_search", {"query": "x" * 201}),
         ("weather", {"when": "yesterday"}),
         ("time_now", {"what": "year"}),
@@ -310,10 +310,18 @@ def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
     ],
 )
 def test_bad_arguments_are_refused_before_running(name: str, args: dict[str, Any]) -> None:
+    # Changed on purpose (owner, 2026-12-02): a result count past its end runs at the end, below.
     net = Net()
     with pytest.raises(ArgumentError):
         validate_args(_op(_ops(net), name), args)
     assert net.seen == []
+
+
+@pytest.mark.parametrize(("count", "used"), [(0, 1), (9, MAX_RESULTS)])
+def test_a_result_count_out_of_range_runs_at_its_end(count: int, used: int) -> None:
+    op = _op(_ops(Net()), "web_search")
+
+    assert validate_args(op, {"query": "x", "count": count})["count"] == used
 
 
 # --- time -----------------------------------------------------------------------------------------

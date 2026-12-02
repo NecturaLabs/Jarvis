@@ -161,11 +161,15 @@ def test_a_volume_past_either_end_is_set_to_that_end(asked: dict[str, Any], leve
     assert ["set-volume", SINK, level] in wpctl.calls
 
 
-def test_a_change_past_the_largest_step_is_made_at_the_largest_step() -> None:
-    op = _op(FakeWpctl())
+def test_a_step_past_the_end_lands_on_the_end() -> None:
+    # Changed on purpose (owner, 2026-12-02): "up by 80" from 20 reaches 100, not a 50 step.
+    wpctl = FakeWpctl("Volume: 0.20\n")
 
-    assert validate_args(op, {"delta": 80}) == {"delta": 50}
-    assert validate_args(op, {"delta": -80}) == {"delta": -50}
+    _, prepared = _run(wpctl, {"delta": 80})
+
+    assert prepared["target"] == 100
+    assert validate_args(_op(FakeWpctl()), {"delta": 150}) == {"delta": 100}
+    assert validate_args(_op(FakeWpctl()), {"delta": -150}) == {"delta": -100}
 
 
 @pytest.mark.parametrize("args", [{"volume": 3}, {"mute": "yes"}, {"percent": 40.5}])

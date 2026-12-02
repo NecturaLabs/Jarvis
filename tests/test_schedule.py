@@ -550,6 +550,18 @@ def test_the_arguments_are_checked_before_anything_is_kept(tmp_path: Path) -> No
     assert validate_args(op, {"text": "tea", "in_minutes": 0})["in_minutes"] == 1
 
 
+def test_a_repeat_asked_more_often_than_the_floor_runs_at_the_floor() -> None:
+    op = next(
+        op
+        for op in ScheduleOps(JobStore.__new__(JobStore)).operations()
+        if op.name == "schedule_add"
+    )
+
+    args = validate_args(op, {"text": "stretch", "every_minutes": 1})
+
+    assert args["every_minutes"] == op.parameters["properties"]["every_minutes"]["minimum"] == 5
+
+
 def test_only_listing_changes_nothing() -> None:
     ops = ScheduleOps(JobStore.__new__(JobStore))
     effects = {op.name: op.side_effect for op in ops.operations()}
