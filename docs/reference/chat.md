@@ -10,6 +10,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Trust log text; it shows it as plain characters (a reply's Markdown draws nothing on the terminal).
 
+### `chat/services.py`
+
+**Owns.** What the window is given, as `cli/frontends.py` fills it: `Session` (what the window needs of its agent), `Tail` (the audit events since the last read), `Announcements` (the voice service's announcements as they come), `Services` (what it reads besides the agent, each part optional) and `SharedSetting` (one of Jarvis's own settings as `/config` shows it).
+
+**Must not.** Import Textual or any part of the window.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
