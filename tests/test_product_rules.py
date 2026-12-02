@@ -57,7 +57,8 @@ SUBPROCESS_FILES = {
     "audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` records",
     "audio/speaker.py": "pw-play, `voxtype transcribe`, `voxtype status` and "
     "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
-    "--extended`), and the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
+    "--extended`)",
+    "audio/wake.py": "the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
     "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "
     "in the chat",
     "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "
