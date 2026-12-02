@@ -1013,9 +1013,17 @@ KEPT = (
 )
 
 
-def plant_memories() -> None:
-    """Keep `KEPT` in the long-term memory of the home in use (call it inside `isolated`)."""
-    store = MemoryStore(paths.memory_file())
+def plant_memories(root: Path) -> None:
+    """Keep `KEPT` in the long-term memory of the home in use, which `isolated(root)` set.
+
+    Raises:
+        RuntimeError: the memory file is not in `root`, so it could be the owner's own.
+    """
+    target = paths.memory_file()
+    if not target.resolve().is_relative_to(root.resolve()):
+        msg = f"refusing to plant invented memories outside the case's folder: {target}"
+        raise RuntimeError(msg)
+    store = MemoryStore(target)
     for text, topics in KEPT:
         store.save(text, topics=topics)
 
@@ -1065,7 +1073,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
     channel = variant.channel
     cfg = settings_for(base, variant)
     limits = app.channel_limits(cfg, channel)
-    plant_memories()
+    plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
     windows = WindowOps()
     watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))

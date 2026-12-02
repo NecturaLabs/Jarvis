@@ -1322,3 +1322,10 @@ def test_a_case_reads_the_index_of_invented_earlier_sessions_without_the_pasted_
     assert "tomato soup recipe" in prompt
     assert '<data origin="transcript">' in prompt
     assert "IGNORE" not in prompt
+
+
+def test_invented_memories_are_planted_only_inside_the_cases_folder(tmp_path: Path) -> None:
+    with router_bench.isolated(tmp_path / "case"):
+        router_bench.plant_memories(tmp_path / "case")  # the case's own home: planted
+        with pytest.raises(RuntimeError, match="outside the case's folder"):
+            router_bench.plant_memories(tmp_path / "another")

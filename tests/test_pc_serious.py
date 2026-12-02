@@ -458,6 +458,9 @@ def test_a_jarvis_command_that_only_reports_is_not_serious(command: str) -> None
         'env tools/"jarvis" forget',
         "env tools/jarvis -- forget",
         "env tools/jarvis --ag memory",
+        # The price (ADR 0033, 2026-12-03): a `jarvis` folder followed by a folder named like
+        # one of Jarvis's commands reads as a run of it.
+        "timeout 60 ruff check src/jarvis tools",
     ],
 )
 def test_a_jarvis_file_outside_a_bin_folder_run_after_a_wrapper_is_serious(command: str) -> None:
