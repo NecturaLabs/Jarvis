@@ -866,6 +866,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
   ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
   consonants on the beat, so the words trailed the rhythm.
+- `agent.max_lookups` is 5 by default, where it was 3: a song's notes often take a search and two or three
+  page reads (a page that cannot be read counts too), and at 3 the request had to answer before it could sing.
+- Asked for a real song, Jarvis looks it up before singing: `sing` names the song, and a known song with
+  nothing looked up in the request is refused once with the steps to take, instead of a tune made up on
+  the spot.
 - A song's words are no longer lost or said in pieces: the model gives the words of a part as one text beside
   the melody (`sing`'s new `lyrics`) and Jarvis lays them on the notes itself, a syllable a note.
 - Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to

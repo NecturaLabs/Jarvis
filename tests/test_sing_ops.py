@@ -17,11 +17,12 @@ from jarvis.operations import (
     ArgumentError,
     Operation,
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     request_scope,
     validate_args,
 )
-from jarvis.policy import OpClass
+from jarvis.policy import OpClass, Origin
 from jarvis.sing import engines, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
@@ -79,7 +80,7 @@ def test_a_song_is_rendered_and_handed_back_as_sound_with_its_words() -> None:
     singer = Singer()
     op = _op(singer)
 
-    result = op.run(validate_args(op, {"notes": rows(LINE), "tempo_bpm": 90}))
+    result = op.run(validate_args(op, {"song": "", "notes": rows(LINE), "tempo_bpm": 90}))
 
     assert result.ok
     assert result.sound is not None
@@ -99,7 +100,7 @@ def test_the_song_stops_when_its_request_is_cut_short_or_hushed(signal: str) -> 
     stopped = [False]
 
     with request_scope(foreign=False, **{signal: lambda: stopped[0]}):  # pyright: ignore[reportArgumentType]
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
     (budget,) = singer.budgets
     before = budget.stopped()
     stopped[0] = True
@@ -112,7 +113,7 @@ def test_the_song_is_given_the_requests_time_left() -> None:
     op = _op(singer)
 
     with request_scope(foreign=False, time_left=lambda: 12.5):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert singer.budgets[0].time_left() == pytest.approx(12.5)
 
@@ -121,7 +122,7 @@ def test_a_song_outside_a_request_cannot_be_stopped() -> None:
     singer = Singer()
     op = _op(singer)
 
-    op.run(validate_args(op, {"notes": rows(LINE)}))
+    op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert not singer.budgets[0].stopped()
 
@@ -141,7 +142,7 @@ def test_a_song_is_made_while_the_voice_listens_for_the_wake_word() -> None:
     op = _op(Singer(during=lambda: inside.append(listening[0])))
 
     with request_scope(foreign=False, making_sound=making_sound):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert inside == [True]
     assert not listening[0]
@@ -151,7 +152,7 @@ def test_a_song_stopped_while_it_is_made_is_stopped_not_sung() -> None:
     op = _op(Singer(raises=SongStoppedError()))
 
     with pytest.raises(OperationStoppedError, match="stopped before it played"):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
 
 def test_a_song_stopped_as_it_was_finished_is_not_handed_back() -> None:
@@ -163,7 +164,7 @@ def test_a_song_stopped_as_it_was_finished_is_not_handed_back() -> None:
         request_scope(foreign=False, hushed=lambda: hushed[0]),
         pytest.raises(OperationStoppedError),
     ):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
 
 def test_a_song_already_stopped_is_not_made_at_all() -> None:
@@ -175,7 +176,7 @@ def test_a_song_already_stopped_is_not_made_at_all() -> None:
         request_scope(foreign=False, cancelled=lambda: True),
         pytest.raises(OperationStoppedError),
     ):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert not made  # the voice was not even loaded
     assert not singer.budgets
@@ -185,7 +186,7 @@ def test_a_song_whose_request_ran_out_of_time_is_an_error() -> None:
     op = _op(Singer(raises=OutOfTimeError()))
 
     with pytest.raises(OperationError, match="ran out of time"):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
 
 def test_the_tempo_defaults_and_the_singer_is_made_once_on_the_first_song() -> None:
@@ -194,8 +195,8 @@ def test_the_tempo_defaults_and_the_singer_is_made_once_on_the_first_song() -> N
     op = _op(singer, made)
     assert not made  # nothing loads until Jarvis sings
 
-    op.run(validate_args(op, {"notes": rows(LINE)}))
-    op.run(validate_args(op, {"notes": rows(LINE)}))
+    op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
+    op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert made == [1]
     assert singer.scores[0].tempo == 100
@@ -210,7 +211,7 @@ def test_the_singing_fallback_is_rebuilt_when_the_speaking_voice_changes() -> No
         return Singer()
 
     (op,) = SingOps(make, voice=lambda: voice).operations()
-    args = validate_args(op, {"notes": rows(LINE)})
+    args = validate_args(op, {"song": "", "notes": rows(LINE)})
 
     op.run(args)
     voice = "second"
@@ -227,17 +228,17 @@ NOTE = {"syllable": "la", "pitch": "C4", "beats": 1}
     "args",
     [
         {},
-        {"notes": rows(LINE), "key": "C"},
-        {"notes": rows(LINE), "tempo_bpm": 400},
-        {"notes": LINE},  # the score as text, not a list of notes
-        {"notes": []},
-        {"notes": [NOTE] * 65},
-        {"notes": [{**NOTE, "lyrics": "la"}]},  # a key a note does not have
-        {"notes": [{"syllable": "la", "beats": 1}]},  # no pitch
-        {"notes": [{"syllable": "la", "pitch": "C4"}]},  # no length
-        *({"notes": [{**NOTE, "pitch": pitch}]} for pitch in ("C9", "H4", "60", "C")),
-        *({"notes": [{**NOTE, "beats": beats}]} for beats in (0.1, 9, "1", "1/3")),
-        {"notes": [{**NOTE, "syllable": "x" * 40}]},
+        {"song": "", "notes": rows(LINE), "key": "C"},
+        {"song": "", "notes": rows(LINE), "tempo_bpm": 400},
+        {"song": "", "notes": LINE},  # the score as text, not a list of notes
+        {"song": "", "notes": []},
+        {"song": "", "notes": [NOTE] * 65},
+        {"song": "", "notes": [{**NOTE, "lyrics": "la"}]},  # a key a note does not have
+        {"song": "", "notes": [{"syllable": "la", "beats": 1}]},  # no pitch
+        {"song": "", "notes": [{"syllable": "la", "pitch": "C4"}]},  # no length
+        *({"song": "", "notes": [{**NOTE, "pitch": pitch}]} for pitch in ("C9", "H4", "60", "C")),
+        *({"song": "", "notes": [{**NOTE, "beats": beats}]} for beats in (0.1, 9, "1", "1/3")),
+        {"song": "", "notes": [{**NOTE, "syllable": "x" * 40}]},
     ],
 )
 def test_arguments_outside_the_schema_are_refused_before_anything_runs(
@@ -256,7 +257,9 @@ def test_a_score_that_cannot_be_sung_is_an_error_the_model_can_fix() -> None:
     op = _op(singer)
 
     with pytest.raises(OperationError, match=r"nothing was sung: .*would last 36\.0 seconds"):
-        op.run(validate_args(op, {"notes": [{**NOTE, "beats": 8}] * 3, "tempo_bpm": 40}))
+        op.run(
+            validate_args(op, {"song": "", "notes": [{**NOTE, "beats": 8}] * 3, "tempo_bpm": 40})
+        )
     assert not singer.scores
 
 
@@ -264,7 +267,7 @@ def test_a_failing_singer_is_an_error_not_a_crash() -> None:
     op = _op(Singer(raises=RuntimeError("no GPU")))
 
     with pytest.raises(OperationError, match="singing voice failed"):
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
 
 def test_singing_is_safe_and_counts_as_an_action() -> None:
@@ -285,7 +288,10 @@ def test_the_question_before_a_song_holds_all_of_its_words() -> None:
     first = "Sun- C4 1, ny E4 1, days G4 1, are C4 1, here D4 1, a- E4 1, gain F4 1, friend G4 2"
     second = "Sun- C4 1, ny E4 1, days G4 1, are C4 1, here D4 1, a- E4 1, gain F4 1, foe G4 2"
 
-    asked = [op.spoken_summary({"notes": rows(first)}), op.spoken_summary({"notes": rows(second)})]
+    asked = [
+        op.spoken_summary({"song": "", "notes": rows(first)}),
+        op.spoken_summary({"song": "", "notes": rows(second)}),
+    ]
 
     assert asked[0] == "sing a 5-second song with these words: Sunny days are here again friend"
     assert asked[1].endswith("again foe")
@@ -296,8 +302,10 @@ def test_a_score_that_cannot_be_sung_is_refused_before_anyone_is_asked() -> None
     assert op.prepare is not None
 
     with pytest.raises(OperationError, match=r"nothing was sung: .*would last"):
-        op.prepare(validate_args(op, {"notes": [{**NOTE, "beats": 8}] * 3, "tempo_bpm": 40}))
-    args = validate_args(op, {"notes": rows(LINE)})
+        op.prepare(
+            validate_args(op, {"song": "", "notes": [{**NOTE, "beats": 8}] * 3, "tempo_bpm": 40})
+        )
+    args = validate_args(op, {"song": "", "notes": rows(LINE)})
     assert op.prepare(args) == args
 
 
@@ -305,7 +313,7 @@ def test_a_song_asked_for_several_times_is_rendered_once_and_played_that_often()
     singer = Singer()
     op = _op(singer)
 
-    result = op.run(validate_args(op, {"notes": rows(LINE), "times": 3}))
+    result = op.run(validate_args(op, {"song": "", "notes": rows(LINE), "times": 3}))
 
     assert result.sound is not None
     assert result.sound.times == 3
@@ -317,7 +325,7 @@ def test_a_song_asked_for_several_times_is_rendered_once_and_played_that_often()
 def test_a_song_plays_once_unless_asked_for_more() -> None:
     op = _op(Singer())
 
-    result = op.run(validate_args(op, {"notes": rows(LINE)}))
+    result = op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert result.sound is not None
     assert result.sound.times == 1
@@ -326,7 +334,7 @@ def test_a_song_plays_once_unless_asked_for_more() -> None:
 def test_the_question_before_a_repeated_song_says_how_often_it_plays() -> None:
     op = _op(Singer())
 
-    asked = op.spoken_summary({"notes": rows(LINE), "times": 4})
+    asked = op.spoken_summary({"song": "", "notes": rows(LINE), "times": 4})
 
     assert asked == "sing a 2-second song 4 times with these words: Morning light"
 
@@ -338,8 +346,12 @@ def test_a_loop_longer_than_the_limit_is_refused_before_anyone_is_asked() -> Non
     long_line = [{**NOTE, "beats": 8}] * 3  # 12 seconds at a tempo of 120
 
     with pytest.raises(OperationError, match=r"nothing was sung: .*at most 300 seconds"):
-        op.prepare(validate_args(op, {"notes": long_line, "tempo_bpm": 120, "times": 26}))
-    assert op.prepare(validate_args(op, {"notes": long_line, "tempo_bpm": 120, "times": 25}))
+        op.prepare(
+            validate_args(op, {"song": "", "notes": long_line, "tempo_bpm": 120, "times": 26})
+        )
+    assert op.prepare(
+        validate_args(op, {"song": "", "notes": long_line, "tempo_bpm": 120, "times": 25})
+    )
     assert not singer.scores
 
 
@@ -348,7 +360,7 @@ def test_a_count_outside_the_schema_is_refused(times: int) -> None:
     op = _op(Singer())
 
     with pytest.raises(ArgumentError):
-        validate_args(op, {"notes": rows(LINE), "times": times})
+        validate_args(op, {"song": "", "notes": rows(LINE), "times": times})
 
 
 @pytest.mark.parametrize(
@@ -498,7 +510,7 @@ def test_a_song_that_could_not_be_made_says_why_in_the_models_words(failure: Exc
     op = _op(Singer(raises=failure))
 
     with pytest.raises(OperationError) as caught:
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert not any(word in str(caught.value) for word in ("I ", "Jarvis"))
     assert str(caught.value) in {
@@ -512,7 +524,7 @@ def test_a_stopped_song_does_not_name_jarvis() -> None:
     op = _op(singer)
 
     with pytest.raises(OperationStoppedError) as caught:
-        op.run(validate_args(op, {"notes": rows(LINE)}))
+        op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert "Jarvis" not in str(caught.value)
 
@@ -575,7 +587,7 @@ def test_a_cut_sing_call_never_ends_in_the_middle_of_a_word_and_keeps_its_tempo(
         '{"tempo_bpm": 90',
         _cut('{"syllable": "la", "pitch": "C4", "beats": 1}, {"syll'),
         _cut(NOTE_ROWS.replace('"C4"', "C4")),
-        '{"notes": "la la la',
+        '{"song": "", "notes": "la la la',
     ],
     ids=["nothing", "no-notes-yet", "too-few", "not-json", "not-a-list"],
 )
@@ -611,7 +623,7 @@ def test_a_cut_sing_call_keeps_the_models_own_text_and_no_repeat_count() -> None
 @pytest.mark.parametrize(
     "raw",
     [
-        '{"wrapper": {"notes": [' + NOTE_ROWS,
+        '{"wrapper": {"song": "", "notes": [' + NOTE_ROWS,
         _cut(NOTE_ROWS.replace("}, {", "} {")),
         _cut(NOTE_ROWS, '"notes": [], '),
         _cut(NOTE_ROWS + '"la"'),
@@ -642,7 +654,7 @@ def test_notes_sent_as_the_text_of_a_list_are_read_as_the_list() -> None:
     singer = Singer()
     op = _op(singer)
 
-    args = validate_args(op, {"notes": json.dumps(rows(LINE))})
+    args = validate_args(op, {"song": "", "notes": json.dumps(rows(LINE))})
 
     assert args["notes"] == rows(LINE)
     op.run(args)
@@ -654,7 +666,7 @@ def test_notes_sent_as_the_text_of_a_list_are_read_as_the_list() -> None:
 )
 def test_notes_sent_as_text_are_checked_like_any_others(notes: str) -> None:
     with pytest.raises(ArgumentError):
-        validate_args(_op(Singer()), {"notes": notes})
+        validate_args(_op(Singer()), {"song": "", "notes": notes})
 
 
 def _too_long() -> list[dict[str, Any]]:
@@ -669,7 +681,7 @@ def test_a_song_a_little_too_long_is_sung_up_to_its_last_whole_word_that_fits() 
     op = _op(singer)
     assert op.prepare is not None
 
-    bound = op.prepare(validate_args(op, {"notes": _too_long(), "tempo_bpm": 60}))
+    bound = op.prepare(validate_args(op, {"song": "", "notes": _too_long(), "tempo_bpm": 60}))
     result = op.run(bound)
 
     (score,) = singer.scores
@@ -686,7 +698,7 @@ def test_the_question_before_a_song_too_long_names_only_the_words_it_sings() -> 
     assert op.prepare is not None
     assert op.spoken_summary is not None
 
-    asked = {"notes": _too_long(), "tempo_bpm": 60}
+    asked = {"song": "", "notes": _too_long(), "tempo_bpm": 60}
     for args in (asked, op.prepare(validate_args(op, asked))):
         summary = op.spoken_summary(args)
         assert summary.startswith("sing a 28-second song")
@@ -697,7 +709,7 @@ def test_a_song_too_long_run_without_its_check_is_cut_the_same_way() -> None:
     singer = Singer()
     op = _op(singer)
 
-    result = op.run(validate_args(op, {"notes": _too_long(), "tempo_bpm": 60}))
+    result = op.run(validate_args(op, {"song": "", "notes": _too_long(), "tempo_bpm": 60}))
 
     assert len(singer.scores[0].notes) == 28
     assert "first 28 of 33 notes" in result.text
@@ -706,7 +718,7 @@ def test_a_song_too_long_run_without_its_check_is_cut_the_same_way() -> None:
 def test_a_song_that_fits_says_nothing_of_notes_left_out() -> None:
     op = _op(Singer())
 
-    result = op.run(validate_args(op, {"notes": rows(LINE)}))
+    result = op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
 
     assert "first" not in result.text
     assert "too long" not in result.text
@@ -721,7 +733,7 @@ def test_a_song_given_as_its_words_and_its_notes_is_sung_with_the_words_on_the_n
     assert op.prepare is not None
 
     bound = op.prepare(
-        validate_args(op, {"lyrics": "Twinkle, twinkle little star", "notes": MELODY})
+        validate_args(op, {"song": "", "lyrics": "Twinkle, twinkle little star", "notes": MELODY})
     )
     result = op.run(bound)
 
@@ -736,7 +748,12 @@ def test_words_that_found_no_note_are_named_so_the_model_sings_them_next() -> No
 
     result = op.run(
         validate_args(
-            op, {"lyrics": "Twinkle twinkle little star how I wonder what you are", "notes": MELODY}
+            op,
+            {
+                "song": "",
+                "lyrics": "Twinkle twinkle little star how I wonder what you are",
+                "notes": MELODY,
+            },
         )
     )
 
@@ -747,9 +764,9 @@ def test_words_that_found_no_note_are_named_so_the_model_sings_them_next() -> No
 def test_the_lyrics_come_before_the_notes_so_a_cut_call_keeps_them() -> None:
     (op,) = SingOps(Singer).operations()
 
-    assert list(op.parameters["properties"])[:2] == ["lyrics", "notes"]
+    assert list(op.parameters["properties"])[:3] == ["song", "lyrics", "notes"]
     raw = (
-        '{"lyrics": "lit-tle star so bright", "notes": ['
+        '{"song": "", "lyrics": "lit-tle star so bright", "notes": ['
         + ", ".join(json.dumps(note) for note in MELODY[:5])
         + ', {"pitch": "A'
     )
@@ -757,3 +774,59 @@ def test_the_lyrics_come_before_the_notes_so_a_cut_call_keeps_them() -> None:
     assert kept is not None
     assert kept["lyrics"] == "lit-tle star so bright"
     assert len(kept["notes"]) == 5
+
+
+def _real_song() -> dict[str, Any]:
+    return {"song": "Morning Light, a known song", "lyrics": "Morning light", "notes": MELODY[:3]}
+
+
+def test_a_real_song_nothing_was_looked_up_for_is_refused_once_then_sung() -> None:
+    singer = Singer()
+    op = _op(singer)
+    assert op.prepare is not None
+
+    with request_scope(foreign=False) as request:
+        with pytest.raises(OperationRefusedError, match="nothing was looked up"):
+            op.prepare(validate_args(op, _real_song()))
+        assert not singer.scores
+        request.next_message()  # the model read the refusal and answers in its next message
+        op.run(op.prepare(validate_args(op, _real_song())))  # nothing found: its own tune
+
+    assert len(singer.scores) == 1
+
+
+def test_a_real_song_looked_up_in_the_request_is_sung_at_once() -> None:
+    singer = Singer()
+    op = _op(singer)
+    assert op.prepare is not None
+
+    with request_scope(foreign=False) as request:
+        request.saw(Origin.WEB.value)
+        op.run(op.prepare(validate_args(op, _real_song())))
+
+    assert len(singer.scores) == 1
+
+
+def test_a_made_up_song_needs_no_look_up_and_a_song_must_be_named_or_left_empty() -> None:
+    singer = Singer()
+    op = _op(singer)
+    assert op.prepare is not None
+
+    with request_scope(foreign=False):
+        op.run(op.prepare(validate_args(op, {**_real_song(), "song": ""})))
+    assert len(singer.scores) == 1
+
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"notes": MELODY})  # no `song`: the model must say which it is
+
+
+def test_a_line_of_a_real_song_sung_alone_tells_the_model_to_sing_whole_verses() -> None:
+    op = _op(Singer())
+
+    with request_scope(foreign=False) as request:
+        request.saw(Origin.WEB.value)
+        line = op.run(validate_args(op, _real_song()))
+        made_up = op.run(validate_args(op, {**_real_song(), "song": ""}))
+
+    assert "a call holds a whole verse" in line.text
+    assert "whole verse" not in made_up.text  # a short song of its own is a song

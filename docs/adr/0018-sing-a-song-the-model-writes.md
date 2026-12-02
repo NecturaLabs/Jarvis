@@ -205,3 +205,13 @@ past the last note are not sung and the result names where the notes ran out, so
 there. The call is then its notes with their words, which is what the owner is asked about and what a yes is
 bound to. `lyrics` comes before `notes` in the schema, so a call cut at the length of one answer keeps its
 words. A note may still carry its own syllable when no lyrics are given.
+
+## Amendment (2026-12-02): a real song is looked up before it is sung
+
+Asked by voice for a known song, the model searched for nothing and sang eight seconds of a tune of its
+own. The description alone did not hold it to a look-up. `sing` now has a required `song`: the real song's
+title and artist, or an empty text for a song the model makes up. A call that names a song in a request
+into which no web text has come (`Request.outside`) is refused once (`OperationNudgeError`), with the steps
+to take: search for the song's letter notes with lyrics, read a result, sing those. The same call made
+again after that runs, so a song nobody has published notes for is still sung, as the model's own tune.
+A song already looked up earlier in the conversation counts while its web text is still held.

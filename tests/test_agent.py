@@ -2246,7 +2246,7 @@ def test_silence_asked_for_beside_a_cut_song_keeps_the_part_that_plays() -> None
     hushes: list[str] = []
     both = _call("stay_quiet")
     both["tool_calls"] += _call("sing", call_id="c2")["tool_calls"]
-    both["tool_calls"][1]["function"]["arguments"] = '{"notes": [{"syllable": "la'
+    both["tool_calls"][1]["function"]["arguments"] = '{"song": "", "notes": [{"syllable": "la'
     both["finish_reason"] = "length"
     sing = replace(_singing(), in_parts="one verse in each call", cut_args=_keeps({}))
     agent, _ = _agent(ScriptedModel([both]), [sing, quiet_operation()])
@@ -6257,7 +6257,7 @@ def _sing_after_web_text(
     counter = Counter()
     page = counter.op("page", origin=Origin.WEB, side_effect=False)
     model = ScriptedModel(
-        [_call("page"), _call("sing", {"notes": SUNG}, call_id="c2"), _say("Done.")]
+        [_call("page"), _call("sing", {"song": "", "notes": SUNG}, call_id="c2"), _say("Done.")]
     )
     audit = AuditLog(None)
     agent = Agent(
@@ -6277,7 +6277,7 @@ def _sing_after_web_text(
         Hooks(confirm=lambda q: asked.append(q) or yes, play=played.append),
     )
 
-    return asked, played, singer, audit, validate_args(sing, {"notes": SUNG})
+    return asked, played, singer, audit, validate_args(sing, {"song": "", "notes": SUNG})
 
 
 @pytest.mark.parametrize("yes", [False, True], ids=["no", "yes"])
@@ -6288,7 +6288,9 @@ def test_the_start_of_a_cut_song_is_asked_about_and_bound_like_a_whole_one(yes: 
     page = Counter().op("page", origin=Origin.WEB, side_effect=False)
     first = [{"syllable": "la", "pitch": "C4", "beats": 1}] * 4
     cut = _call("sing", {}, call_id="c2")
-    cut["tool_calls"][0]["function"]["arguments"] = json.dumps({"notes": first})[:-2] + ', {"syll'
+    cut["tool_calls"][0]["function"]["arguments"] = (
+        json.dumps({"song": "", "notes": first})[:-2] + ', {"syll'
+    )
     cut["finish_reason"] = "length"
     model = ScriptedModel([_call("page"), cut, _say("Done.")])
     audit = AuditLog(None)
@@ -6312,7 +6314,7 @@ def test_the_start_of_a_cut_song_is_asked_about_and_bound_like_a_whole_one(yes: 
     assert len(asked) == 1
     (confirmation,) = [e for e in audit.events if e["event"] == "confirmation"]
     (call,) = [e for e in audit.events if e["event"] == "tool_call" and e["op"] == "sing"]
-    args = validate_args(sing, {"notes": first})
+    args = validate_args(sing, {"song": "", "notes": first})
     assert confirmation["approved"] is yes
     assert confirmation["action"] == call["action"] == action_hash("sing", args)
     assert len(played) == len(singer.scores) == (1 if yes else 0)
@@ -7929,7 +7931,7 @@ def _sings_verses(count: int, *, takes_s: float) -> tuple[str | None, list[Sound
             return super().render(score, budget)
 
     (sing,) = SingOps(Slow).operations()
-    calls = [_call("sing", {"notes": _verse(n)}, call_id=f"c{n}") for n in range(count)]
+    calls = [_call("sing", {"song": "", "notes": _verse(n)}, call_id=f"c{n}") for n in range(count)]
     model = ScriptedModel([*calls, _say("That was the song.")])
     agent, audit = _agent(model, [sing], clock=clock, overrides={"sing": "safe"})
     played: list[Sound] = []
