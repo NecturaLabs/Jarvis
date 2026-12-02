@@ -26,7 +26,7 @@ from jarvis.policy import OpClass, Origin
 from jarvis.sing import engines, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
-from jarvis.sing.ops import SingOps, cut_args
+from jarvis.sing.ops import DESCRIPTION, SingOps, cut_args
 from jarvis.sing.psola import PsolaSinger
 from jarvis.sing.score import MAX_NOTES
 
@@ -830,3 +830,8 @@ def test_a_line_of_a_real_song_sung_alone_tells_the_model_to_sing_whole_verses()
 
     assert "a call holds a whole verse" in line.text
     assert "whole verse" not in made_up.text  # a short song of its own is a song
+
+
+def test_the_description_says_to_sing_only_when_asked() -> None:
+    """Regression (owner, 2026-12-02): a caller's "na na na na" was sung back, though unasked."""
+    assert DESCRIPTION.startswith("Sing only when asked to; humming at you is no request.")
