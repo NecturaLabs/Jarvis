@@ -37,6 +37,7 @@ from jarvis.sing.score import (
     PITCH_PATTERN,
     Score,
     ScoreError,
+    fitting,
     goes_on,
     parse,
 )
@@ -84,12 +85,35 @@ def _budget(request: Request | None) -> Budget:
     )
 
 
+MIN_KEPT = 4  # the notes the start of a song needs to be sung without the rest of it
+LEFT_OUT = "left_out"  # set by `_fitted`: how many notes at the end of the call are not sung
+
+
+def _fitted(args: dict[str, Any]) -> dict[str, Any]:
+    """Return the arguments with a song longer than one song may be cut to the part that fits.
+
+    A song a little over the longest is not refused: it is sung up to its last whole word that
+    fits, and the result tells the model to sing the notes left out next (`LEFT_OUT` counts
+    them). With fewer than `MIN_KEPT` notes fitting it is left as it is, for `parse` to refuse.
+    """
+    notes: list[dict[str, Any]] = args["notes"]
+    tempo = int(args.get("tempo_bpm", DEFAULT_TEMPO))
+    if not MIN_TEMPO <= tempo <= MAX_TEMPO:
+        return args
+    kept = fitting(notes, tempo)
+    if kept == len(notes) or kept < MIN_KEPT:
+        return args
+    left = len(notes) - kept + int(args.get(LEFT_OUT, 0))
+    return {**args, "notes": notes[:kept], LEFT_OUT: left}
+
+
 def _score(args: dict[str, Any]) -> Score:
     """Return the checked score of a call's arguments, its passes within the loop's limit.
 
     Raises:
         OperationError: it cannot be sung as written; the message says what to change.
     """
+    args = _fitted(args)
     try:
         score = parse(args["notes"], int(args.get("tempo_bpm", DEFAULT_TEMPO)))
     except ScoreError as exc:
@@ -113,9 +137,11 @@ def _checked(args: dict[str, Any]) -> dict[str, Any]:
     """Check the score before the owner is asked about it (the operation's `prepare`).
 
     A score that cannot be sung raises `_score`'s OperationError, so nobody is asked about it.
+    A song too long is bound to the part of it that is sung (`_fitted`), which is what the owner
+    is asked about.
     """
     _score(args)
-    return args
+    return _fitted(args)
 
 
 def _summary(args: dict[str, Any]) -> str:
@@ -135,15 +161,14 @@ def _summary(args: dict[str, Any]) -> str:
 
 DESCRIPTION = (
     "Sing to the owner when they ask. You write the song as notes. For a real song, first look up "
-    "its melody online as piano letter notes and sing those pitches (you cannot recall one); with "
-    "none found, say the tune is your own. Sing the whole song unless asked for part: a verse a "
-    f"call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes each. It plays in "
-    "your voice after what you have said; afterwards say a few words at most, never the lyrics "
-    "again. To repeat it, write it once and set times. Sing in English, every word in Latin "
-    "letters as it sounds."
+    "its piano letter notes with lyrics online and sing those words and pitches (you cannot "
+    "recall them); with none found, say the tune is your own. Sing the whole song unless asked "
+    f"for part: a verse a call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes "
+    "each. It plays in your voice after what you have said; afterwards say a few words at most, "
+    "never the lyrics again. To repeat it, write it once and set times. Sing in English, every "
+    "word in Latin letters as it sounds."
 )
 VERSES = "one verse in each call, sung one after the other"
-MIN_KEPT = 4  # the notes a call cut off at the length of one answer needs for its start to be sung
 _NOTES_START = re.compile(r'"notes"\s*:\s*\[\s*')
 _NEXT_NOTE = re.compile(r"\s*,\s*")
 
@@ -253,6 +278,7 @@ class SingOps:
                 singer can run, or the request ran out of time.
             OperationStoppedError: the song was stopped before it could be played.
         """
+        args = _fitted(args)
         score = _score(args)
         request = current_request()
         budget = _budget(request)
@@ -278,10 +304,19 @@ class SingOps:
         seconds = pcm.size / rate
         times = _times(args)
         often = f", {times} times" if times > 1 else ""
+        left = int(args.get(LEFT_OUT, 0))
+        cut = (
+            f" It was too long for one call, so only the first {len(score.notes)} of "
+            f"{len(score.notes) + left} notes are sung: sing the other {left} in your next call."
+            if left
+            else ""
+        )
         return Result(
             f"The song is ready: {len(score.notes)} notes, {round(seconds)} "
-            f"second{'' if round(seconds) == 1 else 's'}{often}. It plays after your reply; "
-            "don't repeat the lyrics, and say a few words at most.",
+            f"second{'' if round(seconds) == 1 else 's'}{often}.{cut} It plays now, after what "
+            "you said. If the song has more (and the owner did not ask for only a part), sing "
+            "the next verse in your next call, and so on to the song's end. Once all of it is "
+            "sung, say a few words at most, never the lyrics.",
             sound=Sound(pcm.tobytes(), rate, tuple(starmap(Lyric, score.timed_words)), times),
         )
 

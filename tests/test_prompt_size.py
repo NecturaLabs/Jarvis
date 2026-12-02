@@ -24,7 +24,8 @@ if TYPE_CHECKING:
 # the owner's own browser: 166 tokens, measured 16,823 on 2026-12-02; and to 17,450 the same day
 # for long-term memory (ADR 0040), which the owner asked for: `memory_save`, `memory_search`
 # and `memory_forget` are core tools, 585 tokens together after their descriptions were cut,
-# measured 17,408. Every
+# measured 17,408, and 17,413 with the singing change that landed beside it (its tool
+# description grew by 5), still under the same rounding. Every
 # request reads this whole text again whenever the model server's cache misses (5 to 8 s,
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded

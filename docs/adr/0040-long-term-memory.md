@@ -147,10 +147,11 @@ searched memory is part of the request the model reads, so it goes where the mod
   The index splits words at spaces and punctuation: Chinese and Japanese are not searchable, and Hindi poorly.
   The grammar-word lists cover English and, with the reply language, Spanish, French, Italian and Portuguese.
 - **Bad:** the model must choose between `remember` and `memory_save`, and three tools join every request: 585
-  estimated tokens on the voice's first call (16,823 to 17,408; the ceiling in `tests/test_prompt_size.py` was
-  raised to 17,450). What that does to tool choice is not measured: the tool benchmark has to be run on the
-  owner's model (`eval-gate`) and its baseline recorded, since the request set changed (13 requests added, three
-  changed: a fact the owner asks to keep now goes to `memory_save`).
+  estimated tokens on the voice's first call (16,823 to 17,408, measured before a singing change added 5 more;
+  the ceiling in `tests/test_prompt_size.py` was raised to 17,450). What that does to tool choice is not
+  measured: the tool benchmark has to be run on the owner's model (`eval-gate`) and its baseline recorded, since
+  the request set changed (13 requests added, three changed: a fact the owner asks to keep now goes to
+  `memory_save`).
 - **Bad:** what was recalled is not kept in the conversation. A follow-up that names nothing ("and when is
   that?") gets no memory with it, only the earlier reply, unless the model searches. And where the conversation
   is kept in full (`memory_detail = "full"`, the chat's default), the request after one with a recall reads that

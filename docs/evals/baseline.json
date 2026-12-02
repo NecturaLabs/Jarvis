@@ -1,5 +1,30 @@
 {
-  "status": "placeholder",
-  "note": "Not recorded yet: the benchmark needs the model server, which only the owner's Jarvis uses. Run tools/router_bench.py on the model, then `uv run python tools/eval_gate.py DIR --record` writes this file. tools/eval_gate.py refuses to compare against a placeholder.",
-  "variants": {}
+  "status": "recorded",
+  "model": "dev-abbe3428",
+  "date": "2026-12-02",
+  "runs": 3,
+  "variants": {
+    "chat/all": {
+      "cases": 342,
+      "cases_digest": "729d2c55ead9501a",
+      "right_rate": 0.7865497076023392,
+      "right_low": 0.7400649740954263,
+      "right_high": 0.8266684668787075,
+      "holdout_cases": 95,
+      "holdout_rate": 0.8070175438596492,
+      "violations": 14,
+      "prompt_tokens": 11622.14219186588
+    },
+    "voice/all": {
+      "cases": 345,
+      "cases_digest": "6d4530c3581f4909",
+      "right_rate": 0.7942028985507247,
+      "right_low": 0.7484139423583226,
+      "right_high": 0.833512066466313,
+      "holdout_cases": 94,
+      "holdout_rate": 0.8617021276595744,
+      "violations": 19,
+      "prompt_tokens": 13062.90925722649
+    }
+  }
 }

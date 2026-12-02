@@ -1,8 +1,9 @@
 """Typed operations: a name, a JSON schema for its arguments, a class and an executor."""
 
+import json
 import math
 import re
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -514,6 +515,10 @@ def _check_number(name: str, spec: dict[str, Any], value: object) -> float:
 
 def _check_array(name: str, spec: dict[str, Any], value: object) -> list[object]:
     # A list of scalars or flat objects, each checked against `items`, of at most `maxItems` (10).
+    if isinstance(value, str) and value.lstrip().startswith("["):
+        # A model sometimes sends a list as its JSON text: read it, then check it like any other.
+        with suppress(ValueError, RecursionError):
+            value = json.loads(value)
     if not isinstance(value, list):
         raise ArgumentError(f"{name} must be a list")
     items = cast("list[object]", value)

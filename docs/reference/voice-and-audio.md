@@ -80,13 +80,13 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `sing/score.py`
 
-**Owns.** The score the model writes for `sing` (a list of notes, each an object with `syllable`, `pitch` and `beats`; a trailing `-` joins syllables, `~` holds, the pitch `rest` rests, a note without a syllable is sung on "la"; the tool's schema allows only a pitch from C2 to C6 or a rest and 0.125 to 8 beats), read and checked before any sound: at most 64 notes and 30 s, pitches C2 to C6, lengths 0.125 to 8 beats, tempo 40 to 220, Latin letters only (singing is in English: a word in another script is refused, fullwidth letters are folded to plain ones); `Score.timed_words` gives the seconds each word is sung in.
+**Owns.** The score the model writes for `sing` (a list of notes, each an object with `syllable`, `pitch` and `beats`; a trailing `-` joins syllables, `~` holds, the pitch `rest` rests, a note without a syllable is sung on "la"; a `~` with nothing before it to hold is sung on "la" too; the tool's schema allows a note name in octaves 0 to 8 or a rest and 0.125 to 8 beats), read and checked before any sound: at most 64 notes and 30 s, a song written outside C2 to C6 moved into it by whole octaves, lengths 0.125 to 8 beats, tempo 40 to 220, Latin letters only (singing is in English: a word in another script is refused, fullwidth letters are folded to plain ones); `Score.timed_words` gives the seconds each word is sung in, and `fitting` counts the notes of a song too long that fit, up to the last whole word (`sing/ops.py` sings those and tells the model to send the rest).
 
 **Must not.** Hold a song or a phrase of its own: every song is the model's score.
 
 ### `sing/psola.py`
 
-**Owns.** `PsolaSinger`, the speaking-voice singer: Kokoro says each phrase (with one more word after it, dropped, so the last word does not fall and creak), each word is split into syllables at its vowels, and Praat's overlap-add stretches each vowel's clearly voiced part to its notes and sets their pitch, with glides and a vibrato on long notes; the song is moved by whole octaves towards the voice; the source is padded so Praat's output, at most three times its input, holds the whole song. Its `Budget` is checked before each phrase is said and before each is sung.
+**Owns.** `PsolaSinger`, the speaking-voice singer: Kokoro says each phrase (with one more word after it, dropped, so the last word does not fall and creak), each word is split into syllables at its vowels, and Praat's overlap-add stretches each vowel's clearly voiced part to its notes and sets their pitch, with a glide at the end of each note and a vibrato on long ones; within a phrase a vowel starts on its note's beat and the consonants before it are sung ahead of the beat, in the end of the note before; the song is moved by whole octaves towards the voice; the source is padded so Praat's output, at most three times its input, holds the whole song. Its `Budget` is checked before each phrase is said and before each is sung.
 
 **Must not.** Play sound. Run anything but Praat in this process.
 

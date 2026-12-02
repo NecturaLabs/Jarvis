@@ -39,6 +39,7 @@ VOWELS = frozenset("aeiouyæɐɑɒɔəɚɛɜɝɪʊʌɨʉøœɤɯᵊᵻAIOQWYː")
 STRESS = frozenset("ˈˌ")
 MIN_VOWEL_SHARE = 0.5  # a vowel shrunk below half its length: the whole syllable is shrunk instead
 GLIDE_S = 0.04  # how long the voice takes to move from one note's pitch to the next
+MAX_LEAD_SHARE = 0.5  # of a note's length: the most the next syllable's first consonants take of it
 VIBRATO_AFTER_S = 0.3  # a note held longer than this gets a vibrato, after this long
 VIBRATO_RAMP_S = 0.2
 VIBRATO_HZ = 5.5
@@ -416,12 +417,32 @@ def _trimmed(source: NDArray[np.float32], pieces: Sequence[_Piece]) -> list[_Pie
     return out
 
 
+def _leads(pieces: Sequence[_Piece]) -> list[float]:
+    """Return the samples each piece starts before its beat: its first consonants' length.
+
+    A sung syllable is heard on the beat where its vowel starts, so the consonants before the
+    vowel are sung ahead of the beat, in the end of the note before. The first piece of a phrase
+    has no note before it and starts on its beat.
+    """
+    leads = [0.0]
+    for before, piece in itertools.pairwise(pieces):
+        onset = piece.vowel0 - piece.start if piece.vowel1 > piece.vowel0 else 0
+        room = sum(n.seconds for n in before.notes) * RATE
+        leads.append(min(float(onset), MAX_LEAD_SHARE * room))
+    return leads
+
+
 def _regions(pieces: Sequence[_Piece]) -> list[_Region]:
-    """Return how long each part of the source plays so every piece lasts its notes' length."""
+    """Return how long each part of the source plays so every vowel starts on its note's beat.
+
+    A piece lasts its notes' length, moved earlier by its own first consonants (`_leads`) and
+    ended earlier by the next piece's; a phrase lasts its notes' length all the same.
+    """
     regions: list[_Region] = []
     out = 0.0
-    for piece in pieces:
-        want = sum(n.seconds for n in piece.notes) * RATE
+    leads = [*_leads(pieces), 0.0]
+    for i, piece in enumerate(pieces):
+        want = sum(n.seconds for n in piece.notes) * RATE + leads[i] - leads[i + 1]
         start, v0, v1, end = piece.start, piece.vowel0, piece.vowel1, piece.end
         if v1 <= v0:
             v0, v1 = start, end
@@ -449,15 +470,19 @@ def _source_time(regions: Sequence[_Region], out_s: float) -> float:
     return 0.0
 
 
-def _pitch_points(notes: Sequence[Note]) -> list[tuple[float, float]]:
-    """Return (song time, Hz) points for the notes, with glides between them and a vibrato."""
+def pitch_points(notes: Sequence[Note]) -> list[tuple[float, float]]:
+    """Return (song time, Hz) points for the notes, with glides between them and a vibrato.
+
+    A note holds its pitch from its beat, where its vowel starts; the voice moves to the next
+    pitch in the end of the note, as a singer does, and is on it by the next beat.
+    """
     points: list[tuple[float, float]] = []
     at = 0.0
     for note in notes:
         length = note.seconds
-        half = min(GLIDE_S / 2, length / 4)
-        t = at + half
-        while t <= at + length - half + EPS_S:
+        glide = min(GLIDE_S, length / 2)
+        t = at
+        while t <= at + length - glide + EPS_S:
             into = t - at
             depth = 0.0
             if length > VIBRATO_AFTER_S and into > VIBRATO_AFTER_S / 2:
@@ -489,7 +514,7 @@ def _sing_phrase(source: NDArray[np.float32], pieces: Sequence[_Piece]) -> NDArr
         call(durations, "Add point", a + EPS_S, region.factor)
         call(durations, "Add point", max(a + EPS_S, b - EPS_S), region.factor)
     pitches = call("Create PitchTier", "pitches", 0, sound.xmax)
-    for t, hz in _pitch_points(notes):
+    for t, hz in pitch_points(notes):
         call(pitches, "Add point", _source_time(regions, t), hz)
     call([manipulation, pitches], "Replace pitch tier")
     call([manipulation, durations], "Replace duration tier")

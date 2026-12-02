@@ -219,7 +219,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. |
+| `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `3` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvis ask` and coding mode by voice use `[agent]`'s. |
 | `max_tool_calls` | `12` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent asking you and waiting for your yes or the confirm key does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
@@ -1053,7 +1053,8 @@ after it read a page or a file it asks you first, even with questions turned off
 
 Ask Jarvis to sing, in any words: the model writes the song as notes (words or syllables, pitches and lengths)
 and the `sing` tool checks it in code before a sound is made: at most 64 notes and 30 seconds, pitches from C2
-to C6. Asked for a song more than once or on a loop, the model sets `times` (up to 50, all the passes together
+to C6. A song a little longer is sung up to its last whole word that fits and the model sends the rest as the
+next call; one written higher or lower is moved into the range by whole octaves. Asked for a song more than once or on a loop, the model sets `times` (up to 50, all the passes together
 at most five minutes): the song is made once and played that many times back to back, so every pass sounds the
 same. The song plays like a reply, after what Jarvis said before it: say the wake word over it to stop it,
 `jarvis hush` ends it, and nothing is sung while Jarvis is paused. The song is checked for its own wake word in
