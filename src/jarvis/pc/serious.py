@@ -106,6 +106,12 @@ _GIT_BY_ARGUMENTS = frozenset({
 # for the owner, starts a request of the owner's own, or changes a setting.
 _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
+# Its commands (`jarvis --help` lists them; a test keeps this the same list).
+JARVIS_COMMANDS = frozenset({
+    "acp", "archive", "ask", "chat", "doctor", "forget", "help", "hush", "logs", "memory", "model",
+    "pause", "pc-audio", "plugins", "restart", "resume", "run", "setup", "speech-test", "speed",
+    "spotify-login", "start", "status", "stop", "tools", "unload", "update", "voice", "wake",
+})  # fmt: skip
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
 # Options of `uv run`, `uvx` and `pipx run` with no value: the word after them is the command.
 _RUNNER_FLAGS = frozenset({
@@ -608,14 +614,15 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     Only the commands that report are let through, and `jarvis` with no command. The command is
     the head word under that name, wherever its file is, or a word after a program that starts
     it (`uv run jarvis`, `python .venv/bin/jarvis`). There, and where the head is only `guessed`
-    to start a command, the word may be an argument, so a path counts only in a `bin` folder.
+    to start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts
+    in a `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
     """
     if re.sub(r"[\d.]+$", "", _name(head)) in _JARVIS_STARTERS:
-        at = next((i for i, word in enumerate(rest) if _runs_jarvis(word)), None)
+        at = next((i for i, word in enumerate(rest) if _runs_jarvis(word, rest[i + 1 :])), None)
         if at is None:
             return ""
         rest = rest[at + 1 :]
-    elif _name(head) != _JARVIS or (guessed and not _runs_jarvis(head)):
+    elif _name(head) != _JARVIS or (guessed and not _runs_jarvis(head, rest)):
         return ""
     verb = next((word for word in rest if not word.startswith("-")), "")
     if not verb or verb in _JARVIS_REPORTS:
@@ -623,13 +630,27 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     return "it runs Jarvis's own command, which acts as the owner"
 
 
-def _runs_jarvis(word: str) -> bool:
-    """Whether a word that may be an argument is Jarvis's command: its name, or its file in a `bin`.
+def _runs_jarvis(word: str, after: list[str]) -> bool:
+    """Whether a word that may be an argument is Jarvis's command, given the words after it.
 
-    A folder of its name (`src/jarvis`) is not: a command that only reads the source is no run.
+    Its name alone counts, and its file in a `bin` folder. A file of that name elsewhere
+    (`tools/jarvis`) counts when what follows it, past Jarvis's own `--agent` flag, is one of its
+    commands: it takes no other option before its command, and a folder of its name given to
+    another program (`src/jarvis`) is followed by that program's own words, not by a command of
+    Jarvis (`timeout 60 ruff check src/jarvis tests`).
     """
     path = PurePosixPath(word)
-    return path.name == _JARVIS and (len(path.parts) == 1 or path.parent.name in {"bin", ""})
+    if path.name != _JARVIS:
+        return False
+    if len(path.parts) == 1 or path.parent.name in {"bin", ""}:
+        return True
+    verb = next((w for w in after if w != "--" and not _is_agent_flag(w)), "")
+    return verb in JARVIS_COMMANDS
+
+
+def _is_agent_flag(word: str) -> bool:
+    """Whether `word` is Jarvis's `--agent` flag, or an abbreviation argparse reads as it."""
+    return len(word) >= len("--a") and "--agent-format".startswith(word)
 
 
 def _system(name: str, rest: list[str]) -> str:

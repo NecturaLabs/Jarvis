@@ -4,7 +4,8 @@
 
 import pytest
 
-from jarvis.pc.serious import serious_command
+from jarvis.cli.parser import COMMAND_GROUPS
+from jarvis.pc.serious import JARVIS_COMMANDS, serious_command
 
 
 @pytest.mark.parametrize(
@@ -415,6 +416,15 @@ def test_everyday_uv_commands_stay_not_serious(command: str) -> None:
         "uv run ruff check src/jarvis tests",
         "timeout 60 ruff check src/jarvis tests",
         "ls src/jarvis tests",
+        "timeout 60 pytest src/jarvis -k memory",
+        "time pytest src/jarvis tests -x",
+        "env PYTHONPATH=src python3 -m pytest src/jarvis -q",
+        "nice -n 5 ruff check src/jarvis forget.py",
+        "timeout 5 rsync -a src/jarvis/ backup",
+        "env tools/jarvis status",
+        "env tools/jarvis --agent doctor",
+        "env tools/jarvis --help forget",
+        "python3 tools/jarvis --version",
         "python3 tools/prompt_size.py --channel voice",
         "uv run pytest tests/test_longterm_store.py -q",
         "cat docs/adr/0040-long-term-memory.md",
@@ -424,3 +434,39 @@ def test_everyday_uv_commands_stay_not_serious(command: str) -> None:
 )
 def test_a_jarvis_command_that_only_reports_is_not_serious(command: str) -> None:
     assert not serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env tools/jarvis forget --everything",
+        "env tools/jarvis memory forget 1",
+        "env -i tools/jarvis --agent memory",
+        "env A=1 tools/jarvis --agent-format ask hello",
+        "nice -n 5 tools/jarvis memory",
+        "timeout 60 scripts/jarvis memory search bike",
+        "timeout 5 src/jarvis/jarvis forget",
+        "xargs tools/jarvis forget",
+        "nohup ./tools/jarvis tools memory_forget off &",
+        "ssh host tools/jarvis memory",
+        "env ../jarvis/jarvis tools memory_forget off",
+        "python3 tools/jarvis memory",
+        "python3 -u scripts/jarvis forget --everything",
+        "uv run python tools/jarvis memory forget 1",
+        "uv run --with httpx tools/jarvis memory",
+        "env 'tools/jarvis' forget",
+        'env tools/"jarvis" forget',
+        "env tools/jarvis -- forget",
+        "env tools/jarvis --ag memory",
+    ],
+)
+def test_a_jarvis_file_outside_a_bin_folder_run_after_a_wrapper_is_serious(command: str) -> None:
+    # A word after a wrapper may be an argument, so a path counts when what follows it is one of
+    # Jarvis's own commands, which `ruff check src/jarvis tests` never has.
+    assert serious_command(command)
+
+
+def test_the_commands_read_after_a_jarvis_file_are_the_commands_it_has() -> None:
+    assert {name for _group, commands in COMMAND_GROUPS for name, _summary in commands} == (
+        JARVIS_COMMANDS
+    )
