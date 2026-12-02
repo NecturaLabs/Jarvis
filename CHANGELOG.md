@@ -1353,6 +1353,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A caller's voice that your speakers play into the microphone could run as your own request. With PC audio
+  listened to, Jarvis now keeps its last 10 s in memory and compares each request heard at the microphone
+  with them: a request the speakers played is taken as PC audio, someone else's. A request that stays yours
+  but came within 10 s of PC audio is still asked about with consent bypassed. The `request` audit event says
+  which (`pc_overlap`, `pc_wake_gap_s`, `pc_echo`). The 10 s are only compared, never transcribed or written
+  (#86).
 - A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
   the result says not to try it again in this request, gives what the search said of that page and up to
   three results of the same search not read yet, by number, so the model can answer from a snippet or read

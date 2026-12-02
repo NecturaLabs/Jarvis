@@ -11,7 +11,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 |---|---|---|
 | [0001](0001-own-agent-loop-on-strata.md) | Run Jarvis on its own single-agent loop over Strata's API | accepted |
 | [0002](0002-typed-operation-policy.md) | Bound every action with typed operations and default deny | accepted |
-| [0003](0003-pc-audio-is-not-the-owner.md) | Treat speech heard in PC audio as someone else's | accepted |
+| [0003](0003-pc-audio-is-not-the-owner.md) | Treat speech heard in PC audio as someone else's | accepted; amended 2026-12-02: a microphone request the speakers played is PC audio |
 | [0004](0004-model-free-path-for-plain-commands.md) | Answer plain commands without the model | accepted; no new shortcuts since 0013 |
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
@@ -23,7 +23,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0012](0012-lower-wake-score-while-speaking.md) | Hold the wake word to a lower score while Jarvis speaks | accepted |
 | [0013](0013-free-speech-no-new-shortcuts.md) | Understand free speech with typed tools; add no new shortcuts | accepted |
 | [0014](0014-model-raises-its-own-thinking.md) | Let the model raise its own thinking within a request | accepted |
-| [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted |
+| [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033 |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | proposed |

@@ -54,6 +54,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, confirm, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
 | `audio.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
+| `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py` | `WakeClips`: microphone wakes kept with how they ended, off by default (ADR 0038). | Read the PC-audio stream; hold up the voice loop. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py` | Kokoro speech on ONNX Runtime, with phoneme timings. | Play audio. |

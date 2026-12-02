@@ -4639,6 +4639,54 @@ def test_the_bypass_floor_asks_only_before_words_leave_with_outside_and_file_tex
     assert search.get("consent") == ("kept by the floor" if asks else bypassed)
 
 
+# PC audio just before a microphone request (#86): a caller's voice from the speakers may be what
+# the microphone heard, so what the bypass would skip is asked about, as the floor is.
+@pytest.mark.parametrize("overlap", [True, False, None])
+def test_pc_audio_just_before_a_request_keeps_the_question_the_bypass_skips(
+    overlap: bool | None,
+) -> None:
+    counter = Counter()
+    asked: list[str] = []
+    model = ScriptedModel([_call("close", {"q": "the game"}), _say("Done.")])
+    agent, audit = _bypassing(model, [counter.op("close", cls=OpClass.CONFIRM)])
+
+    agent.handle(
+        "close the game",
+        Hooks(confirm=lambda q: asked.append(q) or False, pc_overlap=overlap),
+    )
+
+    assert len(asked) == int(overlap is True)
+    assert bool(counter.runs) is not (overlap is True)
+    call = next(e for e in audit.events if e["event"] == "tool_call")
+    assert call.get("consent") == ("kept: PC audio just played" if overlap else "bypassed")
+
+
+def test_pc_audio_just_before_leaves_a_call_no_question_would_ask_about_unasked() -> None:
+    counter = Counter()
+    asked: list[str] = []
+    model = ScriptedModel([_call("skip", {"q": "song"}), _say("Done.")])
+    agent, _ = _bypassing(model, [counter.op("skip")])
+
+    agent.handle("skip it", Hooks(confirm=lambda q: asked.append(q) or False, pc_overlap=True))
+
+    assert asked == []
+    assert counter.runs == [{"op": "skip", "q": "song"}]
+
+
+def test_the_request_event_says_what_pc_audio_did_around_a_microphone_request() -> None:
+    agent, audit = _bypassing(ScriptedModel([_say("Done."), _say("Done.")]), [])
+
+    agent.handle(
+        "what time is it",
+        Hooks(confirm=lambda _q: False, pc_overlap=True, pc_wake_gap_s=3.5, pc_echo="none"),
+    )
+    agent.handle("what time is it", Hooks(confirm=lambda _q: False))
+
+    first, second = (e for e in audit.events if e["event"] == "request")
+    assert (first["pc_overlap"], first["pc_wake_gap_s"], first["pc_echo"]) == (True, 3.5, "none")
+    assert "pc_overlap" not in second  # PC audio is not listened to: nothing to say
+
+
 def test_the_bypass_floor_counts_what_pc_audio_carried_as_outside_text() -> None:
     # A call or a video is a stranger's speech: with a file read beside it, a search still asks.
     counter = Counter()

@@ -26,7 +26,15 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) stay. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
 
-**Must not.** Take audio from the PC-audio stream or keep a wake the PC wake word heard; raise into the voice loop or make it wait for the disk.
+**Must not.** Take audio from the PC-audio stream or keep a wake the PC wake word heard or whose request the speakers played (`echo.py`); raise into the voice loop or make it wait for the disk.
+
+### `echo.py`
+
+**Owns.** Telling a microphone request that is PC audio played through the speakers (#86; no echo cancellation, [ADR 0003](../adr/0003-pc-audio-is-not-the-owner.md)). `PcEcho` keeps the last `RING_S` (10 s) of the PC-audio frames the watcher already reads, in RAM: `VoiceLoop._heard` feeds it each frame (one copy and a peak check, about 2 µs per 80 ms frame), with silence in place of a frame while Jarvis speaks with every output listened to, and notes when a frame was louder than `SOUND_PEAK` (−40 dBFS). A pause, a suspend and the end of the stream drop it. When a microphone capture ends, `_capture_request` has it copy what it holds for that request (`keep_for`, two at most), which `_beside_pc` takes out for the check, before transcription (`taken_for`); `forget` drops the copies with the ring, so one left unused goes at a pause or the end of the stream. `VoiceLoop.pc_echo` shows it. `echo_of`, a pure function, decides in two steps, both needed: GCC-PHAT over 200 to 3800 Hz finds the delay at which the PC audio lines up with the request whatever the gain and the room's delay, and its peak must stand `MIN_PEAK` (12) times over the spread of the other delays; then, at that delay, the share of the request's power in the band that a linear filter of the PC audio explains (Welch spectra over 128 ms segments, `SEGMENT`) must be at least `MIN_SHARE` (0.5). The peak alone cannot tell an echo from the owner speaking while a call plays, because the call's faint echo under the owner's voice lines up too; the share can. Below `SILENT_RMS` either side, or under 0.5 s of overlap, it finds no echo. It costs 5 ms for a 1.5 s request and 16 ms for a 15 s one against 10 s of PC audio, once per microphone request and only while PC audio is listened to.
+
+How the thresholds were chosen, on synthetic speech-like signals (syllables of harmonics with a moving pitch, noisy ones and gaps; [`tests/test_echo.py`](../../tests/test_echo.py)), not in a real room: echoes of the last 4.5 s of PC audio, delayed, 22 to 34 dB quieter, dulled and given a 0.25 to 0.7 s reverberation up to 6 dB louder than the direct sound, with noise 10 to 20 dB below, gave a peak of 27 to 91 and a share of 0.53 to 0.89, all 40 caught. Short ones are harder: of 120 echoes of 1 to 1.5 s, 113 were caught, the misses in the noisiest rooms (peaks from 9). The owner's own speech gave peaks up to 17 in 900 requests of 1 to 3 s, and a share up to 0.59, but never both over the thresholds; with PC audio's echo under it at −3 dB the share stayed at most 0.46 (4.5 s) and 0.49 (1.5 s). At equal loudness some of the owner's requests are taken as PC audio: someone else's, so asked about, the safe way round. Spans of 64 ms explained too little of a long reverberation (8 of those 40 echoes missed); spans of 256 ms took the owner's short requests over a call for echoes.
+
+**Must not.** Keep audio beyond the ring and the copy for one request, write it, transcribe it or hand it to the model; run anything while idle.
 
 ### `espeak.py`
 
@@ -197,8 +205,15 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
 2. `voice.py`: `handle_wake` calls `capture_utterance` (Silero `Vad` finds the end of speech) and
    `_reply` runs `audio.transcribe` (`voxtype transcribe`). Speech from the mic is tagged
    `Origin.OWNER_SPEECH`; speech captured from PC audio is tagged `Origin.PC_AUDIO`, and the same
-   request heard on both is counted as PC audio. **Provenance is first attached here.**
-3. `agent.py`, `Agent.handle`: records a `request` audit event. A request that is not the
+   request heard on both is counted as PC audio: a wake word both heard within `WAKE_DEDUPE_S` (2 s), or
+   a microphone request `echo.echo_of` finds in the last 10 s of PC audio (`_beside_pc`, #86).
+   `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
+   `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). **Provenance is first
+   attached here.**
+3. `agent.py`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
+   microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
+   wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
+   check failed and the request was kept as heard. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
    first, a chat paste over 200 characters is wrapped as `<data origin="paste">` and marks the
    request as untrusted.
@@ -236,7 +251,10 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      while still reading the mic so the wake word can say no. A channel without the hook (the chat,
      `jarvis ask`) refuses the call. `boundaries.bypass_consent` skips the key only for a `strong` call
      of an operation that judges its calls serious (`Operation.serious`) and found this one not serious
-     (ADR 0033); a serious call keeps the key.
+     (ADR 0033); a serious call keeps the key. With bypass on, `_decided` still asks what the bypass
+     would skip, audited as its `consent`, under the bypass floor (`kept by the floor`) and for a
+     microphone request with `Hooks.pc_overlap` that stayed the owner's (`kept: PC audio just played`,
+     #86).
    - **The audit entry is written**: `tool_call` (with the verdict and digest, and an operation's
      `hashed` arguments, such as a write's content, as a SHA-256 and a length) before the call runs,
      then `confirmation` and `tool_result`, `tool_failed`, or `tool_stopped` for an operation stopped part way (a song still being made when the owner spoke over Jarvis or hushed it). A `confirmation` that is not a yes

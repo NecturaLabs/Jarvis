@@ -14,6 +14,7 @@
 /src/jarvis/cli.py               @Nectura
 /src/jarvis/schedule.py          @Nectura
 /src/jarvis/voice.py             @Nectura
+/src/jarvis/echo.py              @Nectura
 /src/jarvis/operations.py        @Nectura
 /src/jarvis/agent.py             @Nectura
 /src/jarvis/confirmkey.py        @Nectura

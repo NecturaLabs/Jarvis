@@ -46,7 +46,8 @@ model is a later decision.
 - **What it records besides you.** A clip is microphone audio. Whatever the speakers play that the microphone
   picks up in about the 3 s before and the second after a wake is saved, a call's voices among it, also with
   `listen_to_pc` on. Accepting that is the owner's decision when turning the setting on.
-- **Not kept.** Audio taken from the PC-audio stream; a wake the PC wake word heard too; a wake in the
+- **Not kept.** Audio taken from the PC-audio stream; a wake the PC wake word heard too, or whose request
+  the echo check found the speakers played (#86); a wake in the
   follow-up window or at the confirm key while PC audio held speech, since the PC wake word is not listened for
   then; a wake said while the owner dictates or whose request dictation takes; a wake ignored while Jarvis is
   idle at the lock screen (one dropped at the lock screen after a reply is kept as `cut_off`); a wake the Azure

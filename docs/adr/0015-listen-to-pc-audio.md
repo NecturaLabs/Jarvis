@@ -1,6 +1,6 @@
 # ADR: Listen to PC audio for the owner through the wake-word watcher's frames
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-02 (below): a 10 s ring for the echo check
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -80,3 +80,14 @@ words before anyone asked, so it is off by default and bounded when on. Option 1
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): PC audio is someone else's speech
 - [ADR 0002](0002-typed-operation-policy.md): provenance and confirmation
 - `src/jarvis/pc/hearing.py`, `src/jarvis/voice.py`, `src/jarvis/agent.py`, `docs/privacy.md`
+
+## Amendment (2026-12-02): a ring for the echo check, never heard
+
+To tell a caller's voice the speakers played into the microphone from the owner's own (#86, the
+amendment of the same date in [ADR 0003](0003-pc-audio-is-not-the-owner.md)), the watcher's frames
+also go to a ring of the last 10 s (`echo.PcEcho`) whenever PC audio is listened to. That is the
+rolling hold option 3 rejected, kept for one use only: each microphone request is compared with it as
+numbers, once. It is never transcribed, written, given to the model or to `pc_audio_listen`, which
+still hears only what `audio.pc_audio_recall_s` and a listen allow. It holds silence while Jarvis
+speaks with every output listened to; a pause, a suspend and the end of the stream drop it, and the
+copy taken for a request goes once that request is checked.
