@@ -9,11 +9,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.jsonutil import unbroken
+from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import OpClass, Origin
 from jarvis.toolgroups import CORE_NAME, GROUPS, ToolGroup, group_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+    from fractions import Fraction
 
     from jarvis.pictures import Picture
     from jarvis.shortcuts import Shortcut
@@ -98,6 +100,13 @@ class OperationRefusedError(OperationError):
     """
 
 
+class OperationNudgeError(OperationRefusedError):
+    """A refusal that is only a nudge: the same call may be made again once the model has read it.
+
+    The agent does not hold the refused call against it as a repeat.
+    """
+
+
 UNASKED_ARG = "unasked"  # the argument that hands an operation its own `unasked` reason back
 
 REMEMBERED = "memory"  # the origin of outside text a request remembers from earlier turns
@@ -105,6 +114,9 @@ REMEMBERED_LISTING = "memory-process"  # ... when all of it was process listings
 REMEMBERED_PRIVATE = "memory-private"  # ... when some of it came from the owner's files or calls
 REMEMBERED_OWN = "memory-own"  # ... when all of it came from the PC itself (`policy.ON_THE_PC`)
 REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVATE, REMEMBERED_OWN})
+
+# What a request remembers of the refusals it gave once (`Request.refuse_once`).
+MAX_ONCE = 64
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -130,7 +142,9 @@ class Request:
     `noted` says which note began the request ("answer", "timed_out", "closed"), none otherwise:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
     audio source during an explicit owner grant, without changing who spoke. Tools that can
-    act for the owner check `may_act_for_owner`.
+    act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
+    so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
+    is what an operation refused once in the request, and in which message (`refuse_once`).
     """
 
     foreign: bool
@@ -144,9 +158,19 @@ class Request:
     scheduled: bool = False
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
+    # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
+    # the conversation it remembers and the results it reads (`numbersource.Sources`).
+    sources: Sources = field(default_factory=Sources)
+    # What an operation refused once in this request, with the model's message it was refused in:
+    # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
+    refused: dict[str, int] = field(default_factory=dict[str, int])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
     _waited: list[float] = field(default_factory=lambda: [0.0])
+
+    def __post_init__(self) -> None:
+        """Take the owner's words the request begins with as numbers someone gave the model."""
+        self.sources.give(self.typed)
 
     @property
     def owner_asked(self) -> bool:
@@ -182,6 +206,7 @@ class Request:
         """Note that the `calls` of the model's next message are about to run."""
         self._messages[0] += 1
         self._messages[1] = calls
+        self.sources.commit()  # the results of the messages before it were read by this one
 
     def note_action(self) -> None:
         """Note that a call that could change something was tried."""
@@ -201,6 +226,31 @@ class Request:
         """The owner's own words of the request, with those typed into it while it ran."""
         return "\n".join(part for part in (self.typed, *self.steered) if part)
 
+    def unsourced(self, operands: Iterable[Fraction]) -> list[Fraction]:
+        """Return the numbers among `operands` that need a source and no one gave the model.
+
+        A number is given when it is in the owner's words of the request (and what they pasted or
+        attached), in a result the model read before the message that called this, or in the
+        conversation it remembers; `numbersource` says how a number may be written.
+        """
+        return unsourced(self.sources, operands)
+
+    def refuse_once(self, key: str) -> bool:
+        """Return whether to refuse `key` now, and remember it: once per request, then it may run.
+
+        A call made again in a later message of the model than the refusal runs, as the model has
+        read the refusal; one in the same message was written before it. A request holds at most
+        `MAX_ONCE` refusals and forgets none: past them a new key is not refused, so a retry can
+        always run, and a nudge is missed only after that many.
+        """
+        said = self.refused.get(key)
+        if said is not None:
+            return said == self.message
+        if len(self.refused) >= MAX_ONCE:
+            return False
+        self.refused[key] = self.message
+        return True
+
     def saw(self, origin: str) -> None:
         """Note that text of `origin` came into the request."""
         self.outside.add(origin)
@@ -208,6 +258,7 @@ class Request:
     def added(self, words: str) -> None:
         """Note words the owner typed into the request while it ran, as their own."""
         self.steered.append(words)
+        self.sources.give(words)
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,6 +450,9 @@ class Operation:
     for such an operation whose parts stand alone, reads the text of arguments the length of one
     answer cut off and returns the arguments of the part that arrived whole (None when too little
     did): the call then runs on that part, checked like any call, and the model sends the rest.
+    `answer_of` reads, in an operation whose result begins by repeating the model's own arguments
+    (`calculate`: "2 * 3 = 6"), the part that is the operation's own: only that part can be a
+    number someone gave the model (`Request.sources`).
     """
 
     name: str
@@ -426,6 +480,7 @@ class Operation:
     slow: bool = False
     in_parts: str = ""
     cut_args: Callable[[str], dict[str, Any] | None] | None = None
+    answer_of: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

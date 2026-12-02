@@ -14,6 +14,7 @@ import pytest
 from test_sing_score import rows
 
 from jarvis import agent as agent_module
+from jarvis import numbersource
 from jarvis.agent import (
     CALL_IDLE_S,
     CALL_TOO_LONG,
@@ -60,7 +61,8 @@ from jarvis.app import (
     think_operation,
 )
 from jarvis.audit import AuditLog
-from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig
+from jarvis.calc import operations as calc_operations
+from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
 from jarvis.jsonutil import objs
 from jarvis.memory import Turn, tokens
 from jarvis.model import (
@@ -73,6 +75,7 @@ from jarvis.model import (
     date_line,
 )
 from jarvis.operations import (
+    MAX_ONCE,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
@@ -101,6 +104,7 @@ from jarvis.transcript import Transcript
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
+    from fractions import Fraction
     from pathlib import Path
     from typing import Self
 
@@ -3310,6 +3314,30 @@ def test_a_call_refused_the_same_way_twice_is_a_repeat_after() -> None:
     assert len(tries) == 2
     assert "tool_repeated" in _events(audit)
     assert reply == "I can't close that from what Discord heard."
+
+
+def test_a_call_refused_twice_in_one_message_is_a_repeat_in_the_next() -> None:
+    # Review of #89: two writes whose paths differ by a space refuse as one call. The retry that
+    # `calculate`'s nudge gets (`OperationNudgeError`) is not the shared guard's to give.
+    tries: list[int] = []
+
+    def never(_args: dict[str, Any]) -> dict[str, Any]:
+        tries.append(1)
+        raise OperationError("The file is not there.")
+
+    model = ScriptedModel(
+        [
+            _together(("close", {"q": "x"}), ("close", {"q": " x"})),
+            _call("close", {"q": "x"}, "c3"),
+            _say("Not done."),
+        ]
+    )
+    agent, audit = _agent(model, [Counter().op("close", prepare=never)])
+
+    agent.handle("close it", NO_CONFIRM)
+
+    assert len(tries) == 2
+    assert "tool_repeated" in _events(audit)
 
 
 def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
@@ -7591,6 +7619,298 @@ def test_a_reply_call_with_tasks_open_sends_the_model_back_once() -> None:
     assert model.seen[2][-1]["content"] == OPEN_TASKS_REMINDER.format(count=1, s="")
     assert reply == "Still waiting on you."  # sent back after the test, then it stands
     assert _events(audit).count("carried_on") == 2
+
+
+def _sums(*ops: Operation) -> list[Operation]:
+    """The real `calculate`, with any other operations a test needs."""
+    return [*calc_operations(), *ops]
+
+
+def _together(*calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    """One assistant message that holds several calls, written before any result exists."""
+    message = _call("none")
+    message["tool_calls"] = [
+        {
+            "id": f"c{number}",
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)},
+        }
+        for number, (name, args) in enumerate(calls)
+    ]
+    return message
+
+
+def _sum(expression: str, call_id: str = "c1") -> dict[str, Any]:
+    return _call("calculate", {"expression": expression}, call_id)
+
+
+def _was_refused(message: dict[str, Any]) -> bool:
+    return str(message["content"]).startswith("Refused: the numbers in that sum")
+
+
+def test_a_sum_on_numbers_the_model_invented_is_refused_once_then_runs() -> None:
+    # Regression (#89): a request for the time ran `calculate 12345 * 6789` on invented numbers.
+    model = ScriptedModel(
+        [_sum("12345 * 6789"), _sum("12345 * 6789", "c2"), _say("It is 83,810,205.")]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    first, second = model.seen[1][-1], model.seen[2][-1]
+    assert _was_refused(first)
+    assert "83,810,205" not in first["content"]
+    assert second["content"] == "12345 * 6789 = 83,810,205"
+
+
+def test_a_sum_on_the_owners_numbers_runs_at_once() -> None:
+    model = ScriptedModel([_sum("12345 * 6789"), _say("That is 83,810,205.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is 12345 times 6789", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == "12345 * 6789 = 83,810,205"
+
+
+def test_the_owners_words_count_when_the_request_came_while_outside_text_was_remembered() -> None:
+    # `steered_by` empties `Request.words` (consent), but they are the owner's numbers all the same.
+    model = ScriptedModel([_sum("365 * 24"), _say("That is 8,760.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("hours in 365 days", NO_CONFIRM, steered_by={"web"})
+
+    assert model.seen[1][-1]["content"] == "365 * 24 = 8,760"
+
+
+def test_a_percentage_of_the_owners_two_numbers_runs_at_once() -> None:
+    model = ScriptedModel([_sum("30 / 120 * 100"), _say("25 percent.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("30 is what percent of 120", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == "30 / 120 * 100 = 25"
+
+
+def test_numbers_in_text_the_owner_pasted_count_though_the_paste_is_outside_data() -> None:
+    # Review: a pasted table over 200 characters is outside data for consent, and the model reads
+    # it, so a sum on its numbers is not invented.
+    paste = "id,total\n" + "\n".join(f"{n},{n * 7}" for n in range(60)) + "\n77,45678\n"
+    assert len(paste) > MAX_TRUSTED_PASTE
+    seen: list[str] = []
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(request.words)
+
+    watch = Counter().op("watch", then=note, side_effect=False)
+    model = ScriptedModel([_call("watch"), _sum("45678 * 2", "c2"), _say("That is 91,356.")])
+    agent, _ = _agent(model, _sums(watch))
+
+    agent.handle(f"double the total of 77 here {paste}", NO_CONFIRM, pasted=[paste])
+
+    assert "45678" not in seen[0]  # the paste is outside text: none of it is the owner's own words
+    assert model.seen[2][-1]["content"] == "45678 * 2 = 91,356"
+
+
+def test_a_sum_on_numbers_a_tool_result_of_the_request_gave_runs_at_once() -> None:
+    model = ScriptedModel([_call("read"), _sum("45678 * 2", "c2"), _say("That is 91,356.")])
+    read = Counter().op("read", text="Balance: 45,678 dollars", side_effect=False)
+    agent, _ = _agent(model, _sums(read))
+
+    agent.handle("double my balance", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "45678 * 2 = 91,356"
+
+
+def test_a_result_read_in_the_same_message_as_the_call_is_no_source() -> None:
+    # Review: the model wrote `calculate 45678 * 2` before the look-up that returned 45678 ran.
+    model = ScriptedModel(
+        [
+            _together(("read", {}), ("calculate", {"expression": "45678 * 2"})),
+            _sum("45678 * 3", "c3"),  # not a retry: it runs only because the result was read
+            _say("That is 137,034."),
+        ]
+    )
+    read = Counter().op("read", text="Balance: 45,678 dollars", side_effect=False)
+    agent, _ = _agent(model, _sums(read))
+
+    agent.handle("double my balance", NO_CONFIRM)
+
+    messages = model.seen[1]
+    assert _was_refused(next(m for m in messages if m.get("tool_call_id") == "c1"))
+    assert model.seen[2][-1]["content"] == "45678 * 3 = 137,034"  # read by then: the next message
+
+
+def test_a_number_the_cut_of_a_result_left_out_is_no_source() -> None:
+    # Review: the scan read the text before the data wrapper took its share of the room, so a
+    # number just past the cut counted though the model never saw it.
+    text = "x" * 280 + " 45678 " + "y" * 400
+    page = Counter().op("page", text=text, origin=Origin.WEB, side_effect=False)
+    model = ScriptedModel([_call("page"), _sum("45678 * 2", "c2"), _say("Here it is.")])
+    agent, _ = _agent(model, _sums(page), limits=Limits(tool_text_chars=300))
+
+    agent.handle("double the number on the page", NO_CONFIRM)
+
+    assert "45678" not in str(model.seen[1][-1]["content"])
+    assert _was_refused(model.seen[2][-1])
+
+
+def test_a_failed_tool_result_does_not_vouch_for_numbers() -> None:
+    # A failure often repeats the model's own arguments back: it is no source for a number.
+    failing = Counter().op("read", error=OperationError("no page 45678 here"), side_effect=False)
+    model = ScriptedModel([_call("read"), _sum("45678 * 2", "c2"), _say("Here it is.")])
+    agent, _ = _agent(model, _sums(failing))
+
+    agent.handle("double my balance", NO_CONFIRM)
+
+    assert _was_refused(model.seen[2][-1])
+
+
+def test_a_sum_that_ran_on_numbers_nobody_gave_does_not_vouch_for_them() -> None:
+    # Review: the answer line repeats the expression the model wrote; its numbers stay unsourced.
+    model = ScriptedModel(
+        [_sum("45678 * 3"), _sum("45678 * 3", "c2"), _sum("45678 * 2", "c3"), _say("Here it is.")]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "45678 * 3 = 137,034"
+    assert _was_refused(model.seen[3][-1])
+
+
+def test_the_answer_of_a_sum_is_a_source_for_the_next_one() -> None:
+    model = ScriptedModel([_sum("365 * 24"), _sum("8760 * 60", "c2"), _say("Here it is.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("hours in 365 days, then minutes", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "8760 * 60 = 525,600"
+
+
+def test_two_spellings_of_a_refused_sum_in_one_message_are_both_refused() -> None:
+    # Review: the second spelling ran before the model had read the refusal of the first.
+    model = ScriptedModel(
+        [
+            _together(
+                ("calculate", {"expression": "12345+1"}), ("calculate", {"expression": " 12345+1"})
+            ),
+            _sum("12345+1", "c3"),
+            _say("Here it is."),
+        ]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    first_message = [m for m in model.seen[1] if m.get("role") == "tool"]
+    assert [_was_refused(m) for m in first_message] == [True, True]
+    assert model.seen[2][-1]["content"] == "12345+1 = 12,346"
+
+
+@pytest.mark.parametrize("detail", ["condensed", "full"])
+def test_a_sum_on_numbers_of_a_remembered_turn_runs_at_once(detail: MemoryDetail) -> None:
+    model = ScriptedModel(
+        [_say("The total was 98,765 dollars."), _sum("98765 * 2"), _say("That is 197,530.")]
+    )
+    agent, _ = _agent(model, _sums(), limits=Limits(memory_detail=detail))
+
+    agent.handle("how much was the total", NO_CONFIRM)
+    agent.handle("double it", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "98765 * 2 = 197,530"
+
+
+@pytest.mark.parametrize("detail", ["condensed", "full"])
+def test_numbers_the_model_wrote_in_an_earlier_call_are_no_source(detail: MemoryDetail) -> None:
+    # The arguments of a remembered call are the model's own words, also through the
+    # "[looked up: ...]" note that condensed memory keeps of them, or the answer line's echo.
+    model = ScriptedModel(
+        [
+            _sum("12345 * 6789"),
+            _sum("12345 * 6789", "c2"),
+            _say("Here it is."),
+            _sum("12345 * 6789"),
+            _say("Here it is."),
+        ]
+    )
+    agent, _ = _agent(model, _sums(), limits=Limits(memory_detail=detail))
+    agent.handle("what is the time", NO_CONFIRM)
+
+    agent.handle("and again", NO_CONFIRM)
+
+    assert _was_refused(model.seen[4][-1])
+
+
+def test_the_error_of_a_retried_sum_does_not_vouch_for_its_numbers_in_a_later_request() -> None:
+    # Review: the divide-by-zero error echoed 45678, and the full memory read it as a source.
+    model = ScriptedModel(
+        [
+            _sum("45678 / 0"),
+            _sum("45678 / 0", "c2"),
+            _say("Here it is."),
+            _sum("45678 * 2"),
+            _say("Here it is."),
+        ]
+    )
+    agent, _ = _agent(model, _sums(), limits=Limits(memory_detail="full"))
+    agent.handle("what is the time", NO_CONFIRM)
+
+    agent.handle("and now this", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"].startswith("Failed:")
+    assert _was_refused(model.seen[4][-1])
+
+
+def test_a_refused_sum_is_made_again_after_many_others_were_refused() -> None:
+    # Review: past 64 refusals the first was forgotten, refused again and then held as a repeat.
+    expressions = [f"12345 + {n}" for n in range(MAX_ONCE)]
+    model = ScriptedModel(
+        [
+            *(_sum(expression, f"c{n}") for n, expression in enumerate(expressions)),
+            _sum("12345 + 999", "c998"),
+            _sum(expressions[0], "c999"),
+            _say("Here it is."),
+        ]
+    )
+    agent, _ = _agent(
+        model, _sums(), limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10)
+    )
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    assert model.seen[-1][-1]["content"] == f"{expressions[0]} = 12,345"
+    assert model.seen[-1][-3]["content"] == "12345 + 999 = 13,344"  # the cap lets it run
+
+
+def test_the_owners_words_are_read_for_numbers_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review: the request and the agent both gave the same text, so it was scanned twice.
+    scanned: list[str] = []
+    real = numbersource.numbers_in
+
+    def counting(text: str) -> Iterator[Fraction]:
+        scanned.append(text)
+        return real(text)
+
+    monkeypatch.setattr(numbersource, "numbers_in", counting)
+    model = ScriptedModel([_sum("12345 * 6789"), _say("That is 83,810,205.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is 12345 times 6789", NO_CONFIRM)
+
+    assert scanned.count("what is 12345 times 6789") == 1
+    assert model.seen[1][-1]["content"] == "12345 * 6789 = 83,810,205"
+
+
+def test_a_scheduled_request_has_no_owner_words_to_vouch_for_numbers() -> None:
+    # The words of a scheduled request are the model's, written when the job was added.
+    model = ScriptedModel([_sum("365 * 24"), _say("Here it is.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is 365 times 24", NO_CONFIRM, scheduled=True)
+
+    assert _was_refused(model.seen[1][-1])
 
 
 def _verse(number: int) -> list[dict[str, Any]]:
