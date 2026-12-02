@@ -1520,13 +1520,15 @@ class VoiceLoop:
         """Hear the answer; `last` says a lost one is not asked for again, so it is said why."""
         pc_speech = self._pc_speech
         self.state = State.CONFIRM
-        answer = self._answer_text()
-        if isinstance(answer, Declined):
-            return answer
+        heard = self._answer_text()
+        if isinstance(heard, Declined):
+            return heard
+        answer, samples = heard
         log.info("confirmation answer: %r", answer)
         blocks = self._pc is not None and self._cfg.confirm_blocks_on_pc_speech
-        # Checked before the words: PC speech may be in them, and a yes it garbled is lost too.
-        if blocks and self._pc_speech != pc_speech:
+        # Checked before the words: an answer that is PC audio through the speakers may hold a
+        # yes. The owner's own voice counts whatever PC audio did meanwhile (owner, 2026-12-02).
+        if blocks and self._pc_speech != pc_speech and not self._own_voice(samples):
             log.info("PC audio held speech while waiting for the answer; not counting it")
             if last:
                 self._try_say(
@@ -1538,7 +1540,23 @@ class VoiceLoop:
             return Declined(NoReason.SAID_NO)
         return True
 
-    def _answer_text(self) -> str | Declined:
+    def _own_voice(self, samples: NDArray[np.int16]) -> bool:
+        """Whether an answer heard while PC audio spoke is not that audio played back (`echo_of`).
+
+        A check that cannot run cannot clear the answer.
+        """
+        echo = self._pc_echo
+        if echo is None:
+            return False
+        try:
+            found = echo_of(samples, echo.snapshot())
+        except Exception:
+            log.exception("the echo check of the answer failed; it does not count")
+            return False
+        log.info("answer echo check: %s", "echo" if found.echo else "none")
+        return not found.echo
+
+    def _answer_text(self) -> tuple[str, NDArray[np.int16]] | Declined:
         """Hear the answer and transcribe it, or say why there is nothing that could be a yes."""
         cfg = self._cfg.model_copy(update={"no_speech_timeout_s": self._cfg.confirm_window_s})
         heard = self._capture_answer(cfg)
@@ -1557,7 +1575,7 @@ class VoiceLoop:
             words = self._transcribe_answer(heard.samples)
         except AudioError:
             return Declined(NoReason.UNTRANSCRIBED)
-        return words if words.strip() else Declined(NoReason.UNTRANSCRIBED)
+        return (words, heard.samples) if words.strip() else Declined(NoReason.UNTRANSCRIBED)
 
     def _confirm_key(self, question: str, action: str) -> bool | Declined:
         """Ask about one exact action and wait for the confirm key; anything else is no."""

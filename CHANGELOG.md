@@ -1408,6 +1408,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The owner's spoken answer to a question counts while a call or other PC audio talks beside it: only an answer
+  that is PC audio played through the speakers is lost. When one is lost, Jarvis says the PC spoke over it and
+  that the request can be made again once it is quiet, or in the chat window, rather than reporting a plain no.
 - A caller's voice that your speakers play into the microphone could run as your own request. With PC audio
   listened to, Jarvis now keeps its last 10 s in memory and compares each request heard at the microphone
   with them: a request the speakers played is taken as PC audio, someone else's. A request that stays yours

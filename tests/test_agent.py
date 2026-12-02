@@ -774,6 +774,20 @@ def test_declined_confirmation_runs_nothing() -> None:
     assert any(e["event"] == "confirmation" and e["approved"] is False for e in audit.events)
 
 
+def test_a_yes_lost_under_pc_speech_tells_the_model_why_nothing_was_done() -> None:
+    """The model says the call spoke over the answer, so the owner can ask again, not a plain no."""
+    counter = Counter()
+    model = ScriptedModel([_call("play", {"q": "x"}), _say("The call spoke over your answer.")])
+    agent, _ = _agent(model, [counter.op("play", cls=OpClass.CONFIRM)])
+
+    agent.handle("play x", Hooks(confirm=lambda _q: Declined(NoReason.PC_SPEECH)))
+
+    assert counter.runs == []
+    seen = json.dumps(model.seen[1])
+    assert "PC audio" in seen
+    assert "did not confirm" not in seen
+
+
 def _ended(agent: Agent, text: str, cancelled: Callable[[], bool] = lambda: False) -> list[str]:
     outcomes: list[str] = []
     agent.handle(
