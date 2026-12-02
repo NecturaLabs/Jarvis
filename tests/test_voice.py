@@ -6089,7 +6089,7 @@ def test_each_move_of_the_loop_is_audited_without_words() -> None:
 
     _run(_loop(Agent(reply), Mic(*REQUEST), Speaker(), audit=audit))
 
-    assert before == [["capture", "transcribe", "think"]]  # all before the words are answered
+    assert before == [["idle", "capture", "transcribe", "think"]]  # idle at start, then the request
     moves = [e for e in audit.events if e["event"] == "voice_state"]
     assert moves[-1]["state"] == "idle"
     assert "speak" in [e["state"] for e in moves]
@@ -6104,8 +6104,18 @@ def test_a_wake_word_with_no_request_moves_back_to_idle() -> None:
     _run(_loop(Agent(), Mic(WAKE, SILENCE), Speaker(), audit=audit))
 
     moves = [e["state"] for e in audit.events if e["event"] == "voice_state"]
-    assert moves[0] == "capture"
+    assert moves[:2] == ["idle", "capture"]  # the loop says it is idle as it starts
     assert moves[-1] == "idle"
+
+
+def test_the_loop_says_it_is_idle_when_it_starts_and_when_it_ends() -> None:
+    """A chat opened over a stale line from an earlier process sees it end at once."""
+    audit = AuditLog(None)
+
+    _run(_loop(Agent(), Mic(SILENCE), Speaker(), audit=audit))
+
+    moves = [e["state"] for e in audit.events if e["event"] == "voice_state"]
+    assert moves == ["idle", "idle"]
 
 
 def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:

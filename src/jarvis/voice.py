@@ -943,6 +943,11 @@ class VoiceLoop:
                 "voice_state", state=state.value, **({"origin": origin.value} if origin else {})
             )
 
+    def _mark_idle(self) -> None:
+        """Say the loop is idle even if it already was, ending any line an earlier run left."""
+        self._state = State.CAPTURE  # any other state, so the move to idle is audited
+        self.state = State.IDLE
+
     def _chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
         try:
             self._speaker.chime(kind, started)
@@ -2783,12 +2788,22 @@ class VoiceLoop:
         A request that fails is apologised for and the loop carries on. A microphone whose
         capture ends on its own is reopened by `reopen` (the bar shows Jarvis unavailable
         meanwhile). `jarvis pause` lets the microphone go until `resume`: the request in flight
-        ends, and listening starts afresh.
+        ends, and listening starts afresh. A microphone that ends with no `reopen` raises
+        AudioError (`_listen_until_stopped`).
+        """
+        self._should_stop = should_stop
+        self._mark_idle()  # a process stopped mid-request left its last state in the audit log
+        try:
+            self._listen_until_stopped(should_stop)
+        finally:
+            self._mark_idle()
+
+    def _listen_until_stopped(self, should_stop: Callable[[], bool]) -> None:
+        """Run's loop: listen, and recover from a pause or a microphone that stopped.
 
         Raises:
             AudioError: the microphone's capture ended and the loop has no `reopen`.
         """
-        self._should_stop = should_stop
         log.info("listening for the wake word")
         if self._pc is not None:
             log.info("also listening to PC audio")
