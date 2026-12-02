@@ -141,7 +141,9 @@ class Request:
     beside the call in the same message (`pc_window` acts only on a listing the model has seen).
     `noted` says which note began the request ("answer", "timed_out", "closed"), none otherwise:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
-    audio source during an explicit owner grant, without changing who spoke. Tools that can
+    audio source during an explicit owner grant, without changing who spoke. `pc_overlap` marks
+    one kept as the owner's that came just after PC audio played (#86): a caller's echo the check
+    missed may be what asked, so what would pass the owner's words on refuses it. Tools that can
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
@@ -158,6 +160,7 @@ class Request:
     scheduled: bool = False
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
+    pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
@@ -298,6 +301,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     making_sound: Callable[[], AbstractContextManager[None]] = nullcontext,
     noted: str = "",
     delegated: bool = False,
+    pc_overlap: bool = False,
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
     request = Request(
@@ -310,6 +314,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
         making_sound=making_sound,
         noted=noted,
         delegated=delegated,
+        pc_overlap=pc_overlap,
     )
     token = _CURRENT.set(request)
     try:

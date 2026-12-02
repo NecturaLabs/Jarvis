@@ -8,13 +8,16 @@ import numpy as np
 import pytest
 
 from jarvis import voice
-from jarvis.audio import FRAME
+from jarvis.audio import FRAME, Detection
 from jarvis.config import AudioConfig
+from jarvis.echo import PcEcho
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
+from jarvis.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Sequence
+    from pathlib import Path
 
     from numpy.typing import NDArray
 
@@ -283,3 +286,335 @@ def test_a_wake_word_pc_audio_holds_while_its_greeting_waits_is_noted() -> None:
     runner.join(5)
 
     assert len(noted) == 2  # the lone wake word, then the one heard while its greeting waited
+
+
+# The echo check (#86): a microphone request that the speakers played is PC audio.
+
+
+@dataclass
+class Heard:
+    """An agent that keeps what PC audio did around each request it is given."""
+
+    calls: list[tuple[Origin, bool | None, str, float | None]] = field(
+        default_factory=list[tuple[Origin, bool | None, str, float | None]]
+    )
+    done: threading.Event = field(default_factory=threading.Event)
+    kept: Callable[[], int] = lambda: 0  # how many PC-audio snapshots the loop still holds
+    kept_then: list[int] = field(default_factory=list[int])
+
+    def handle(
+        self,
+        text: str,
+        hooks: Hooks,
+        origin: Origin = Origin.OWNER_SPEECH,
+        *,
+        steered_by: Collection[str] = (),
+        scheduled: bool = False,
+    ) -> str:
+        del text, steered_by, scheduled
+        self.calls.append((origin, hooks.pc_overlap, hooks.pc_echo, hooks.pc_wake_gap_s))
+        self.kept_then.append(self.kept())
+        self.done.set()
+        return "Done."
+
+
+@dataclass
+class Played:
+    """PC audio that plays `script` once, then holds its stream open, silent, until `stop`."""
+
+    script: list[NDArray[np.int16]]
+    stop: threading.Event = field(default_factory=threading.Event)
+    ended: threading.Event = field(default_factory=threading.Event)
+
+    def _session(self) -> Generator[NDArray[np.int16]]:
+        yield from self.script
+        self.ended.set()
+        while not self.stop.wait(0.005):
+            pass
+
+    def sessions(self) -> Generator[Generator[NDArray[np.int16]]]:
+        yield self._session()
+
+    def drain(self) -> None:
+        pass
+
+
+@dataclass
+class PlayedThenGone(Played):
+    """PC audio that plays `script` once and ends its stream with it (a clip, a call hung up)."""
+
+    @override
+    def _session(self) -> Generator[NDArray[np.int16]]:
+        yield from self.script
+        self.ended.set()
+
+
+WAKE_MARK = np.full(FRAME, 2, dtype=np.int16)
+
+
+@dataclass
+class WakeOnMark:
+    @staticmethod
+    def heard(frame: NDArray[np.int16]) -> bool:
+        return bool(frame[0] == WAKE_MARK[0] and (frame == WAKE_MARK[0]).all())
+
+    def reset(self) -> None:
+        pass
+
+
+@dataclass
+class MicAfter:
+    """A microphone that says `script` once `played` has played, then hears silence."""
+
+    played: Played
+    script: list[NDArray[np.int16]]
+
+    def frames(self) -> Generator[NDArray[np.int16]]:
+        assert self.played.ended.wait(5)
+        yield from self.script
+        self.script = []
+        while True:
+            threading.Event().wait(0.005)
+            yield SILENCE
+
+    def drain(self) -> None:
+        pass
+
+
+def _frames(sound: NDArray[np.float64]) -> list[NDArray[np.int16]]:
+    whole = np.zeros(-(-sound.size // FRAME) * FRAME)
+    whole[: sound.size] = sound
+    return list(np.clip(whole, -32768, 32767).astype(np.int16).reshape(-1, FRAME))
+
+
+def _speech(seconds: float, seed: int) -> NDArray[np.float64]:
+    """Syllables of harmonics with a moving pitch and short gaps (see tests/test_echo.py)."""
+    rng = np.random.default_rng(seed)
+    out = np.zeros(int(seconds * 16000))
+    at = 0
+    while at < out.size:
+        length = min(int(rng.uniform(0.12, 0.35) * 16000), out.size - at)
+        t = np.arange(length)
+        phase = 2 * np.pi * np.cumsum(np.full(length, rng.uniform(90, 240))) / 16000
+        syllable = sum(np.sin(k * phase) / k for k in range(1, 20))
+        out[at : at + length] = syllable * np.sin(np.pi * t / max(1, length))
+        at += length + int(rng.uniform(0.03, 0.15) * 16000)
+    return out * 6000 / np.sqrt(np.mean(out**2))
+
+
+@dataclass
+class WakeOnMarkKept(WakeOnMark):
+    """The marked wake word, keeping its audio for a wake clip."""
+
+    def keep_audio(self) -> None:
+        pass
+
+    @staticmethod
+    def take_detection() -> Detection:
+        return Detection("test", 0.9, 0.5, [WAKE_MARK])
+
+    def forget_audio(self) -> None:
+        pass
+
+
+def _mic_request(
+    pc_sound: NDArray[np.float64],
+    said: NDArray[np.float64],
+    *,
+    wake: WakeOnMark | None = None,
+    clips: WakeClips | None = None,
+    stream: type[Played] | None = None,
+) -> tuple[Heard, VoiceLoop]:
+    """Play `pc_sound` in PC audio, then have the microphone hear the wake word and `said`."""
+    played = (Played if stream is None else stream)(_frames(pc_sound))
+    heard = said + np.random.default_rng(5).normal(size=said.size) * 40  # never digital silence
+    mic = MicAfter(played, [WAKE_MARK, *_frames(heard), *[SILENCE] * 8])
+    agent = Heard()
+    loop = VoiceLoop(
+        agent,
+        mic,
+        WakeOnMark() if wake is None else wake,
+        Vad(),
+        Speaker(),
+        AudioConfig(end_silence_s=0.3, follow_up_s=0, max_utterance_s=15),
+        lambda _samples: "close the game",
+        pc=PcListener(played, NeverWake(), Vad()),
+        clock=lambda: 100.0,
+        clips=clips,
+    )
+    agent.kept = lambda: 0 if loop.pc_echo is None else loop.pc_echo.copies
+    runner = threading.Thread(target=loop.run, args=(played.stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        assert agent.done.wait(10)
+    finally:
+        played.stop.set()
+        runner.join(5)
+    return agent, loop
+
+
+PC_SPEECH = _speech(8, seed=1)
+
+
+def test_a_microphone_request_the_speakers_played_is_taken_as_pc_audio() -> None:
+    echo = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
+    echo = np.concatenate((np.zeros(640), echo))  # 40 ms through the room
+
+    agent, _ = _mic_request(PC_SPEECH, echo)
+
+    assert agent.calls == [(Origin.PC_AUDIO, True, "echo", None)]
+
+
+def test_the_owners_own_request_while_pc_audio_plays_stays_theirs_and_is_marked() -> None:
+    agent, _ = _mic_request(PC_SPEECH, _speech(3, seed=9))
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, True, "none", None)]
+
+
+def test_a_microphone_request_after_silent_pc_audio_is_not_marked() -> None:
+    agent, _ = _mic_request(np.zeros(8 * 16000), _speech(3, seed=9))
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, False, "none", None)]
+
+
+def test_a_failed_echo_check_keeps_the_request_as_heard_and_says_it_did_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_args: object) -> object:
+        msg = "no FFT today"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(voice, "echo_of", broken)
+    echo = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
+
+    agent, _ = _mic_request(PC_SPEECH, echo)
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
+
+
+def test_a_request_the_speakers_played_is_caught_when_the_stream_ended_first() -> None:
+    # The caller's last words end the stream; the microphone's capture of them ends later (#86).
+    echo = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
+    echo = np.concatenate((np.zeros(640), echo))
+
+    agent, _ = _mic_request(PC_SPEECH, echo, stream=PlayedThenGone)
+
+    assert agent.calls == [(Origin.PC_AUDIO, True, "echo", None)]
+
+
+def test_a_failed_echo_check_marks_the_request_as_beside_pc_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A check that did not run cannot clear the request: it is held as PC audio's neighbour.
+    def broken(*_args: object) -> object:
+        msg = "no FFT today"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(voice, "echo_of", broken)
+
+    agent, _ = _mic_request(np.zeros(8 * 16000), _speech(3, seed=9))
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
+
+
+def test_the_microphone_loop_lets_others_audio_expire(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without it the ring would outlive its stream for good (`PcEcho.expire`, ADR 0015).
+    calls: list[bool] = []
+    expire = PcEcho.expire
+
+    def counted(self: PcEcho) -> None:
+        calls.append(True)
+        expire(self)
+
+    monkeypatch.setattr(PcEcho, "expire", counted)
+
+    _mic_request(PC_SPEECH, _speech(3, seed=9))
+
+    assert len(calls) > 1  # each idle microphone frame, not only the request's capture
+
+
+def test_the_pc_audio_kept_for_a_request_is_dropped_once_checked() -> None:
+    # Other people's words are held no longer than the request needs them (ADR 0015); the ring
+    # itself goes `RING_S` after the stream ends (tests/test_echo.py).
+    agent, loop = _mic_request(PC_SPEECH, _speech(3, seed=9))
+
+    assert agent.kept_then == [0]  # the request's snapshot went with its check
+    assert loop.pc_echo is not None
+    assert loop.pc_echo.copies == 0
+
+
+@pytest.mark.parametrize("echo", [True, False])
+def test_the_wake_clip_of_a_request_the_speakers_played_is_not_kept(
+    echo: bool, tmp_path: Path
+) -> None:
+    # As for a wake PC audio heard too (ADR 0038): the clip would hold the caller's voice.
+    played = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
+    said = np.concatenate((np.zeros(640), played)) if echo else _speech(3, seed=9)
+    clips = WakeClips(tmp_path, settle_s=0)
+
+    agent, _ = _mic_request(PC_SPEECH, said, wake=WakeOnMarkKept(), clips=clips)
+    clips.close()
+
+    assert agent.calls[0][0] is (Origin.PC_AUDIO if echo else Origin.OWNER_SPEECH)
+    assert bool(list(tmp_path.glob("*.wav"))) is not echo
+
+
+@dataclass
+class Streaming:
+    """PC audio that plays `script`, then silence every few milliseconds, until `stop`."""
+
+    script: list[NDArray[np.int16]]
+    stop: threading.Event = field(default_factory=threading.Event)
+
+    def _session(self) -> Generator[NDArray[np.int16]]:
+        yield from self.script
+        while not self.stop.wait(0.005):
+            yield SILENCE
+
+    def sessions(self) -> Generator[Generator[NDArray[np.int16]]]:
+        yield self._session()
+
+    def drain(self) -> None:
+        pass
+
+
+def _soon(done: Callable[[], bool]) -> bool:
+    """Wait up to 5 s for `done`."""
+    waiting = threading.Event()
+    for _ in range(1000):
+        if done():
+            return True
+        waiting.wait(0.005)
+    return done()
+
+
+def test_a_pause_drops_the_pc_audio_kept_for_the_echo_check_at_once() -> None:
+    # Not when the paused stream's reader is next replaced, after the pause (ADR 0015).
+    pause = threading.Event()
+    audio = Streaming(_frames(PC_SPEECH))
+    loop = VoiceLoop(
+        Heard(),
+        Frames([], forever=True),
+        WakeOnMark(),
+        Vad(),
+        Speaker(),
+        AudioConfig(),
+        lambda _samples: "",
+        pc=PcListener(audio, NeverWake(), Vad()),
+        paused=pause.is_set,
+        clock=lambda: 100.0,
+    )
+    echo = loop.pc_echo
+    assert echo is not None
+    runner = threading.Thread(target=loop.run, args=(audio.stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        assert _soon(lambda: echo.snapshot().size > 0)
+        echo.keep_for(np.ones(8, dtype=np.int16))  # a capture not checked yet
+
+        pause.set()
+
+        assert _soon(lambda: echo.snapshot().size == 0 and echo.copies == 0)
+    finally:
+        audio.stop.set()
+        runner.join(5)

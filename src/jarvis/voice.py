@@ -45,6 +45,7 @@ from jarvis.audio import (
     write_wav,
 )
 from jarvis.confirmkey import boot_clock
+from jarvis.echo import OVERLAP_S, PcEcho, echo_of
 from jarvis.levels import levels
 from jarvis.policy import Origin, is_yes
 from jarvis.schedule import missed_words, reminder_words, scheduled_request
@@ -557,6 +558,20 @@ class _MicWake:
     outcome: WakeEnd = "cut_off"  # how it ended, for its clip; set once known to be otherwise
 
 
+@dataclass(frozen=True, slots=True)
+class _PcBeside:
+    """What PC audio did around a microphone request, for its agent call and audit (#86)."""
+
+    overlap: bool  # PC audio played, held the wake word or was captured within `OVERLAP_S`
+    wake_gap_s: float | None  # from PC audio's last wake word to this request's; None: none
+    echo: str  # what the signal check found: "echo", "none" or "not_run"
+
+    @property
+    def played(self) -> bool:
+        """Whether the speakers played the request: the signal check found it in PC audio."""
+        return self.echo == "echo"
+
+
 class EarlyTranscript:
     """Transcribes a request at its last pause, while the end of speech is still waited for.
 
@@ -895,6 +910,9 @@ class VoiceLoop:
         self._pc_generation = 0  # advanced when a pause or suspend invalidates captures
         self._pc_woke = threading.Event()
         self._pc_capture_at: float | None = None  # wake already being captured directly
+        self._pc_captured_at: float | None = None  # when the last PC capture ended
+        # The PC audio kept to compare microphone requests with (#86).
+        self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: _MicWake | None = None
         self._pc_speech = 0  # PC speech frames heard while waiting for an answer
         self._chiming: threading.Thread | None = None
@@ -1382,6 +1400,11 @@ class VoiceLoop:
         """Whether Jarvis is paused (`jarvis pause`): it holds no microphone and no model."""
         return self._paused()
 
+    @property
+    def pc_echo(self) -> PcEcho | None:
+        """The PC audio kept to compare microphone requests with; None without PC audio (#86)."""
+        return self._pc_echo
+
     def _cancelled(self) -> bool:
         return self._should_stop() or self._paused() or self._barged_at is not None
 
@@ -1748,6 +1771,9 @@ class VoiceLoop:
         )
         if early is not None:
             early.settle(heard)
+        if self._pc_echo is not None and heard.samples is not None:
+            # What PC audio played up to now, for the request's echo check (`_beside_pc`).
+            self._pc_echo.keep_for(heard.samples)
         return heard
 
     def _window_frames(self, window: _Window) -> Iterator[NDArray[np.int16]]:
@@ -1978,6 +2004,55 @@ class VoiceLoop:
         if self._clips is not None:
             self._clips.end(outcome, wake_at)
 
+    def _taken_as(self, origin: Origin, wake_at: float | None, beside: _PcBeside | None) -> Origin:
+        """Return the origin a request is answered as: PC audio when PC audio said it too."""
+        if origin is not Origin.OWNER_SPEECH:
+            return origin
+        if wake_at is not None and self._heard_on_pc(wake_at):
+            log.info("the wake word was also in PC audio; treating the request as PC audio")
+        elif beside is not None and beside.played:
+            log.info("the speakers played this request; treating it as PC audio")
+            if wake_at is not None:  # as a wake PC audio heard too, its clip is not kept
+                self._drop_clip(wake_at)
+        else:
+            return origin
+        self._reply_origin = Origin.PC_AUDIO
+        return Origin.PC_AUDIO
+
+    def _beside_pc(self, samples: NDArray[np.int16], wake_at: float | None) -> _PcBeside | None:
+        """Say what PC audio did around a microphone request; None when it is not listened to.
+
+        The request is compared with the PC audio kept when its capture ended (`echo_of`), or,
+        for one not captured here, with what is kept now. A check that fails leaves the request
+        as it was, says it did not run, and marks it as beside PC audio: it was not cleared.
+        """
+        echo = self._pc_echo
+        if echo is None:
+            return None
+        now = self._clock()
+        began = wake_at if wake_at is not None else now - samples.size / RATE
+        since = began - OVERLAP_S
+        pc_wake_at, captured_at = self._pc_wake_at, self._pc_captured_at
+        overlap = self._pc_capture_at is not None or any(
+            at is not None and at >= since for at in (echo.sound_at, pc_wake_at, captured_at)
+        )
+        gap = None if pc_wake_at is None else round(began - pc_wake_at, 2)
+        try:
+            found = echo_of(samples, echo.taken_for(samples))  # held no longer than this check
+        except Exception:
+            log.exception("the echo check failed; the request stays as heard, beside PC audio")
+            return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
+        log.info(
+            "echo check: %s (peak %.1f, share %.2f, lag %.3f s); PC audio within %g s: %s",
+            "echo" if found.echo else "none",
+            found.peak,
+            found.share,
+            found.lag_s,
+            OVERLAP_S,
+            overlap,
+        )
+        return _PcBeside(overlap, gap, "echo" if found.echo else "none")
+
     def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
@@ -2018,7 +2093,10 @@ class VoiceLoop:
         commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
-        echoed = wake_at is not None and self._heard_on_pc(wake_at)
+        beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
+        echoed = (beside is not None and beside.played) or (
+            wake_at is not None and self._heard_on_pc(wake_at)
+        )
         if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
             # Taken: a soft falling chime while the request is made out and answered, so the
             # owner is not left wondering whether it was heard. Speech waits for it to end. Not
@@ -2042,9 +2120,7 @@ class VoiceLoop:
                 self._answered = True
             return
         stt_s = time.perf_counter() - started
-        if origin is Origin.OWNER_SPEECH and wake_at is not None and self._heard_on_pc(wake_at):
-            log.info("the wake word was also in PC audio; treating the request as PC audio")
-            self._reply_origin = origin = Origin.PC_AUDIO
+        origin = self._taken_as(origin, wake_at, beside)
         from_owner = origin is Origin.OWNER_SPEECH
         recording = keep_for_debugging(samples) if from_owner else None
         if is_phantom(text) or (not text and not from_owner):
@@ -2065,6 +2141,7 @@ class VoiceLoop:
             input_recording="" if recording is None else recording.name,
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
             commands=commands,
+            beside=beside,
         )
         if not (self._cancelled() or self._muted):
             self._note_wake_end("answered")
@@ -2164,12 +2241,14 @@ class VoiceLoop:
         input_recording: str = "",
         pc_audio_at: float | None = None,
         commands: Reach = Reach.NONE,
+        beside: _PcBeside | None = None,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
         is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
         `commands` is how far the way the words were heard lets them take a plain command.
+        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`).
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -2217,6 +2296,9 @@ class VoiceLoop:
                     pc_audio_at=pc_audio_at,
                     commands=commands,
                     started_slow=self._started_slow,
+                    pc_overlap=None if beside is None else beside.overlap,
+                    pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
+                    pc_echo="" if beside is None else beside.echo,
                 ),
                 origin,
                 steered_by=steered_by,
@@ -2525,8 +2607,11 @@ class VoiceLoop:
                     # held back while its recorder is checked, so its start counts as PC speech.
                     log.info("a PC audio stream started while waiting for an answer")
                     self._pc_speech += 1
-                with contextlib.closing(session):
-                    frames = session if pc.hearing is None else self._heard(pc.hearing, session)
+                # Both closed as the stream ends, so what `_heard` holds goes then, not later.
+                with (
+                    contextlib.closing(session),
+                    contextlib.closing(self._heard(pc.hearing, session)) as frames,
+                ):
                     if self._watch_session(pc, frames, should_stop):
                         return
 
@@ -2538,29 +2623,42 @@ class VoiceLoop:
         return not should_stop()
 
     def _heard(
-        self, hearing: _Hearing, frames: Iterator[NDArray[np.int16]]
-    ) -> Iterator[NDArray[np.int16]]:
-        """Pass on each PC frame, handing it to `hearing` too unless paused or Jarvis speaks.
+        self, hearing: _Hearing | None, frames: Iterator[NDArray[np.int16]]
+    ) -> Generator[NDArray[np.int16]]:
+        """Pass on each PC frame, handing it to `hearing` and the echo check's ring too.
 
         Jarvis's own voice plays through the PC (all of it, when every output is listened to),
-        so nothing is heard while it speaks. A pause drops whatever `hearing` holds, and the end
-        of the stream its recall, so a call's last words are not kept once it is over. A plain
-        loop, so closing this leaves `frames` open.
+        so `hearing` hears nothing while it speaks, and with every output listened to the ring
+        keeps silence then. A pause drops whatever both hold, and the end of the stream the
+        recall. The ring and the copies taken from it outlive the stream by `RING_S` (`end`), so
+        a microphone request that echoes a call's last words is still checked, and then go
+        (`PcEcho.expire`, from `_listen`). A plain loop, so closing this leaves `frames` open.
         """
         paused = False
+        echo = self._pc_echo
         try:
             for frame in frames:
                 if self._paused():
                     if not paused:
-                        hearing.forget()
+                        if hearing is not None:
+                            hearing.forget()
+                        if echo is not None:
+                            echo.forget()
                         paused = True
                 else:
                     paused = False
-                    if hearing.wants and not self._speaker.busy:
+                    busy = self._speaker.busy
+                    if hearing is not None and hearing.wants and not busy:
                         hearing.feed(frame)
+                    if echo is not None:
+                        echo.feed(frame, quiet=busy and not self._cfg.pc_audio_apps)
                 yield frame
         finally:
-            hearing.forget_recall()  # a listen that runs goes on with the next stream's frames
+            if hearing is not None:
+                # A listen that runs goes on with the next stream's frames.
+                hearing.forget_recall()
+            if echo is not None:
+                echo.end()
 
     def _watch_session(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], should_stop: Callable[[], bool]
@@ -2600,6 +2698,7 @@ class VoiceLoop:
                 self._capture_pc(pc, frames, wake_at, barge=self._pc_can_interrupt(state))
             finally:
                 self._pc_capture_at = None
+                self._pc_captured_at = self._clock()
         return False
 
     def _pc_can_interrupt(self, state: State) -> bool:
@@ -2848,6 +2947,8 @@ class VoiceLoop:
         for frame in self._mic.frames():
             if should_stop():
                 return
+            if self._pc_echo is not None:  # others' audio goes once no check can need it (#86)
+                self._pc_echo.expire()
             if self._slept():
                 continue
             if self._wake.heard(frame):
@@ -2859,6 +2960,8 @@ class VoiceLoop:
     def _discard_pc_requests(self, reason: str) -> None:
         self._pc_generation += 1
         self._pc_wake_at = self._pc_queued_at = None
+        if self._pc_echo is not None:  # paused or asleep: what it played is over
+            self._pc_echo.forget()
         while True:
             try:
                 self._pc_heard.get_nowait()

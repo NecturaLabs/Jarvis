@@ -1408,6 +1408,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A caller's voice that your speakers play into the microphone could run as your own request. With PC audio
+  listened to, Jarvis now keeps its last 10 s in memory and compares each request heard at the microphone
+  with them: a request the speakers played is taken as PC audio, someone else's. A request that stays yours
+  but came within 10 s of PC audio is still asked about with consent bypassed. The `request` audit event says
+  which (`pc_overlap`, `pc_wake_gap_s`, `pc_echo`), and `chat_hand_off` refuses such a request. The 10 s
+  are only compared, never transcribed or written, and go about 10 s after the PC audio's stream ends, so a
+  request that echoes a call's last words is still checked (#86).
 - A command started with `uv run`, `uvx`, `uv tool run` or `pipx run` is judged as the command itself, so
   `uv run rm -rf build` is serious like `rm -rf build`
   ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md)).

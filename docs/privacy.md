@@ -60,16 +60,22 @@ Wake clips are the exception you choose: `audio.keep_wake_clips` is off by defau
 microphone heard in about the 3 s before and the second after each wake. That includes whatever your speakers
 played then and the microphone picked up, other people's voices in a call among it, also with `listen_to_pc`
 on: turn it on only if you accept that. No clip takes audio from the PC-audio stream, and Jarvis drops a wake
-its PC wake word heard too, one in the follow-up window or at the confirm key while PC audio held speech, and
-one that dictation takes. A wake not yet 2 s past its end when Jarvis stops is not written.
+its PC wake word heard too, one whose request your speakers played (#86), one in the follow-up window or at
+the confirm key while PC audio held speech, and one that dictation takes. A wake not yet 2 s past its end when
+Jarvis stops is not written.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
 `audio.pc_audio_recall_s` set (0, off, by default), the last that many seconds of PC audio (60 at most) are
 also held in memory while a stream plays, each frame dropped as a newer one comes, so Jarvis can tell you what
 was just said. Nothing is held while Jarvis is paused or speaks, and a pause or the end of the stream drops it
-([ADR 0015](adr/0015-listen-to-pc-audio.md)). The words heard are not kept in the remembered conversation after
-the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's reply about them is remembered
-like every reply.
+([ADR 0015](adr/0015-listen-to-pc-audio.md)). Separately, with PC audio on, the last 10 s of it are always held in
+memory the same way, so Jarvis can tell a voice your speakers played into the microphone from your own (#86).
+They are only compared with each request heard at the microphone, as numbers, once: never transcribed, written,
+read by the model or kept with the request. Silence is held in their place while Jarvis speaks with every output
+listened to; a pause or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
+call's last words is still checked). A copy taken for a request goes once it is checked, or once it is 10 s old. The words heard are not kept in the
+remembered conversation after the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's
+reply about them is remembered like every reply.
 
 Requests heard in PC audio, and Jarvis's replies to them, are kept in a conversation of the call's own, in
 RAM only, so a caller's follow-up has what was said before it. It is never saved, shared with the chat

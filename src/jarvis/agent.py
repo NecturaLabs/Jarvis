@@ -1519,6 +1519,12 @@ class Hooks:
     (`Progress`), so a window can show it is not stalled. `commands` says how far the way the
     request was made lets it take a plain command (`shortcuts.Reach`): none by default, so typed
     words always reach the model, and the voice sets it for words spoken to Jarvis.
+    `pc_overlap` is None unless the voice also listens to PC audio; then it says whether PC
+    audio played, held the wake word or was being captured within `echo.OVERLAP_S` of this
+    microphone request. One that stays the owner's is then asked about what the consent bypass
+    would skip, as the bypass floor is (#86). `pc_wake_gap_s` is the seconds from PC audio's last
+    wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
+    "echo", "none" or "not_run".
     """
 
     confirm: Callable[[str], bool | Declined]
@@ -1546,6 +1552,9 @@ class Hooks:
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     pc_audio_at: float | None = None  # boot clock when the request was heard
+    pc_overlap: bool | None = None
+    pc_wake_gap_s: float | None = None
+    pc_echo: str = ""
     commands: shortcuts.Reach = shortcuts.Reach.NONE
     # Told the name of an operation marked `slow` as it starts, after any question about it.
     started_slow: Callable[[str], None] = lambda _op: None
@@ -2740,6 +2749,7 @@ class Agent:
                 noted=noted,
                 hushed=hooks.hushed,
                 making_sound=hooks.making_sound,
+                pc_overlap=bool(hooks.pc_overlap) and not foreign,
             ) as request,
             self._audit.watching(hooks.recorded),
         ):
@@ -2815,6 +2825,15 @@ class Agent:
             **({"input_recording": hooks.input_recording} if hooks.input_recording else {}),
             **({"source": "spoken"} if self._spoken else {}),
             **({"source": "note", "note": self._noted} if self._noted else {}),
+            **(
+                {
+                    "pc_overlap": hooks.pc_overlap,
+                    "pc_wake_gap_s": hooks.pc_wake_gap_s,
+                    "pc_echo": hooks.pc_echo,
+                }
+                if hooks.pc_overlap is not None
+                else {}
+            ),
         )
         session = self._open(started, (text, origin, request), shared, before)
         if pictures and not self._pictures:
@@ -4522,9 +4541,11 @@ class Agent:
             # Bypassed consent is the owner's own: it never lets an ungranted caller act.
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
-        floor = self._bypass_floor and turn.public and private and op.sends_words(args)
         decision, consent = self._consent(
-            decision, serious, judged=op.serious is not None, floor=floor
+            decision,
+            serious,
+            judged=op.serious is not None,
+            kept=self._kept(op, args, hooks, turn, private=private),
         )
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
@@ -4695,17 +4716,28 @@ class Agent:
             log.exception("%s could not tell whether a call is serious; it will ask", op.name)
             return "its check failed"
 
+    def _kept(
+        self, op: Operation, args: dict[str, Any], hooks: Hooks, turn: _Turn, *, private: bool
+    ) -> str:
+        """Say why the consent bypass is not applied to this call; "" when it is (`_consent`)."""
+        if self._bypass_floor and turn.public and private and op.sends_words(args):
+            return "kept by the floor"
+        if hooks.pc_overlap and not turn.foreign:  # a caller's echo may be what asked (#86)
+            return "kept: PC audio just played"
+        return ""
+
     def _consent(
-        self, decision: Decision, serious: str, *, judged: bool, floor: bool = False
+        self, decision: Decision, serious: str, *, judged: bool, kept: str = ""
     ) -> tuple[Decision, dict[str, str]]:
         """Return the decision to act on, and the audit fields of a question bypassed or kept.
 
         With consent bypassed, a `confirm` verdict runs unasked, and so does a `strong` one
         (the confirm key) where the operation can tell its serious calls (`judged`, ADR 0033).
         A serious call is asked about whatever the mode, a `safe` one included, and a `strong`
-        one without a serious check keeps the key. `deny` holds. `floor` is a call the bypass
-        floor keeps asking about (`boundaries.bypass_floor`): words off the PC with both outside
-        text and file text in the conversation.
+        one without a serious check keeps the key. `deny` holds. `kept` says why the bypass is not
+        applied to this call, audited as its `consent`: the bypass floor
+        (`boundaries.bypass_floor`, words off the PC with both outside text and file text in the
+        conversation), or PC audio just before a request kept as the owner's (`Hooks.pc_overlap`).
         """
         if serious:
             if decision.verdict is Verdict.RUN:
@@ -4719,8 +4751,8 @@ class Agent:
         )
         if not self._bypass_consent or not asks:
             return decision, {}
-        if floor:
-            return decision, {"consent": "kept by the floor"}
+        if kept:
+            return decision, {"consent": kept}
         bypassed = Decision(
             Verdict.RUN,
             f"{decision.reason}; not asked: consent is bypassed",
