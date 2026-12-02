@@ -1415,6 +1415,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   which (`pc_overlap`, `pc_wake_gap_s`, `pc_echo`), and `chat_hand_off` refuses such a request. The 10 s
   are only compared, never transcribed or written, and go about 10 s after the PC audio's stream ends, so a
   request that echoes a call's last words is still checked (#86).
+- Spotify no longer plays or queues something unlike the request (another artist's song of the same title, an
+  unrelated artist): with nothing close on the first page it searches wider, and if that finds nothing either it
+  plays nothing and names the closest hit, so Jarvis can ask. After a play it reads the player back, sends the
+  play once more when Spotify did not start it, and says what plays instead rather than claiming it played.
 - A command started with `uv run`, `uvx`, `uv tool run` or `pipx run` is judged as the command itself, so
   `uv run rm -rf build` is serious like `rm -rf build`
   ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md)).
