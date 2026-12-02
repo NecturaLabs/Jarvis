@@ -184,7 +184,9 @@ VERBOSITY_ABOUT = {
 
 
 @dataclass(slots=True)
-class _Question:
+class ActionQuestion:
+    """A yes-or-no about an action, open above the input until it is answered or closed."""
+
     text: str
     shown_at: float = 0.0
     answered: threading.Event = field(default_factory=threading.Event)
@@ -192,7 +194,9 @@ class _Question:
 
 
 @dataclass(slots=True)
-class _Work:
+class Work:
+    """The request that runs now: what it says it does, its draft, and words waiting for it."""
+
     started: float
     label: str = "Thinking"
     tokens: str = ""  # what is written so far and how fast, while an answer is written
@@ -245,7 +249,7 @@ def _how(source: str) -> str:
     return "" if source == "typed" else source
 
 
-def _joined(*parts: str) -> str:
+def joined(*parts: str) -> str:
     """Return the parts that say something, between dots."""
     return " · ".join(part for part in parts if part)
 
@@ -439,11 +443,11 @@ class ChatApp(App[None]):
         self._stats_s = stats_s
         self._clock = clock
         self._lock = threading.Lock()
-        self._work: _Work | None = None
+        self._work: Work | None = None
         self._closing = False
         self._announce_stop = threading.Event()
         self._announce_feed: Announcements | None = None
-        self._question: _Question | None = None
+        self._question: ActionQuestion | None = None
         self._ask: Question | None = None  # the model's question that is open
         self._ask_marked: set[int] = set()  # the options marked, when several may be
         self._ask_shown = float("-inf")  # when the picker last appeared: a key sooner is not for it
@@ -781,7 +785,7 @@ class ChatApp(App[None]):
         """Add one event's own row: a request, a reply or anything else."""
         if shown.kind in {"you", "pc"}:
             pc = shown.kind == "pc"  # the request itself says "PC audio"
-            self._mount(Request(shown.text, _joined("" if pc else shown.note, shown.time), pc=pc))
+            self._mount(Request(shown.text, joined("" if pc else shown.note, shown.time), pc=pc))
             self._exchanges.append(("pc" if pc else "you", shown.text))
         elif shown.kind != "jarvis":
             self._mount(Entry(shown))
@@ -1303,7 +1307,7 @@ class ChatApp(App[None]):
                 work.steering.append((text, source, row))
             else:
                 self._queued.append((text, list(pictures), list(pasted), source, "", row))
-        row.set_note(_joined(_how(source), now, "steering" if steer else "queued"))
+        row.set_note(joined(_how(source), now, "steering" if steer else "queued"))
         self._mount(row)
         self._exchanges.append(("you", text))
         return steer
@@ -1333,14 +1337,14 @@ class ChatApp(App[None]):
         self._request(text, source="spoken")
         return State.STARTED
 
-    def _take_steering(self, work: _Work) -> list[str]:
+    def _take_steering(self, work: Work) -> list[str]:
         with self._lock:
             taken, work.steering = work.steering, []
         for _text, _source, row in taken:
             self._on_window(row.remove_class, "pending")
         return [text for text, _source, _row in taken]
 
-    def _take_notices(self, work: _Work) -> list[Notice]:
+    def _take_notices(self, work: Work) -> list[Notice]:
         with self._lock:
             taken, work.notices = work.notices, []
         return taken
@@ -1717,7 +1721,7 @@ class ChatApp(App[None]):
         if archive is not None and self._session is not None:
             archive.save(self._session.memory)
 
-    def _ran(self, work: _Work | None, *, changed: bool = False) -> None:
+    def _ran(self, work: Work | None, *, changed: bool = False) -> None:
         """Note, from the worker, that the agent is done with the conversation.
 
         `changed` says it changed (a request ended), so the archive writes it. When the window
@@ -2210,7 +2214,7 @@ class ChatApp(App[None]):
                 busy = True
             else:
                 busy = False
-                self._work = _Work(self._clock(), label)
+                self._work = Work(self._clock(), label)
         if busy:
             if warn:
                 self._note(STILL_WORKING, "warn")
@@ -2219,7 +2223,7 @@ class ChatApp(App[None]):
         self._tick()
         return True
 
-    def _finish(self, work: _Work | None) -> None:
+    def _finish(self, work: Work | None) -> None:
         with self._lock:
             if work is not None:
                 work.taking = False
@@ -2261,7 +2265,7 @@ class ChatApp(App[None]):
             now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
             count = len(pictures)
             shared = "" if not count else "a picture" if count == 1 else f"{count} pictures"
-            self._mount(Request(text, _joined(_how(source), now, shared)))
+            self._mount(Request(text, joined(_how(source), now, shared)))
             self._exchanges.append(("you", text))
         self.run_worker(
             lambda: self._handle(
@@ -2281,7 +2285,7 @@ class ChatApp(App[None]):
     def _handle(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
         self,
         text: str,
-        work: _Work,
+        work: Work,
         pictures: Sequence[Picture] = (),
         pasted: Sequence[str] = (),
         *,
@@ -2329,7 +2333,7 @@ class ChatApp(App[None]):
             )
             self._finish(work)
 
-    def _show_draft(self, work: _Work, text: str) -> None:
+    def _show_draft(self, work: Work, text: str) -> None:
         work.draft = full_text(text)
         try:
             draft = self.query_one(".reply.draft", Reply)
@@ -2338,13 +2342,13 @@ class ChatApp(App[None]):
             return
         draft.write(work.draft)
 
-    def _drop_draft(self, work: _Work) -> None:
+    def _drop_draft(self, work: Work) -> None:
         work.draft = ""
         for draft in self.query(".reply.draft"):
             draft.remove()
 
     async def _settle(
-        self, work: _Work, reply: str, seconds: float, *, stopped: bool, rate: float | None = None
+        self, work: Work, reply: str, seconds: float, *, stopped: bool, rate: float | None = None
     ) -> None:
         # The draft is gone before the whole reply is mounted, so the two never show together.
         work.draft = ""
@@ -2371,11 +2375,11 @@ class ChatApp(App[None]):
         self._tick()
 
     @staticmethod
-    def _relabel(work: _Work, label: str) -> None:
+    def _relabel(work: Work, label: str) -> None:
         work.relabel(label)
 
     @staticmethod
-    def _progress(work: _Work, progress: Progress) -> None:
+    def _progress(work: Work, progress: Progress) -> None:
         doing = progress_parts(progress.doing, progress.tokens, progress.rate)
         work.label, work.tokens, work.rate = doing.verb, doing.tokens, doing.rate
         work.step, work.last = progress.step, progress.last
@@ -2388,7 +2392,7 @@ class ChatApp(App[None]):
         It is a no when the window closes, or when nobody answers within `chat.ask_timeout_s`
         (0 waits for ever): the model then goes on without the action, the safest course.
         """
-        question = _Question(text)
+        question = ActionQuestion(text)
         with self._lock:
             if self._closing:
                 return Declined(NoReason.CLOSED)
@@ -2410,7 +2414,7 @@ class ChatApp(App[None]):
         self._from_worker(self._close_question)
         return question.answer
 
-    def _open_question(self, question: _Question) -> None:
+    def _open_question(self, question: ActionQuestion) -> None:
         question.shown_at = self._clock()
         head, _, preview = question.text.partition("\n")
         words = Text(head, style="bold")
