@@ -25,6 +25,7 @@ from jarvis.audio import (
     azure_wake_command,
     keyword_tail,
 )
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 
@@ -658,7 +659,7 @@ def test_the_doctor_tries_the_azure_model_in_its_helper(
         return SimpleNamespace(returncode=1, stderr="the keyword model cannot be used: 0xc\n")
 
     monkeypatch.setattr(cli_entry.subprocess, "run", run)
-    checks = cli_entry._azure_checks(_azure_cfg(tmp_path))  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
+    checks = cli_doctor._azure_checks(_azure_cfg(tmp_path))  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
 
     assert [ok for ok, _, _ in checks] == [True, True, False]
     assert "0xc" in checks[-1][1]
@@ -667,7 +668,7 @@ def test_the_doctor_tries_the_azure_model_in_its_helper(
 
 
 def test_the_doctor_checks_nothing_azure_with_livekit() -> None:
-    assert cli_entry._azure_checks(config.Config()) == []  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
+    assert cli_doctor._azure_checks(config.Config()) == []  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
 
 
 @pytest.mark.local

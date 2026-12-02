@@ -25,6 +25,7 @@ from jarvis.app import (
     unknown_overrides,
 )
 from jarvis.audit import AuditLog
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 from jarvis.cli import shared as cli_shared
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
     from jarvis.model import Delta, Thinking
 
 HOOKS = Hooks(confirm=lambda _question: True)
-_coding_checks = cli_entry._coding_checks  # pyright: ignore[reportPrivateUsage] - the doctor's checks for coding mode
+_coding_checks = cli_doctor._coding_checks  # pyright: ignore[reportPrivateUsage] - the doctor's checks for coding mode
 
 
 def _call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:

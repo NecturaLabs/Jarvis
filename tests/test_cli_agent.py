@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis import cli, cliout, config
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 def _human_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(cliout.AGENT_ENV, raising=False)
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", lambda: "")
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "")
     config.save(config.Config())
 
 

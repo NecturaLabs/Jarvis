@@ -18,6 +18,7 @@ from strata_fixture import engine_run_config, install_engine
 
 from jarvis import app, audio, cli, config, modes, paths, services
 from jarvis.cli import common as cli_common
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import units as cli_units
@@ -39,6 +40,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def systemctl(*_args: str) -> int:
         return 0
 
+    monkeypatch.setattr(cli_doctor, "unit_state", running)
     monkeypatch.setattr(cli_entry, "unit_state", running)
     monkeypatch.setattr(cli_setup, "unit_state", running)
     monkeypatch.setattr(cli_units, "unit_state", running)
@@ -814,7 +816,7 @@ def test_the_doctor_report_on_a_backend_says_when_its_strata_is_behind(
         }
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
 
-    monkeypatch.setattr(cli_entry, "launch_for_update", feed)
+    monkeypatch.setattr(cli_doctor, "launch_for_update", feed)
 
     report = cli.doctor_report(_DOCTOR_ARGS)
 
@@ -836,7 +838,7 @@ def test_the_update_health_step_writes_only_the_files_of_its_role(
         settings["run_config"] = engine_run_config(home)
     config.save(config.Config(strata=config.StrataConfig.model_validate(settings)))
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-    monkeypatch.setattr(cli_entry, "essential_checks", _no_checks)
+    monkeypatch.setattr(cli_doctor, "essential_checks", _no_checks)
     cli.finish_update()
     assert (services.unit_dir() / services.JARVIS_UNIT).exists() is voice
     assert (services.unit_dir() / services.STRATA_UNIT).exists() is strata

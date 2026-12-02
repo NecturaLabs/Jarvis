@@ -14,6 +14,7 @@ from jarvis.about import facts
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import files_boundary, no_action_operation, system_prompt
 from jarvis.audit import AuditLog
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import setup as cli_setup
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
@@ -540,18 +541,18 @@ def test_the_prompt_stays_silent_about_a_workspace_that_cannot_be_used(home: Pat
 
 def test_doctor_checks_the_workspace(home: Path) -> None:
     cfg = Config()
-    ok, what, _ = cli_entry._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's own check
+    ok, what, _ = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's own check
     assert ok
     assert "made when Jarvis starts" in what
 
     folder = home / "Documents" / "Jarvis"
     folder.mkdir()
     folder.chmod(0o700)
-    ok, what, _ = cli_entry._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
+    ok, what, _ = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
     assert (ok, what) == (True, f"workspace {folder}")
 
     folder.chmod(0o777)
-    ok, what, fix = cli_entry._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
+    ok, what, fix = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
     assert not ok
     assert "written by other users" in what
     assert "files.workspace" in fix

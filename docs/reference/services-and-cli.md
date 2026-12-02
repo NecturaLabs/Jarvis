@@ -46,6 +46,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Save a config that fails its checks.
 
+### `cli/doctor.py`
+
+**Owns.** `jarvis doctor`: every check and note; the program launcher and health step of `jarvis update`.
+
+**Must not.** Load the model or generate tokens.
+
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.

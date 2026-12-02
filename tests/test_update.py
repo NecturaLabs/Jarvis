@@ -9,6 +9,7 @@ import pytest
 from strata_fixture import engine_run_config
 
 from jarvis import cli, config, modes, paths, ramguard, services, update
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 
 if TYPE_CHECKING:
@@ -269,8 +270,8 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     def no_units(*_args: object) -> None:
         return None
 
-    monkeypatch.setattr(cli_entry, "essential_checks", no_checks)
-    monkeypatch.setattr(cli_entry, "write_mode_profiles", no_profiles)
+    monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
+    monkeypatch.setattr(cli_doctor, "write_mode_profiles", no_profiles)
     monkeypatch.setattr(services, "write_units", no_units)
 
     assert cli.finish_update() == 0

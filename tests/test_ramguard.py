@@ -20,6 +20,7 @@ from strata_fixture import engine_run_config, install_engine
 
 from jarvis import agent, cli, config, modes, paths, ramguard, services, update
 from jarvis import audio as audio_module
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import units as cli_units
 from jarvis.config import Config, StrataConfig
@@ -56,7 +57,7 @@ def _no_models(_engine: str) -> frozenset[str] | None:
 @pytest.fixture
 def doctor_without_programs(monkeypatch: pytest.MonkeyPatch) -> None:
     """`jarvis doctor` asks systemd and Voxtype; here neither has an answer."""
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", _no_answer)
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", _no_answer)
     monkeypatch.setattr(audio_module, "installed_models", _no_models)
 
 

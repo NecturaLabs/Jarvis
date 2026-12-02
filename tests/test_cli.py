@@ -50,6 +50,7 @@ from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
 from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 from jarvis.cli import setup as cli_setup
@@ -603,7 +604,7 @@ def _cannot_say(_engine: str) -> frozenset[str] | None:
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every doctor run asks systemd
 def user_manager_without_a_memlock_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """`jarvis doctor` asks systemd for the user manager's lock limit; here it has no answer."""
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", lambda: "")
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "")
 
 
 @pytest.fixture
@@ -661,7 +662,7 @@ def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_wher
     def which(_name: str) -> str:
         return "/opt/bin/jarvis"
 
-    monkeypatch.setattr(cli_entry.shutil, "which", which)
+    monkeypatch.setattr(cli_doctor.shutil, "which", which)
     cli.main(["doctor"])
 
     said = [line for line in _doctor_output(capsys) if "T3 Code" in line]
@@ -742,7 +743,7 @@ def test_doctor_says_why_nothing_is_pushed_when_the_t3_provider_does_not_run_jar
 
 
 def _t3_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = cli_entry.shutil.which
+    real = cli_doctor.shutil.which
 
     def which(name: str, path: str | None = None) -> str | None:
         return None if name == "t3" else real(name, path=path)
@@ -1803,9 +1804,9 @@ def test_the_update_health_step_starts_each_modes_expert_profile(
     config.save(config.Config(strata=strata))
 
     def coding_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
-        return cli_entry._coding_checks(cfg), []  # pyright: ignore[reportPrivateUsage] - the part under test
+        return cli_doctor._coding_checks(cfg), []  # pyright: ignore[reportPrivateUsage] - the part under test
 
-    monkeypatch.setattr(cli_entry, "essential_checks", coding_checks)
+    monkeypatch.setattr(cli_doctor, "essential_checks", coding_checks)
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
 
     assert cli.finish_update() == 0
@@ -3062,13 +3063,13 @@ def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("schema_version = 1\n", encoding="utf-8")
 
-    notes = cli_entry._migration_notes()  # pyright: ignore[reportPrivateUsage]
+    notes = cli_doctor._migration_notes()  # pyright: ignore[reportPrivateUsage]
 
     assert notes[0].startswith("note config file is at schema 1")
     assert str(config.backup_file(path, 1)) in notes[0]
     assert any("bypass_consent" in note for note in notes[1:])
     config.save(config.load(), base=config.load())
-    assert cli_entry._migration_notes() == []  # pyright: ignore[reportPrivateUsage]
+    assert cli_doctor._migration_notes() == []  # pyright: ignore[reportPrivateUsage]
 
 
 def test_consent_toggle_saves_the_setting(
@@ -4076,7 +4077,7 @@ def _doctor_with_tools(
     def which(name: str) -> str | None:
         return None if name in missing else real(name)
 
-    monkeypatch.setattr(cli_entry.shutil, "which", which)
+    monkeypatch.setattr(cli_doctor.shutil, "which", which)
     cli.main(["doctor"])
     return _doctor_lines(capsys)
 
@@ -4148,7 +4149,7 @@ def _doctor_with_agent_browser(
             return None
         return real(name)
 
-    monkeypatch.setattr(cli_entry.shutil, "which", which)
+    monkeypatch.setattr(cli_doctor.shutil, "which", which)
     cli.main(["doctor"])
     return [line for line in _doctor_lines(capsys) if "agent-browser" in line]
 
@@ -4257,7 +4258,7 @@ def test_doctor_notes_when_the_model_cannot_be_locked_in_ram(
     noted: bool,
 ) -> None:
     _doctor_config(home / "models")
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", lambda: limit)
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: limit)
 
     cli.main(["doctor"])
     notes = [line for line in _doctor_lines(capsys) if "lock" in line and line.startswith("note ")]
@@ -4280,9 +4281,9 @@ def test_doctor_says_nothing_of_a_lock_limit_the_model_fits_in(
     model.write_bytes(b"x" * 2000)
     run = engine_run_config(home, model)
     config.save(config.Config(data_dir=home / "models", strata=config.StrataConfig(run_config=run)))
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", lambda: limit)
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: limit)
 
-    notes = cli_entry._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
 
     assert bool(notes) is noted
 
@@ -4301,9 +4302,9 @@ def test_doctor_notes_a_lock_limit_that_only_coding_mode_meets(
             coding=config.CodingConfig(keep_in_ram=True),
         )
     )
-    monkeypatch.setattr(cli_entry, "_user_memlock_limit", lambda: "1000")
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "1000")
 
-    notes = cli_entry._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
 
     assert len(notes) == 1
     assert "in coding mode" in notes[0]
@@ -4342,7 +4343,7 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
         )
     )
 
-    notes = cli_entry._greedy_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._greedy_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
 
     assert bool(notes) is warned
     if warned:
@@ -4357,7 +4358,7 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
         coding=config.CodingConfig(temperature=0.6),
     )
 
-    notes = cli_entry._greedy_notes(cfg)  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._greedy_notes(cfg)  # pyright: ignore[reportPrivateUsage] - the note itself
 
     assert len(notes) == 1
     assert notes[0].startswith("warning: the normal mode")
@@ -4376,7 +4377,7 @@ def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
     control = services.strata_components(cfg) / "control"
     control.mkdir(parents=True)
     active = control / "active.json"
-    greedy = cli_entry._greedy_notes  # pyright: ignore[reportPrivateUsage] - the note itself
+    greedy = cli_doctor._greedy_notes  # pyright: ignore[reportPrivateUsage] - the note itself
 
     active.write_text('{"version": "0.1.70", "folder": "0.1.70"}', encoding="utf-8")
     assert greedy(cfg) == []
@@ -4390,7 +4391,7 @@ def test_doctor_says_nothing_of_sampling_without_mtp_drafting(home: Path) -> Non
         model=config.ModelConfig(temperature=None),
     )
 
-    assert cli_entry._greedy_notes(cfg) == []  # pyright: ignore[reportPrivateUsage] - the note itself
+    assert cli_doctor._greedy_notes(cfg) == []  # pyright: ignore[reportPrivateUsage] - the note itself
 
 
 def test_tools_lists_every_tool_with_its_setting(capsys: pytest.CaptureFixture[str]) -> None:
