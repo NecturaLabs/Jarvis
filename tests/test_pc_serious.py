@@ -387,6 +387,9 @@ def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
         "uv run --with httpx pytest tests/*.py",
         "uvx ruff check src/*.py",
         "uv run make run",
+        "uv run --reinstall pytest tests/*.py",
+        "uv run -U --no-install-project pytest tests/*.py",
+        "uv run -m pytest tests/*.py",
         "uv run pytest -k run tests/*.py",
     ],
 )

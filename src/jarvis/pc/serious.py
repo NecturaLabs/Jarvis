@@ -113,7 +113,9 @@ _RUNNER_FLAGS = frozenset({
     "--offline", "--no-sync", "--frozen", "--locked", "--isolated", "--no-project", "--active",
     "--no-dev", "--all-extras", "--all-groups", "--no-cache", "--quiet", "-q", "--verbose", "-v",
     "--no-config", "--native-tls", "--no-progress", "--exact", "--refresh", "--script", "-s",
-    "--gui-script", "--no-env-file", "--no-editable",
+    "--gui-script", "--no-env-file", "--no-editable", "--no-install-project",
+    "--no-install-workspace", "--reinstall", "--upgrade", "-U", "--no-managed-python",
+    "--managed-python", "--compile-bytecode", "--preview", "--all-packages", "--module", "-m",
 })  # fmt: skip
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
