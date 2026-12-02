@@ -2948,7 +2948,7 @@ class _SingsOnce:
     ) -> dict[str, Any]:
         self._turn += 1
         if self._turn == 1:
-            arguments = json.dumps({"notes": rows("la C4 1, la E4 1, _ 0.5, lo G4 2")})
+            arguments = json.dumps({"song": "", "notes": rows("la C4 1, la E4 1, _ 0.5, lo G4 2")})
             call = {
                 "id": "c1",
                 "type": "function",

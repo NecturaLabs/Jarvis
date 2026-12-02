@@ -19,11 +19,13 @@ from jarvis.operations import (
     Lyric,
     Operation,
     OperationError,
+    OperationNudgeError,
     OperationStoppedError,
     Result,
     Sound,
     current_request,
 )
+from jarvis.policy import Origin
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.score import (
     DEFAULT_TEMPO,
@@ -149,8 +151,22 @@ def _checked(args: dict[str, Any]) -> dict[str, Any]:
     A score that cannot be sung raises `_score`'s OperationError, so nobody is asked about it.
     A song too long is bound to the part of it that is sung (`_fitted`), which is what the owner
     is asked about.
+
+    Raises:
+        OperationNudgeError: a real song is named and nothing was looked up in this request;
+            once, then the same call runs.
     """
     _score(args)
+    request = current_request()
+    if (
+        str(args.get("song") or "").strip()
+        and request is not None
+        and Origin.WEB.value not in request.outside
+        and request.refuse_once(LOOK_UP_KEY)
+    ):
+        # A real song with nothing read from the web in this request: the model is writing the
+        # words and the tune from memory, which it cannot recall. Once; then it may sing.
+        raise OperationNudgeError(LOOK_UP_FIRST)
     return _fitted(args)
 
 
@@ -170,12 +186,12 @@ def _summary(args: dict[str, Any]) -> str:
 
 
 DESCRIPTION = (
-    "Sing to the owner when they ask. You write the song as notes. For a real song, first look up "
-    "its piano letter notes with lyrics online and sing those words and pitches (you cannot "
-    "recall them); with none found, say the tune is your own. Sing the whole song unless asked "
+    "Sing when asked. You write the song as notes. For a real song, first look up its piano "
+    "letter notes with lyrics and sing those; with none found, say the tune is your own. "
+    "Sing the whole song unless asked "
     f"for part: a verse a call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes "
-    "each. It plays in your voice after what you have said; afterwards say a few words at most, "
-    "never the lyrics again. To repeat it, write it once and set times. Sing in English, every "
+    "each. It plays after what you have said; afterwards say a few words at most, "
+    "never the lyrics again. To repeat it, write it once, set times. Sing in English, every "
     "word in Latin letters as it sounds."
 )
 VERSES = "one verse in each call, sung one after the other"
@@ -229,6 +245,19 @@ def cut_args(raw: str) -> dict[str, Any] | None:
     return args
 
 
+MIN_PART = 12  # notes: a call with fewer is a line, not a verse, and the model is told so
+SHORT_PART = (
+    " That was one line: a call holds a whole verse or more, all its lines together, up to "
+    f"{MAX_NOTES} notes. Sing the rest of the song in as few calls as you can."
+)
+LOOK_UP_KEY = "sing: look the song up first"
+LOOK_UP_FIRST = (
+    "Nothing was sung yet: this is a real song and nothing was looked up in this request, so "
+    "these words and notes are from memory, which gets them wrong. Search the web for the "
+    "song's piano letter notes with lyrics, read a result, then sing those words and pitches. "
+    "Only if nothing is found, call sing again and tell the owner the tune is your own."
+)
+SONG = "Title and artist of a real song; empty for your own."
 LYRICS = (
     "The words of this part. Each note takes the next syllable; a hyphen splits a word "
     "(di-a-mond). Numbers are written in words."
@@ -328,6 +357,8 @@ class SingOps:
                 f"({unsung} words) are not sung yet. Sing only those, with their notes, in your "
                 "next call."
             )
+        if str(args.get("song") or "").strip() and len(score.notes) < MIN_PART:
+            cut += SHORT_PART  # a known song sung a line a call comes out in pieces
         return Result(
             f"The song is ready: {len(score.notes)} notes, {round(seconds)} "
             f"second{'' if round(seconds) == 1 else 's'}{often}.{cut} It plays now, after what "
@@ -346,6 +377,7 @@ class SingOps:
                 {
                     "type": "object",
                     "properties": {
+                        "song": {"type": "string", "maxLength": 120, "description": SONG},
                         "lyrics": {
                             "type": "string",
                             "maxLength": MAX_LYRICS_CHARS,
@@ -377,7 +409,7 @@ class SingOps:
                             ),
                         },
                     },
-                    "required": ["notes"],
+                    "required": ["song", "notes"],
                     "additionalProperties": False,
                 },
                 self._sing,
