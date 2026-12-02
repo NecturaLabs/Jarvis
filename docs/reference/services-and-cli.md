@@ -58,6 +58,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Start a model that does not fit in free RAM.
 
+### `cli/settings.py`
+
+**Owns.** `jarvis consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`: save, then apply or restart.
+
+**Must not.** Write a value the config refuses.
+
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.

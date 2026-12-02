@@ -28,6 +28,7 @@ from jarvis.audio import (
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -598,7 +599,7 @@ def test_the_wake_command_switches_the_engine_and_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
     table = tmp_path / "hey.table"
     table.write_bytes(b"model")
 
@@ -616,7 +617,7 @@ def test_the_wake_command_switches_the_engine_and_back(
 def test_switching_to_azure_without_a_model_says_livekit_stays(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
 
     assert main(["wake", "azure"]) == 0
 
@@ -626,7 +627,7 @@ def test_switching_to_azure_without_a_model_says_livekit_stays(
 def test_switching_with_no_arguments_only_shows_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["wake"]) == 0
 

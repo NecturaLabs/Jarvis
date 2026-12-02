@@ -54,6 +54,7 @@ from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
+from jarvis.cli import settings as cli_settings
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
 from jarvis.cli import units as cli_units
@@ -478,7 +479,7 @@ def test_pc_audio_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["pc-audio", "on"]) == 0
     assert config.load().audio.listen_to_pc
@@ -497,7 +498,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
     assert main(["pc-audio", "--authority", "on"]) == 0
     assert "authority on, for when listening is on" in capsys.readouterr().out
     assert main(["pc-audio", "on"]) == 0
@@ -523,7 +524,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
 def test_pc_audio_without_arguments_changes_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["pc-audio"]) == 0
     assert not (home / "config" / "jarvis" / "config.toml").exists()
@@ -3078,7 +3079,7 @@ def test_consent_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["consent"]) == 0
     assert "asks" in capsys.readouterr().out  # a new install asks first (S-01)
@@ -3093,7 +3094,7 @@ def test_consent_toggle_saves_the_setting(
 def test_a_consent_change_whose_restart_failed_exits_with_an_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: False)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: False)
 
     assert main(["consent", "ask"]) == 1
 
@@ -3234,7 +3235,7 @@ def test_the_running_service_takes_the_saved_consent_mode_when_asked(
 
 
 def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
 
     main(["consent", "ask"])
     main(["consent"])  # only shows the setting
@@ -4413,7 +4414,7 @@ def test_tools_sets_one_saves_audits_and_restarts_the_voice_service(
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["tools", "reddit_search", "off"]) == 0
     assert capsys.readouterr().out.strip() == "reddit_search: off"
@@ -4441,7 +4442,7 @@ def test_tools_refuses_what_it_cannot_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], said: str
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
 
     assert main(argv) == 2
     assert said in capsys.readouterr().err
@@ -4453,7 +4454,7 @@ def test_speed_shows_and_sets_how_fast_jarvis_speaks(
 ) -> None:
     config.save(config.Config())
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["speed"]) == 0
     assert capsys.readouterr().out.strip() == "speech speed: 1"
@@ -4489,7 +4490,7 @@ def test_a_tool_changed_from_the_chat_is_audited_as_such_and_restarts_nothing_ye
     restarts: list[bool] = []
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
 
-    now = cli_entry.next_tool_setting("write_file")
+    now = cli_settings.next_tool_setting("write_file")
 
     assert now.label == "needs the confirm key"  # shipped as asks first: never lowered from here
     (event,) = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
@@ -4503,8 +4504,8 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
-    back = cli_entry.next_tool_setting("write_file", -1)
-    on = cli_entry.next_tool_setting("write_file")
+    back = cli_settings.next_tool_setting("write_file", -1)
+    on = cli_settings.next_tool_setting("write_file")
 
     assert back.label == "off"  # asks first, back round the ring: never lowered to on
     assert on.label == "asks first"  # and on again from off
@@ -4602,7 +4603,7 @@ def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.Mo
     with pytest.raises(OSError, match="disk full"):
         cli_shared.set_shared("audio.speech_speed", 1.5)
     with pytest.raises(OSError, match="disk full"):
-        cli_entry.next_tool_setting("write_file")
+        cli_settings.next_tool_setting("write_file")
 
     assert not paths.audit_file().exists() or not paths.audit_file().read_text()
 
@@ -4934,7 +4935,7 @@ def test_a_setting_whose_restart_failed_is_saved_and_exits_with_an_error(
     saved: Callable[[config.Config], bool],
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: False)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: False)
 
     assert main(argv) == 1
 
@@ -4953,7 +4954,7 @@ def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyP
         real(cfg, path, base=base)
 
     monkeypatch.setattr(config, "save", save)
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
 
     for argv in (
         ["speed", "1.5"],
