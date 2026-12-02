@@ -209,7 +209,7 @@ Where one lock is held while another is taken; take them in this order.
 | `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock` | `VoiceLoop._hold_for_request` |
 | `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
 | `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
-| `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `cli._load_voice` |
+| `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `_load_voice` (`cli/run.py`) |
 | `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
 | `_Session.lock` | `AcpServer._write_lock`, `AcpServer._threads_lock`, `AuditLog._lock` | `AcpServer._cancel`, `_evict_idle`, `_prompt`, `_answered_here`, `_show`, `_clear` |
 | `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) and `AuditLog._lock` (the model switch's records, `modes.switch_model`) | `_CodingFirst.ready` |
@@ -236,8 +236,8 @@ and the model are shared on purpose. They cooperate in three ways and never bloc
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending`); a pause unloads
-  the model only while holding off new requests and once none is answering in any process
+  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending` in `cli/run.py`); a
+  pause unloads the model only while holding off new requests and once none is answering in any process
   (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
   (`modes.Answering`).
 

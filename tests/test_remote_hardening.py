@@ -32,6 +32,7 @@ from jarvis.agent import Limits
 from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import run as cli_run
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import status as cli_status
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
@@ -77,7 +78,7 @@ def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
     def run(_cmd: list[str], **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", run)
+    monkeypatch.setattr(cli_doctor.subprocess, "run", run)
 
 
 def _remote(**settings: object) -> config.Config:
@@ -282,7 +283,7 @@ def test_the_services_remote_status_is_a_cached_short_probe() -> None:
     clock = Clock()
     seen: list[httpx.Request] = []
     model = _model(_remote(), _refusing(clock, 2.0, seen), clock)
-    report = cli_entry._remote_status(_remote(), model)  # pyright: ignore[reportPrivateUsage]
+    report = cli_run._remote_status(_remote(), model)  # pyright: ignore[reportPrivateUsage]
     assert report is not None
 
     first = report()

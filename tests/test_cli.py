@@ -55,6 +55,7 @@ from jarvis.cli import entry as cli_entry
 from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
+from jarvis.cli import run as cli_run
 from jarvis.cli import settings as cli_settings
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
@@ -1679,7 +1680,7 @@ def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(cmd)
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", run)
+    monkeypatch.setattr(cli_setup.subprocess, "run", run)
     return calls
 
 
@@ -2070,7 +2071,7 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     heard = _transcribed(monkeypatch, "pause")
-    request, answer = cli_entry.transcribers(config.Config(), lambda: "Jarvis. play, pause.")
+    request, answer = cli_run.transcribers(config.Config(), lambda: "Jarvis. play, pause.")
 
     assert request(SAMPLES) == "pause"
     assert answer(SAMPLES) == "pause"
@@ -2088,7 +2089,7 @@ def test_the_settings_written_for_voxtype_are_private_in_a_private_folder(
     paths.config_dir().mkdir(parents=True)
     paths.config_dir().chmod(0o755)
 
-    cli_entry.transcribers(config.Config(), lambda: "")
+    cli_run.transcribers(config.Config(), lambda: "")
 
     settings = paths.config_dir() / "voxtype.toml"
     assert stat.S_IMODE(settings.stat().st_mode) == 0o600
@@ -2101,7 +2102,7 @@ def test_a_gguf_engine_gets_its_model_in_jarvis_settings_and_no_hint(
     """Only Whisper reads `--initial-prompt`; the other engines would ignore the hint."""
     heard = _transcribed(monkeypatch, "pause")
     audio = config.AudioConfig(transcribe_engine="parakeet", transcribe_model="/m/p.gguf")
-    request, _ = cli_entry.transcribers(config.Config(audio=audio), lambda: "Jarvis. play.")
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "Jarvis. play.")
 
     request(SAMPLES)
 
@@ -2117,7 +2118,7 @@ def test_the_gguf_backend_setting_reaches_jarvis_settings(monkeypatch: pytest.Mo
     audio = config.AudioConfig(
         transcribe_engine="gguf", transcribe_model="/m/q.gguf", transcribe_backend="cpu"
     )
-    request, _ = cli_entry.transcribers(config.Config(audio=audio), lambda: "")
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "")
 
     request(SAMPLES)
 
@@ -2132,7 +2133,7 @@ def test_a_transcript_that_only_repeats_the_hint_is_dropped(
 ) -> None:
     hint = "Jarvis. play, pause, skip, queue songs."
     _transcribed(monkeypatch, "play, pause, skip, queue songs.")
-    request, _ = cli_entry.transcribers(config.Config(), lambda: hint)
+    request, _ = cli_run.transcribers(config.Config(), lambda: hint)
 
     assert not request(SAMPLES)
 
@@ -2140,7 +2141,7 @@ def test_a_transcript_that_only_repeats_the_hint_is_dropped(
 def test_without_the_vocabulary_hint_requests_get_none(monkeypatch: pytest.MonkeyPatch) -> None:
     heard = _transcribed(monkeypatch, "pause")
     cfg = config.Config(audio=config.AudioConfig(vocabulary_hint=False))
-    request, _ = cli_entry.transcribers(cfg, lambda: "Jarvis.")
+    request, _ = cli_run.transcribers(cfg, lambda: "Jarvis.")
 
     request(SAMPLES)
 
@@ -2237,8 +2238,8 @@ def _cmd_run(
     def signal_handler(signum: int, handler: Callable[[int, object], None]) -> None:
         run.handlers[signum] = handler
 
-    monkeypatch.setattr(cli_entry.signal, "signal", signal_handler)
-    monkeypatch.setattr(cli_entry, "load_config", lambda: cfg or config.Config())
+    monkeypatch.setattr(cli_run.signal, "signal", signal_handler)
+    monkeypatch.setattr(cli_run, "load_config", lambda: cfg or config.Config())
     model = SimpleNamespace(
         warm=lambda **_kw: run.warmed.set() or True,  # pyright: ignore[reportUnknownLambdaType] - a stand-in
         is_loaded=lambda: True,
@@ -2276,7 +2277,7 @@ def _cmd_run(
         run.voice_controls.append(voice_control)
         return jarvis
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_run, "build", build)
 
     class Loop:
         def __init__(self, *_args: object, **kwargs: object) -> None:
@@ -2402,7 +2403,7 @@ def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
             swap,
             raising=False,
         )
-        monkeypatch.setattr(cli_entry, "_speech_synthesizer", load)
+        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
         operation = control.operation()
         args = validate_args(operation, {"voice": "bf_emma"})
         with request_scope(foreign=False, words="Use a gentle British voice"):
@@ -2618,7 +2619,7 @@ def test_a_failure_before_the_loop_runs_leaves_no_status_reader_behind(
         msg = "the control socket is taken"
         raise OSError(msg)
 
-    monkeypatch.setattr(cli_entry, "_serve_controls", serve)
+    monkeypatch.setattr(cli_run, "_serve_controls", serve)
     run = _Run()
 
     with pytest.raises(OSError, match="socket is taken"):
@@ -2645,7 +2646,7 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     monkeypatch.setattr(audio_module, "Speaker", speaker)
     cfg = config.Config(audio=config.AudioConfig(barge_in=False, kokoro_phoneme_map=phoneme_map))
 
-    cli_entry._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - the helper that builds the speaker from config
+    cli_run._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - the helper that builds the speaker from config
 
     ((_data, voice, speed, options),) = made
     assert isinstance(options, dict)
@@ -3223,7 +3224,7 @@ def test_the_running_service_takes_the_saved_consent_mode_when_asked(
         served.append(handler)
         return types.SimpleNamespace(close=lambda: None)
 
-    monkeypatch.setattr(cli_entry, "_serve_controls", serve)
+    monkeypatch.setattr(cli_run, "_serve_controls", serve)
     run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
     (handler,) = served
     config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=False)))
@@ -3284,7 +3285,7 @@ def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_liste
 
 def test_the_start_clock_names_each_phase_and_the_whole() -> None:
     now = iter([0.0, 0.5, 1.25, 4.0])
-    start = cli_entry._StartClock(lambda: next(now))  # pyright: ignore[reportPrivateUsage] - the run's own timer
+    start = cli_run._StartClock(lambda: next(now))  # pyright: ignore[reportPrivateUsage] - the run's own timer
 
     start.phase("config")
     start.phase("agent")
@@ -3301,7 +3302,7 @@ def test_a_systemctl_call_that_hangs_is_given_up(
         timeouts.append(kwargs.get("timeout"))
         raise subprocess.TimeoutExpired(cmd, 1.0)
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", hangs)
+    monkeypatch.setattr(cli_units.subprocess, "run", hangs)
 
     assert real_systemctl("stop", "jarvis.service") == 1
     assert "did not finish" in capsys.readouterr().out
@@ -3331,7 +3332,7 @@ def test_the_run_shares_one_confirm_key_between_the_loop_and_the_socket(
         served.append(handler)
         return types.SimpleNamespace(close=lambda: None)
 
-    monkeypatch.setattr(cli_entry, "_serve_controls", serve)
+    monkeypatch.setattr(cli_run, "_serve_controls", serve)
     run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
 
     key = run.loops[0]["keys"]
@@ -3706,7 +3707,7 @@ def test_setup_refuses_an_invalid_persona_and_writes_nothing(
 
 def test_the_chat_sets_the_persona_as_text_and_audits_it(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_units, "restart_if_running", lambda: True)
 
     cli_shared.set_shared("persona.name", "  Friday ")
     cli_shared.set_shared("persona.traits", "calm; precise ;; warm, but brief")
@@ -3733,7 +3734,7 @@ def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_units, "restart_if_running", lambda: True)
     shown = {s.key: s for s in cli_shared.shared_settings()}
 
     cli_shared.set_shared("persona.traits", str(shown["persona.traits"].value))
@@ -3755,7 +3756,7 @@ def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
     monkeypatch: pytest.MonkeyPatch, key: str, value: str, said: str
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_units, "restart_if_running", lambda: True)
     before = paths.config_file().read_text(encoding="utf-8")
 
     with pytest.raises(config.ConfigError, match=f"^{said}"):
@@ -4491,7 +4492,7 @@ def test_a_tool_changed_from_the_chat_is_audited_as_such_and_restarts_nothing_ye
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
 
     now = cli_settings.next_tool_setting("write_file")
 
@@ -4505,7 +4506,7 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
 
     back = cli_settings.next_tool_setting("write_file", -1)
     on = cli_settings.next_tool_setting("write_file")
@@ -4518,7 +4519,7 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
 
 def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_units, "restart_if_running", lambda: True)
 
     cli_shared.set_shared("audio.speech_speed", 1.5)
     cli_shared.set_shared("boundaries.bypass_consent", False)
@@ -4540,7 +4541,7 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_units, "restart_if_running", lambda: True)
 
     cli_shared.set_shared("agent.browser", True)
     cli_shared.set_shared("browser.idle_close_s", 300.0)
@@ -4673,7 +4674,7 @@ def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
 
 
 def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failures() -> None:
-    pc_listening = cli_entry._pc_listening  # pyright: ignore[reportPrivateUsage] - the voice service's wiring
+    pc_listening = cli_run._pc_listening  # pyright: ignore[reportPrivateUsage] - the voice service's wiring
     on = config.Config(audio=config.AudioConfig(listen_to_pc=True))
     heard: list[int] = []
 
@@ -4808,7 +4809,7 @@ def test_setup_reports_failed_systemd_reload(home: Path, monkeypatch: pytest.Mon
     def failing(args: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 1)
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", failing)
+    monkeypatch.setattr(cli_setup.subprocess, "run", failing)
     run = engine_run_config(home)
     install_engine(home / "data")
     config.save(config.Config(strata=config.StrataConfig(vram_reserve_mib=12000)))
@@ -5255,7 +5256,7 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
 
     monkeypatch.setattr(audio_module, "pin_into_memory", pin_into_memory)
     model = tmp_path / "model.bin"
-    pin = cli_entry._pin_speech_model  # pyright: ignore[reportPrivateUsage] - the run's own step
+    pin = cli_run._pin_speech_model  # pyright: ignore[reportPrivateUsage] - the run's own step
 
     assert pin(config.AudioConfig(), model) is None
     with caplog.at_level(logging.WARNING, logger="jarvis.cli"):

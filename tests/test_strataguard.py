@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from waiting import wait_until
 
-from jarvis.cli import entry as cli_entry
+from jarvis.cli import run as cli_run
 from jarvis.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
 
 if TYPE_CHECKING:
@@ -267,8 +267,8 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
         def check() -> None:
             checks.append(paused.is_set())
 
-    monkeypatch.setattr(cli_entry.strataguard, "Keeper", FakeKeeper)
-    monkeypatch.setattr(cli_entry, "MODE_CHECK_S", 0.01)
+    monkeypatch.setattr(cli_run.strataguard, "Keeper", FakeKeeper)
+    monkeypatch.setattr(cli_run, "MODE_CHECK_S", 0.01)
     switcher = SimpleNamespace(back_if_idle=lambda: None)
     stop = threading.Event()
 
@@ -280,8 +280,8 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
             return paused.is_set()
 
     thread = threading.Thread(
-        target=cli_entry._back_when_idle,  # pyright: ignore[reportPrivateUsage]
-        args=(switcher, Loop(), stop, lambda: None, cli_entry._Notices()),  # pyright: ignore[reportPrivateUsage]
+        target=cli_run._back_when_idle,  # pyright: ignore[reportPrivateUsage]
+        args=(switcher, Loop(), stop, lambda: None, cli_run._Notices()),  # pyright: ignore[reportPrivateUsage]
         kwargs={"local": True},
         daemon=True,
     )

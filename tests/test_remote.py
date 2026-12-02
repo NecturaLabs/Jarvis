@@ -19,7 +19,6 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import app, audio, cli, config, modes, paths, services
 from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import status as cli_status
@@ -63,7 +62,7 @@ def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(cmd)
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", run)
+    monkeypatch.setattr(cli_units.subprocess, "run", run)
     return calls
 
 

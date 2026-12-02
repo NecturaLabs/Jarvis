@@ -9,8 +9,8 @@ import pytest
 
 from jarvis import audio, cli, config
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import run as cli_run
 from jarvis.cli import settings as cli_settings
 
 if TYPE_CHECKING:
@@ -360,13 +360,13 @@ def test_the_speakers_own_voice_check_listens_with_the_same_wake_words(
         assert cue_level == config.AudioConfig().cue_level
         return own_wake
 
-    monkeypatch.setattr(cli_entry, "livekit_wake", livekit_wake)
+    monkeypatch.setattr(cli_run, "livekit_wake", livekit_wake)
     monkeypatch.setattr(jarvis.audio, "OwnVoiceCheck", own_voice_check)
     monkeypatch.setattr(jarvis.audio, "make_synthesizer", synthesizer)
     monkeypatch.setattr(jarvis.audio, "Speaker", speaker)
     cfg = _cfg(monkeypatch, tmp_path, wake_words=["yo_jarvis"], barge_in=True)
 
-    cli_entry._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - builds the barge-in check
+    cli_run._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - builds the barge-in check
 
     assert detectors == [cfg]
     assert checks == ["the wake models"]

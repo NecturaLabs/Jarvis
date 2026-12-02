@@ -26,7 +26,6 @@ from jarvis.audio import (
     keyword_tail,
 )
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 from jarvis.cli import settings as cli_settings
 
@@ -659,7 +658,7 @@ def test_the_doctor_tries_the_azure_model_in_its_helper(
         ran.append(cmd)
         return SimpleNamespace(returncode=1, stderr="the keyword model cannot be used: 0xc\n")
 
-    monkeypatch.setattr(cli_entry.subprocess, "run", run)
+    monkeypatch.setattr(cli_doctor.subprocess, "run", run)
     checks = cli_doctor._azure_checks(_azure_cfg(tmp_path))  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
 
     assert [ok for ok, _, _ in checks] == [True, True, False]

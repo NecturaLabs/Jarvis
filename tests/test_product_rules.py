@@ -41,12 +41,13 @@ HTTPCORE_FILES = {
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
-    "cli/entry.py": "systemctl, journalctl, the browser, and `jarvis doctor`'s no-network check",
     "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
     "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
     "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",
     "cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, and "
     "`systemctl --user show` for when a unit started",
+    "cli/run.py": "`systemctl --user show` of the model server's unit, read by the keeper that "
+    "starts it again when it stopped",
     "cli/setup.py": "`systemctl --user` to enable and start the units `jarvis setup` wrote, and "
     "`xdg-open` for the Spotify login link",
     "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "
@@ -602,7 +603,7 @@ def test_the_project_lines_own_commands_pass() -> None:
         "subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)"
     )
     assert scan_project_commands("chat/project.py", source) == []
-    assert scan_project_commands("cli/entry.py", 'subprocess.run(["sh"])') == []
+    assert scan_project_commands("cli/units.py", 'subprocess.run(["sh"])') == []
 
 
 def test_the_projects_line_starts_only_its_fixed_commands() -> None:
