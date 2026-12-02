@@ -104,3 +104,10 @@ origin, never by the marker.
 
 - `docs/adr/0002-typed-operation-policy.md`: provenance and confirmation
 - `src/jarvis/agent.py`, `src/jarvis/voice.py`, `src/jarvis/policy.py`
+
+## Amendment (2026-12-02): the answer-window block asks once more
+
+An answer given while PC audio spoke, whatever its words, is no longer a no at once: Jarvis says it heard speech from that source, asks
+the question again and blocks that answer the same way. Lost twice, it is a no and Jarvis says so. See the
+amendment of the same date in [ADR 0002](0002-typed-operation-policy.md).
+

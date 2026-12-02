@@ -244,7 +244,9 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      the hook returns `Declined` with it, only `True` approves, and anything else is a no. A
      question not heard out (hushed, paused or not played) is `not_heard` and nothing is listened
      for. A confirm-key no that ended a wait has its reason in the `confirm_key` event before it;
-     one the key never armed for (`not_heard`, `key_held_off`, `spoken_over`) says it here. The first and last events of a
+     one the key never armed for (`not_heard`, `key_held_off`, `spoken_over`) says it here. A spoken
+     answer that was lost is asked for once more (`confirmation_asked_again`, with why the first was
+     lost; ADR 0002, amended 2026-12-02) and the event carries the second answer. The first and last events of a
      request are `request` and `reply`.
 6. A tool result keeps its origin. Text from outside (Spotify names) is wrapped as
    `<data origin="...">` for the model and marks the rest of the request as untrusted. Jarvis's own

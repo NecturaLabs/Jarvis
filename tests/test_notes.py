@@ -354,3 +354,93 @@ def test_notes_that_could_not_be_read_are_kept_aside_when_the_notes_change(
     (kept,) = tmp_path.glob("notes.json.bad-*")
     assert "keep me" in kept.read_text()
     assert store.notes() == (["new"] if change == "add" else [])
+
+
+def test_the_question_names_the_note_a_call_removes(tmp_path: Path) -> None:
+    # Regression: "forget note 2" and a replacement's question hid which note would go, so the
+    # owner said yes to losing a rule they never heard named.
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["The owner's name is Sam.", "Never delete a playlist."])
+    summary = store.operation().spoken_summary
+
+    assert summary({"remove": 2}) == 'forget the note "Never delete a playlist."'
+    assert summary({"remove": 2, "note": "The owner likes jazz."}) == (
+        'remember "The owner likes jazz." in place of the note "Never delete a playlist."'
+    )
+    assert summary({"note": "The owner likes jazz."}) == 'remember "The owner likes jazz."'
+    assert summary({"remove": 9}) == "forget note 9"  # not there: the call itself says so
+
+
+def test_a_confirmed_removal_is_bound_to_the_notes_text_not_its_number(tmp_path: Path) -> None:
+    # Review: the question named note 2's text, the other front end removed note 1 meanwhile,
+    # and the yes then removed what had moved up to number 2.
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["A.", "B.", "C."])
+    op = store.operation()
+    assert op.prepare is not None
+    bound = op.prepare(validate_args(op, {"remove": 2}))
+    assert op.spoken_summary(bound) == 'forget the note "B."'
+
+    _run(store, {"remove": 1})  # the other front end, while the owner is asked
+    with request_scope(foreign=False, words="forget that"):
+        result = op.run(bound)
+
+    assert not result.ok
+    assert "the notes changed since this was asked" in result.text
+    assert store.notes() == ["B.", "C."]
+
+
+def test_the_question_names_the_oldest_note_a_new_one_pushes_out(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save([f"Note {number}." for number in range(MAX_NOTES)])
+    op = store.operation()
+    assert op.prepare is not None
+
+    bound = op.prepare(validate_args(op, {"note": "One more."}))
+
+    assert op.spoken_summary(bound) == 'remember "One more." in place of the note "Note 0."'
+    with request_scope(foreign=False, words="remember one more"):
+        assert op.run(bound).ok
+    assert store.notes()[0] == "Note 1."
+
+
+def test_a_note_without_words_is_still_named_in_the_question(tmp_path: Path) -> None:
+    # Review: a voice cannot say an emoji, so the spoken question named no note at all.
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["\N{TEST TUBE}", "B."])
+
+    assert store.operation().spoken_summary({"remove": 1}) == "forget a note without words"
+
+
+def test_through_the_agent_the_yes_covers_the_notes_text_and_a_change_meanwhile_stops_it(
+    tmp_path: Path,
+) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["A.", "B.", "C."])
+    model = ScriptedModel(
+        [call("web_search"), call("remember", {"remove": 2}, call_id="c2"), say("Ok.")]
+    )
+    audit = AuditLog(None)
+    agent = Agent(
+        model,
+        Registry([_search(), store.operation()]),
+        "You are Jarvis.",
+        audit,
+        {},
+        bypass_consent=True,
+    )
+    asked: list[str] = []
+
+    def yes_after_the_other_front_end_changed_them(question: str) -> bool:
+        asked.append(question)
+        _run(store, {"remove": 1})
+        return True
+
+    agent.handle("look it up", Hooks(confirm=yes_after_the_other_front_end_changed_them))
+
+    assert asked == ['Should I forget the note "B."?']
+    assert store.notes() == ["B.", "C."]  # only the other front end's change
+    asked_about = next(
+        e for e in audit.events if e["event"] == "tool_call" and e["op"] == "remember"
+    )
+    assert asked_about["args"] == {"remove": 2, "drops": ["B."]}

@@ -52,3 +52,23 @@ keeps the key, so it is refused where there is none (the chat, `jarvis ask`).
 
 - `docs/plan.md` — Boundaries, Speaking, barge-in, confirmation
 - `docs/adr/0001-own-agent-loop-on-strata.md`
+
+## Amendment (2026-12-02): a lost answer is asked for once more
+
+The owner reported that with PC audio talking, a yes never counted, and that a question came back when the
+answer was given late.
+
+- **Asked once more.** A spoken answer that is lost is not a no: none heard, too little speech, one that
+  could not be made out, or PC audio speaking while it was awaited (whatever the words then were, since
+  that speech may be in them). Jarvis says which, asks the whole question again and hears the answer under
+  the same rules. The second answer stands. A plain no, a question that was not heard out, a sleep and a
+  lost microphone are not asked about again (`VoiceLoop._ask`, `ASKED_AGAIN`). The first, lost answer is
+  audited as `confirmation_asked_again` with its reason.
+- **`remember` is bound to the notes it takes away.** Its question names the text of each note a call
+  removes or pushes out at the limit, the text is part of the confirmed action (`NotesStore._prepare`), and
+  the call refuses to run when other notes would go by the time it runs.
+- **Not done: a yes one request late.** Approving the last question by a plain yes said as the next
+  request was built and taken out again before it merged: two reviews found ways the approval could reach
+  the wrong request (PC audio supplying the words after the owner's wake word, a cleared or expired
+  conversation, a queued request, a request in between that could not be transcribed). A yes counts only
+  inside the answer window, as before.

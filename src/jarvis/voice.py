@@ -315,6 +315,14 @@ STILL_WAITING = "Still loading the model."
 # while still nothing was said: lines at 3, 23 and 63 s by default, three at most in a request
 # (the owner, 2026-12-02: closer lines said nothing new).
 PROGRESS_AGAIN_S = (20.0, 40.0)
+# The answers to a question that are lost, not a no: the question is asked once more, after
+# these words ({source} is the PC audio source).
+ASKED_AGAIN: dict[NoReason, str] = {
+    NoReason.NO_ANSWER: "I didn't hear an answer.",
+    NoReason.TOO_SHORT: "I didn't catch that.",
+    NoReason.UNTRANSCRIBED: "I couldn't make that out.",
+    NoReason.PC_SPEECH: "I heard speech from {source} over your answer.",
+}
 # Said instead when the work has not changed since the last line.
 STILL_LINES = ("Still working on it.", "This one is taking a while.")
 PRESS_KEY = "Only the confirm key allows it, not a spoken yes."
@@ -1429,7 +1437,23 @@ class VoiceLoop:
             self._watch_work()
 
     def _ask(self, question: str) -> bool | Declined:
-        heard_out = self._said_in_full(spoken_question(question))
+        """Ask, and once more when the answer was lost; the second answer stands.
+
+        An answer that never came, was too short, could not be made out or had PC audio speaking
+        over it is not the owner's no. The whole question is said again, and its answer is heard
+        under the same rules as the first.
+        """
+        answer = self._ask_once(spoken_question(question), last=False)
+        if isinstance(answer, Declined) and answer.reason in ASKED_AGAIN:
+            log.info("the answer was lost (%s); asking once more", answer.reason.value)
+            if self._audit is not None:  # the `confirmation` event carries the second answer
+                self._audit.record("confirmation_asked_again", reason=answer.reason.value)
+            again = ASKED_AGAIN[answer.reason].format(source=self._cfg.pc_audio_source)
+            answer = self._ask_once(f"{again} {spoken_question(question)}", last=True)
+        return answer
+
+    def _ask_once(self, words: str, *, last: bool) -> bool | Declined:
+        heard_out = self._said_in_full(words)
         if self._barged_at is not None:
             log.info("the owner spoke over the question; counting it as no")
             return Declined(NoReason.SPOKEN_OVER)
@@ -1438,7 +1462,7 @@ class VoiceLoop:
                 "the question was not heard out (hushed, paused or not played); counting it as no"
             )
             return Declined(NoReason.NOT_HEARD)
-        return self._hear_answer()
+        return self._hear_answer(last=last)
 
     def _said_in_full(self, words: str) -> bool:
         """Speak a question; True only if it played to its end, unhushed and unpaused."""
@@ -1469,23 +1493,26 @@ class VoiceLoop:
             return None
         return heard
 
-    def _hear_answer(self) -> bool | Declined:
+    def _hear_answer(self, *, last: bool) -> bool | Declined:
+        """Hear the answer; `last` says a lost one is not asked for again, so it is said why."""
         pc_speech = self._pc_speech
         self.state = State.CONFIRM
         answer = self._answer_text()
         if isinstance(answer, Declined):
             return answer
         log.info("confirmation answer: %r", answer)
-        if not is_yes(answer, self._names, self._language()):
-            return Declined(NoReason.SAID_NO)
         blocks = self._pc is not None and self._cfg.confirm_blocks_on_pc_speech
+        # Checked before the words: PC speech may be in them, and a yes it garbled is lost too.
         if blocks and self._pc_speech != pc_speech:
             log.info("PC audio held speech while waiting for the answer; not counting it")
-            self._try_say(
-                f"I heard speech from {self._cfg.pc_audio_source} over your answer,"
-                " so nothing was done."
-            )
+            if last:
+                self._try_say(
+                    f"I heard speech from {self._cfg.pc_audio_source} over your answer,"
+                    " so nothing was done."
+                )
             return Declined(NoReason.PC_SPEECH)
+        if not is_yes(answer, self._names, self._language()):
+            return Declined(NoReason.SAID_NO)
         return True
 
     def _answer_text(self) -> str | Declined:

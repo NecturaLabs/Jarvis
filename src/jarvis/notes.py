@@ -43,6 +43,11 @@ MAX_NOTES = 40  # notes kept; the oldest goes when a new one would pass it
 LOCK_WAIT_S = 2.0  # how long a change waits for the other process (the voice, the chat) to finish
 log = logging.getLogger(__name__)
 SERIOUS = "outside text came into this request or the conversation it remembers"
+BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
+CHANGED_SINCE = (
+    "the notes changed since this was asked, so other notes would go. Nothing was changed; "
+    "read the numbers in your instructions again"
+)
 
 
 def one_line(text: str) -> str:
@@ -109,6 +114,8 @@ class NotesStore:
             return Result(line(NOT_RUN, "nothing was given", "Give a note or a number."), ok=False)
         try:
             with self._locked():  # the voice and the chat may change them at once
+                if BOUND in args and args[BOUND] != self._drops(note, remove):
+                    return Result(line(NOT_RUN, CHANGED_SINCE), ok=False)
                 gone = self._change(note, remove)
         except OSError as exc:
             msg = "the notes could not be saved. Tell the owner in a few words."
@@ -122,6 +129,37 @@ class NotesStore:
             f"Notes {'; '.join(done)}. They are now numbered: {_listed(self.notes())}. "
             "Say so in a few words."
         )
+
+    def _drops(self, note: str, remove: int) -> list[str]:
+        """Return the notes a change takes away: the one removed, any pushed out at the limit."""
+        notes = self.notes()
+        gone = [notes.pop(remove - 1)] if 1 <= remove <= len(notes) else []
+        over = len(notes) + bool(note) - MAX_NOTES
+        return [*gone, *notes[: max(over, 0)]]
+
+    def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Bind a call to the notes it takes away, by their text.
+
+        A number names whatever note holds it when the call runs, and the other front end may
+        change the notes while the owner is asked. Bound, the question names the text and the
+        call refuses to run once other notes would go.
+        """
+        note = one_line(str(args.get("note", "")))
+        return {**args, BOUND: self._drops(note, int(args.get("remove", 0)))}
+
+    def _summary(self, args: dict[str, Any]) -> str:
+        """Word a change for the question about it, naming each note it takes away."""
+        note = one_line(str(args.get("note", "")))
+        remove = int(args.get("remove", 0))
+        drops = args[BOUND] if BOUND in args else self._drops(note, remove)
+        # A note with nothing a voice can say (an emoji alone) is still named, by what it is.
+        gone = " and ".join(
+            f'the note "{text}"' if any(ch.isalnum() for ch in text) else "a note without words"
+            for text in drops
+        )
+        if note:
+            return f'remember "{note}"' + (f" in place of {gone}" if gone else "")
+        return f"forget {gone}" if gone else f"forget note {remove or ''}"
 
     def _change(self, note: str, remove: int) -> str | Result:
         """Remove note `remove` and add `note`; return the removed one, or why nothing changed."""
@@ -192,9 +230,6 @@ class NotesStore:
             # conversation makes a call serious, so it is asked about even with consent bypassed.
             side_effect=True,
             serious=_serious,
-            spoken_summary=lambda args: (
-                f'remember "{one_line(str(args["note"]))}"'
-                if args.get("note")
-                else f"forget note {args.get('remove', '')}"
-            ),
+            spoken_summary=self._summary,
+            prepare=self._prepare,
         )

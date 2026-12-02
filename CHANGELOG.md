@@ -835,6 +835,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A confirmation answer that is lost is asked for once more before it counts as no: nothing heard, too
+  little speech, an answer that could not be made out, or PC audio speaking while it was awaited. A plain no
+  is not asked about again, unless PC audio spoke over it.
+
 - A `run_command` question shows the command as written instead of spelling it out character by character:
   it is asked only where it is read.
 - In coding mode, a command (`run_command`) is asked about after outside text only when that text came from off
@@ -1344,6 +1348,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `strata.context` keeps its value; to change it, edit it and run `jarvis setup`.
 
 ### Fixed
+
+- The question before `remember` removes a note now names the note, also when a new note replaces it or
+  pushes the oldest out at the limit; it said only "forget note 2", or nothing about the removal at all. The
+  yes is bound to that text: if the notes changed meanwhile so that others would go, nothing is removed.
 
 - A done task on the chat's todo list is marked with a tick (✓): the checked box it had is missing from common
   terminal fonts and showed as a filled block.

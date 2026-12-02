@@ -65,7 +65,7 @@ did not confirm. What exists today and what is in scope:
   still asks before words leave the PC while both outside text and the owner's own data are in the
   conversation. That is configured behaviour, not a vulnerability. With
   `audio.confirm_blocks_on_pc_speech` on (the default), a yes does not count if voices were heard in PC
-  audio while Jarvis waited for it. See
+  audio while Jarvis waited for it. A lost answer is asked for once more, under the same rules. See
   [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md). Known limit: only the apps in `pc_audio_apps` are
   known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's;
   headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and

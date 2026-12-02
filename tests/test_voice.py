@@ -936,9 +936,11 @@ def test_a_yes_heard_in_a_blip_of_noise_is_a_no() -> None:
     agent = Agent(_asking("Should I?"))
     speaker = Speaker()
 
-    _run(_loop(agent, Mic(*REQUEST, SPEECH, *[SILENCE] * 5), speaker, answer=lambda _s: "Okay."))
+    blip = [SPEECH, *[SILENCE] * 5]
+    _run(_loop(agent, Mic(*REQUEST, *blip, *blip), speaker, answer=lambda _s: "Okay."))
 
-    assert speaker.said == ["Should I?", "declined"]
+    # Asked once more, as a lost answer is; a second blip is as little a yes as the first.
+    assert speaker.said == ["Should I?", "I didn't catch that. Should I?", "declined"]
 
 
 def test_yes_with_the_assistants_name_is_a_yes() -> None:
@@ -4330,10 +4332,15 @@ def _saying(words: str) -> Callable[[NDArray[np.int16]], str]:
 @pytest.mark.parametrize(
     ("after", "answer", "reason"),
     [
-        ([*[SILENCE] * 40], _saying("yes"), NoReason.NO_ANSWER),
-        ([SPEECH, *[SILENCE] * 5], _saying("Okay."), NoReason.TOO_SHORT),
+        # A lost answer is asked for once more, so each of these loses it twice.
+        ([*[SILENCE] * 80], _saying("yes"), NoReason.NO_ANSWER),
+        ([SPEECH, *[SILENCE] * 5] * 2, _saying("Okay."), NoReason.TOO_SHORT),
         (ANSWER, _saying("no, leave it"), NoReason.SAID_NO),
-        (ANSWER, _transcriber_failing(AudioError("whisper stopped")), NoReason.UNTRANSCRIBED),
+        (
+            [*ANSWER, *ANSWER],
+            _transcriber_failing(AudioError("whisper stopped")),
+            NoReason.UNTRANSCRIBED,
+        ),
         (ANSWER, _transcriber_failing(RuntimeError("bug")), NoReason.FAILED),
     ],
     ids=["no-answer", "too-short", "said-no", "untranscribed", "failed"],
@@ -4351,23 +4358,142 @@ def test_a_spoken_no_says_why(
     assert answers == [Declined(reason)]
 
 
-def test_a_yes_blocked_by_pc_speech_says_why() -> None:
+def test_a_yes_blocked_by_pc_speech_twice_says_why() -> None:
+    pc_spoke = [threading.Event(), threading.Event()]
+    answers: list[bool | Declined] = []
+    holder: list[VoiceLoop] = []
+    speaker = Speaker()
+
+    def waiting_for_answer(number: int) -> Callable[[], bool]:
+        return lambda: (
+            bool(holder) and holder[0].state is State.CONFIRM and _questions(speaker) >= number
+        )
+
+    pc = PcAudio(
+        until(waiting_for_answer(1)),
+        SPEECH,
+        SPEECH,
+        pc_spoke[0].set,
+        until(waiting_for_answer(2)),
+        SPEECH,
+        SPEECH,
+        pc_spoke[1].set,
+    )
+    mic = Mic(*REQUEST, until(pc_spoke[0].is_set), *ANSWER, until(pc_spoke[1].is_set), *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc)
+    holder.append(loop)
+
+    _run(loop)
+
+    assert answers == [Declined(NoReason.PC_SPEECH)]
+    assert speaker.said[-3:-1] == [
+        "I heard speech from discord over your answer. Should I?",
+        "I heard speech from discord over your answer, so nothing was done.",
+    ]
+
+
+def test_words_that_are_no_yes_under_pc_speech_are_lost_too_and_asked_for_again() -> None:
+    # Review: PC speech can be in the transcript, so a yes it garbled read as a plain no.
     pc_spoke = threading.Event()
     answers: list[bool | Declined] = []
     holder: list[VoiceLoop] = []
+    speaker = Speaker()
+    heard = iter(["yes turn it up no", "yes"])
     pc = PcAudio(
         until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
         SPEECH,
         SPEECH,
         pc_spoke.set,
     )
-    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, Speaker(), pc=pc)
+    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER, *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc, answer=lambda _s: next(heard))
     holder.append(loop)
 
     _run(loop)
 
-    assert answers == [Declined(NoReason.PC_SPEECH)]
+    assert answers == [True]
+    assert _questions(speaker) == 2
+
+
+def _questions(speaker: Speaker) -> int:
+    return sum(1 for words in speaker.said if words.endswith("Should I?"))
+
+
+def test_a_yes_lost_under_pc_speech_counts_when_it_is_asked_for_again() -> None:
+    # The owner's report: with PC audio talking over the answer, the action never ran.
+    pc_spoke = threading.Event()
+    answers: list[bool | Declined] = []
+    holder: list[VoiceLoop] = []
+    speaker = Speaker()
+    pc = PcAudio(
+        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
+        SPEECH,
+        SPEECH,
+        pc_spoke.set,
+    )
+    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER, *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc)
+    holder.append(loop)
+
+    _run(loop)
+
+    assert answers == [True]
+    assert _questions(speaker) == 2
+
+
+@pytest.mark.parametrize(
+    ("lost", "answer", "again"),
+    [
+        ([*[SILENCE] * 40], _saying("yes"), "I didn't hear an answer. Should I?"),
+        ([SPEECH, *[SILENCE] * 5], _saying("yes"), "I didn't catch that. Should I?"),
+    ],
+    ids=["no-answer", "too-short"],
+)
+def test_a_lost_answer_is_asked_for_once_more_and_a_yes_then_counts(
+    lost: list[Step], answer: Callable[[NDArray[np.int16]], str], again: str
+) -> None:
+    answers: list[bool | Declined] = []
+    speaker = Speaker()
+    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *lost, *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, speaker, answer=answer)
+
+    _run(loop)
+
+    assert answers == [True]
+    assert again in speaker.said
+
+
+def test_the_first_lost_answer_is_audited_and_a_yes_after_a_failed_transcription_counts() -> None:
+    answers: list[bool | Declined] = []
+    audit = AuditLog(None)
+    heard = iter([AudioError("whisper stopped"), "yes"])
+
+    def answer(_samples: NDArray[np.int16]) -> str:
+        said = next(heard)
+        if isinstance(said, AudioError):
+            raise said
+        return said
+
+    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *ANSWER, *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, Speaker(), answer=answer, audit=audit)
+
+    _run(loop)
+
+    assert answers == [True]
+    again = [e for e in audit.events if e["event"] == "confirmation_asked_again"]
+    assert [e["reason"] for e in again] == ["untranscribed"]
+
+
+def test_a_plain_no_is_not_asked_about_again() -> None:
+    answers: list[bool | Declined] = []
+    speaker = Speaker()
+    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *ANSWER, *ANSWER)
+    loop = _loop(Agent(_answering(answers)), mic, speaker, answer=_saying("no"))
+
+    _run(loop)
+
+    assert answers == [Declined(NoReason.SAID_NO)]
+    assert _questions(speaker) == 1
 
 
 def _hushing_then_asking(loop: list[VoiceLoop], answers: list[bool | Declined]) -> Reply:
@@ -4404,7 +4530,8 @@ def test_a_question_that_cannot_be_played_is_a_no() -> None:
 def test_an_answer_transcribed_as_nothing_says_so() -> None:
     answers: list[bool | Declined] = []
 
-    _run(_loop(Agent(_answering(answers)), Mic(*REQUEST, *ANSWER), Speaker(), answer=_saying(" ")))
+    mic = Mic(*REQUEST, *ANSWER, *ANSWER)  # asked once more, and nothing again
+    _run(_loop(Agent(_answering(answers)), mic, Speaker(), answer=_saying(" ")))
 
     assert answers == [Declined(NoReason.UNTRANSCRIBED)]
 
