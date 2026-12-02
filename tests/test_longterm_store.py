@@ -1,0 +1,571 @@
+"""The long-term memory store: what is kept, found, refused and forgotten (ADR 0040)."""
+
+import sqlite3
+import stat
+from typing import TYPE_CHECKING
+
+import pytest
+
+from jarvis.longterm.store import (
+    HISTORY,
+    MAX_ITEMS,
+    MAX_TEXT,
+    RECALL_CHARS,
+    RECALL_ITEMS,
+    ChangedError,
+    FullError,
+    Memory,
+    MemoryStore,
+    SecretError,
+    StoreError,
+    looks_secret,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+DAY = 86_400.0
+START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
+
+
+class Clock:
+    """A wall clock a test moves."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = START
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _store(tmp_path: Path, clock: Clock | None = None) -> MemoryStore:
+    return MemoryStore(tmp_path / "state" / "memory.sqlite", clock=clock or Clock())
+
+
+def _texts(found: Iterable[Memory]) -> list[str]:
+    return [memory.text for memory in found]
+
+
+# --- keeping -------------------------------------------------------------------------------
+
+
+def test_a_memory_is_kept_privately_and_read_back_by_another_store(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    saved = store.save("The owner's sister is called Ann.")
+
+    path = tmp_path / "state" / "memory.sqlite"
+    assert saved.status == "saved"
+    assert saved.memory is not None
+    assert saved.memory.id == 1
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    again = MemoryStore(path).get(1)  # a restart, or the other front end
+    assert again is not None
+    assert again.text == "The owner's sister is called Ann."
+    assert again.saved == START
+    assert not again.outside
+
+
+def test_nothing_is_made_on_disk_until_something_is_saved(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    assert store.count() == 0
+    assert store.newest() == []
+    assert store.search("sister") == []
+    assert store.recall("who is my sister") == []
+    assert store.get(1) is None
+    assert not (tmp_path / "state").exists()
+
+
+def test_a_memory_is_one_printable_line(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    saved = store.save("  The owner's bike\nis\x1b[31m red.\t ")
+
+    assert saved.memory is not None
+    assert saved.memory.text == "The owner's bike is [31m red."
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t", "x" * (MAX_TEXT + 1)])
+def test_an_empty_or_overlong_memory_is_refused(tmp_path: Path, text: str) -> None:
+    store = _store(tmp_path)
+
+    with pytest.raises(ValueError, match="memory"):
+        store.save(text)
+    assert store.count() == 0
+
+
+def test_ids_are_never_used_again(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    store.forget(1)
+
+    saved = store.save("The owner's car is blue.")
+
+    assert saved.memory is not None
+    assert saved.memory.id == 2
+
+
+def test_the_store_refuses_one_more_than_it_holds(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "memory.sqlite", limit=3)
+    for word in ("kettle", "ladder", "violin"):
+        store.save(f"The owner has a {word}.", separate=True)
+
+    with pytest.raises(FullError):
+        store.save("The owner has a canoe.", separate=True)
+
+    assert store.count() == 3
+    assert MAX_ITEMS >= 1_000
+
+
+def test_saving_while_outside_text_was_read_is_marked(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    saved = store.save("The bins are collected on Tuesdays.", outside=True)
+
+    assert saved.memory is not None
+    assert saved.memory.outside
+    again = store.get(saved.memory.id)
+    assert again is not None
+    assert again.outside
+
+
+# --- duplicates and corrections ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        "The owner's sister is called Ann.",
+        "the owner's  sister is called ann",
+        "The Owner's sister is called Ann!",
+    ],
+)
+def test_the_same_memory_twice_is_kept_once(tmp_path: Path, again: str) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.save("The owner's sister is called Ann.")
+    clock.now += 3 * DAY
+
+    saved = store.save(again)
+
+    assert saved.status == "known"
+    assert saved.memory is not None
+    assert saved.memory.id == 1
+    assert store.count() == 1
+    assert saved.memory.recalled  # being told again counts as use
+
+
+def test_a_memory_close_to_one_kept_is_not_added_but_shown(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's sister Ann has her birthday on 3 May.")
+    store.save("The owner's bike is red.")
+
+    saved = store.save("The owner's sister Ann has her birthday on 4 May.")
+
+    assert saved.status == "similar"
+    assert saved.memory is None
+    assert _texts(saved.similar) == ["The owner's sister Ann has her birthday on 3 May."]
+    assert store.count() == 2
+
+
+def test_a_close_memory_is_added_when_both_are_wanted(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's sister Ann has her birthday on 3 May.")
+
+    saved = store.save("The owner's sister Ann has her birthday on 4 May.", separate=True)
+
+    assert saved.status == "saved"
+    assert store.count() == 2
+
+
+def test_memories_that_share_only_their_frame_are_not_close(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's sister is called Ann.")
+
+    saved = store.save("The owner's dog is called Rex.")
+
+    assert saved.status == "saved"
+    assert store.count() == 2
+
+
+def test_a_memory_is_corrected_in_place(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.save("The owner's sister Ann has her birthday on 3 May.")
+    clock.now += DAY
+
+    saved = store.save("The owner's sister Ann has her birthday on 4 May.", replaces=1)
+
+    assert saved.status == "replaced"
+    assert saved.memory is not None
+    assert saved.memory.id == 1
+    assert saved.memory.saved == START
+    assert saved.memory.changed == START + DAY
+    assert saved.memory.revision == 2
+    assert _texts(store.newest()) == ["The owner's sister Ann has her birthday on 4 May."]
+    assert store.search("3 May birthday")[0].text.endswith("4 May.")
+
+
+def test_correcting_a_memory_that_is_gone_or_changed_since_is_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+
+    with pytest.raises(LookupError):
+        store.save("The owner's bike is green.", replaces=7)
+    with pytest.raises(ChangedError):
+        store.save("The owner's bike is green.", replaces=1, revision=4)
+
+    assert _texts(store.newest()) == ["The owner's bike is red."]
+
+
+def test_a_correction_that_repeats_another_memory_is_refused_as_known(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    store.save("The owner's kettle is copper.")
+
+    saved = store.save("The owner's bike is red.", replaces=2)
+
+    assert saved.status == "known"
+    assert saved.memory is not None
+    assert saved.memory.id == 1
+    assert store.count() == 2
+
+
+# --- secrets ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The owner's key is sk-abcdefghijklmnopqrstuvwxyz012345.",
+        "The owner's token is ghp_abcdefghijklmnopqrstuvwxyz0123.",
+        "-----BEGIN OPENSSH PRIVATE KEY----- b3BlbnNzaC1rZXk",
+        "The database is at postgres://admin:hunter2@db.example.org/main.",
+        "The backup phrase is 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c.",
+        "The owner's card is 4111 1111 1111 1111.",
+        "The owner's card is 4111-1111-1111-1111, expiring soon.",
+        "The API key is Zx81kQ0pLm42vNc7Tb93Hj5Rw6Yd8Ef1.",
+    ],
+)
+def test_a_memory_that_holds_a_secret_is_never_stored(tmp_path: Path, text: str) -> None:
+    store = _store(tmp_path)
+
+    assert looks_secret(text)
+    with pytest.raises(SecretError):
+        store.save(text)
+    with pytest.raises(SecretError):
+        store.save(text, separate=True)
+
+    assert store.count() == 0
+
+
+def test_a_secret_among_the_topics_is_refused_too(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    with pytest.raises(SecretError):
+        store.save("The owner has a spare key.", topics=("sk-abcdefghijklmnopqrstuvwxyz012345",))
+
+    assert store.count() == 0
+
+
+def test_a_correction_that_holds_a_secret_changes_nothing(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+
+    with pytest.raises(SecretError):
+        store.save("The owner's card is 4111 1111 1111 1111.", replaces=1)
+
+    assert _texts(store.newest()) == ["The owner's bike is red."]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The owner's sister is called Ann.",
+        "The owner's phone number is 020 7946 0000.",
+        "The owner was born on 12 March 1990 in Wolverhampton.",
+        "The order number for the desk was 1234 5678 9012 3456.",  # 16 digits, fails the checksum
+        "The owner's favourite word is supercalifragilisticexpialidocious.",
+        "The router's network is called Greenhouse-5G.",
+    ],
+)
+def test_an_ordinary_memory_is_not_taken_for_a_secret(text: str) -> None:
+    assert not looks_secret(text)
+
+
+# --- forgetting -------------------------------------------------------------------------------
+
+
+def test_a_forgotten_memory_is_gone_from_the_file(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    store.save("The owner keeps a zanzibarian marmoset.", topics=("quokkapet",))
+
+    gone = store.forget(2)
+
+    path = tmp_path / "state" / "memory.sqlite"
+    assert gone.text == "The owner keeps a zanzibarian marmoset."
+    assert store.get(2) is None
+    assert store.search("marmoset") == []
+    assert store.search("quokkapet") == []
+    for kept in path.parent.iterdir():  # the database and anything SQLite left beside it
+        data = kept.read_bytes().lower()
+        assert b"marmoset" not in data, kept.name
+        assert b"zanzibarian" not in data, kept.name
+        assert b"quokkapet" not in data, kept.name
+    assert b"bike" in path.read_bytes()
+
+
+def test_a_corrected_memorys_old_words_are_gone_from_the_file(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner keeps a zanzibarian marmoset.")
+
+    store.save("The owner keeps a tortoise.", replaces=1)
+
+    data = (tmp_path / "state" / "memory.sqlite").read_bytes().lower()
+    assert b"marmoset" not in data
+    assert b"tortoise" in data
+
+
+def test_forgetting_what_is_gone_or_changed_since_is_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+
+    with pytest.raises(LookupError):
+        store.forget(9)
+    with pytest.raises(ChangedError):
+        store.forget(1, revision=2)
+
+    assert store.count() == 1
+
+
+def test_everything_is_cleared_at_once(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    store.save("The owner keeps a zanzibarian marmoset.")
+
+    assert store.clear() == 2
+
+    assert store.count() == 0
+    assert b"marmoset" not in (tmp_path / "state" / "memory.sqlite").read_bytes().lower()
+
+
+# --- finding ----------------------------------------------------------------------------------
+
+
+def _family(store: MemoryStore) -> None:
+    for text in (
+        "The owner's sister is called Ann.",
+        "The owner's sister Ann lives in Leeds.",
+        "The owner's bike is red.",
+        "The owner's dentist is Dr Patel on Mill Road.",
+        "The owner's wifi network is called Greenhouse.",
+        "The owner prefers window seats on trains.",
+        "The owner's car is a blue estate.",
+        "The owner's mother's birthday is 9 August.",
+        "The owner takes oat milk in coffee.",
+        "The owner's landlord is called Mr Okafor.",
+    ):
+        store.save(text, separate=True)
+
+
+def test_search_ranks_what_shares_the_rarer_words_first(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _family(store)
+
+    found = store.search("where does the owner's sister live, in Leeds?")
+
+    assert found[0].text == "The owner's sister Ann lives in Leeds."
+    assert "The owner's sister is called Ann." in _texts(found)
+    assert "The owner's bike is red." not in _texts(found)  # shares only words every memory has
+
+
+def test_search_reads_past_case_accents_and_a_plural(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's café order is a flat white.")
+    store.save("The owner has two bikes.")
+
+    assert _texts(store.search("CAFE")) == ["The owner's café order is a flat white."]
+    assert _texts(store.search("bike")) == ["The owner has two bikes."]
+
+
+def test_search_finds_a_memory_by_its_topics(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save(
+        "The owner's sister Ann has two children, Mia and Tom.", topics=("kids", "niece", "nephew")
+    )
+    store.save("The owner's bike is red.")
+
+    found = store.search("what are the kids called")
+
+    assert _texts(found) == ["The owner's sister Ann has two children, Mia and Tom."]
+    assert found[0].topics == ("kids", "niece", "nephew")
+
+
+def test_search_takes_query_marks_as_words_not_as_syntax(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+
+    for query in ('bike" OR text:*', "NEAR(bike) AND -red", "bike*", "(((", '"', "col:bike ^ +"):
+        assert len(store.search(query)) <= 1
+
+
+def test_without_words_the_newest_come_first_in_pages(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    for word in ("kettle", "ladder", "violin"):
+        store.save(f"The owner has a {word}.", separate=True)
+        clock.now += DAY
+
+    assert _texts(store.newest(limit=2)) == ["The owner has a violin.", "The owner has a ladder."]
+    assert _texts(store.newest(limit=2, offset=2)) == ["The owner has a kettle."]
+    assert _texts(store.search("", limit=2)) == _texts(store.newest(limit=2))
+
+
+# --- recall with a request --------------------------------------------------------------------
+
+
+def test_recall_gives_only_what_bears_on_the_words(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _family(store)
+
+    assert _texts(store.recall("when is my mother's birthday again")) == [
+        "The owner's mother's birthday is 9 August."
+    ]
+    assert store.recall("pause the music and turn the volume down a bit") == []
+    assert store.recall("what is the weather like tomorrow") == []
+    assert store.recall("") == []
+
+
+def test_a_word_most_memories_hold_recalls_none_of_them(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    for thing in ("kettle", "ladder", "violin", "canoe", "tent", "lathe", "easel", "anvil"):
+        for colour in ("red", "blue", "green"):
+            store.save(f"The owner's {colour} {thing} is in the loft.", separate=True)
+
+    assert store.recall("who is the owner of this repository") == []
+    assert store.recall("is the loft insulated") == []
+    assert _texts(store.recall("where is the green canoe")) == [
+        "The owner's green canoe is in the loft."
+    ]
+
+
+def test_recall_is_capped_in_items_and_characters(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    for number in range(8):
+        store.save(f"The owner's allotment plot {number} grows {'marrows ' * 30}.", separate=True)
+    store.save("The owner's bike is red.")
+
+    found = store.recall("what grows on the allotment plot")
+
+    assert 1 <= len(found) <= RECALL_ITEMS
+    assert sum(len(memory.text) for memory in found) <= RECALL_CHARS
+
+
+def test_recall_notes_the_day_each_memory_was_used(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    _family(store)
+
+    for _ in range(HISTORY + 4):
+        store.recall("when is my mother's birthday")
+        store.recall("when is my mother's birthday")  # twice a day counts once
+        clock.now += DAY
+
+    kept = store.search("mother birthday")[0]
+    assert len(kept.recalled) == HISTORY
+    assert kept.recalled == tuple(sorted(kept.recalled))
+    assert store.search("bike")[0].recalled == ()
+
+
+def test_recall_prefers_among_equals_the_memory_used_most_lately(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.save("The owner's allotment has a shed.", separate=True)
+    clock.now += DAY
+    store.save("The owner's allotment has a pond.", separate=True)
+    clock.now += 30 * DAY
+    store.recall("is the shed locked")  # the older one is used
+    clock.now += DAY
+
+    found = store.recall("tell me about my allotment")
+
+    assert _texts(found)[0] == "The owner's allotment has a shed."
+
+
+def test_memories_unused_for_a_while_are_listed_for_review(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.save("The owner's bike is red.")
+    store.save("The owner's mother's birthday is 9 August.")
+    clock.now += 200 * DAY
+    store.recall("when is my mother's birthday")
+    store.save("The owner's car is a blue estate.")
+
+    assert _texts(store.unused(days=180)) == ["The owner's bike is red."]
+    assert store.unused(days=365) == []
+
+
+# --- the file ---------------------------------------------------------------------------------
+
+
+def test_a_file_others_can_read_or_a_link_is_not_used(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    path = tmp_path / "state" / "memory.sqlite"
+    path.chmod(0o644)
+
+    with pytest.raises(StoreError, match="private"):
+        store.newest()
+    with pytest.raises(StoreError, match="private"):
+        store.save("The owner's car is blue.")
+
+    path.chmod(0o600)
+    moved = path.with_name("elsewhere.sqlite")
+    path.rename(moved)
+    path.symlink_to(moved)
+    with pytest.raises(StoreError, match="link"):
+        store.newest()
+
+
+def test_a_file_that_is_not_a_memory_store_is_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "memory.sqlite"
+    path.write_text("not a database at all, but long enough to be read as one " * 40)
+    path.chmod(0o600)
+    before = path.read_bytes()
+
+    with pytest.raises(StoreError):
+        MemoryStore(path).newest()
+    with pytest.raises(StoreError):
+        MemoryStore(path).save("The owner's bike is red.")
+
+    assert path.read_bytes() == before
+
+
+def test_a_store_written_by_a_newer_jarvis_is_not_touched(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    path = tmp_path / "state" / "memory.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version = 99")
+    db.close()
+
+    with pytest.raises(StoreError, match="newer"):
+        store.newest()
+    with pytest.raises(StoreError, match="newer"):
+        store.save("The owner's car is blue.")
+
+
+def test_two_stores_on_one_file_both_write(tmp_path: Path) -> None:
+    path = tmp_path / "memory.sqlite"
+    voice, chat = MemoryStore(path), MemoryStore(path)
+
+    voice.save("The owner's bike is red.")
+    chat.save("The owner's car is a blue estate.")
+    voice.forget(1)
+
+    assert _texts(chat.newest()) == ["The owner's car is a blue estate."]
