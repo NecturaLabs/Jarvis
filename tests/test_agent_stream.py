@@ -65,7 +65,6 @@ class Ear:
 
     def hooks(self) -> Hooks:
         return Hooks(
-            confirm=lambda _q: False,
             cancelled=lambda: self.cancelled,
             speak=self.speak,
             hush=self.hush,
@@ -282,7 +281,7 @@ def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() ->
     drafts: list[str] = []
     agent, _ = _agent(model, [])
 
-    hooks = Hooks(confirm=lambda _q: False, draft=drafts.append)  # a window: no `speak`
+    hooks = Hooks(draft=drafts.append)  # a window: no `speak`
     assert agent.handle("owls", hooks) == reply
 
     # The rest of the sentence reaches the window as the whole reply `handle` returns.
@@ -425,7 +424,7 @@ def test_without_a_speak_hook_the_model_is_not_streamed() -> None:
     model = ScriptedModel([_call("no_action", {"reply": "Hi."})])
     agent, _ = _agent(model, [])
 
-    assert agent.handle("hi", Hooks(confirm=lambda _q: False)) == "Hi."
+    assert agent.handle("hi", Hooks()) == "Hi."
     assert model.streamed == [False]
 
 
@@ -733,7 +732,7 @@ def _spoken_in_pieces(text: str, size: int, *, as_call: bool) -> tuple[list[str]
     """Feed a reply to a stream `size` characters at a time; return what was spoken as it came,
     what was left for the end, and the reply as it ends up."""
     heard: list[str] = []
-    hooks = Hooks(confirm=lambda _q: False, speak=heard.append)
+    hooks = Hooks(speak=heard.append)
     stream = agent_module._ReplyStream(  # pyright: ignore[reportPrivateUsage] - the stream under test
         heard.append, hooks, claims_allowed=99, reply_allowed=True, before_first=lambda: None
     )

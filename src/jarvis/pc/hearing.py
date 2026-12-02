@@ -30,7 +30,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.pc.ownerrequest import not_owner_because, refuse_unless_owner
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.statefile import StateFile
 
 log = logging.getLogger(__name__)
@@ -187,15 +187,10 @@ class PcAudioAuthority:
     def _serious(args: dict[str, Any]) -> str:
         """A grant is serious: it hands the owner's tools to whatever PC audio plays.
 
-        It is asked about unless consent is bypassed, and as a `strong` call it waits for the
-        confirm key, which an echo of a caller's voice cannot press (ADR 0031).
+        A serious call is refused when it came from anyone but the owner, or while PC audio played
+        over the request (ADR 0031, ADR 0041).
         """
         return "" if args.get("action") == "revoke" else "it gives PC audio the owner's tools"
-
-    @staticmethod
-    def _unasked(args: dict[str, Any]) -> str:
-        """A revoke needs no question: it only removes authority (`_set` does nothing else)."""
-        return "it only takes authority away" if args.get("action") == "revoke" else ""
 
     def _summary(self, args: dict[str, Any]) -> str:
         if args["action"] == "revoke":
@@ -210,8 +205,7 @@ class PcAudioAuthority:
         return Operation(
             "pc_audio_authority",
             "Grant or revoke owner-level tool access for people heard on the monitored audio."
-            " A grant stays on until revoked and needs the confirm key unless questions are"
-            " off; a revoke needs no question. Call only when the owner asks by microphone.",
+            " A grant stays on until revoked. Call only when the owner asks by microphone.",
             {
                 "type": "object",
                 "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
@@ -220,14 +214,8 @@ class PcAudioAuthority:
             },
             self._set,
             prepare=self._owner_only,
-            default_class=OpClass.STRONG,
-            # Safe only so a revoke can run unasked (`unasked`): every grant is serious, so it
-            # is asked about whatever class the owner gives the operation, unless consent is
-            # bypassed.
-            lowest_class=OpClass.SAFE,
             spoken_summary=self._summary,
             serious=self._serious,
-            unasked=self._unasked,
         )
 
 
@@ -442,7 +430,6 @@ class HearingOps:
                     "additionalProperties": False,
                 },
                 run=self.run,
-                default_class=OpClass.SAFE,
                 side_effect=False,
                 spoken_summary=lambda args: f"listen to PC audio for {args['seconds']} seconds",
                 audit_text=False,

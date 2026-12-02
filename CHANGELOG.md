@@ -1422,6 +1422,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   announcements and attached pictures likewise name `jarvis.chat.status` and `jarvis.chat.prompt` instead of
   `jarvis.chat.app`: `ChatApp` now stands on a chain of layer classes, one module each (#95).
 
+### Removed
+
+- Nothing asks before an action any more ([ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md),
+  owner): the spoken yes, the confirm key (`jarvis confirm`), `jarvis consent`, the chat's question panel
+  and the ACP permission request are gone, and so are the `confirm` and `strong` classes. A tool is on
+  (`safe`, as every tool ships) or off (`deny`). The config migration (schema 3) drops
+  `boundaries.bypass_consent`, `boundaries.bypass_floor`, `audio.confirm_window_s`, `audio.confirm_key_s`,
+  `audio.pc_audio_grant_s` and `audio.confirm_blocks_on_pc_speech`, and a class set to `confirm` or `strong`,
+  each with a note. Still refused: a switched-off tool, a side effect heard in PC audio without your grant,
+  a serious call heard in PC audio, made just after it played or made by a scheduled job, a shell command or a
+  stopped program after outside text came in, and every file, web and boundary check. Outside text stays
+  data, so an instruction in a page or file can now steer an action within those limits; the owner accepted
+  that. A paste is your own words at any length.
+
 ### Fixed
 
 - A true reply about something done in an earlier request ("I saved it in memory") was taken for a claim

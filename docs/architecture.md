@@ -51,7 +51,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, confirm, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
+| `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
 | `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
@@ -85,8 +85,8 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent.py` | `Agent`: one request into bounded model and tool calls, replies streamed, consent asked through `Hooks`. | Run a refused operation or more side effects than allowed. |
-| `confirmkey.py` | `ConfirmKey`: one `strong` action waiting for the key, bound to its hash. | Carry a press to another action; allow on timeout. |
+| `agent.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap (the refusal memory aside); count a call's own arguments. |
@@ -162,7 +162,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvis memory`: the owner lists, searches, corrects and forgets memories at the terminal. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, and what a request recalls (`MemoryOps.recall`). | Serve a request that is not the owner's own; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in one private SQLite file, found by shared words (ADR 0040). | Keep a secret; drop a memory unasked; load a model. |
+| `longterm/store.py` | `MemoryStore`: long-term memory in one private SQLite file, found by shared words (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session kept whole as JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
@@ -172,7 +172,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `acp.py` | `jarvis acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `askowner.py` | `ask_owner` and `Questions`: one open question (ADR 0026). | Answer a confirmation. |
+| `askowner.py` | `ask_owner` and `Questions`: one open question (ADR 0026). | Stand as permission for an action. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | `about_jarvis`: how Jarvis is set up. | Take a path from the model; change config. |
@@ -213,12 +213,12 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
 | `pc/processes.py` | `find_processes` and `stop_process`. | Stop by name or pattern. |
-| `pc/shell.py` | `pc_shell`, `strong`, in a limited user scope. | Run a serious command without the key. |
+| `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
 | `pc/background.py` | Commands `run_command` keeps running (a dev server): each recorded by its scope and process id, ended by that scope, and ended at once if it listens beyond this PC. | Stop anything but its own scope; leave a server reachable from the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
-| `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or without a yes. |
+| `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
 | `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
@@ -243,7 +243,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `CONFIRM`, `SPEAK` and `FOLLOW_UP`; the table of every transition and what triggers it is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of every transition and what triggers it is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 
@@ -269,7 +269,8 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
 
 - the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent.py`;
-- confirmation: `agent.py` and `voice.py`, with `is_yes` in `policy.py`;
+- the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
+  `agent.py`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py` with its secret masking, `redact.py`, and its local session transcript and WAV export, `archivezip.py` (`jarvis archive`);
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
@@ -281,7 +282,7 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
   which starts `wl-paste`.
 - the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
   your private data, `chat/archive.py`;
-- the chat window, which can turn `bypass_consent` on: `chat/app.py` and `chat/settings.py`.
-- the owner's questions and their answers, which must never stand for a yes: `askowner.py` and the notice path in `agent.py` (`Hooks.notices`).
+- the chat window, which can turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
+- the owner's questions and their answers, which must never stand as permission: `askowner.py` and the notice path in `agent.py` (`Hooks.notices`).
 
 Report a vulnerability as [SECURITY.md](../SECURITY.md) says.

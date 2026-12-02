@@ -39,7 +39,7 @@ from jarvis.pc.hearing import (
     PcHearing,
     saved_authority,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -60,12 +60,8 @@ class Clock:
         return self.now
 
 
-def _pressed(_question: str, _action: str) -> bool:
-    return True
-
-
 def _authority_agent(
-    tmp_path: Path, replies: list[Any], *, bypass: bool
+    tmp_path: Path, replies: list[Any]
 ) -> tuple[Agent, PcAudioAuthority, AuditLog]:
     audit = AuditLog(None)
     authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=Clock())
@@ -77,7 +73,6 @@ def _authority_agent(
         {},
         clock=Clock(),
         audio_authorized=authority.allows,
-        bypass_consent=bypass,
     )
     return agent, authority, audit
 
@@ -85,64 +80,22 @@ def _authority_agent(
 def test_with_consent_bypassed_a_grant_runs_without_the_key(tmp_path: Path) -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was waited for the key.
     grant = call("pc_audio_authority", {"action": "grant"})
-    agent, authority, _ = _authority_agent(tmp_path, [grant, say("Okay.")], bypass=True)
+    agent, authority, _ = _authority_agent(tmp_path, [grant, say("Okay.")])
 
-    agent.handle("Let Discord make requests", Hooks(confirm=_never_asked))
+    agent.handle("Let Discord make requests", Hooks())
 
     assert authority.allows(100)
 
 
-def _never_asked(question: str) -> bool:
-    raise AssertionError(f"asked: {question}")
-
-
-def test_a_grant_waits_for_the_confirm_key_while_consent_is_asked(tmp_path: Path) -> None:
-    """An echo of a caller's voice can say "yes", but cannot press the owner's key (ADR 0031)."""
-    grant = call("pc_audio_authority", {"action": "grant"})
+def test_a_revoke_runs_without_any_question(tmp_path: Path) -> None:
     agent, authority, audit = _authority_agent(
-        tmp_path,
-        [grant, say("Not now."), grant, say("Not now."), grant, say("Okay.")],
-        bypass=False,
-    )
-    spoken: list[str] = []
-    asked: list[tuple[str, str]] = []
-
-    def yes(question: str) -> bool:
-        spoken.append(question)
-        return True
-
-    def declined(question: str, action: str) -> bool:
-        asked.append((question, action))
-        return False
-
-    agent.handle("Let Discord make requests", Hooks(confirm=yes))  # no key here: refused
-    agent.handle("Let Discord make requests", Hooks(confirm=yes, confirm_key=declined))
-    assert not authority.allows(100)
-    assert spoken == []
-    assert len(asked) == 1
-    assert "let anyone heard through" in asked[0][0]
-
-    agent.handle("Let Discord make requests", Hooks(confirm=yes, confirm_key=_pressed))
-    assert authority.allows(100)
-    assert spoken == []
-    call_event = [e for e in audit.events if e["event"] == "tool_call"][-1]
-    assert call_event["verdict"] == "strong"
-    assert "consent" not in call_event
-
-
-@pytest.mark.parametrize("bypass", [True, False])
-def test_a_revoke_runs_without_any_question(tmp_path: Path, bypass: bool) -> None:
-    agent, authority, audit = _authority_agent(
-        tmp_path, [call("pc_audio_authority", {"action": "revoke"}), say("Done.")], bypass=bypass
+        tmp_path, [call("pc_audio_authority", {"action": "revoke"}), say("Done.")]
     )
     with request_scope(foreign=False, words="Let them in"):
         authority.operation().run({"action": "grant"})
     assert authority.allows(100)
 
-    def never(*_args: object) -> bool:
-        raise AssertionError("a revoke was asked about")
-
-    agent.handle("Take their access back", Hooks(confirm=never, confirm_key=never))
+    agent.handle("Take their access back", Hooks())
 
     assert not authority.allows(100)
     assert not [e for e in audit.events if e["event"] == "confirmation"]
@@ -162,7 +115,7 @@ def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None
         clock=clock,
         audio_authorized=authority.allows,
     )
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
 
     agent.handle("Grant audio authority", hooks, scheduled=True)
     agent.handle("Grant audio authority", hooks, Origin.PC_AUDIO)
@@ -172,7 +125,7 @@ def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None
     assert not [e for e in audit.events if e["event"] == "pc_audio_authority"]
 
     agent.forget()
-    agent.handle("Grant audio authority", Hooks(confirm=lambda _q: False, confirm_key=_pressed))
+    agent.handle("Grant audio authority", Hooks())
 
     assert authority.allows(100)
     assert not authority.allows(99)
@@ -198,7 +151,7 @@ def test_outside_text_only_remembered_from_earlier_does_not_refuse_a_grant(
         clock=clock,
         audio_authorized=authority.allows,
     )
-    hooks = Hooks(confirm=lambda _q: True, confirm_key=_pressed)
+    hooks = Hooks()
 
     agent.handle("Grant audio authority", hooks, steered_by=(Origin.WEB.value,))
     assert not authority.allows(100)  # outside text came in with this very request
@@ -244,7 +197,6 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
         "Pause a fixture player.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         run,
-        default_class=OpClass.SAFE,
     )
     model = ScriptedModel([call("spotify_pause"), say("Okay.")] * 3)
     agent = Agent(
@@ -258,11 +210,9 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
     )
     clock.now = 101
 
-    agent.handle("Open it", Hooks(confirm=lambda _: False, pc_audio_at=99), Origin.PC_AUDIO)
-    agent.handle("Open it", Hooks(confirm=lambda _: False, pc_audio_at=101), Origin.PC_AUDIO)
-    agent.handle(
-        "Open it", Hooks(confirm=lambda _: False, pc_audio_at=101), Origin.PC_AUDIO, scheduled=True
-    )
+    agent.handle("Open it", Hooks(pc_audio_at=99), Origin.PC_AUDIO)
+    agent.handle("Open it", Hooks(pc_audio_at=101), Origin.PC_AUDIO)
+    agent.handle("Open it", Hooks(pc_audio_at=101), Origin.PC_AUDIO, scheduled=True)
 
     (request,) = requests
     assert request.may_act_for_owner
@@ -293,7 +243,6 @@ def test_delegated_audio_runs_a_strong_tool_without_the_key_with_consent_bypasse
         "Stop a fixture process.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         lambda _args: runs.append(True) or Result("Done.", acted=True),
-        default_class=OpClass.STRONG,
     )
     agent = Agent(
         ScriptedModel([call("stop_process"), say("Okay.")] * 2),
@@ -302,11 +251,8 @@ def test_delegated_audio_runs_a_strong_tool_without_the_key_with_consent_bypasse
         audit,
         {},
         audio_authorized=authority.allows,
-        bypass_consent=True,
     )
-    agent.handle(
-        "Stop the fixture", Hooks(confirm=lambda _: False, pc_audio_at=100), Origin.PC_AUDIO
-    )
+    agent.handle("Stop the fixture", Hooks(pc_audio_at=100), Origin.PC_AUDIO)
     assert runs == [True]
 
 
@@ -324,7 +270,6 @@ def test_a_serious_action_heard_in_pc_audio_is_refused_even_with_audio_authority
         "Restart a fixture.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         lambda _args: runs.append(True) or Result("Done.", acted=True),
-        default_class=OpClass.CONFIRM,
         serious=lambda _args: "it restarts",
     )
     agent = Agent(
@@ -334,12 +279,11 @@ def test_a_serious_action_heard_in_pc_audio_is_refused_even_with_audio_authority
         audit,
         {},
         audio_authorized=authority.allows,
-        bypass_consent=True,
     )
 
     agent.handle(
         "Restart it",
-        Hooks(confirm=lambda _: True, confirm_key=lambda _q, _h: True, pc_audio_at=100),
+        Hooks(pc_audio_at=100),
         Origin.PC_AUDIO,
     )
 
@@ -535,10 +479,8 @@ def test_the_operation_is_a_safe_read_whose_text_the_audit_keeps_only_as_a_diges
     op = _op(PcHearing(0))
 
     assert op.name == "pc_audio_listen"
-    assert op.default_class is OpClass.SAFE
     assert not op.side_effect
     assert not op.audit_text
-    assert not op.outbound
     assert [s["function"]["name"] for s in Registry([op]).tool_schemas()] == ["pc_audio_listen"]
 
 
@@ -661,14 +603,14 @@ def test_the_agent_hands_a_scheduled_request_and_its_stop_to_the_operations() ->
         seen.append(current_request())
         return Result("probed")
 
-    probe_op = Operation("probe", "probe", {"type": "object"}, probe, OpClass.SAFE)
+    probe_op = Operation("probe", "probe", {"type": "object"}, probe)
     call = {"id": "c1", "type": "function", "function": {"name": "probe", "arguments": "{}"}}
     asks = {"role": "assistant", "content": "", "tool_calls": [call]}
     done = {"role": "assistant", "content": "Done."}
     model = ScriptedModel([asks, done, asks, done])
     agent = Agent(model, Registry([probe_op, no_action_operation()]), "system", AuditLog(None), {})
     stop = threading.Event()
-    hooks = Hooks(confirm=lambda _q: False, cancelled=stop.is_set)
+    hooks = Hooks(cancelled=stop.is_set)
 
     agent.handle("probe it", hooks, scheduled=True)
     agent.handle("probe it", hooks)

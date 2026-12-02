@@ -16,7 +16,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin, Verdict, decide, effective_class
+from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, decide
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -109,46 +109,6 @@ def test_a_change_after_outside_text_is_serious(tmp_path: Path, name: str) -> No
         request.saw("web")
         assert "outside text" in op.serious({})
     assert op.serious({})  # outside any request: never unasked
-
-
-def test_a_new_fact_needs_no_question_but_a_correction_does(tmp_path: Path) -> None:
-    ops, _store = _ops(tmp_path)
-    op = _op(ops, "memory_save")
-    assert op.asks is not None
-    assert op.unasked is None  # nothing lowers a call: a new fact is `safe` as shipped
-    new = op.asks({"text": "The owner's bike is red."})
-    correction = op.asks({"text": "The owner's bike is green.", "replaces": 1})
-
-    assert not new
-    assert correction == "it replaces a kept memory"
-    assert decide(op, op.name, {}, untrusted_in_context=False, asks=new).verdict is Verdict.RUN
-    asked = decide(op, op.name, {}, untrusted_in_context=False, asks=correction)
-    assert asked.verdict is Verdict.CONFIRM
-    # Outside text in the conversation puts even a new fact behind a yes.
-    assert decide(op, op.name, {}, untrusted_in_context=True, asks=new).verdict is Verdict.CONFIRM
-
-
-@pytest.mark.parametrize("name", ["memory_save", "memory_forget"])
-def test_the_owner_cannot_set_a_correction_or_a_deletion_to_run_unasked(
-    tmp_path: Path, name: str
-) -> None:
-    ops, _store = _ops(tmp_path)
-    op = _op(ops, name)
-    args = {"text": "The owner's bike is green.", "replaces": 1} if op.asks else {"id": 1}
-    asks = op.asks(args) if op.asks else ""
-
-    decision = decide(op, op.name, {name: "safe"}, untrusted_in_context=False, asks=asks)
-
-    assert decision.verdict is Verdict.CONFIRM
-
-
-def test_forgetting_is_confirm_and_never_lower(tmp_path: Path) -> None:
-    ops, _store = _ops(tmp_path)
-    op = _op(ops, "memory_forget")
-
-    assert op.default_class is OpClass.CONFIRM
-    assert op.lowest_class is OpClass.CONFIRM
-    assert effective_class(op, {"memory_forget": "safe"}) is OpClass.CONFIRM
 
 
 def test_a_correction_is_bound_to_the_text_it_replaces(tmp_path: Path) -> None:
@@ -551,7 +511,7 @@ def test_search_is_a_pure_read(tmp_path: Path) -> None:
     op = _op(ops, "memory_search")
 
     assert not op.side_effect
-    assert decide(op, op.name, {}, untrusted_in_context=True).verdict is Verdict.RUN
+    assert decide(op, op.name, {}).verdict is Verdict.RUN
 
 
 @pytest.mark.parametrize("args", [{"query": "x" * 201}, {"page": 0}, {"page": 251}, {"id": 1}])
@@ -571,8 +531,6 @@ def test_forgetting_asks_about_the_exact_text_and_deletes_it(tmp_path: Path) -> 
     store.save("The owner's sister is called Ann.")
     op = _op(ops, "memory_forget")
     assert op.prepare is not None
-    assert op.default_class is OpClass.CONFIRM
-
     with request_scope(foreign=False):
         bound = op.prepare(validate_args(op, {"id": 1}))
         question = op.spoken_summary(bound)

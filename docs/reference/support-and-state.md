@@ -48,7 +48,7 @@ Threads in the `jarvis run` process:
 
 | Thread | Does |
 |---|---|
-| Main | `VoiceLoop.run`: mic frames, wake, capture, transcribe, agent, speech, confirmation. One request at a time. |
+| Main | `VoiceLoop.run`: mic frames, wake, capture, transcribe, agent, speech. One request at a time. |
 | `jarvis-capture-read` | `Microphone._read`: moves `pw-record` output into a bounded queue. The microphone and each PC-audio capture have their own. |
 | `jarvis-pc-audio-mix` | Reads one app stream's recorder for `AppAudio`, which mixes them; one per recorder. |
 | `jarvis-pw-graph` | `GraphWatch`: follows `pw-dump --monitor`. |
@@ -154,10 +154,9 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `AuditLog._lock` (`audit.py`) | This process's writes to the log and the list of watchers; watchers are called after it is released. |
 | `Transcript._lock` (`transcript.py`) | Appending a record to the session's file, or to memory. |
 | `ChatArchive._lock` (`chat/archive.py`) | The archive: the current conversation, its unwritten events and its files. |
-| `ChatApp._lock` (`chat/app.py`) | The running request, the queued ones, the open yes-or-no question and whether the window is closing. |
+| `ChatApp._lock` (`chat/app.py`) | The running request, the queued ones and whether the window is closing. |
 | `TodoList._lock` (`todos.py`) | The items and the listeners, which are called outside it. |
-| `Questions._lock` (`askowner.py`) | The open question, its view and its held countdown. |
-| `ConfirmKey._lock` (`confirmkey.py`) | The one action waiting for the key. |
+| `Questions._lock` (`askowner.py`) | The open question and its view. |
 | `ActionRate._lock` (`ratelimit.py`) | This process's count of recent actions and its turn at the shared file. |
 | `Answering._own` (`modes.py`) | This process's mark that a request is being answered: its file, depth and whether it is held. |
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
@@ -203,8 +202,6 @@ Where one lock is held while another is taken; take them in this order.
 | `Controls._model_turn` | `_Loads._lock`, `Answering._own`, `Agent._answering` only without waiting, and `AuditLog._lock` (the `prompt_primed` record of `prime` and `prime_if_changed`) | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
 | `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
-| `Controls._applying` | `AuditLog._lock` | `Controls.apply` |
-| `ConfirmKey._lock` | `AuditLog._lock` | `ConfirmKey.arm`, `press` |
 | `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
 | `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock` | `VoiceLoop._hold_for_request` |
 | `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
@@ -224,7 +221,7 @@ holds; in `jarvis acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcript
 
 `jarvis run` (voice) and `jarvis chat` are two processes, each with its own agent, memory, registry and
 limits (`[agent]` and `[chat]`, `[coding.voice]` and `[coding.chat]`); the Spotify login, the boundaries
-(`boundaries.classes`, `bypass_consent`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
+(`boundaries.classes`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
 and the model are shared on purpose. They cooperate in three ways and never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every

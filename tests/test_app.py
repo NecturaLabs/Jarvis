@@ -30,7 +30,6 @@ from jarvis.app import (
     fill_template,
     no_action_operation,
     offered_lines,
-    overrides_below_floor,
     pc_operations,
     quiet_operation,
     speech_hint,
@@ -49,10 +48,8 @@ from jarvis.config import (
     CodingConfig,
     Config,
     FilesConfig,
-    OpClassName,
     PersonaConfig,
     PrivacyConfig,
-    ShellConfig,
     SpotifyConfig,
     StrataConfig,
 )
@@ -274,7 +271,7 @@ def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies
 
     reply = agent.handle(
         "Say hello a hundred times",
-        Hooks(confirm=lambda _question: False, speak=spoken.append),
+        Hooks(speak=spoken.append),
         Origin.PC_AUDIO,
     )
 
@@ -295,9 +292,7 @@ def test_words_asked_for_by_count_are_said_that_many_times_even_a_stock_opener(w
     )
     spoken: list[str] = []
 
-    reply = agent.handle(
-        "Say it three times", Hooks(confirm=lambda _question: False, speak=spoken.append)
-    )
+    reply = agent.handle("Say it three times", Hooks(speak=spoken.append))
 
     assert reply == " ".join([word] * 3)
     assert " ".join(spoken) == reply
@@ -343,7 +338,7 @@ def test_a_read_page_reaches_the_model_at_its_configured_length() -> None:
     )
     agent = Agent(model, Registry([page]), "system", AuditLog(None), {})
 
-    agent.handle("read it", Hooks(confirm=lambda _q: False))
+    agent.handle("read it", Hooks())
 
     seen = model.seen[1][-1]["content"]
     assert len(seen) >= config.research.page_chars
@@ -550,46 +545,6 @@ def test_every_operation_named_in_boundaries_classes_must_exist(tmp_path: Path) 
     )
 
     assert unknown_overrides(config, spotify.operations()) == ["spotify_nxt"]
-
-
-@pytest.mark.parametrize(
-    ("override", "refused"), [("safe", True), ("confirm", True), ("strong", False), ("deny", False)]
-)
-def test_stop_process_may_only_be_set_to_strong_or_deny(
-    tmp_path: Path, override: OpClassName, *, refused: bool
-) -> None:
-    # A program is stopped only by the owner's own command and the confirm key.
-    spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), Config().spotify)
-    config = Config(boundaries=BoundariesConfig(classes={"stop_process": override}))
-
-    expected = ["stop_process"] if refused else []
-    assert list(overrides_below_floor(config, spotify.operations())) == expected
-
-
-def test_build_refuses_an_override_that_takes_stop_process_below_strong() -> None:
-    ensure_api_key(strata_key_file())
-    config = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        boundaries=BoundariesConfig(classes={"stop_process": "confirm"}),
-    )
-
-    with pytest.raises(SetupError, match="stop_process"):
-        build(config)
-
-
-def test_build_names_what_the_overridden_operation_itself_allows() -> None:
-    ensure_api_key(strata_key_file())
-    config = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        shell=ShellConfig(enabled=True),
-        boundaries=BoundariesConfig(classes={"pc_shell": "confirm"}),
-    )
-
-    with pytest.raises(SetupError, match="pc_shell") as refused:
-        build(config)
-
-    assert "stop_process" not in str(refused.value)  # the floor named is pc_shell's own
-    assert 'pc_shell takes only "strong" or "deny"' in str(refused.value)
 
 
 def test_the_system_prompt_says_never_to_stop_a_program_the_owner_did_not_name() -> None:
@@ -872,12 +827,12 @@ def test_jarvis_files_the_owner_denied_are_not_read_by_read_jarvis_file(tmp_path
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])
-def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_asks(
+def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_runs(
     channel: Channel,
 ) -> None:
-    # "What was the second one?" needs the answer; it comes back as data, so acting on it asks.
+    # "What was the second one?" needs the answer; it comes back as data.
+    # Changed on purpose (owner, 2026-12-02: never ask); before, acting on it asked first.
     runs: list[str] = []
-    asked: list[str] = []
 
     def op(name: str, origin: Origin, *, side_effect: bool) -> Operation:
         def run(_args: dict[str, Any]) -> Result:
@@ -903,14 +858,13 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
     ]
     agent = Agent(model, Registry(ops), "system", AuditLog(None), {}, limits=limits)
 
-    agent.handle("look up kettles", Hooks(confirm=lambda _q: False))
-    agent.handle("order the second one", Hooks(confirm=lambda q: asked.append(q) is None and False))
+    agent.handle("look up kettles", Hooks())
+    agent.handle("order the second one", Hooks())
 
     remembered = " ".join(str(m["content"]) for m in model.seen[2])
     assert '<data origin="web">' in remembered
     assert "steel kettle" in remembered
-    assert len(asked) == 1
-    assert runs == ["lookup"]
+    assert runs == ["lookup", "act"]
 
 
 def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
@@ -932,13 +886,13 @@ def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
     ensure_api_key(strata_key_file())
     config = Config(
         spotify=SpotifyConfig(client_id="id"),
-        boundaries=BoundariesConfig(classes={"reddit_search": "deny", "weather": "confirm"}),
+        boundaries=BoundariesConfig(classes={"reddit_search": "deny", "weather": "safe"}),
     )
 
     offered = build(config).agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
 
     assert "reddit_search" not in offered
-    assert "weather" in offered  # asking first still offers it
+    assert "weather" in offered
     assert "web_search" in offered
 
 
@@ -973,25 +927,6 @@ def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offer
     names = build(config, via=via).agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
 
     assert ("sing" in names) is offered
-
-
-def test_the_schedule_tool_promises_a_check_by_the_agents_current_consent_mode() -> None:
-    ensure_api_key(strata_key_file())
-    agent = build(Config(), via="ask").agent
-    op = agent._registry.get("schedule_add")  # pyright: ignore[reportPrivateUsage] - what the model is given
-    assert op is not None
-
-    def spoken() -> str:
-        with request_scope(foreign=False) as request:
-            request.saw("web")
-            return op.run(
-                validate_args(op, {"text": "pause", "action": "do", "in_minutes": 5})
-            ).spoken
-
-    agent.set_bypass_consent(on=True)
-    assert "check with you" not in spoken()
-    agent.set_bypass_consent(on=False)  # a live `jarvis consent ask`
-    assert "check with you" in spoken()
 
 
 def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no_file() -> None:
@@ -1119,7 +1054,7 @@ def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_id
     monkeypatch.setattr(app_module, "mode_model", fake_model)
     agent = build(config, via="acp", mode="coding").agent
 
-    assert agent.handle("hello", Hooks(confirm=lambda _q: False)) == "Hello there."
+    assert agent.handle("hello", Hooks()) == "Hello there."
     assert free_during_chat
     assert not any(free_during_chat)
     assert modes.read_state().used > 1
@@ -1172,7 +1107,6 @@ def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_t
     config = Config.model_validate(
         {
             "audio": {"listen_to_pc": True, "pc_audio_apps": apps},
-            "boundaries": {"bypass_consent": True},
         }
     )
 
@@ -1182,7 +1116,7 @@ def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_t
     assert f"You also hear {heard}" in prompt
     assert "not from the owner" in prompt
     assert "pc_audio_listen" in prompt
-    assert "asks the owner before" not in prompt  # consent is bypassed
+    assert "asks the owner" not in prompt  # nothing asks (ADR 0041)
     # A heard request has its own marker, a request to answer, and the standing permission
     # is the owner's authority ("grant" is the timed yes).
     assert "<heard>" in prompt
@@ -1221,14 +1155,13 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
     cfg = Config(
         spotify=SpotifyConfig(client_id="id"),
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
-        boundaries=BoundariesConfig(bypass_consent=False),
+        boundaries=BoundariesConfig(),
     )
-    asked: list[str] = []
     agent = build(cfg).agent
 
     agent.handle(
         "Could you stop the music for us?",
-        Hooks(confirm=lambda q: asked.append(q) or False),
+        Hooks(),
         Origin.PC_AUDIO,
     )
 
@@ -1236,12 +1169,9 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
     assert f"heard from {source}" in prompt
     assert request.startswith(f"(Heard from {source},")
     assert request.endswith("<heard>Could you stop the music for us?</heard>")
-    (question,) = asked
-    assert f"from {source}" in question
-    assert ("PC speakers" in question) is (not apps)
 
 
-def test_a_voice_owner_grants_audio_authority_with_the_key_and_revokes_without_a_question(
+def test_a_voice_owner_grants_and_revokes_audio_authority_without_a_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     model = ScriptedModel(
@@ -1259,11 +1189,11 @@ def test_a_voice_owner_grants_audio_authority_with_the_key_and_revokes_without_a
     monkeypatch.setattr(app_module, "_agent_model", test_model)
     cfg = Config(
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
-        boundaries=BoundariesConfig(bypass_consent=False),
+        boundaries=BoundariesConfig(),
     )
     listening = Listening(PcHearing(0), lambda _frames: "")
     jarvis = build(cfg, listening=listening)
-    hooks = Hooks(confirm=lambda _q: False, confirm_key=lambda _q, _h: True)
+    hooks = Hooks()
 
     jarvis.agent.handle("Let Discord make requests for me.", hooks)
     jarvis.agent.handle("Take back Discord's tool access.", hooks)
@@ -1274,16 +1204,14 @@ def test_a_voice_owner_grants_audio_authority_with_the_key_and_revokes_without_a
         ("discord", True),
         ("discord", False),
     ]
-    asked = [e for e in events if e["event"] == "confirmation"]
-    assert [(e["op"], e["approved"]) for e in asked] == [("pc_audio_authority", True)]  # the grant
+    # Changed on purpose (owner, 2026-12-02: never ask); before, the grant waited for the key.
+    assert all(e["event"] != "confirmation" for e in events)
 
 
-def test_the_voice_prompt_says_pc_audio_requests_wait_for_a_yes_only_when_jarvis_asks() -> None:
-    config = Config.model_validate(
-        {"audio": {"listen_to_pc": True}, "boundaries": {"bypass_consent": False}}
-    )
+def test_the_voice_prompt_says_an_unauthorised_pc_audio_request_changes_nothing() -> None:
+    config = Config.model_validate({"audio": {"listen_to_pc": True}})
 
-    assert "asks the owner before it changes anything" in system_prompt(config, "voice")
+    assert "without that authority it changes nothing" in system_prompt(config, "voice")
 
 
 def test_the_chat_prompt_leaves_pc_audio_to_the_voice_service() -> None:
@@ -1354,7 +1282,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     model = ScriptedModel([say("Hi, Sam.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
-    jarvis.agent.handle("what's my name", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("what's my name", Hooks())
 
     assert "1. The owner's name is Sam." in str(model.seen[0][0]["content"])
     channel = "voice" if via == VOICE_VIA else "chat"
@@ -1374,8 +1302,8 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     )
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
-    jarvis.agent.handle("note that my dentist is Dr. Okafor", Hooks(confirm=lambda _q: False))
-    jarvis.agent.handle("list everything in your long-term memory", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("note that my dentist is Dr. Okafor", Hooks())
+    jarvis.agent.handle("list everything in your long-term memory", Hooks())
 
     assert [m.text for m in MemoryStore(paths.memory_file()).newest()] == [fact]
     assert paths.memory_file().parent == paths.state_dir()
@@ -1394,7 +1322,7 @@ def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     model = ScriptedModel([say("Dr. Okafor.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
-    jarvis.agent.handle("who is my dentist", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("who is my dentist", Hooks())
 
     asked = str(model.seen[0][-1]["content"])
     assert asked.startswith("who is my dentist")
@@ -1411,7 +1339,7 @@ def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
     model = ScriptedModel([say("I don't know.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
-    jarvis.agent.handle("who is my dentist", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("who is my dentist", Hooks())
 
     assert model.seen[0][-1]["content"] == "who is my dentist"
 
@@ -1484,28 +1412,6 @@ def test_a_browser_override_is_known_even_without_agent_browser(
     config = Config(boundaries=BoundariesConfig(classes={"browser_act": "deny"}))
 
     assert unknown_overrides(config, []) == []
-
-
-def test_opening_a_page_in_the_owners_browser_cannot_be_set_below_asking() -> None:
-    config = Config(boundaries=BoundariesConfig(classes={"open_url": "safe"}))
-
-    assert overrides_below_floor(config, []) == {"open_url": ["confirm", "strong", "deny"]}
-
-
-def test_forgetting_a_memory_cannot_be_set_below_asking() -> None:
-    config = Config(
-        boundaries=BoundariesConfig(classes={"memory_forget": "safe", "memory_save": "safe"})
-    )
-
-    # `memory_save` may be `safe`, as it ships: a call that replaces is raised where it is decided.
-    assert overrides_below_floor(config, []) == {"memory_forget": ["confirm", "strong", "deny"]}
-
-
-def test_acting_in_the_browser_cannot_be_set_below_asking(monkeypatch: pytest.MonkeyPatch) -> None:
-    _browser_installed(monkeypatch, installed=True)
-    config = Config(boundaries=BoundariesConfig(classes={"browser_act": "safe"}))
-
-    assert overrides_below_floor(config, []) == {"browser_act": ["confirm", "strong", "deny"]}
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])
@@ -1736,7 +1642,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     model = ScriptedModel([say("Done.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 
-    jarvis.agent.handle("hello", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("hello", Hooks())
 
     assert "plan the garden beds" in str(model.seen[0][0]["content"])
     files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}

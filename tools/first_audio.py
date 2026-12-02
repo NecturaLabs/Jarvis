@@ -106,7 +106,7 @@ def time_request(agent: Agent, text: str, clock: Callable[[], float], audit: Aud
     def speak(_sentence: str) -> None:
         handed.append(clock() - started)
 
-    reply = agent.handle(text, Hooks(confirm=lambda _question: False, speak=speak))
+    reply = agent.handle(text, Hooks(speak=speak))
     return Sample(
         text, handed[0] if handed else None, clock() - started, len(handed), _failure(reply, audit)
     )

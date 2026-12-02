@@ -42,8 +42,50 @@ def _keep_consent_bypass(raw: Table) -> list[str]:
     return ["boundaries.bypass_consent = true written, as the old default had it"]
 
 
+_ASKING_KEYS = {
+    "boundaries": ("bypass_consent", "bypass_floor"),
+    "audio": (
+        "confirm_window_s",
+        "confirm_key_s",
+        "pc_audio_grant_s",
+        "confirm_blocks_on_pc_speech",
+    ),
+}
+_ASKING_CLASSES = frozenset({"confirm", "strong"})
+
+
+def _drop_asking(raw: Table) -> list[str]:
+    """Take a file from 2 to 3: nothing asks before acting any more (ADR 0041).
+
+    The settings of the question and the confirm key go, and a tool the owner set to ask first
+    (`confirm`) or to wait for the key (`strong`) goes back to on, its shipped class: what it
+    asked about now just runs. A tool set to `deny` stays off.
+    """
+    notes: list[str] = []
+    for section, keys in _ASKING_KEYS.items():
+        table = raw.get(section)
+        if not isinstance(table, MutableMapping):
+            continue
+        for key in keys:
+            if key in table:
+                del cast("Table", table)[key]
+                notes.append(f"{section}.{key} removed: nothing asks before acting any more")
+    boundaries = raw.get("boundaries")
+    classes = (
+        cast("Table", boundaries).get("classes") if isinstance(boundaries, MutableMapping) else None
+    )
+    if isinstance(classes, MutableMapping):
+        table = cast("Table", classes)
+        asking = [name for name, cls in table.items() if cls in _ASKING_CLASSES]
+        notes.extend(
+            f'boundaries.classes.{name} = "{table.pop(name)}" removed: it runs now'
+            for name in asking
+        )
+    return notes
+
+
 # STEPS[n] takes a file at schema_version n + 1 to n + 2.
-STEPS: tuple[Step, ...] = (_keep_consent_bypass,)
+STEPS: tuple[Step, ...] = (_keep_consent_bypass, _drop_asking)
 SCHEMA_VERSION = len(STEPS) + 1
 FIRST_VERSION = 1  # every release wrote schema_version; a file without it was written by hand
 

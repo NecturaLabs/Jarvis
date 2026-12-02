@@ -1,11 +1,11 @@
-"""The settings commands: `jarvis consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`."""
+"""The settings commands: `jarvis speed`, `voice`, `tools`, `pc-audio` and `wake`."""
 
 import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import config, control, paths, voices
+from jarvis import config, paths, voices
 from jarvis.app import spotify_operations
 from jarvis.audit import AuditLog
 from jarvis.cli.common import WAKE_DIR, WAKE_SUFFIX, load_config
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 def pc_audio_summary(audio: config.AudioConfig) -> str:
-    """Return one line on PC audio: on or off, which apps, and how long a yes lasts."""
+    """Return one line on PC audio: on or off, which apps, and whether callers have authority."""
     try:
         granted = saved_authority(audio, paths.audio_authority_file())
     except OSError, ValueError, RecursionError:
@@ -30,51 +30,8 @@ def pc_audio_summary(audio: config.AudioConfig) -> str:
         return "off (authority on, for when listening is on)" if granted else "off"
     apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
     if granted:
-        return f"on ({apps}; authority on: no yes needed until it is turned off)"
-    return f"on ({apps}; a yes lasts {audio.pc_audio_grant_s / 60:g} min)"
-
-
-def _apply_or_restart(setting: str) -> bool:
-    """Have a running voice service take the saved `setting`; restart it when it cannot.
-
-    The service applies it in place when it can (`_live_settings`), and then nothing restarts. With
-    no answer, an error or `applied: false` (an older service, a setting it takes only at start)
-    the restart is today's: `restart_if_running`, which does nothing when the service is stopped.
-    A service whose socket is not up yet may have read the config before the change, so it too is
-    restarted. Return False when a restart was needed and failed.
-    """
-    reply = control.apply(setting)
-    if reply is not None and reply.get("ok") is True and reply.get("applied") is True:
-        return True
-    return restart_if_running()
-
-
-CONSENT_SAID = {
-    True: "consent: bypassed (Jarvis never asks, a serious action such as a restart or a "
-    "dangerous command included; `deny` still refuses)",
-    False: "consent: asks (a risky action, or one after outside text, needs your yes)",
-}
-
-
-def cmd_consent(args: argparse.Namespace) -> int:
-    """Show or set whether Jarvis asks for a yes before acting."""
-    cfg = load_config()
-    if args.mode is not None:
-        bypass = args.mode == "bypass"
-        before = cfg
-        cfg = cfg.model_copy(
-            update={"boundaries": cfg.boundaries.model_copy(update={"bypass_consent": bypass})}
-        )
-        config.save(cfg, base=before)
-        AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
-            "consent_changed", bypass_consent=bypass
-        )
-        # Applied in place when the service can; it says why on its own when a restart fails.
-        restarted = _apply_or_restart("boundaries.bypass_consent")
-        print(CONSENT_SAID[cfg.boundaries.bypass_consent])
-        return 0 if restarted else 1
-    print(CONSENT_SAID[cfg.boundaries.bypass_consent])
-    return 0
+        return f"on ({apps}; authority on: callers may use the tools until it is turned off)"
+    return f"on ({apps}; authority off: callers may change nothing)"
 
 
 def cmd_speed(args: argparse.Namespace) -> int:
@@ -155,7 +112,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
 def next_tool_setting(name: str, by: int = 1) -> ToolSetting:
     """Move one tool on (`by` 1) or back (`by` -1) round its settings, for the chat.
 
-    The settings are on, asks first, needs the key, off, never below how the tool ships.
+    The settings are on and off.
 
     Raises:
         ConfigError: as `set_tool`.

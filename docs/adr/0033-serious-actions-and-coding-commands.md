@@ -3,7 +3,7 @@
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
 (below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
-from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious
+from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -253,3 +253,7 @@ key (a grant of PC audio's authority included), and `boundaries.bypass_floor` is
 still refuses, a serious call heard in PC audio is still refused (and `pc_power` refuses a scheduled
 request too), and a caller without the grant still cannot act (ADR 0031). With bypass off, everything above stands. Bad: a serious command the
 model was talked into by a web page or a file runs without the owner seeing it; the owner chose that.
+
+## Amendment (2026-12-02): nothing asks before an action
+
+A serious call is never asked about now (ADR 0041). It is refused where no owner can be sure of it: heard in PC audio, made while PC audio had just played, or made by a scheduled job; otherwise it runs. `boundaries.bypass_consent` is gone.

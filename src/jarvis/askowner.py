@@ -14,7 +14,6 @@ nowhere else: the confirmation flow of an action is a separate question of its o
 owner by the window's yes-or-no choice, and the timer waits while one is open.
 """
 
-import contextlib
 import threading
 import time
 from dataclasses import dataclass, field
@@ -34,10 +33,9 @@ from jarvis.operations import (
     one_line,
 )
 from jarvis.operations import current_request as request_now
-from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Sequence
 
 NAME = "ask_owner"
 MAX_HEADER = 12
@@ -133,9 +131,7 @@ class Questions:
     """The one question open at a time, its timer and its answer.
 
     `timeout_s` is how long the owner has (0 waits forever); `clock` counts seconds. The window
-    answers (`answer`, `dismiss`), ticks the timer (`expire`) and tells it while a confirmation
-    of an action waits (`holding`): the countdown stops then, so a question cannot run out
-    while the owner is busy with a yes or no.
+    answers (`answer`, `dismiss`) and ticks the timer (`expire`).
     """
 
     def __init__(
@@ -148,8 +144,6 @@ class Questions:
         self._lock = threading.Lock()
         self._view: View | None = None
         self._current: Question | None = None
-        self._holds = 0
-        self._held_at = 0.0
 
     def attach(self, view: View | None) -> None:
         """Show questions in `view` (None: no window; asking then fails)."""
@@ -215,31 +209,10 @@ class Questions:
         return question
 
     def remaining(self, question: Question) -> float | None:
-        """Return the seconds left to answer (None: no limit), still while an action is asked."""
+        """Return the seconds left to answer (None: no limit)."""
         if question.deadline is None:
             return None
-        with self._lock:
-            # Held: the clock stands where the hold began, or where the question opened if later.
-            now = max(self._held_at, question.opened) if self._holds else self._clock()
-        return max(0.0, question.deadline - now)
-
-    @contextlib.contextmanager
-    def holding(self) -> Generator[None]:
-        """Stop the countdown while the owner is asked about an action; it resumes after."""
-        with self._lock:
-            if not self._holds:
-                self._held_at = self._clock()
-            self._holds += 1
-        try:
-            yield
-        finally:
-            with self._lock:
-                self._holds -= 1
-                question = self._current
-                if not self._holds and question is not None and question.deadline is not None:
-                    # Only the held time since the question opened was taken from its countdown.
-                    since = max(self._held_at, question.opened)
-                    question.deadline += max(0.0, self._clock() - since)
+        return max(0.0, question.deadline - self._clock())
 
     def answer(self, question: Question, picks: Sequence[int], typed: str = "") -> bool:
         """Settle `question` with the owner's picks (positions in `options`) and typed words.
@@ -261,7 +234,7 @@ class Questions:
         return self._settle(question, Outcome.DROPPED)
 
     def expire(self) -> bool:
-        """Close the open question when its time is up, unless an action is being asked about.
+        """Close the open question when its time is up.
 
         Returns whether it closed one. The window calls it a few times a second.
         """
@@ -270,7 +243,6 @@ class Questions:
             late = (
                 question is not None
                 and question.deadline is not None
-                and not self._holds
                 and self._clock() >= question.deadline
             )
         return late and question is not None and self._settle(question, Outcome.TIMED_OUT)
@@ -531,7 +503,6 @@ def operation(questions: Questions) -> Operation:
             "required": ["question", "header", "options"],
         },
         run,
-        default_class=OpClass.SAFE,
         side_effect=False,
         spoken_summary=lambda _args: "ask you a question",
     )

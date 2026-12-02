@@ -225,8 +225,7 @@ class VoiceControl:
             },
             self._run,
             prepare=_owner_only,
-            # The voice is saved in the config, so outside text in the conversation (a page read
-            # just now or remembered) asks for the owner's yes first, like any action.
+            # The voice is saved in the config: an action like any other.
             side_effect=True,
             spoken_summary=self._summary,
         )

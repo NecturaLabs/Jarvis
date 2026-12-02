@@ -22,6 +22,7 @@ from jarvis.operations import (
     OperationError,
     Registry,
     Result,
+    current_request,
     inert_chars,
     validate_args,
 )
@@ -641,13 +642,17 @@ def _calls(name: str, arguments: dict[str, object]) -> dict[str, object]:
     return {"role": "assistant", "content": "", "tool_calls": [call]}
 
 
-def test_reading_a_plugin_skill_puts_a_later_side_effect_behind_a_yes(data: Path) -> None:
+def test_reading_a_plugin_skill_marks_a_later_side_effect_as_after_outside_text(
+    data: Path,
+) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, the side effect waited for a yes.
     install_market(data)
     read = skills.skill_operation(skills.available(extra=plugins.loaded(settings(), data).skills))
-    ran: list[str] = []
+    ran: list[set[str]] = []
 
     def run(_args: dict[str, object]) -> Result:
-        ran.append("act")
+        request = current_request()
+        ran.append(set(request.outside) if request else set())
         return Result("done")
 
     act = Operation("act", "act", {"type": "object", "properties": {}}, run, side_effect=True)
@@ -666,12 +671,9 @@ def test_reading_a_plugin_skill_puts_a_later_side_effect_behind_a_yes(data: Path
         {},
         limits=Limits(),
     )
-    asked: list[str] = []
+    agent.handle("do the tidy thing", Hooks())
 
-    agent.handle("do the tidy thing", Hooks(confirm=lambda q: bool(asked.append(q))))
-
-    assert len(asked) == 1
-    assert ran == []
+    assert ran == [{Origin.PLUGIN_SKILL.value}]
 
 
 def test_a_shipped_or_owner_skill_keeps_its_name() -> None:
@@ -1826,7 +1828,7 @@ def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
         snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
         monkeypatch.setattr(config, "load", real)
         other = real()
-        bounds = other.boundaries.model_copy(update={"bypass_consent": False})
+        bounds = other.boundaries.model_copy(update={"max_actions": 20})
         config.save(other.model_copy(update={"boundaries": bounds}), base=other)
         return snapshot
 
@@ -1835,7 +1837,7 @@ def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
     pluginsync._save(enabled=["tidy@market"])  # pyright: ignore[reportPrivateUsage] - the save itself
 
     saved = config.load()
-    assert not saved.boundaries.bypass_consent
+    assert saved.boundaries.max_actions == 20
     assert saved.plugins.enabled == ["tidy@market"]
 
 

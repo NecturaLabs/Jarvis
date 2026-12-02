@@ -31,7 +31,7 @@ from jarvis.pc.coding_shell import (
 )
 from jarvis.pc.files import Boundary
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -186,8 +186,6 @@ def test_it_is_confirm_with_a_serious_check_and_off_without_bwrap(home: Path) ->
     runner = FakeRunner()
     shell = _shell(home, runner)
     op = shell.operations()[0]
-
-    assert op.default_class is OpClass.CONFIRM
     assert op.serious is not None
     assert op.serious({"command": "git push"})
     assert not op.serious({"command": "git commit -m x"})
@@ -395,7 +393,6 @@ def test_the_owners_own_text_does_not_make_a_command_serious(home: Path, origins
     "origin",
     [
         Origin.WEB.value,
-        Origin.PASTE.value,
         Origin.PICTURE.value,
         Origin.SPOTIFY.value,
         Origin.TRANSCRIPT.value,

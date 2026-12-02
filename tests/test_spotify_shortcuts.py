@@ -74,78 +74,6 @@ def _agent(ops: SpotifyOps, model: ScriptedModel, overrides: dict[str, str] | No
     return Agent(model, registry, "system", AuditLog(None), overrides or {}, names=("Jarvis",))
 
 
-def test_a_confirmed_like_saves_the_song_that_was_asked_about(tmp_path: Path) -> None:
-    fake = FakeSpotify(state=playing_state())
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        fake.state = {
-            **playing_state(),
-            "item": {**playing_state()["item"], "uri": "spotify:track:next"},
-        }
-        return True
-
-    model = ScriptedModel([_call("spotify_like"), {"role": "assistant", "content": "Saved."}])
-    agent = _agent(build_ops(fake, tmp_path), model, {"spotify_like": "confirm"})
-
-    reply = agent.handle("put this in my favourites", Hooks(confirm=confirm))
-
-    assert reply == "Saved."
-    assert asked == ["Should I save Low Tide by Glass Harbor to your library?"]
-    (request,) = fake.calls("PUT", "/me/library")
-    assert request.url.params["uris"] == "spotify:track:lowtide"
-
-
-def test_a_confirmed_volume_change_sets_the_level_that_was_asked_about(tmp_path: Path) -> None:
-    fake = FakeSpotify(state=playing_state(volume=40))
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        fake.state = playing_state(volume=80)
-        return True
-
-    model = ScriptedModel(
-        [_call("spotify_change_volume", {"delta": 10}), {"role": "assistant", "content": "Done."}]
-    )
-    agent = _agent(build_ops(fake, tmp_path), model, {"spotify_change_volume": "confirm"})
-
-    agent.handle("a bit louder please, would you", Hooks(confirm=confirm))
-
-    assert asked == ["Should I change the volume from 40 to 50 percent?"]
-    assert fake.calls("PUT", "/me/player/volume")[0].url.params["volume_percent"] == "50"
-
-
-def test_a_declined_like_saves_nothing(tmp_path: Path) -> None:
-    fake = FakeSpotify(state=playing_state())
-    model = ScriptedModel([_call("spotify_like"), {"role": "assistant", "content": "Okay."}])
-    agent = _agent(build_ops(fake, tmp_path), model, {"spotify_like": "confirm"})
-
-    agent.handle("put this in my favourites", Hooks(confirm=lambda _q: False))
-
-    assert not fake.calls("PUT", "/me/library")
-
-
-def test_like_with_nothing_playing_fails_before_any_question(tmp_path: Path) -> None:
-    fake = FakeSpotify()
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        return True
-
-    model = ScriptedModel(
-        [_call("spotify_like"), {"role": "assistant", "content": "Nothing is on."}]
-    )
-    agent = _agent(build_ops(fake, tmp_path), model, {"spotify_like": "confirm"})
-
-    agent.handle("put this in my favourites", Hooks(confirm=confirm))
-
-    assert asked == []
-    assert "Failed: nothing is playing." in json.dumps(model.seen[-1])
-
-
 def test_playing_liked_songs_holds_no_outside_text_but_a_playlist_name_does(
     tmp_path: Path,
 ) -> None:
@@ -553,8 +481,8 @@ class ForbiddenModel:
         pytest.fail("the model was asked whether it is loaded")
 
 
-NO_YES = Hooks(confirm=lambda _q: False)
-SPOKEN = Hooks(confirm=lambda _q: False, commands=Reach.ANY)  # said to Jarvis, after its name
+NO_YES = Hooks()
+SPOKEN = Hooks(commands=Reach.ANY)  # said to Jarvis, after its name
 
 
 def test_pause_please_is_answered_without_the_model(tmp_path: Path) -> None:
@@ -634,29 +562,6 @@ def test_a_volume_that_validation_refuses_goes_on_to_the_model(tmp_path: Path) -
 
     assert model.calls == 1
     assert not fake.calls("PUT", "/me/player/volume")
-
-
-def test_a_shortcut_like_is_still_confirmed_when_the_owner_wants_it(tmp_path: Path) -> None:
-    fake = FakeSpotify(state=playing_state())
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        return True
-
-    agent = Agent(
-        ForbiddenModel(),
-        Registry(build_ops(fake, tmp_path).operations()),
-        "system",
-        AuditLog(None),
-        {"spotify_like": "confirm"},
-        names=("Jarvis",),
-    )
-
-    reply = agent.handle("like this", Hooks(confirm=confirm, commands=Reach.ANY))
-
-    assert asked == ["Should I save Low Tide by Glass Harbor to your library?"]
-    assert reply == "Saved Low Tide by Glass Harbor to your library."
 
 
 @pytest.mark.parametrize("typed", ["continue", "next", "stop", "play", "previous"])

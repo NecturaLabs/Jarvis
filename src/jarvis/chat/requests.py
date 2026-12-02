@@ -206,13 +206,11 @@ class ChatRequests(ChatAsking):
         session = self._session
         work.began = True
         hooks = Hooks(
-            confirm=self._confirm,
             waking=lambda: self._relabel(work, "Waking the model; the first answer takes longer"),
             still_waiting=lambda: self._relabel(work, "Still loading the model"),
             cancelled=lambda: self._closing or work.stop.is_set(),
             draft=lambda text: self._from_worker(self._show_draft, work, text),
             hush=lambda: self._from_worker(self._drop_draft, work),
-            preview=True,
             steer=lambda: self._take_steering(work),
             notices=lambda: self._take_notices(work),
             condensed=lambda note: self._from_worker(self._note, note),

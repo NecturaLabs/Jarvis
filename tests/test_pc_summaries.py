@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every confirmation question of the PC tools reads as a sentence, spoken: "Should I <summary>?".
+"""Every summary of the PC tools reads as a sentence, which Jarvis may say as it is.
 
-No symbol, PID, path or size a voice would read out as characters.
+The model is told the summary when an action may or may not have gone through, and says what it
+was. No symbol, PID, path or size a voice would read out as characters. The shell command's
+summary is the exception: it holds the command as written.
 """
 
 import re
@@ -31,9 +33,9 @@ HOME = Path("/home/owner")
 SYMBOLS = re.compile(r"[~/\\`%°#@$&=<>(){}\[\]|*_]|\bPID\b|\b0x[0-9a-f]+\b|\d\s?(?:KB|MB|GB|B)\b")
 
 
-def _asked(summary: str) -> str:
-    """The question the agent builds around a summary."""
-    return f"Should I {summary}?"
+def _said(summary: str) -> str:
+    """A sentence around a summary, as the model may say it."""
+    return f"I tried to {summary}."
 
 
 def _ops(tmp_path: Path) -> dict[str, Operation]:
@@ -58,7 +60,6 @@ def _ops(tmp_path: Path) -> dict[str, Operation]:
 CASES: list[tuple[str, dict[str, Any]]] = [
     ("pc_power", {"action": "shut_down"}),
     ("pc_power", {"action": "cancel"}),
-    ("pc_shell", {"command": "ls -la ~/Documents", "start": str(HOME)}),
     ("run_command", {"command": "git status", "folder": "/home/owner/Projects/app"}),
     ("pc_media", {"action": "pause", "players": ["vlc"]}),
     ("pc_audio_authority", {"action": "grant"}),
@@ -77,7 +78,7 @@ CASES: list[tuple[str, dict[str, Any]]] = [
 
 
 @pytest.mark.parametrize(("name", "args"), CASES)
-def test_a_question_is_a_sentence_with_no_symbol_pid_path_or_size(
+def test_a_summary_is_a_sentence_with_no_symbol_pid_path_or_size(
     tmp_path: Path, name: str, args: dict[str, Any]
 ) -> None:
     ops = _ops(tmp_path)
@@ -86,24 +87,24 @@ def test_a_question_is_a_sentence_with_no_symbol_pid_path_or_size(
         for k, v in args.items()
     }
 
-    said = _asked(ops[name].spoken_summary(args))
+    said = _said(ops[name].spoken_summary(args))
 
     assert not SYMBOLS.search(said.replace(str(tmp_path), "")), said
     assert "owner-level" not in said
     assert "my output" not in said
 
 
-def test_the_watch_and_process_questions_have_no_pid_and_no_cost() -> None:
+def test_the_watch_and_process_summaries_have_no_pid_and_no_cost() -> None:
     for args in (
         {"of": "process", "pid": 4242, "program": "worker"},
         {"of": "window", "window": 1, "frozen": True, "program": "worker", "repeat": False},
         {"of": "screen", "condition": "a dialog", "say": "the build is done"},
     ):
-        said = _asked(watch_summary(args))
+        said = _said(watch_summary(args))
         assert not SYMBOLS.search(said), said
         assert "model call" not in said
         assert "capture and a hash" not in said
     assert not SYMBOLS.search(
-        _asked(_stop_summary({"pid": 4242, "program": "worker", "force": True}))
+        _said(_stop_summary({"pid": 4242, "program": "worker", "force": True}))
     )
-    assert not SYMBOLS.search(_asked(_summary({"action": "float_on", "app": "kitty"})))
+    assert not SYMBOLS.search(_said(_summary({"action": "float_on", "app": "kitty"})))

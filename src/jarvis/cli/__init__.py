@@ -54,8 +54,6 @@ from jarvis.cli.run import cmd_run as cmd_run
 from jarvis.cli.run import livekit_wake as livekit_wake
 from jarvis.cli.run import voice_service_lock as voice_service_lock
 from jarvis.cli.run import wake_word as wake_word
-from jarvis.cli.settings import CONSENT_SAID as CONSENT_SAID
-from jarvis.cli.settings import cmd_consent as cmd_consent
 from jarvis.cli.settings import cmd_pc_audio as cmd_pc_audio
 from jarvis.cli.settings import cmd_speed as cmd_speed
 from jarvis.cli.settings import cmd_tools as cmd_tools
@@ -63,7 +61,6 @@ from jarvis.cli.settings import cmd_voice as cmd_voice
 from jarvis.cli.settings import cmd_wake as cmd_wake
 from jarvis.cli.settings import set_tool as set_tool
 from jarvis.cli.setup import KEY_INPUT_LIMIT as KEY_INPUT_LIMIT
-from jarvis.cli.setup import SETUP_CONSENT_QUESTION as SETUP_CONSENT_QUESTION
 from jarvis.cli.setup import cmd_setup as cmd_setup
 from jarvis.cli.setup import cmd_spotify_login as cmd_spotify_login
 from jarvis.cli.shared import PERSONA as PERSONA
@@ -71,7 +68,6 @@ from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
 from jarvis.cli.speech import LISTEN_WAIT_S as LISTEN_WAIT_S
 from jarvis.cli.speech import cmd_speech_test as cmd_speech_test
-from jarvis.cli.status import cmd_confirm as cmd_confirm
 from jarvis.cli.status import cmd_hush as cmd_hush
 from jarvis.cli.status import cmd_model as cmd_model
 from jarvis.cli.status import cmd_overview as cmd_overview

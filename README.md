@@ -37,13 +37,12 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Notes:** tell Jarvis how to act from now on, in any words: a preference, or a standing
   instruction such as never taking song requests from a call. It keeps a short note in a private file and
   reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
-  summary and a restart. Ask it to forget one and it goes. Only your own request can change them, and after
-  Jarvis read a page or a file it asks you first, even with questions turned off.
+  summary and a restart. Ask it to forget one and it goes. Only your own request can change them.
 - **Long-term memory:** tell Jarvis a fact to keep, in any words (your dentist's name, where the spare key
   is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 2,000 of
   them. With each request of yours it looks your words up and has the few facts that bear on them in front
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
-  or forget one and it asks first, naming the exact line. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
+  or forget one and it changes exactly the line it found. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
   kept twice, and a request heard in PC audio can neither read nor change it
   ([ADR 0040](docs/adr/0040-long-term-memory.md)). `jarvis memory` lists, searches, corrects and forgets
   them at your terminal.
@@ -62,37 +61,34 @@ Jarvis is pre-1.0 software; see [Status](#status).
   speech and singing sent to playback to a private WAV under `~/.local/state/jarvis/recordings/`.
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump
   within a song or restart it; move playback to another device; set or change the volume; shuffle; repeat; queue
-  songs; like or unlike the current song, or add it to one of your playlists (after a yes, and only with
+  songs; like or unlike the current song, or add it to one of your playlists (only with
   `spotify.playlist_changes` on; it is off by default); list your playlists;
   say what is playing,
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
 - **Your PC:** ask how the PC is doing, in any words, for its CPU, graphics card, VRAM, memory,
   temperatures and disks. Jarvis can list, search and read your files (your home folder by default, hidden ones
-  only for the desktop's own settings) and create or change text files in `~/Documents`, asking first unless you turned questions
-  off. It has a workspace folder of its own (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default and
-  where a new file never waits on a question. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
+  only for the desktop's own settings) and create or change text files in `~/Documents`. It has a workspace folder of its own
+  (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
-  match, asks which one when there are several, and stops only that one once you press the confirm key. It
+  match, asks which one when there are several, and stops only that one. It
   protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
-  audio needs an explicit authority grant and your confirm key to stop a program, and may stop, close
+  audio needs an explicit authority grant to stop a program, and may stop, close
   or change (focus, move, float, fullscreen) only what a request from PC audio opened; it never changes the volume
   ([Stopping a program](docs/configuration.md#stopping-a-program)). Jarvis opens any installed
   program you name, on the workspace you say.
-  A shell command you say can run too, only if you turn it on (`[shell]`, off by default), after
-  your confirm key (or, with questions off, unasked unless it is serious, such as `sudo`, `rm -r` or
-  `git push`), with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
+  A shell command you say can run too, only if you turn it on (`[shell]`, off by default), at once,
+  with time and memory limits and no sudo ([`[shell]`](docs/configuration.md)).
   In coding mode it runs commands in a project folder (`git`, `bun`, tests) in a sandbox that can
   write only that folder ([`[coding.shell]`](docs/configuration.md)). It can suspend, restart or shut
-  down the PC when you ask, always after your yes ([Power](docs/configuration.md)).
+  down the PC when you ask, ten seconds later, and call it off in that time ([Power](docs/configuration.md)).
   It can read, set, turn up or down and mute the PC's own volume, and play, pause or skip a video or
   another media player (`playerctl` needed), leaving Spotify to its own tools unless you mean everything.
   It can list your open windows, show one, move it to another workspace, make it fullscreen or float,
-  and close it the way its close button does (asking first). The window tools never move, resize, close or open
+  and close it the way its close button does. The window tools never move, resize, close or open
   anything beside a fullscreen window, and leave the fullscreen window itself alone apart from focusing it
   or taking it out of fullscreen, since a fullscreen game can crash when that happens. Stopping a
-  fullscreen program (a frozen game) is a different request: it is still yours to make, after your confirm
-  key, but a program with a window beside a fullscreen one is not stopped. A screenshot of the
+  fullscreen program (a frozen game) is a different request: it is still yours to make, but a program with a window beside a fullscreen one is not stopped. A screenshot of the
   screen, a workspace or one window is saved where Omarchy keeps screenshots and copied to the
   clipboard, and Jarvis looks at it too when its model can see pictures. A workspace or window that is
   not on screen is captured without switching to it (`grim` needed). Ask it to tell you when
@@ -106,8 +102,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Chat todo list and questions:** in the chat window, Jarvis keeps a todo list for work of several steps
   above the input (Ctrl+T folds it) and puts a choice to you as a picker, with the option it would pick marked
   `(Recommended)`, when it needs your decision. It carries on with what does not depend on the answer, and with no
-  answer in five minutes (`chat.ask_timeout_s`) goes on with its own pick. An answer is never a yes to an action:
-  those are asked on their own ([configuration](docs/configuration.md#the-todo-list-and-questions-in-the-chat),
+  answer in five minutes (`chat.ask_timeout_s`) goes on with its own pick. An answer is a decision, never
+  permission: Jarvis asks nothing before an action ([configuration](docs/configuration.md#the-todo-list-and-questions-in-the-chat),
   [ADR 0026](docs/adr/0026-ask-the-owner-never-consent.md)).
 - **Your own skills:** put instructions for a task of yours in `~/.config/jarvis/skills/<name>.md`, opening
   with a `---` block holding a `description:` line, and Jarvis reads them when a request needs them. They
@@ -146,12 +142,13 @@ Jarvis is pre-1.0 software; see [Status](#status).
   A page Jarvis built opens in a preview of its own that reaches only that page's folder, so it can check
   its work.
 - **Listening to PC audio (off by default):** Jarvis can also take requests heard in what the PC plays, such as
-  a Discord call. Jarvis keeps its source and applies your PC-audio consent settings. Ask it what is being said there and it
+  a Discord call. Jarvis keeps its source, and such a request changes nothing without your grant. Ask it what is being said there and it
   listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set it can also tell you what was
   just said. The audio is kept in memory and on disk only for the moment Voxtype transcribes it
   ([ADR 0015](docs/adr/0015-listen-to-pc-audio.md)).
   Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
-  Your normal tool and confirmation rules still apply to their requests.
+  Your tool settings still apply to their requests, and a serious action (a power change, a scheduled
+  request, a change to memory) is never theirs to make.
 - **Talking:** Jarvis starts speaking as soon as the first sentence of its reply is written. Say "Hey Jarvis"
   while it talks and it stops and listens to your new request. See
   [the ADR](docs/adr/0008-speak-while-writing-and-barge-in.md).
@@ -256,16 +253,14 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. |
 | `jarvis pause` / `resume` | Let go of the microphone and free the model, until `resume` opens the microphone and loads the model again (or the voice service restarts). |
 | `jarvis hush` | Stop Jarvis speaking now. |
-| `jarvis confirm` | Allow the one action Jarvis is waiting on with "Press the confirm key". Bind it to a key ([configuration](docs/configuration.md#the-confirm-key-jarvis-confirm)). |
 | `jarvis unload` | Free the model's memory now, for example before a game. |
 | `jarvis model` | Show the mode (normal or coding), each mode's model and whether it is loaded; `jarvis model coding` and `jarvis model normal` switch ([configuration](docs/configuration.md#coding-coding-mode)). |
 | `jarvis doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. It warns when a local Strata is out of date. |
 | `jarvis logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). |
 | `jarvis help` | List the commands by group, each with what it does (the same as `jarvis --help`); `jarvis <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
-| `jarvis ask <text>` | Send one typed request as if spoken; a question is answered `y` or `n` on the terminal, and `--yes` answers yes to confirmations, except a browser click or typing, which it still asks on the terminal (and refuses with no terminal to answer on). On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
+| `jarvis ask <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
 | `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live. Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. One window opens at a time. |
 | `jarvis acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
-| `jarvis consent [ask\|bypass]` | Show or set whether Jarvis asks for a yes before a risky action or one after outside text; a serious action (a restart, a dangerous command) waits for your yes either way. |
 | `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
@@ -295,9 +290,8 @@ service's mode and uses the normal context limit. The argument `--coding` makes 
   Strata already serves. Jarvis answers in text; nothing is spoken, and the voice service keeps speaking
   only for what you say aloud.
 - Attach pictures (PNG, JPEG, GIF or WebP, up to 20 MB, four a request) and Jarvis reads them as in the chat.
-- When Jarvis wants to do something that needs your yes, it asks in its reply and your next message is the
-  answer: a clear yes runs exactly that action, anything else cancels it. T3 Code's own permission buttons
-  are never used, because T3 Code answers them by itself in Full access mode.
+- Jarvis asks nothing before an action, and never uses T3 Code's own permission buttons, which T3 Code
+  answers by itself in Full access mode.
 - Stop cancels the request and suppresses further reply chunks. Jarvis loads no MCP servers.
 - Reminders (and later watch alerts) Jarvis says aloud also reach T3 Code. T3 Code shows nothing that
   arrives while no request is open, so with `push_to_t3` turned on (it is off by default) Jarvis sends the line into your newest open Jarvis thread with T3 Code's own

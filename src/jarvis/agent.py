@@ -1,7 +1,7 @@
 """The single agent: one model, typed tools, policy before every call, capped steps and time.
 
 A request that is nothing but a plain command ("pause", "volume 40") takes the same road as a
-call the model writes (validation, policy, confirmation, audit) without waiting for the model.
+call the model writes (validation, policy, audit) without waiting for the model.
 """
 
 import contextlib
@@ -19,12 +19,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import date
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from jarvis import shortcuts, wording
+from jarvis.clock import boot_clock
 from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
-from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import (
@@ -58,7 +57,6 @@ from jarvis.operations import (
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
-    UNASKED_ARG,
     ArgumentError,
     OperationError,
     OperationNudgeError,
@@ -75,7 +73,6 @@ from jarvis.pictures import PICTURE_TOKENS, Picture
 from jarvis.policy import (
     ON_THE_PC,
     TRUSTED_ORIGINS,
-    Decision,
     Origin,
     Verdict,
     action_hash,
@@ -129,7 +126,6 @@ CONTEXT_MARGIN = 512  # tokens kept free of the estimate, for the template and e
 SUMMARY_TOKENS = 700
 CLEARED_KEEP = 400  # characters of an earlier result kept when it is cleared to make room
 MAX_AUDIT_TEXT = 300
-MAX_TRUSTED_PASTE = 200  # characters a paste may have and still count as the owner's own words
 STILL_WAITING_S = 15.0
 MAX_STREAMED_CHARS = 4000  # no more is spoken before an answer is whole (no_action's reply cap)
 NO_ACTION = "no_action"
@@ -693,12 +689,10 @@ def _streamed_words(words: str) -> str | None:
 
 
 def _ended(turn: _Turn) -> Outcome:
-    """Say how a request ended: stopped, failed, declined (a no and nothing done) or completed."""
+    """Say how a request ended: stopped, failed or completed."""
     if turn.stopped:
         return "stopped"
-    if turn.failed:
-        return "failed"
-    return "declined" if turn.declined and not turn.succeeded else "completed"
+    return "failed" if turn.failed else "completed"
 
 
 def _model_failure(error: Exception) -> str:
@@ -1124,39 +1118,12 @@ def _text(message: Mapping[str, Any]) -> str:
     return "\n".join(str(part.get("text", "")) for part in objs(content))
 
 
-def _printable(text: str) -> str:
-    """Return a question's words on one line: a control character in a name becomes a mark.
-
-    The chat shows what follows the first newline as the preview, and a terminal acts on
-    escapes, so a file or folder named with either cannot change what the owner is asked.
-    """
-    return "".join(ch if ch.isprintable() else "\ufffd" for ch in text.replace("\t", " "))
-
-
 def _cost(message: Mapping[str, Any]) -> int:
     """Return the tokens a message takes in the model's context, its pictures included."""
     pictures = sum(1 for part in objs(message.get("content")) if part.get("type") == "image_url")
     return message_tokens({**message, "content": _text(message)}) + pictures * PICTURE_TOKENS
 
 
-def _own_words(text: str, outside: Sequence[str]) -> str:
-    """Return a request without the pastes that count as outside data (`_outside_pastes`).
-
-    Each stretch a paste covers becomes a space. The pastes are all found in the request as it
-    was sent, so ones that overlap there leave nothing of one another behind.
-    """
-    if list(outside) == [text]:
-        return ""
-    return "".join(" " if pasted else piece for piece, pasted in _stretches(text, outside))
-
-
-# The owner's own data, for the question before words leave the PC while consent is asked: private,
-# and not outside text an attacker could write.
-# What PC audio carries is private (it stays on the PC) but is a stranger's speech, so it is outside
-# text too. A file or a command's output can hold outside text the owner fetched; the floor counts
-# it as the owner's (ADR 0033, 2026-12-01 amendment). Text read back from a transcript may be a
-# page's or a caller's words kept in an earlier session, so it is both (ADR 0037).
-OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
 _ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
 
 
@@ -1173,39 +1140,9 @@ def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     carried = sorted(steered_by)
     if not carried:
         return
-    turn.untrusted = True
     turn.outside = turn.outside or carried[0]
     private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
     turn.private = turn.private or any(origin in private for origin in carried)
-    owners = {origin.value for origin in OWNERS_DATA} | {REMEMBERED_PRIVATE}
-    turn.public = turn.public or any(origin not in owners for origin in carried)
-
-
-def _stretches(text: str, pastes: Sequence[str]) -> list[tuple[str, bool]]:
-    """Split `text` into the stretches some paste covers (True) and the ones none does."""
-    pasted = [False] * len(text)
-    for paste in pastes:
-        start = text.find(paste)
-        while start >= 0:
-            pasted[start : start + len(paste)] = [True] * len(paste)
-            start = text.find(paste, start + 1)
-    out: list[tuple[str, bool]] = []
-    index = 0
-    while index < len(text):
-        end = index
-        while end < len(text) and pasted[end] == pasted[index]:
-            end += 1
-        out.append((text[index:end], pasted[index]))
-        index = end
-    return out
-
-
-def _wrap_pastes(text: str, pastes: Sequence[str]) -> str:
-    """Return a request with every stretch the owner pasted wrapped as inert outside data."""
-    return "".join(
-        f'<data origin="paste">{inert(piece)}</data>' if pasted else piece
-        for piece, pasted in _stretches(text, pastes)
-    )
 
 
 def _names(pictures: Sequence[Picture]) -> str:
@@ -1274,7 +1211,7 @@ class Limits:
     `reply_tokens` caps each model call's answer, so replies are kept to length by the model, not
     cut afterwards; `context_tokens` is the model's whole window, which the prompt, the remembered
     conversation and the request's own work share. A reply that drew on outside text is remembered
-    as data, and keeps side effects behind a yes while it is. `memory_detail` says what later
+    as data. `memory_detail` says what later
     requests keep of one: its request, reply, actions and look-ups (`condensed`), or also its tool
     calls and their results (`full`), within `memory_tokens`. With `thinking`, the model thinks
     before each answer, within its cap, and the window keeps room for that too (`answer_tokens`).
@@ -1422,9 +1359,7 @@ def _carried(turn: _Turn, before: _Turn | None) -> None:
         return
     turn.earlier = [*before.earlier, *before.actions]
     turn.looked = [*before.looked, *turn.looked][-MAX_LOOK_UPS_KEPT:]
-    turn.untrusted = turn.untrusted or before.untrusted
     turn.private = turn.private or before.private
-    turn.public = turn.public or before.public
     turn.outside = turn.outside or before.outside
     for words in before.steered:
         turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
@@ -1456,43 +1391,7 @@ class ContextUse:
     summarized: bool
 
 
-class NoReason(StrEnum):
-    """Why a confirmation ended as no: the `reason` the audit log records with it (#38)."""
-
-    SAID_NO = "said_no"  # the owner answered, and not with a yes
-    NO_ANSWER = "no_answer"  # no speech before the answer window closed
-    TOO_SHORT = "too_short"  # too little speech to be a yes
-    UNTRANSCRIBED = "untranscribed"  # the answer could not be transcribed
-    PC_SPEECH = "pc_speech"  # PC audio held speech while the answer was awaited
-    SPOKEN_OVER = "spoken_over"  # the owner spoke over the question
-    SLEPT = "slept"  # the PC slept with the question open
-    MIC_LOST = "mic_lost"  # the microphone stopped or was paused
-    CLOSED = "closed"  # the window asking was closed
-    TIMED_OUT = "timed_out"  # nobody answered in the chat within `chat.ask_timeout_s`
-    STOPPED = "stopped"  # the request was stopped (ACP `session/cancel`) while asking
-    CLEARED = "cleared"  # the conversation was cleared (`/clear` in a T3 Code thread) while asking
-    EARLIER_NO = "earlier_no"  # not asked: an earlier no in the same request
-    NOT_HEARD = "not_heard"  # the question was hushed, paused or could not be played
-    NO_KEY = "no_key"  # a `strong` action where this channel has no confirm key
-    KEY_HELD_OFF = "key_held_off"  # the confirm key would not arm (`confirmkey`)
-    FAILED = "failed"  # asking failed, or the hook returned something that is not an answer
-
-
-@dataclass(frozen=True, slots=True)
-class Declined:
-    """A `confirm` hook's no that says why. Only `True` is a yes; every other return is a no.
-
-    It is falsy, so a caller that tests the answer for truth reads it as the no it is.
-    """
-
-    reason: NoReason
-
-    def __bool__(self) -> bool:
-        """Read as false: a no."""
-        return False
-
-
-type Outcome = Literal["completed", "stopped", "declined", "failed"]  # how a request ended
+type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended
 
 
 @dataclass(frozen=True, slots=True)
@@ -1501,23 +1400,16 @@ class Hooks:
 
     `waking` is called when the model has to load first and `still_waiting` once more if that
     takes long; both run beside the model call and have finished before anything else is said.
-    `confirm` asks for a spoken yes and returns `True` for one; a no is `False`, or `Declined`
-    when the hook knows why (the PC slept, nothing was heard). `confirm_always`, where `confirm`
-    answers by itself (`jarvis ask --yes`), asks the owner instead about a serious call
-    (`Operation.serious`). `confirm_key`, where the channel
-    has one, asks the question and waits for the confirm key bound to the action's hash
-    (`confirmkey`); without it a `strong` action is refused, a serious one included.
-    `cancelled` turning true (Jarvis
-    is stopping, or the owner spoke over it) ends the request.
+    Nothing asks the owner before an action (ADR 0041). `cancelled` turning true (Jarvis is
+    stopping, or the owner spoke over it) ends the request.
     With `speak`, the reply is spoken through it, sentence by sentence and while the model is
     still writing; `hush` drops what was passed to `speak` and not yet heard, and `quiet` is
     called after it when the owner asked for silence, so the channel waits for the wake word
-    again even if words were heard before the request ended. `draft` gets the
-    reply as far as it has been written, at the same points, for a window to show it growing;
-    the reply `handle` returns replaces it. With `preview` (a window), a question about an action
-    that writes text also shows the start of that text, on the lines after the question.
-    `steer` returns what the owner typed while the request runs (a window), taken once: it joins
-    the request as the owner's own words before the next model call. `notices` returns, taken
+    again even if words were heard before the request ended. `draft` gets the reply as far as
+    it has been written, at the same points, for a window to show it growing; the reply
+    `handle` returns replaces it. `steer` returns what the owner typed while the request runs
+    (a window), taken once: it joins the request as the owner's own words before the next
+    model call. `notices` returns, taken
     the same way, words that are not the owner's typed ones: what they picked among options the
     model wrote, or that a question of the model's went unanswered (`ask_owner`). They join the
     request as Jarvis's own notes, never as the owner's words. `condensed` gets one line
@@ -1536,15 +1428,12 @@ class Hooks:
     words always reach the model, and the voice sets it for words spoken to Jarvis.
     `pc_overlap` is None unless the voice also listens to PC audio; then it says whether PC
     audio played, held the wake word or was being captured within `echo.OVERLAP_S` of this
-    microphone request. One that stays the owner's is refused a serious call while consent is
-    bypassed, since nothing asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
+    microphone request. One that stays the owner's is refused a serious call, since nothing
+    asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
     wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
     "echo", "none" or "not_run".
     """
 
-    confirm: Callable[[str], bool | Declined]
-    confirm_always: Callable[[str], bool | Declined] | None = None
-    confirm_key: Callable[[str, str], bool | Declined] | None = None
     waking: Callable[[], None] = lambda: None
     still_waiting: Callable[[], None] = lambda: None
     cancelled: Callable[[], bool] = lambda: False
@@ -1552,7 +1441,6 @@ class Hooks:
     draft: Callable[[str], None] | None = None
     hush: Callable[[], None] = lambda: None
     quiet: Callable[[], None] = lambda: None
-    preview: bool = False
     steer: Callable[[], list[str]] = list
     notices: Callable[[], list[Notice]] = list
     play: Callable[[Sound], None] | None = None
@@ -1571,15 +1459,8 @@ class Hooks:
     pc_wake_gap_s: float | None = None
     pc_echo: str = ""
     commands: shortcuts.Reach = shortcuts.Reach.NONE
-    # Told the name of an operation marked `slow` as it starts, after any question about it.
+    # Told the name of an operation marked `slow` as it starts.
     started_slow: Callable[[str], None] = lambda _op: None
-
-
-def _no_reason(answer: object) -> NoReason:
-    """Say why a `confirm` hook's answer is a no: its own reason, else said or not an answer."""
-    if isinstance(answer, Declined):
-        return answer.reason
-    return NoReason.SAID_NO if answer is False else NoReason.FAILED
 
 
 def _audited(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -1687,10 +1568,8 @@ class _Turn:
     request: Request | None = None
     session: str = ""  # the transcript session its records go to (`Agent._bind_session`)
     when: float = 0.0  # on the wall clock, when the request began: what the turn is dated
-    untrusted: bool = False
     outside: str = ""  # where the first outside text this request read came from
     private: bool = False  # the owner's own data (a file, a command's output) is in it
-    public: bool = False  # outside text that is not the owner's own data (web, a message, a paste)
     nudged: bool = False
     wordless: bool = False  # the model answered without words once, and was asked again
     open_tasks: int = 0  # the tasks its todo list leaves open, as the last `todo_write` set them
@@ -1706,8 +1585,6 @@ class _Turn:
     failed: bool = False  # the model did not answer, or time ran out before any action succeeded
     estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer
-    declined: bool = False
-    no_reason: NoReason | None = None  # why the last question ended as no, when it did
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
@@ -1806,34 +1683,11 @@ def _caught(
         return _Caught(exc)
 
 
-_REFUSALS = {
-    Verdict.DENY: Result(
-        "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in "
-        "their settings.",
-        ok=False,
-        spoken="That one is switched off in your settings.",
-    ),
-}
-_NO_KEY = Result(
-    "Refused: this needs the confirm key, which works only for spoken requests.",
+_SWITCHED_OFF = Result(
+    "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in "
+    "their settings.",
     ok=False,
-    spoken="That one needs your confirm key, which only works when you ask me out loud.",
-)
-_DECLINED = Result(
-    "The owner did not confirm, so nothing was done.", ok=False, spoken="Okay, I'll leave it."
-)
-_PC_SPOKE_OVER = Result(
-    "Not done: PC audio spoke while the owner answered, so their answer could not be told from "
-    "it. Do not try it again yourself; say so, and that they can ask again once it is quiet, or "
-    "in the chat window.",
-    ok=False,
-    spoken="Something on your PC spoke over your answer, so I left it.",
-)
-_SERIOUS_DECLINED = Result(
-    "The owner did not confirm, so nothing was done. Take the safest course: do not try it again "
-    "or another way round; go on without it, or tell the owner what is left.",
-    ok=False,
-    spoken="Okay, I'll leave it.",
+    spoken="That one is switched off in your settings.",
 )
 _SERIOUS_OVERLAP = Result(
     "Refused: this can be done only on the owner's own request, and PC audio played just before "
@@ -1842,6 +1696,12 @@ _SERIOUS_OVERLAP = Result(
     ok=False,
     spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
     "it's quiet.",
+)
+_SERIOUS_SCHEDULED = Result(
+    "Refused: a scheduled request cannot do this, since nobody is there to be sure it is wanted. "
+    "Say what was not done, and that the owner can ask for it themselves.",
+    ok=False,
+    spoken="A scheduled request can't do that; ask me yourself.",
 )
 _SERIOUS_HEARD = Result(
     "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
@@ -1880,7 +1740,6 @@ class Agent:
         overrides: Mapping[str, str],
         *,
         clock: Callable[[], float] = boot_clock,
-        grant_s: float = 600.0,
         pc_audio_source: str = PC_SPEAKERS,
         audio_authorized: Callable[[float | None], bool] = lambda _at: False,
         names: Sequence[str] = (),
@@ -1891,7 +1750,6 @@ class Agent:
         limits: Limits | None = None,
         memory_file: Path | None = None,
         pictures: bool = False,
-        bypass_consent: bool = False,
         actions: ActionRate | None = None,
         modes: Modes | None = None,
         shared: Session | None = None,
@@ -1903,20 +1761,18 @@ class Agent:
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
-        `clock` counts time asleep (the boot clock), so the PC-audio permission and the memory's
-        idle time run on through a suspend. `grant_s` is how long the owner's yes to a request heard
-        from PC audio lets further PC-audio requests run without asking again. `names` are what the
+        `clock` counts time asleep (the boot clock), so the memory's idle time runs on through a
+        suspend. `names` are what the
         assistant is called, so "Jarvis, pause" is the plain command "pause". `still_waiting_s` is
         how long a model load may take before the owner hears a second waiting line. `memory_file`
         keeps the conversation across sessions: it is read now and written after every request.
         `pictures` says whether the model can see pictures (Strata's picture reader is on).
-        With `bypass_consent` (`boundaries.bypass_consent`) nothing is asked, ever (the owner,
-        2026-12-02): an action that would need a yes or the confirm key runs, a serious one
-        included, and is audited as run with consent bypassed; `deny` still refuses.
-        `actions` caps the side-effecting actions in a window, asked or not and with consent
-        bypassed too (`boundaries.max_actions`); without it this agent counts its own, 30 in 10
-        minutes. With `modes`, the agent follows the mode Jarvis is in (the prompt, operations
-        and limits given here are the normal mode's), and the model may ask to switch it. With
+        Nothing is asked before an action (ADR 0041): a call runs unless its tool is switched off
+        (`deny`) or who asked may not make it.
+        `actions` caps the side-effecting actions in a window (`boundaries.max_actions`); without
+        it this agent counts its own, 30 in 10 minutes. With `modes`, the agent follows the mode
+        Jarvis is in (the prompt, operations and limits given here are the normal mode's), and
+        the model may ask to switch it. With
         `shared` (`[channels] shared`), the other channel's turns join this conversation before
         each request, and this one's go to it. `today` gives the date the prompt's date line says.
         With `transcript`, every request, model answer, tool result and reply is kept in the
@@ -1982,13 +1838,10 @@ class Agent:
         self._clock = clock
         self._pc_audio_source = pc_audio_source
         self._audio_authorized = audio_authorized
-        self._grant_s = grant_s
-        self._grant_until = float("-inf")
         self._names = tuple(names)
         self._still_waiting_s = still_waiting_s
         self._pictures = pictures
         self._written = [0, 0.0]  # tokens the model wrote this request, and the milliseconds
-        self._bypass_consent = bypass_consent
         self._actions = actions or ActionRate(None)
         self._modes: Modes = modes or _OneMode()
         self._mode: str = "normal"
@@ -2145,19 +1998,6 @@ class Agent:
         self._limits = replace(self._limits, thinking=fresh.thinking, raised=fresh.raised)
         # An answer's room includes its thinking.
         self._set_budgets()
-
-    @property
-    def bypass_consent(self) -> bool:
-        """Whether questions are off now: the config's setting or what `set_bypass_consent` set."""
-        return self._bypass_consent
-
-    def set_bypass_consent(self, *, on: bool) -> None:
-        """Ask before acting again (`on` False), or stop asking, from the next decision on.
-
-        For a chat whose `/config` changed `boundaries.bypass_consent`: the change is audited
-        where it is saved.
-        """
-        self._bypass_consent = on
 
     @property
     def memory(self) -> Conversation:
@@ -2716,23 +2556,20 @@ class Agent:
         was already spoken, often "".
 
         A request whose `origin` is not the owner (speech heard from PC audio) is marked as
-        someone else's: its side effects need the owner's spoken yes (remembered for `grant_s`)
-        and it stays out of the owner's conversation history.
+        someone else's: it changes nothing unless the owner granted PC audio their authority
+        (ADR 0031), and it stays out of the owner's conversation history.
 
         `pictures` the owner shared go to the model with the words, when it can see them (else
         the reply says it cannot, and the model is not called). What a picture shows was made by
-        anyone, so it counts as outside data: side effects then need a yes. The conversation
-        keeps the pictures' names, not the pictures.
+        anyone, so it counts as outside data. The conversation keeps the pictures' names, not
+        the pictures.
 
-        `pasted` are the parts of `text` the owner pasted (the chat), once for each paste. While
-        Jarvis asks before acting, pastes longer than `MAX_TRUSTED_PASTE` together are outside
-        data like a picture: wrapped as such, here and in the conversation, so side effects need
-        a yes. Shorter ones, and any with consent bypassed, stay the owner's own words.
+        `pasted` are the parts of `text` the owner pasted (the chat), once for each paste: they
+        are the owner's own words, and the transcript notes how much was pasted.
 
         `steered_by` names the origins of outside text that could have steered the request before
         it was handed over: a request scheduled while web text was in the conversation runs as
-        if that text still were, so its side effects need a yes (and, after file text, so does
-        sending words off the PC), as they would have when it was asked for. A `scheduled`
+        if that text still were, as the guards that read outside text see it. A `scheduled`
         request's words are the model's, written when the job was added, so none count as the
         owner's own (`Request.words`): an address in them is not one the owner typed.
 
@@ -2750,7 +2587,7 @@ class Agent:
         elif handed_over:
             own = ""
         else:
-            own = _own_words(text, self._outside_pastes(text, pasted))
+            own = text
         self._switched = False
         self._ends = self._clock() + self._limits.max_seconds
         turns: list[
@@ -2758,7 +2595,7 @@ class Agent:
         ] = []  # the request's turns as `_answer` makes them: the last keeps the time
 
         def time_left() -> float:
-            if turns:  # the turn's own limit: it grows by the time a yes was waited for
+            if turns:  # the turn's own limit: it grows by the time the owner was waited for
                 return turns[-1].started + turns[-1].limit_s - self._clock()
             return self._ends - self._clock()
 
@@ -2836,15 +2673,10 @@ class Agent:
     ) -> str:
         """Answer the request; `before` is its turn up to the mode switch that began it anew."""
         origin, request = source[0], source[1]
-        pictures, pasted = shared
+        pictures = shared[0]
         started = self._begin(hooks, pictures=bool(pictures))
         foreign = origin not in TRUSTED_ORIGINS
-        outside = self._outside_pastes(text, pasted)
         shown: dict[str, object] = {"pictures": [p.name for p in pictures]} if pictures else {}
-        if outside:
-            shown["pasted"] = (
-                len(text) if outside == [text] else sum(len(paste) for paste in pasted)
-            )
         self._audit.record(
             "request",
             text=text,
@@ -2870,14 +2702,14 @@ class Agent:
         words = (
             f"{self._audio_note(delegated=request.delegated)} <heard>{inert(text)}</heard>"
             if foreign
-            else _wrap_pastes(text, outside)
+            else text
         )
         content: str | list[dict[str, Any]] = (
             _picture_content(words, pictures) if pictures else words
         )
         hit = (
             None
-            if pictures or outside
+            if pictures
             else shortcuts.match(
                 text, self._registry.shortcuts(), self._names, reach=hooks.commands
             )
@@ -2909,16 +2741,10 @@ class Agent:
             when=before.when if before is not None else self._wall(),
         )
         source[3].append(turn)  # the request's time left is now the turn's (`handle`)
-        turn.public = foreign  # a request heard in PC audio is a stranger's words
         if pictures:
-            turn.untrusted = turn.public = True
             turn.outside = Origin.PICTURE.value
             request.saw(Origin.PICTURE.value)
             self._look_hard(turn)
-        if outside:
-            turn.untrusted = turn.public = True
-            turn.outside = turn.outside or Origin.PASTE.value
-            request.saw(Origin.PASTE.value)
         _steered(turn, source[2])
         _carried(turn, before)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None
@@ -2930,17 +2756,8 @@ class Agent:
                 turn.first = 1 + len(remembered)
                 if remembered:
                     self._note_remembered(request, call=foreign)
-            # A plain command is the owner's own words; what the model chooses may have been
-            # steered by outside text it remembers, so that needs a yes for side effects.
-            turn.untrusted = turn.untrusted or (
-                bool(remembered) and self._given(call=foreign).holds_outside_text
-            )
             turn.private = turn.private or (
                 bool(remembered) and self._given(call=foreign).holds_private_text
-            )
-            # Remembered outside text is not told apart by kind: the floor counts it as outside.
-            turn.public = turn.public or (
-                bool(remembered) and self._given(call=foreign).holds_outside_text
             )
             self._recall(turn, request)
             reply = self._converse(hooks, turn)
@@ -2949,7 +2766,7 @@ class Agent:
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
         return self._finish(
-            _with_pictures(words if outside or foreign else text, pictures), reply, turn, hooks
+            _with_pictures(words if foreign else text, pictures), reply, turn, hooks
         )
 
     def _recall(self, turn: _Turn, request: Request) -> None:
@@ -2957,12 +2774,12 @@ class Agent:
 
         Only for the owner's own request, never one heard in PC audio (granted or not), a
         scheduled one or one Jarvis began itself, and only while `memory_search` is offered: with
-        the tool switched off, memory is off. Only the owner's own words are looked up, never a
-        paste. What is found follows the request for this request alone, as data under a note of
-        Jarvis's own: the conversation and the transcript keep the request without it, and the
-        audit log the memories' numbers. A memory saved beside outside text makes the request
-        hold outside text again, private as transcript text is. A lookup that fails is logged
-        and the request goes on without it.
+        the tool switched off, memory is off. Only the owner's own words are looked up, pastes
+        included (ADR 0041). What is found follows the request for this request alone, as data
+        under a note of Jarvis's own: the conversation and the transcript keep the request without
+        it, and the audit log the memories' numbers. A memory saved beside outside text makes the
+        request hold outside text again, private as transcript text is. A lookup that fails is
+        logged and the request goes on without it.
         """
         if self._look_up is None or not request.owner_asked or request.scheduled:
             return
@@ -2985,7 +2802,7 @@ class Agent:
         flag = {"outside": True} if found.outside else {}
         self._audit.record("memory_recall", ids=list(found.ids), **flag)
         if found.outside:
-            turn.untrusted = turn.public = turn.private = True
+            turn.private = True
             turn.outside = turn.outside or Origin.TRANSCRIPT.value
             request.saw(Origin.TRANSCRIPT.value)
 
@@ -3109,11 +2926,10 @@ class Agent:
     ) -> None:
         """Note in `request` the numbers the model was given: in `text` and the remembered messages.
 
-        The request's `text` is the owner's own, pasted or attached text in it too (a paste is
-        outside data for consent but the model reads it; the request noted its typed words itself),
-        unless the request was heard in PC
-        audio, scheduled or begun by Jarvis's own note, whose words are not the owner's. Of the
-        remembered messages the newest come first, as the room is short. Not a source: a call's
+        The request's `text` is the owner's own, pasted or attached text in it too (the request
+        noted its typed words itself), unless the request was heard in PC audio, scheduled or
+        begun by Jarvis's own note, whose words are not the owner's. Of the remembered messages
+        the newest come first, as the room is short. Not a source: a call's
         arguments (the model's own), the notes memory puts before a reply (`[looked up: ...]`
         repeats them), a result that failed (it may repeat them too) and the part of a result
         that repeats them (`Operation.answer_of`).
@@ -3155,17 +2971,6 @@ class Agent:
         if memory.holds_private_text:
             # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
             request.saw(REMEMBERED_PRIVATE)
-
-    def _outside_pastes(self, text: str, pasted: Sequence[str]) -> list[str]:
-        """Return the pastes that count as outside data; one no longer in `text` makes it all.
-
-        They count once all of them together, each paste as often as it was pasted, are longer
-        than `MAX_TRUSTED_PASTE`: short pieces do not add up to trusted text.
-        """
-        if self._bypass_consent or sum(len(paste) for paste in pasted) <= MAX_TRUSTED_PASTE:
-            return []
-        distinct = list(dict.fromkeys(pasted))
-        return [text] if any(paste not in text for paste in distinct) else distinct
 
     @staticmethod
     def _deliver(reply: str, hooks: Hooks, turn: _Turn) -> None:
@@ -3212,9 +3017,7 @@ class Agent:
     def _reply_allowed(self) -> bool:
         """Whether `no_action`, the call that carries a reply, runs even with outside text in."""
         op = self._registry.get(NO_ACTION)
-        return op is not None and (
-            decide(op, NO_ACTION, self._overrides, untrusted_in_context=True).verdict is Verdict.RUN
-        )
+        return op is not None and (decide(op, NO_ACTION, self._overrides).verdict is Verdict.RUN)
 
     def _shortcut(self, hit: shortcuts.Matched, hooks: Hooks, turn: _Turn) -> str | None:
         """Run a plain command without the model; return its ready answer, or None to go on.
@@ -3523,14 +3326,13 @@ class Agent:
         """Show the model the screenshots its calls took, as the next message after the results.
 
         What a screenshot shows was made by anyone, so it is outside data like a shared
-        picture: the request counts as having read it, and side effects after it need a yes.
+        picture: the request counts as having read it.
         """
         if not turn.looks:
             return
         looks, turn.looks = turn.looks, []
         self._look_hard(turn)
         turn.messages.append({"role": "user", "content": _look_content(looks)})
-        turn.untrusted = turn.public = True
         if turn.outside in {"", Origin.PROCESS.value} or turn.outside in _ON_THE_PC:
             turn.outside = Origin.PICTURE.value
         if turn.request is not None:
@@ -3990,26 +3792,21 @@ class Agent:
         """Run the calls of one assistant message and add their results to the conversation.
 
         `cut` says the length cap ended the message, so these may not be all it was to hold.
-
-        The calls were all written before any of their results existed, so whether outside text
-        can have steered them is settled once, before the first one runs (and so is whether file
-        text can be in what they send).
         """
-        taint = (turn.untrusted, turn.private)
         if turn.request is not None:
             turn.request.next_message(
                 len(calls)
             )  # these calls were written before any of their results
         results: list[Result] = []
         if any(_name(call) == SWITCH_MODEL for call in calls) and self._offers_switch():
-            ran = self._run_switch(calls, hooks, turn, taint=taint, cut=cut)
+            ran = self._run_switch(calls, hooks, turn, cut=cut)
             alone = len(calls) == 1 and not cut  # beside other calls, none of them was tried
             return [
                 self._record(call, result, turn, tried=alone)
                 for call, result in zip(calls, ran, strict=True)
             ]
         for group in self._side_by_side(calls):
-            ran = self._run_group(group, hooks, turn, taint=taint)
+            ran = self._run_group(group, hooks, turn)
             results += (
                 self._record(call, self._play(result, hooks, turn), turn)
                 for call, result in zip(group, ran, strict=True)
@@ -4108,7 +3905,6 @@ class Agent:
         cap = max(0, self._limits.tool_text_chars - len(note))
         body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:
-            turn.untrusted = True
             # A process listing is remembered as such only when nothing else outside came in,
             # and text from the PC itself only when nothing came in from off it.
             if turn.outside in {"", Origin.PROCESS.value} or (
@@ -4118,7 +3914,6 @@ class Agent:
             if turn.request is not None:
                 turn.request.saw(result.origin.value)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            turn.public = turn.public or result.origin not in OWNERS_DATA
             body = _wrapped(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
         if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
@@ -4160,9 +3955,7 @@ class Agent:
             together = joins
         return groups
 
-    def _run_group(
-        self, group: list[dict[str, Any]], hooks: Hooks, turn: _Turn, *, taint: tuple[bool, bool]
-    ) -> list[Result]:
+    def _run_group(self, group: list[dict[str, Any]], hooks: Hooks, turn: _Turn) -> list[Result]:
         """Run one group of calls and return their results in the order of the calls.
 
         Every call of the group is decided (and asked about, where the policy says so) before any
@@ -4170,8 +3963,8 @@ class Agent:
         the order of the calls, not the order they finished in.
         """
         if len(group) == 1:
-            return [self._guarded(group[0], hooks, turn, taint=taint)]
-        admitted = [self._admitted(call, hooks, turn, taint=taint) for call in group]
+            return [self._guarded(group[0], hooks, turn)]
+        admitted = [self._admitted(call, hooks, turn) for call in group]
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, _Ready)}
         caught: dict[int, _Caught] = {}
         if ready and hooks.cancelled():  # stopped while a later call of the group was asked about
@@ -4340,7 +4133,6 @@ class Agent:
         hooks: Hooks,
         turn: _Turn,
         *,
-        taint: tuple[bool, bool],
         cut: bool = False,
     ) -> list[Result]:
         """Decide a reply that holds a `switch_model` call, and make the switch it may make.
@@ -4364,7 +4156,7 @@ class Agent:
         refusal = self._no_switch(call, turn)
         if refusal is not None:
             return [refusal]
-        result = self._guarded(call, hooks, turn, taint=taint)
+        result = self._guarded(call, hooks, turn)
         if not (result.ok and result.mode):
             return [result]
         if hooks.cancelled():
@@ -4413,11 +4205,9 @@ class Agent:
             )
         return None
 
-    def _guarded(
-        self, call: dict[str, Any], hooks: Hooks, turn: _Turn, *, taint: tuple[bool, bool]
-    ) -> Result:
+    def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: _Turn) -> Result:
         """Run one call unless the request is over its limits or Jarvis is stopping."""
-        item = self._admitted(call, hooks, turn, taint=taint)
+        item = self._admitted(call, hooks, turn)
         if isinstance(item, Result):
             return item
         if hooks.cancelled():  # stopped after the yes, before the action started
@@ -4429,9 +4219,7 @@ class Agent:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
         return self._finished(item, outcome)
 
-    def _admitted(
-        self, call: dict[str, Any], hooks: Hooks, turn: _Turn, *, taint: tuple[bool, bool]
-    ) -> Result | _Ready:
+    def _admitted(self, call: dict[str, Any], hooks: Hooks, turn: _Turn) -> Result | _Ready:
         """Decide one call, unless the request is over its limits or Jarvis is stopping.
 
         Returns what to report for a call that may not run, or the call ready to run. The reply
@@ -4441,7 +4229,7 @@ class Agent:
         if hooks.cancelled():
             return Result("Stopped: Jarvis is shutting down.", ok=False)
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
-            return self._decided(call, hooks, turn, taint=taint)
+            return self._decided(call, turn)
         turn.calls += 1
         if turn.calls > self._limits.max_tool_calls + turn.earned:
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
@@ -4454,7 +4242,7 @@ class Agent:
             return Result(
                 "Not run: this request ran out of time. Tell the owner what is left.", ok=False
             )
-        return self._decided(call, hooks, turn, taint=taint)
+        return self._decided(call, turn)
 
     @staticmethod
     def _repeated(calls: list[dict[str, Any]]) -> bool:
@@ -4519,7 +4307,7 @@ class Agent:
         name = str(function.get("name", ""))
         op = self._registry.get(name)
         if op is None:
-            reason = decide(None, name, self._overrides, untrusted_in_context=True).reason
+            reason = decide(None, name, self._overrides).reason
             self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
             return Result(_NO_SUCH_TOOL, ok=False)
         try:
@@ -4538,44 +4326,24 @@ class Agent:
             )
         return op, args
 
-    def _decided(
-        self, call: dict[str, Any], hooks: Hooks, turn: _Turn, *, taint: tuple[bool, bool]
-    ) -> Result | _Ready:
-        """Decide one call as the policy says; `taint` is (outside text, file text) in context.
+    def _decided(self, call: dict[str, Any], turn: _Turn) -> Result | _Ready:
+        """Decide one call as the policy says; nothing asks the owner (ADR 0041).
 
-        Returns what to report for a call that may not run (refused, declined, failed to
-        prepare), or the call ready to run, with its arguments bound and audited.
+        Returns what to report for a call that may not run (switched off, heard in PC audio
+        without the owner's grant, over the cap, failed to prepare), or the call ready to run,
+        with its arguments bound and audited.
         """
-        untrusted, private = taint
         screened = self._screened(call, turn)
         if isinstance(screened, Result):
             return screened
         op, args, asked_for, serious = screened
-        audio_needs_consent = turn.foreign and not (turn.request and turn.request.delegated)
-        tainted = untrusted or (audio_needs_consent and self._clock() >= self._grant_until)
-        decision = decide(
-            op,
-            op.name,
-            self._overrides,
-            untrusted_in_context=tainted,
-            private_in_context=private and op.sends_words(args),
-            unasked="" if serious else self._unasked(op, args),
-            asks=self._asks(op, args),
-        )
-        if (
-            audio_needs_consent
-            and self._bypass_consent
-            and decision.verdict in {Verdict.CONFIRM, Verdict.STRONG}
-        ):
-            # Bypassed consent is the owner's own: it never lets an ungranted caller act.
+        decision = decide(op, op.name, self._overrides)
+        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(turn):
+            # A caller heard in PC audio may look things up, never act, unless the owner granted
+            # PC audio their authority (ADR 0031).
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
-        decision, consent = self._consent(decision, serious)
-        if decision.unasked:  # the operation holds the call to what it judged, as it runs
-            args = {**args, UNASKED_ARG: decision.unasked}
-        stopped = _REFUSALS.get(decision.verdict)
-        if decision.verdict is Verdict.STRONG and hooks.confirm_key is None:
-            stopped = _NO_KEY
+        stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
         if stopped is None and op.prepare is not None:
             bound = self._attempt(op.prepare, op, args, asked_for)
             if isinstance(bound, _Failed):
@@ -4594,18 +4362,14 @@ class Agent:
             action=digest,
             verdict=decision.verdict.value,
             reason=decision.reason,
-            **consent,
-            **({"raised": decision.raised} if decision.raised else {}),
-            **({"refused": "no confirm key here"} if stopped is _NO_KEY else {}),
+            **({"serious": serious} if serious else {}),
         )
-        stopped = stopped or self._over_limit(op, digest)
-        if stopped is not None:
-            return stopped
-        if not self._allowed(decision.verdict, op, args, digest, (hooks, turn)):
-            if turn.no_reason is NoReason.PC_SPEECH:
-                return _PC_SPOKE_OVER
-            return _SERIOUS_DECLINED if serious else _DECLINED
-        return _Ready(op, args, digest)
+        return stopped or self._over_limit(op, digest) or _Ready(op, args, digest)
+
+    @staticmethod
+    def _ungranted(turn: _Turn) -> bool:
+        """Whether the request was heard in PC audio, and the owner has not granted PC audio."""
+        return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
     def _screened(
         self, call: dict[str, Any], turn: _Turn
@@ -4647,11 +4411,15 @@ class Agent:
         if turn.foreign:
             self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
             return _SERIOUS_HEARD
-        if self._bypass_consent and turn.request and turn.request.pc_overlap:
-            # A caller's voice from the speakers may be what the microphone heard (#86), and with
-            # consent bypassed nothing asks: refused, as heard in PC audio is.
+        if turn.request and turn.request.pc_overlap:
+            # A caller's voice from the speakers may be what the microphone heard (#86), and
+            # nothing asks: refused, as heard in PC audio is.
             self._audit.record("tool_rejected", op=op.name, reason="serious, PC audio just played")
             return _SERIOUS_OVERLAP
+        if turn.request and turn.request.scheduled:
+            # Nobody may be there, and the words came from a request set earlier (ADR 0041).
+            self._audit.record("tool_rejected", op=op.name, reason="serious, scheduled")
+            return _SERIOUS_SCHEDULED
         return None
 
     def _finished(self, item: _Ready, outcome: Result | _Failed) -> Result:
@@ -4676,7 +4444,7 @@ class Agent:
         return result
 
     def _over_limit(self, op: Operation, digest: str) -> Result | None:
-        """Refuse a side effect early, before any question, when the window is already full.
+        """Refuse a side effect early, before it is prepared, when the window is already full.
 
         It counts nothing: a place is taken only once the action may run (`_run_counted`).
         """
@@ -4687,9 +4455,9 @@ class Agent:
     def _run_counted(self, op: Operation, args: dict[str, Any], digest: str) -> Result | _Failed:
         """Take a side effect's place in the window right before it runs, then run it.
 
-        Called once the action is allowed (asked and approved, or needing no yes), so a declined
-        action takes no place. The window can fill while the owner is asked (another Jarvis
-        process acts meanwhile); then the approved action is refused instead.
+        Called once the action is allowed, so a refused action takes no place. The window can
+        fill after the early check (another Jarvis process acts meanwhile); then the action is
+        refused instead.
         """
         if op.side_effect and not self._actions.take():
             return _Failed(self._limited(op, digest))
@@ -4711,193 +4479,19 @@ class Agent:
         )
 
     @staticmethod
-    def _unasked(op: Operation, args: dict[str, Any]) -> str:
-        """Return why this call needs no question for the operation's own sake, or "".
-
-        The operation's check reads the disk, so a failure of it is a question, never a run.
-        """
-        if op.unasked is None:
-            return ""
-        try:
-            return op.unasked(args)
-        except Exception:
-            log.exception("%s could not tell whether to ask; it will ask", op.name)
-            return ""
-
-    @staticmethod
-    def _asks(op: Operation, args: dict[str, Any]) -> str:
-        """Return why this call needs a yes for the operation's own sake (`Operation.asks`), or "".
-
-        A check that fails is a reason to ask, never a reason to run.
-        """
-        if op.asks is None:
-            return ""
-        try:
-            return op.asks(args)
-        except Exception:
-            log.exception("%s could not tell whether to ask; it will ask", op.name)
-            return "its check failed"
-
-    @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
         """Return why this call is serious (`Operation.serious`), or "".
 
         The operation's check is code that may fail: a failure makes the call serious, so it is
-        asked about rather than run unasked.
+        refused where a serious call is, never run on a guess.
         """
         if op.serious is None:
             return ""
         try:
             return op.serious(args)
         except Exception:
-            log.exception("%s could not tell whether a call is serious; it will ask", op.name)
+            log.exception("%s could not tell whether a call is serious; counted serious", op.name)
             return "its check failed"
-
-    def _consent(self, decision: Decision, serious: str) -> tuple[Decision, dict[str, str]]:
-        """Return the decision to act on, and the audit fields of a question bypassed.
-
-        With consent bypassed nothing is asked (the owner, 2026-12-02: never ask anyone): a
-        `confirm` or `strong` verdict runs unasked, a serious call included. `deny` holds.
-        Otherwise a serious call is asked about, a `safe` one included (ADR 0033).
-        """
-        noted = {"serious": serious} if serious else {}
-        if self._bypass_consent:
-            if decision.verdict not in {Verdict.CONFIRM, Verdict.STRONG}:
-                if serious and decision.verdict is Verdict.RUN:  # it would have been asked
-                    return decision, {"consent": "bypassed", "would_need": "confirm", **noted}
-                return decision, noted
-            bypassed = Decision(
-                Verdict.RUN,
-                f"{decision.reason}; not asked: consent is bypassed",
-                decision.op_class,
-                raised=decision.raised,
-            )
-            return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value, **noted}
-        if serious and decision.verdict is Verdict.RUN:
-            asked = Decision(
-                Verdict.CONFIRM, f"{decision.reason}; serious: {serious}", decision.op_class
-            )
-            return asked, noted
-        return decision, noted
-
-    def _question(
-        self, op: Operation, args: dict[str, Any], turn: _Turn, *, grants: bool = True
-    ) -> str:
-        """Word the question; `grants` says a yes to PC audio lets it ask for more (not the key)."""
-        summary = _printable(op.spoken_summary(args))
-        if not turn.foreign:
-            return f"Should I {summary}?"
-        question = f"I heard a request from {self._pc_audio_source} to {summary}. Should I?"
-        if self._grant_s <= 0 or not grants or (turn.request and turn.request.delegated):
-            return question
-        minute = 60
-        if self._grant_s >= minute:
-            count = round(self._grant_s / minute)
-            window = f"{count} minute{'' if count == 1 else 's'}"
-        else:
-            window = f"{round(self._grant_s)} seconds"
-        return f"{question} A yes also allows more requests from that audio input for {window}."
-
-    def _confirm(
-        self, op: Operation, args: dict[str, Any], digest: str, hooks: Hooks, turn: _Turn
-    ) -> bool:
-        """Ask the owner about one exact action; anything but a clear yes is a no.
-
-        After one no in a request the owner is not asked again in it: further actions that need
-        a yes are declined unasked.
-        """
-        if turn.declined:
-            self._audit.record(
-                "confirmation",
-                op=op.name,
-                action=digest,
-                approved=False,
-                asked=False,
-                reason=NoReason.EARLIER_NO,
-            )
-            return False
-        turn.cues.settle()
-        ask = hooks.confirm
-        if hooks.confirm_always is not None and self._serious(op, args):
-            ask = hooks.confirm_always
-        try:  # wording the question runs the operation's own code, which may fail too
-            question = self._question(op, args, turn)
-            shown = op.preview(args) if hooks.preview and op.preview is not None else ""
-            answer = ask(f"{question}\n{shown}" if shown else question)
-        except Exception:
-            log.exception("the confirmation question for %s could not be asked", op.name)
-            answer = Declined(NoReason.FAILED)
-        approved = answer is True
-        why = {} if approved else {"reason": _no_reason(answer)}
-        self._audit.record("confirmation", op=op.name, action=digest, approved=approved, **why)
-        turn.declined = not approved
-        turn.no_reason = None if approved else _no_reason(answer)
-        return approved
-
-    def _allowed(
-        self,
-        verdict: Verdict,
-        op: Operation,
-        args: dict[str, Any],
-        digest: str,
-        reach: tuple[Hooks, _Turn],
-    ) -> bool:
-        """Ask the owner when the verdict needs it; True if the action may run.
-
-        A yes to a request heard in PC audio lets PC audio ask for more for `grant_s`. The time
-        spent asking and waiting is the owner's, not the request's: it is added to the limit.
-        """
-        hooks, turn = reach
-        if verdict not in {Verdict.STRONG, Verdict.CONFIRM}:
-            return True
-        began = self._clock()
-        try:
-            if verdict is Verdict.STRONG:
-                return self._confirm_key(op, args, digest, hooks, turn)
-            if not self._confirm(op, args, digest, hooks, turn):
-                return False
-        finally:
-            turn.limit_s += self._clock() - began
-        if turn.foreign and not (turn.request and turn.request.delegated):
-            self._grant_until = self._clock() + self._grant_s
-            self._audit.record("pc_audio_permission", seconds=self._grant_s)
-        return True
-
-    def _confirm_key(
-        self, op: Operation, args: dict[str, Any], digest: str, hooks: Hooks, turn: _Turn
-    ) -> bool:
-        """Wait for the confirm key for one exact action; anything but a press in time is no.
-
-        Like a spoken no, a no here means nothing else in the request is asked about. A press
-        allows only this action: unlike a yes to PC audio, it opens no window for more.
-        """
-        key = hooks.confirm_key
-        if key is None or turn.declined:
-            self._audit.record(
-                "confirmation",
-                op=op.name,
-                action=digest,
-                approved=False,
-                asked=False,
-                method="key",
-                reason=NoReason.NO_KEY if key is None else NoReason.EARLIER_NO,
-            )
-            return False
-        turn.cues.settle()
-        try:
-            answer = key(self._question(op, args, turn, grants=False), digest)
-        except Exception:
-            log.exception("the confirm key for %s could not be asked for", op.name)
-            answer = Declined(NoReason.FAILED)
-        approved = answer is True
-        # A plain False is a wait that ended without a press: the `confirm_key` event before this
-        # one says how. A reason is written when the key was never armed, or anything else.
-        why = {} if approved or answer is False else {"reason": _no_reason(answer)}
-        self._audit.record(
-            "confirmation", op=op.name, action=digest, approved=approved, method="key", **why
-        )
-        turn.declined = not approved
-        return approved
 
     def _attempt[T](
         self, step: Callable[[dict[str, Any]], T], op: Operation, args: dict[str, Any], digest: str

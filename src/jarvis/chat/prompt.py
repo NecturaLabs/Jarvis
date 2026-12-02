@@ -8,7 +8,7 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual.widgets import OptionList, Static
 
-from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF
+from jarvis.agent import PICTURES_OFF
 from jarvis.chat import commands
 from jarvis.chat.clipboard import ClipboardError
 from jarvis.chat.requests import ChatRequests
@@ -116,18 +116,10 @@ class ChatPrompt(ChatRequests):
         self._input().set_text(text)
 
     def _sent_pastes(self, text: str) -> list[str]:
-        """Return what was pasted into `text`, once per paste, and forget it.
-
-        When the pastes together are long and one of them was changed in the box after it went
-        in, the whole request counts as pasted.
-        """
+        """Return what was pasted into `text` and is still in it, once per paste, and forget it."""
         pieces = [piece for paste in self._pastes if (piece := paste.strip())]
         self._pastes = []
-        kept = [piece for piece in pieces if piece in text]
-        total = sum(len(piece) for piece in pieces)
-        if len(kept) < len(pieces) and total > MAX_TRUSTED_PASTE and len(text) > MAX_TRUSTED_PASTE:
-            return [text]
-        return kept
+        return [piece for piece in pieces if piece in text]
 
     def _sent_pictures(self, text: str) -> list[Picture]:
         """Return the attached pictures whose tag is still in `text`, and let go of them all."""

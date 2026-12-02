@@ -18,7 +18,6 @@ from textual.message import Message
 from textual.widgets import Static
 
 from jarvis.activity import Shown, when_said, working_line
-from jarvis.agent import Declined, NoReason
 from jarvis.chat.commands import VERBOSITY
 from jarvis.chat.services import Announcements, Services, Session, Tail
 from jarvis.chat.settings import Pending, SettingsPanel
@@ -27,7 +26,6 @@ from jarvis.chat.widgets import (
     SEPARATOR,
     STAR,
     Chain,
-    ChoiceList,
     Entry,
     FooterItem,
     Note,
@@ -86,16 +84,6 @@ MENU_HINTS = (
 
 
 FOOTER_MARGIN = 6  # the rows under the input: from its text column to the content's right edge
-
-
-@dataclass(slots=True)
-class ActionQuestion:
-    """A yes-or-no about an action, open above the input until it is answered or closed."""
-
-    text: str
-    shown_at: float = 0.0
-    answered: threading.Event = field(default_factory=threading.Event)
-    answer: bool | Declined = field(default_factory=lambda: Declined(NoReason.CLOSED))
 
 
 @dataclass(slots=True)
@@ -198,7 +186,6 @@ class ChatBase(App[None]):
         self._closing = False
         self._announce_stop = threading.Event()
         self._announce_feed: Announcements | None = None
-        self._question: ActionQuestion | None = None
         self._ask: Question | None = None  # the model's question that is open
         self._ask_marked: set[int] = set()  # the options marked, when several may be
         self._ask_shown = float("-inf")  # when the picker last appeared: a key sooner is not for it
@@ -411,7 +398,7 @@ class ChatBase(App[None]):
         width = max(0, self.size.width - FOOTER_MARGIN)
         keys = (
             ("",)  # a question gives its own keys
-            if self._question is not None or self._ask_visible()
+            if self._ask_visible()
             else self.query_one("#settings", SettingsPanel).hint
             if self.query_one("#settings").display
             else MENU_HINTS
@@ -436,7 +423,7 @@ class ChatBase(App[None]):
             self._draw_heard(working)
             return
         stopping = work.stop.is_set()
-        asking = self._question is not None or (self._ask is not None and self._ask.wait)
+        asking = self._ask is not None and self._ask.wait
         verb = "Stopping" if stopping else "Waiting for your answer" if asking else work.label
         only = stopping or asking  # nothing else is known to say
         step, last = ("", "") if only else working_line(work.step, work.last)
@@ -533,21 +520,15 @@ class ChatBase(App[None]):
         return self._ask is not None and bool(self.query_one("#ask").display)
 
     def _sync_panels(self) -> None:
-        """Show the one panel that owns the bottom: a confirmation, else settings, else the picker.
-
-        A yes or no to an action comes first and the picker waits behind it, its clock stopped.
-        """
+        """Show the one panel that owns the bottom: settings, else the picker, else the input."""
         settings = bool(self.query_one("#settings").display)
-        confirming = self._question is not None
-        ask = self._ask is not None and not confirming and not settings
+        ask = self._ask is not None and not settings
         self.query_one("#ask").display = ask
-        self.query_one("#prompt").display = not (confirming or settings or ask)
+        self.query_one("#prompt").display = not (settings or ask)
 
     def _focus_main(self) -> None:
-        """Put the focus where the keys belong: the yes or no, the picker, or the input."""
-        if self._question is not None:
-            self.query_one("#choices", ChoiceList).focus()
-        elif self._ask_visible():
+        """Put the focus where the keys belong: the picker, or the input."""
+        if self._ask_visible():
             self.query_one("#ask-other" if self._ask_typing else "#ask-choices").focus()
         elif not self.query_one("#settings").display:
             self._input().focus()

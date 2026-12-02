@@ -8,8 +8,8 @@ prompt of every request, by voice and in the chat, so they hold across conversat
 summary, the idle reset and restarts: the way a coding agent keeps its memory file apart from its
 transcript. Only the owner's own request may write or remove one: a request heard in PC audio,
 even under the owner's authority, or a scheduled one may not. With outside text in the request or
-the conversation it remembers, a call is serious (ADR 0033): it is asked about while consent is
-asked, so a page cannot plant a standing instruction unseen; with consent bypassed nothing is.
+the conversation it remembers, a call is serious (ADR 0033): it is refused for a request PC audio
+played over. Nothing asks first (ADR 0041).
 """
 
 import contextlib
@@ -28,7 +28,6 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.policy import OpClass
 from jarvis.statefile import StateFile
 from jarvis.wording import NOT_RUN, line, owner_only
 
@@ -45,7 +44,7 @@ log = logging.getLogger(__name__)
 SERIOUS = "outside text came into this request or the conversation it remembers"
 BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
 CHANGED_SINCE = (
-    "the notes changed since this was asked, so other notes would go. Nothing was changed; "
+    "the notes changed since this call was made, so other notes would go. Nothing was changed; "
     "read the numbers in your instructions again"
 )
 
@@ -56,7 +55,7 @@ def one_line(text: str) -> str:
 
 
 def _serious(_args: dict[str, Any]) -> str:
-    """Return why a note may not be kept unasked: outside text could have written it."""
+    """Return why a change to the notes is serious: outside text could have written it."""
     request = current_request()
     return SERIOUS if request is None or request.outside else ""
 
@@ -141,14 +140,13 @@ class NotesStore:
         """Bind a call to the notes it takes away, by their text.
 
         A number names whatever note holds it when the call runs, and the other front end may
-        change the notes while the owner is asked. Bound, the question names the text and the
-        call refuses to run once other notes would go.
+        change the notes in between. Bound, the call refuses to run once other notes would go.
         """
         note = one_line(str(args.get("note", "")))
         return {**args, BOUND: self._drops(note, int(args.get("remove", 0)))}
 
     def _summary(self, args: dict[str, Any]) -> str:
-        """Word a change for the question about it, naming each note it takes away."""
+        """Word a change, naming each note it takes away."""
         note = one_line(str(args.get("note", "")))
         remove = int(args.get("remove", 0))
         drops = args[BOUND] if BOUND in args else self._drops(note, remove)
@@ -224,9 +222,8 @@ class NotesStore:
                 "additionalProperties": False,
             },
             self._run,
-            default_class=OpClass.SAFE,
             # The notes stay in the system prompt: outside text in the request or the remembered
-            # conversation makes a call serious, so it is asked about unless consent is bypassed.
+            # conversation makes a call serious (refused for a request PC audio played over).
             side_effect=True,
             serious=_serious,
             spoken_summary=self._summary,

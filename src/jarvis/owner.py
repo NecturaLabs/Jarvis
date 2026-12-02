@@ -9,8 +9,8 @@ conversations and restarts.
 
 Only the owner's own request may change them: a request heard in PC audio, even under the owner's
 authority, or a scheduled one may not. With outside text in the request or the conversation it
-remembers, a call is serious (ADR 0033), as `remember`'s is: it is asked about while consent is
-asked, so a page cannot rename the owner unseen; with consent bypassed nothing is.
+remembers, a call is serious (ADR 0033), as `remember`'s is: it is refused for a request PC audio
+played over. Nothing asks first (ADR 0041).
 """
 
 import logging
@@ -27,7 +27,6 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.policy import OpClass
 from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
@@ -148,9 +147,8 @@ class OwnerDetails:
             'or ask. Give only what changes; "" clears one.',
             {"type": "object", "properties": properties, "additionalProperties": False},
             self._run,
-            default_class=OpClass.SAFE,
             # The details stay in the system prompt: outside text in the request or the remembered
-            # conversation makes a call serious, so it is asked about unless consent is bypassed.
+            # conversation makes a call serious (refused for a request PC audio played over).
             side_effect=True,
             serious=_serious,
             spoken_summary=_summary,

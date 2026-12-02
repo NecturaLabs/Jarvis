@@ -21,7 +21,7 @@ from jarvis.operations import (
 from jarvis.pc import windows as windows_module
 from jarvis.pc.spawned import CallerSpawns, WindowId
 from jarvis.pc.windows import Monitor, Win, WindowOps
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -270,8 +270,6 @@ def test_close_asks_first_and_says_when_the_window_went(desktop: FakeDesktop) ->
         seen(ops)
         bound = ops.bind_close({"window": 2})
         result = ops.close(bound)
-
-    assert close.default_class is OpClass.CONFIRM
     assert close.spoken_summary(bound) == "close the firefox window called firefox title"
     assert result.ok
     assert all(w.address != "0xa2" for w in desktop.open)
@@ -539,9 +537,8 @@ def _handle(desktop: FakeDesktop, replies: list[dict[str, Any]]) -> AuditLog:
         "system",
         audit,
         {},
-        bypass_consent=True,
     )
-    agent.handle("make the browser float", Hooks(confirm=lambda _q: True))
+    agent.handle("make the browser float", Hooks())
     return audit
 
 

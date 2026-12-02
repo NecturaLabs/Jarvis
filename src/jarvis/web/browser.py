@@ -736,14 +736,14 @@ class Browser:
         return self._checked(address)
 
     def _still_open(self) -> None:
-        """Check that the page a yes was given for is still open.
+        """Check that the page the call was bound to is still open.
 
         Raises:
-            BrowserError: the browser closed meanwhile (idle while the owner was asked, or the
-                conversation was forgotten); a new browser would show another page.
+            BrowserError: the browser closed meanwhile (idle, or the conversation was
+                forgotten); a new browser would show another page.
         """
         if self._view is None:
-            msg = "the browser closed while waiting for the yes; open the page again"
+            msg = "the browser closed before the action; open the page again"
             raise BrowserError(msg)
 
     def _same(
@@ -757,7 +757,7 @@ class Browser:
         been done when it fails, a timeout included.
 
         Raises:
-            BrowserError: the page moved on or the element changed, so the yes no longer fits, or
+            BrowserError: the page moved on or the element changed, so the call no longer fits, or
                 the browser did not answer (then it is closed).
         """
         look = len(self._LOOK)

@@ -1,0 +1,337 @@
+# Example Jarvis configuration: every setting at its shipped default.
+# Copy it to ~/.config/jarvis/config.toml and change what you need; a key you leave out keeps its
+# default. docs/configuration.md explains each one. Keep your own copy out of the repository.
+
+schema_version = 2
+# data_dir: default $XDG_DATA_HOME/jarvis (~/.local/share/jarvis); give an absolute path to change it.
+
+# How Jarvis talks to its model, the local Strata server. Empty base_url: Strata's own port.
+[update]
+branch = "main"
+# Use jarvis update --auto on or off to manage the user timer.
+auto = false
+
+# Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is
+# enabled (`jarvis plugins install PLUGIN@MARKETPLACE` does it); Jarvis uses only a plugin's skills.
+[plugins]
+marketplaces = ["NecturaLabs/jarvis-plugins"]
+enabled = []
+auto_update = true
+# Days a plugin repository's new commit waits, from when Jarvis first saw it, before its skills are
+# used. `jarvis plugins review` shows what changed and `--accept` ends the wait. 0 uses it at once.
+cooldown_days = 7
+# Skills whose whole text is in every request of a channel, named plugin:skill; others are listed
+# and read when needed.
+# [plugins.always_on]
+# chat = ["some-plugin:some-skill"]
+# voice = []
+# [plugins.always_on_args]  # one line said under a skill's heading, such as its level
+# "some-plugin:some-skill" = "full"
+
+[model]
+base_url = ""
+model = "jarvis"
+request_timeout_s = 120.0
+temperature = 0.2
+
+# How much one spoken request may do, and how much of the talk Jarvis remembers. reply_tokens caps
+# each answer the model writes; memory_tokens is the room the conversation may take of the model's
+# context (older turns are summarized to stay within it); memory_idle_s forgets it after that long
+# without a request (0: never), only with [channels] shared off: shared, the voice and the chat keep
+# one session that lasts until you clear it. memory_detail is what later requests keep of one:
+# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results;
+# the chat's default). thinking is how hard the model thinks at the start of each request; it may
+# raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
+# raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
+[agent]
+max_steps = 8
+max_lookups = 5
+max_tool_calls = 12
+max_seconds = 90.0
+reply_tokens = 1024
+tool_text_chars = 3000
+memory_tokens = 8000
+memory_idle_s = 900.0
+memory_detail = "condensed"
+thinking = "none"
+thinking_tokens = 192
+thinking_max = "high"
+thinking_raised_tokens = 768
+# Offer the headless browser tools by voice too (see [browser]).
+browser = false
+# "all" offers every tool on every call; "routed" offers the core tools first and the model asks for
+# the groups it needs (use_tools), so a call carries fewer tokens ([chat] takes it too).
+tools = "all"
+
+# The same for typed requests in `jarvis chat`, with room for longer written work. resume opens the
+# chat on its last conversation (/clear starts a new one).
+[chat]
+max_steps = 30
+max_lookups = 0
+max_tool_calls = 40
+max_seconds = 600.0
+reply_tokens = 2048
+tool_text_chars = 8000
+# memory_tokens = 8000   # unset: as much as the window leaves beside the prompt, a reply and the work
+memory_idle_s = 0.0
+memory_detail = "full"
+thinking = "none"
+thinking_tokens = 512
+thinking_max = "high"
+thinking_raised_tokens = 1024
+browser = true
+tools = "all"
+resume = true
+verbosity = "replies"
+toolbar = true
+# Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
+# state (git, and gh asking GitHub once a minute); false runs neither.
+project_line = true
+# What Enter does while a request runs: "steer" (the words join it) or "queue" (they run next).
+while_working = "steer"
+# How replies are written: "concise", "normal" or "verbose".
+response_format = "concise"
+history_size = 1000
+# Chat conversations kept for /resume; 0 keeps none.
+archive_keep = 50
+# Seconds a question Jarvis puts to you (a picker) waits before it closes and Jarvis goes on with
+# what it judges best; 0 waits forever.
+ask_timeout_s = 300
+
+# How the jarvis-strata service runs the model; `jarvis setup` writes these into its profile.
+# The model, its engine and its flags come from Strata's own run config: run `strata launch` for
+# the model once, then point run_config at the strata-<model>.json it writes.
+[strata]
+mode = "local"
+# url = "http://127.0.0.1:18080"  # required in remote mode
+allow_plain_http = false
+# tls_ca = "/path/to/ca.pem"  # remote HTTPS only
+remote_pictures = false
+listen = "127.0.0.1"
+# home: default $XDG_DATA_HOME/strata; an absolute path.
+# components_parent: default $XDG_DATA_HOME; an absolute path.
+# run_config = "/path/to/strata/install/strata-<model>.json"
+port = 8080
+context = 49152
+expert_vram_gib = 1.0  # experts kept in VRAM, for an engine that takes a size; the rest in RAM
+idle_unload_s = 86400
+reasoning_budget_tokens = 512
+keep_in_ram = true  # keep the model server's memory out of swap and lockable
+min_free_ram_mib = 4096  # memory that must stay available after the model loads; less: no load
+allow_low_ram = false  # load even when that would leave less than min_free_ram_mib available
+speed_projection = true  # keep a control vector the run config loads (docs/configuration.md)
+effort_position = ""  # where Strata writes a raised effort; "": the run config's own
+memory_max = "40G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
+# vram_reserve_mib = 700  # VRAM left free for other programs (100 to 65536); unset: Strata's own default
+kv_resident = 0  # context cells kept in VRAM (20480 or more), the whole context in RAM; 0: all in VRAM
+pictures = true  # use the picture reader the run config names; false: no pictures
+vision_idle_s = 120
+
+# Coding mode: what changes while Jarvis does programming work (`jarvis model coding`, the chat's
+# /model, or the model itself where auto allows it). The model server then runs
+# strata.coding_run_config when one is set (in [strata]: coding_run_config = "/path/to/strata/
+# install/strata-<coding model>.json"; unset, coding mode keeps the usual model).
+[coding]
+back_after_s = 1800.0  # back to the normal mode after this long unused; 0 never
+context = 65536
+temperature = "model"  # the model's own sampling (its card); a number sets one
+request_timeout_s = 600.0  # one model call; [model]'s is for the normal mode
+# expert_vram_gib: default [strata]'s.
+vram_reserve_mib = 0  # 0: [strata]'s
+memory_max = ""  # "": [strata]'s
+# kv_resident, keep_in_ram, pictures, effort_position: default [strata]'s (0 and "" count as set).
+reasoning_budget_tokens = 4096
+tools_off = []  # tools not offered in coding mode
+write_roots = []  # folders Jarvis may also write in coding mode, besides files.write_roots
+prompt = ""  # your own instructions for programming work
+
+# What coding mode changes for a typed request, laid over [chat]: only these limits; take one out
+# to keep [chat]'s. auto: the model moves a request that is programming work to coding mode
+# itself, and back when that work is over.
+[coding.chat]
+max_steps = 60
+max_tool_calls = 120
+max_seconds = 1800.0
+reply_tokens = 8192
+tool_text_chars = 20000
+# memory_tokens: default [chat]'s.
+thinking = "medium"
+thinking_tokens = 2048
+thinking_raised_tokens = 4096
+auto = true
+
+# The same for a spoken, `jarvis ask` or scheduled request, laid over [agent]: room to write a
+# file, and the short memory of a quick command kept.
+[coding.voice]
+max_steps = 20
+max_tool_calls = 40
+max_seconds = 300.0
+reply_tokens = 4096
+thinking = "low"
+thinking_tokens = 512
+thinking_raised_tokens = 2048
+auto = false
+
+# Your own Spotify developer app (docs/configuration.md): paste its client ID, or run
+# `jarvis setup --spotify-client-id <id>`.
+[spotify]
+client_id = ""
+redirect_port = 8765
+device_name = ""
+close_match = 0.8
+loose_match = 0.6
+queue_max = 20
+search_pages = 8
+library_refresh_s = 21600.0
+playlist_changes = false
+
+# Microphone, wake word, speech to text and voice. Empty source: the default microphone.
+[audio]
+source = ""
+wake_words = ["hey_jarvis", "yo_jarvis"]
+wake_threshold = 0.5
+# Keep the audio of each microphone wake and how it ended, to retrain the wake word (see
+# docs/privacy.md). Off: it records the microphone.
+keep_wake_clips = false
+vad_threshold = 0.5
+vad_neg_threshold = 0.0
+no_speech_timeout_s = 4.0
+end_silence_s = 0.7
+max_utterance_s = 20.0
+confirm_window_s = 8.0
+confirm_key_s = 30.0
+barge_in = true
+# "wake" or "speech": speech also holds Jarvis while it speaks, wake word or not (for headphones).
+barge_in_mode = "wake"
+listen_when_locked = true
+follow_up_s = 6.0
+follow_up_over_audio = false
+wake_greeting_s = 1.5
+working_line_s = 3.0
+heard_cue = true
+cue_level = 5
+wake_engine = "livekit"
+azure_keyword_model = ""
+azure_python = ""
+voice = "kokoro:af_heart"
+speech_speed = 1.0
+kokoro_phoneme_map = false
+transcribe_engine = ""
+transcribe_model = "small.en"
+transcribe_threads = 8
+transcribe_backend = ""
+transcribe_short_window = true
+transcribe_early = true
+transcribe_pin = false
+vocabulary_hint = true
+hint_names = 40
+listen_to_pc = false
+pc_audio_apps = ["discord"]
+pc_audio_grant_s = 600.0
+confirm_blocks_on_pc_speech = true
+
+# A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
+[audio.wake_thresholds]
+
+# How Jarvis sings (the sing tool): "speech" with the Kokoro voice on the CPU, "soulx" with SoulX-Singer
+# on the GPU (tools/get_singer.py installs it), or "auto": soulx when installed, else speech.
+[sing]
+engine = "auto"
+device = 0
+
+# Who Jarvis is and how it comes across. name is what it calls itself (the wake word is its own
+# setting), personality says what it is in one line, and traits (up to 8) shape how it says things;
+# the prompt's rules always come first. address is how it addresses you now and then (such as "sir");
+# empty uses none. addendum is your own instructions, added to every prompt. tone is the old setting:
+# still read for now as one more trait; move it into traits.
+[persona]
+name = "Jarvis"
+personality = "an AI assistant who runs this computer for the owner and helps with whatever they need"
+traits = [
+  "composed and unflappable, even when something fails",
+  "polite and a little formal, never stiff",
+  "a dry, understated wit, used sparingly",
+  "precise: exact facts and short status reports",
+  "candid: says plainly when something is unwise or can't be done, and why",
+  "loyal to the owner's interests and boundaries",
+]
+address = ""
+tone = ""
+addendum = ""
+
+# twelve_hour = false says "15:42" instead of "3:42 PM".
+[clock]
+twelve_hour = true
+
+# How Jarvis writes numbers everywhere: "," (1,488), " ", "'" or "" for none.
+[format]
+thousands_separator = ","
+
+# Your home, for weather that names no place: a place name such as "Lisbon", or
+# coordinates = [38.72, -9.14] for an exact point (then no lookup is sent).
+[weather]
+place = ""
+coordinates = []
+temperature_unit = "celsius"
+wind_unit = "kmh"
+
+# The local SearXNG (deploy/searxng/) and how much of a page or thread the model reads.
+[research]
+searxng_url = "http://127.0.0.1:8888"
+results = 5
+page_chars = 2800
+reddit_comments = 6
+
+# The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
+# box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has
+# its own throwaway profile, reaches only public addresses and closes after idle_close_s seconds.
+[browser]
+idle_close_s = 60.0
+
+# The folders Jarvis may read and write; ~ is your home. Keys, tokens, browser profiles and
+# Jarvis's own state are never read or written; deny adds more (patterns such as "diary*").
+# Hidden files and folders under home are read only where hidden_allow opens them (by default
+# the desktop's own settings). Writing a file asks you first (unless bypass_consent is on) and
+# never touches a hidden file or folder. The workspace is Jarvis's own folder: always readable and
+# writable, where a file saved with a bare name goes, and where a new file needs no yes. It is
+# made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
+# Jarvis's state or config folder. /usr/share/omarchy (Omarchy's own skills and docs) is read
+# by default and never written; a read_roots you set replaces the list.
+[files]
+read_roots = ["~", "/usr/share/omarchy"]
+write_roots = ["~/Documents"]
+workspace = "~/Documents/Jarvis"
+deny = []
+hidden_allow = [".config/hypr", ".config/omarchy", ".config/waybar", ".config/walker", ".config/mako", ".config/swayosd", ".config/kitty", ".config/alacritty", ".config/ghostty", ".config/foot", ".config/btop", ".config/fastfetch", ".config/jarvis"]
+
+# `jarvis acp`: send an announcement (a reminder) into the newest open T3 Code thread that runs
+# Jarvis, with T3 Code's own `t3` program, so T3 Code shows it at once. t3_provider is that
+# provider's id in T3 Code; empty finds it in T3 Code's settings.
+[acp]
+push_to_t3 = false
+t3_command = "t3"
+t3_provider = ""
+
+# How long Jarvis keeps what it recorded: the audit log, conversations, the chat archive, T3 Code's
+# sessions, shown pictures, typed history, output recordings and wake clips. Older ones are deleted
+# when Jarvis starts. 0 keeps them for ever. Notes, reminders and settings are kept until you remove
+# them.
+# audit_text "full" logs what was said and done in words; "digest" logs only the length and SHA-256.
+[privacy]
+keep_days = 30
+audit_text = "full"
+
+[boundaries]
+# false: ask for a yes first; true: never ask, serious actions and the confirm key included (deny still
+# refuses). `jarvis consent ask|bypass`.
+# A config from before schema 2 that left this out keeps true, the default it was written with.
+bypass_consent = false
+# No longer read (2026-12-02): with bypass_consent on nothing is asked. Kept so old files still load.
+bypass_floor = "trifecta"
+# The most side-effecting actions in any actions_window_s seconds, voice and chat together, in both modes.
+max_actions = 30
+actions_window_s = 600.0
+
+# Per-operation classes: "safe", "confirm", "strong" or "deny". For example:
+# reddit_search = "deny"
+[boundaries.classes]

@@ -11,8 +11,7 @@ A turn whose reply drew on outside text (a web page, a song name, a file) is kep
 as the model's own words. So is a reply written while the conversation held such text, since it may
 repeat it, and a summary written from either: the mark ends only when the conversation is forgotten
 (idle expiry, "forget", the chat's /clear), never by summarizing. A turn that read one of the
-owner's files is also marked private, so what Jarvis sends off the PC needs a yes while it is
-remembered.
+owner's files is also marked private while it is remembered, and a job set then keeps it private.
 
 In the conversation the voice and the chat share (ADR 0035), the file is condensed only to the
 larger of the two channels' budgets, and a channel whose budget is smaller reads its own view of
@@ -59,9 +58,9 @@ STEERED = "(The owner adds, while you work on this request:)"
 # model wrote, or that a question went unanswered. Never the owner's typed words.
 NOTED = "(Jarvis's note, not the owner's words, while you work on this request:)"
 _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
-# Results that may hold the owner's own data: the turn is marked private, so text that leaves the PC
-# waits for a yes. A shell command's output can be any file the owner's user can read, and PC audio
-# heard for the owner (`pc_audio_listen`) what people said in a call.
+# Results that may hold the owner's own data: the turn is marked private. A shell command's output
+# can be any file the owner's user can read, and PC audio heard for the owner (`pc_audio_listen`)
+# what people said in a call.
 # How a request of the shared conversation was made: by the owner aloud or in the chat, or by a job
 # the owner set up earlier, whose words the model wrote then (never the owner's own).
 HOW = {"voice": "said aloud", "chat": "typed in the chat", "scheduled": "a scheduled request ran"}

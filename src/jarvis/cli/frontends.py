@@ -22,7 +22,7 @@ from jarvis import (
     t3push,
 )
 from jarvis.activity import AuditTail
-from jarvis.agent import Declined, Hooks, NoReason
+from jarvis.agent import Hooks
 from jarvis.app import (
     SetupError,
     build,
@@ -43,7 +43,6 @@ from jarvis.cli.common import (
     probe_strata,
     setup_logging,
     strata_client,
-    terminal_confirm,
 )
 from jarvis.cli.settings import all_tool_settings, next_tool_setting
 from jarvis.cli.shared import set_shared, shared_settings
@@ -58,7 +57,6 @@ from jarvis.cli.units import (
 from jarvis.files import write_atomic
 from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
-from jarvis.persona import PersonaStore
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT, reads_pictures
 from jarvis.sysinfo import Sampler
 
@@ -74,13 +72,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _terminal_confirm_always(question: str) -> bool | Declined:
-    """Require an answer from an interactive terminal, even when ordinary consent is bypassed."""
-    if not sys.stdin.isatty():
-        return Declined(NoReason.NO_ANSWER)
-    return terminal_confirm(question)
-
-
 def cmd_ask(args: argparse.Namespace) -> int:
     """Answer one typed request and print the reply."""
     try:
@@ -88,11 +79,6 @@ def cmd_ask(args: argparse.Namespace) -> int:
     except SetupError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
-    confirm: Callable[[str], bool | Declined] = (
-        (lambda q: print(q, "-> yes") is None) if args.yes else terminal_confirm
-    )
-    # `--yes` cannot answer for a serious call, which asks the owner while consent is asked.
-    always = _terminal_confirm_always if args.yes else None
     # On a terminal, the lines of a long answer in progress go to standard error, so the reply
     # on standard output stays what it was; piped, nothing shows them and the model is not
     # asked to stream.
@@ -101,12 +87,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
     )
     reply = jarvis.agent.handle(
         " ".join(args.text),
-        Hooks(
-            confirm=confirm,
-            confirm_always=always,
-            waking=lambda: print("(waking up)"),
-            progress=progress,
-        ),
+        Hooks(waking=lambda: print("(waking up)"), progress=progress),
     )
     print(reply)
     return 0
@@ -527,8 +508,6 @@ def cmd_acp(args: argparse.Namespace) -> int:
         source,
         out,
         make,
-        names=(cfg.persona.name,),
-        language=PersonaStore(paths.persona_file()).language,
         version=__version__,
         follow=control.subscribe,
         pusher=pusher,

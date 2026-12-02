@@ -640,7 +640,7 @@ def test_a_job_added_beside_outside_text_keeps_where_that_text_came_from(tmp_pat
 
 
 @pytest.mark.parametrize(("foreign", "seen"), [(False, "web"), (True, "")])
-def test_adding_a_request_that_will_ask_first_says_so(
+def test_adding_a_request_beside_outside_words_promises_no_check(
     tmp_path: Path, foreign: bool, seen: str
 ) -> None:
     ops, _ = _ops(tmp_path)
@@ -651,8 +651,9 @@ def test_adding_a_request_that_will_ask_first_says_so(
         done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
         reminder = _run(ops, "schedule_add", text="stretch", in_minutes=5)
 
-    assert done.spoken.endswith(" I'll check with you before it acts.")
-    assert not reminder.spoken.endswith("acts.")
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it promised to check first.
+    assert "check with you" not in done.spoken
+    assert "check with you" not in reminder.spoken
 
 
 def test_a_job_added_from_pc_audio_is_marked_so(tmp_path: Path) -> None:
@@ -747,40 +748,16 @@ def test_a_scheduled_request_says_the_owner_may_not_be_there() -> None:
     assert words.endswith(" play jazz")
 
 
-@pytest.mark.parametrize(
-    ("bypass", "promised"),
-    [(False, True), (True, False)],
-    ids=["questions on", "questions off"],
-)
-def test_a_request_added_beside_outside_text_promises_a_check_only_when_questions_are_on(
-    tmp_path: Path, *, bypass: bool, promised: bool
-) -> None:
+def test_a_request_added_beside_outside_text_promises_no_check(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it promised to check first.
     store, clock = _store(tmp_path)
-    ops = ScheduleOps(store, clock=clock, bypass_consent=lambda: bypass)
+    ops = ScheduleOps(store, clock=clock)
 
     with request_scope(foreign=False) as request:
         request.saw("web")
         done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
 
-    assert ("I'll check with you before it acts" in done.spoken) is promised
-
-
-def test_a_request_added_after_a_live_consent_switch_promises_what_is_true_now(
-    tmp_path: Path,
-) -> None:
-    store, clock = _store(tmp_path)
-    bypass = [True]
-    ops = ScheduleOps(store, clock=clock, bypass_consent=lambda: bypass[0])
-
-    def promised() -> bool:
-        with request_scope(foreign=False) as request:
-            request.saw("web")
-            done = _run(ops, "schedule_add", text="pause the music", action="do", in_minutes=5)
-        return "I'll check with you before it acts" in done.spoken
-
-    assert not promised()
-    bypass[0] = False  # `jarvis consent ask`, applied in the running service
-    assert promised()
+    assert "check with you" not in done.spoken
 
 
 def test_the_schedule_parameters_say_what_they_take() -> None:

@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 from jarvis import wording
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pc.ownerrequest import refuse_unless_owner
-from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -168,7 +167,6 @@ class OutputRecorder:
                 "additionalProperties": False,
             },
             self._run,
-            default_class=OpClass.CONFIRM,
             prepare=_owner_only,
             spoken_summary=lambda args: (
                 "start recording the voice's speech and singing"

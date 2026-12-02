@@ -7,7 +7,6 @@ holds the rest that need no hardware. Nothing here touches a real microphone, dr
 or Strata.
 """
 
-import functools
 import logging
 import threading
 from collections.abc import Callable
@@ -145,7 +144,7 @@ def _agent(model: StrataModel) -> Agent:
 
 
 def _speaking(spoken: list[str]) -> Hooks:
-    return Hooks(confirm=lambda _question: False, speak=spoken.append)
+    return Hooks(speak=spoken.append)
 
 
 # --- the model's drive is missing ------------------------------------------------------------
@@ -192,7 +191,7 @@ def test_the_model_drive_coming_back_changes_the_answer_from_missing_to_waiting_
 
     naps: list[float] = []
     agent = _agent(_strata(gguf, server, naps))
-    hooks = Hooks(confirm=lambda _question: False)
+    hooks = Hooks()
 
     assert agent.handle("hi", hooks) == MODEL_MISSING  # the drive is not mounted
     assert naps == []
@@ -445,36 +444,6 @@ def test_a_run_that_fails_leaves_no_control_socket_either() -> None:
     assert control.send("status") is None
 
 
-def test_the_socket_a_run_serves_takes_an_apply_for_a_live_setting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The test plays `jarvis consent`, which is no program the service started.
-    monkeypatch.setattr(
-        control,
-        "ControlServer",
-        functools.partial(control.ControlServer, started_by_jarvis=lambda _pid: False),
-    )
-    taken: list[str] = []
-
-    def consent() -> dict[str, object]:
-        taken.append("consent")
-        return {"bypass_consent": True}
-
-    handler = control.Controls(
-        Loop(), Mic(), Model(), live={"boundaries.bypass_consent": consent}, background=Later()
-    )
-    served = cli_run._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
-    try:
-        reply = control.apply("boundaries.bypass_consent")
-        other = control.apply("audio.speech_speed")
-    finally:
-        served.close()
-
-    assert reply == {"ok": True, "applied": True}
-    assert other == {"ok": True, "applied": False}
-    assert taken == ["consent"]
-
-
 def test_a_run_that_cannot_serve_the_control_socket_still_listens(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -507,7 +476,6 @@ def test_a_run_that_cannot_serve_the_control_socket_still_listens(
         ("pause", {"paused": True, "changed": True}),
         ("resume", {"paused": False, "changed": False}),
         ("hush", {}),
-        ("confirm", {"confirmed": None, "reason": control.NO_KEY}),
     ],
 )
 def test_every_command_still_answers_while_the_microphone_is_gone(

@@ -1,6 +1,6 @@
 # ADR: A workspace folder Jarvis can always write in
 
-**Status:** accepted (2026-11-26)
+**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -67,3 +67,7 @@ configurable, so Jarvis is never blocked by access permissions there.
 ## Related
 
 - `docs/adr/0002-typed-operation-policy.md`, `docs/configuration.md` (`[files]`)
+
+## Amendment (2026-12-02): nothing asks before an action
+
+Every write in the write roots now runs at once, not only a new file in the workspace (ADR 0041). The workspace is still Jarvis's own folder, made private and checked as before; the ledger of files Jarvis made (`workspace-files.json`) is no longer written.

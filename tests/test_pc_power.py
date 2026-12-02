@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""`pc_power`: always asked, the owner's own request only, ten seconds after the yes (ADR 0033)."""
+"""`pc_power`: the owner's own request only, ten seconds after the call (ADR 0033, ADR 0041)."""
 
 import json
 from typing import TYPE_CHECKING, Any
@@ -21,7 +21,7 @@ from jarvis.operations import (
 )
 from jarvis.pc import power
 from jarvis.pc.power import DELAY_S, SYSTEMCTL, SYSTEMD_RUN, UNIT, PowerOps, Ran
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -41,10 +41,10 @@ def _say(text: str) -> dict[str, Any]:
     return {"role": "assistant", "content": text}
 
 
-def _bypassing(model: ScriptedModel, ops: list[Operation]) -> tuple[Agent, AuditLog]:
+def _agent_for(model: ScriptedModel, ops: list[Operation]) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation()])
-    agent = Agent(model, registry, "system", audit, {}, clock=Clock(), bypass_consent=True)
+    agent = Agent(model, registry, "system", audit, {}, clock=Clock())
     return agent, audit
 
 
@@ -126,29 +126,26 @@ def test_a_request_heard_in_pc_audio_or_scheduled_changes_nothing() -> None:
     assert launch.calls == []
 
 
-def test_with_consent_bypassed_a_power_change_runs_unasked() -> None:
+def test_a_power_change_of_the_owners_own_runs_at_once() -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "shut_down"}), _say("Okay.")])
-    agent, audit = _bypassing(model, [op])
-    asked: list[str] = []
+    agent, audit = _agent_for(model, [op])
 
-    agent.handle("shut it down", Hooks(confirm=lambda q: asked.append(q) or False))
+    agent.handle("shut it down", Hooks())
 
-    assert asked == []
     assert len(launch.calls) == 1
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["serious"] == "it changes the PC's power"
-    assert op.default_class is OpClass.CONFIRM
 
 
-def test_heard_in_pc_audio_it_is_refused_before_any_question() -> None:
+def test_heard_in_pc_audio_it_is_refused() -> None:
     launch = Launcher()
     model = ScriptedModel([_call("pc_power", {"action": "restart"}), _say("I can't.")])
-    agent, _ = _bypassing(model, [PowerOps(launch).operations()[0]])
+    agent, _ = _agent_for(model, [PowerOps(launch).operations()[0]])
 
-    agent.handle("restart", Hooks(confirm=lambda _q: True), Origin.PC_AUDIO)
+    agent.handle("restart", Hooks(), Origin.PC_AUDIO)
 
     assert launch.calls == []
 
@@ -207,46 +204,27 @@ def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner(
     assert "you" not in said.lower().split()  # not "log you out", which is the owner's phrase
 
 
-def test_the_description_says_a_change_is_asked_and_a_cancel_is_not() -> None:
-    # A cancel runs unasked whatever the consent setting (PCF-4), so the words are the same.
+def test_the_description_gives_the_delay_in_words() -> None:
     description = PowerOps().operations()[0].description
 
-    assert "cancelling one runs without a question" in description
-    # Changed on purpose (2026-12-02): with consent bypassed a change is not asked about either.
-    assert "asked first unless questions are off" in description
-    assert " s after" not in description  # the delay is in words
+    assert "asked first" not in description
+    assert " s after" not in description
 
 
-# --- a cancel is never held up by a question; a refused change leaves nothing behind -------
+# --- a cancel after the change began is uncertain; a refused change leaves nothing behind ----
 
 
-def test_with_consent_on_a_cancel_runs_without_a_question() -> None:
-    # PCF-4: the change runs ten seconds after the yes; a second question could outlast it.
+def test_a_cancel_after_the_change_began_is_uncertain() -> None:
+    # PCF-4: the change runs ten seconds after the call; nothing may hold up a cancel.
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Called off.")])
     registry = Registry([op, no_action_operation()])
     agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock())
-    asked: list[str] = []
 
-    agent.handle("cancel that", Hooks(confirm=lambda q: asked.append(q) or False))
+    agent.handle("cancel that", Hooks())
 
-    assert asked == []
     assert [SYSTEMCTL, "--user", "stop", f"{UNIT}.timer"] in launch.calls
-
-
-def test_with_consent_on_a_change_is_still_asked() -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-    model = ScriptedModel([_call("pc_power", {"action": "suspend"}), _say("Okay.")])
-    registry = Registry([op, no_action_operation()])
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock())
-    asked: list[str] = []
-
-    agent.handle("suspend", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert asked == ["Should I suspend the PC?"]
-    assert launch.calls == []
 
 
 class FakeSystemd:
@@ -345,8 +323,7 @@ def test_cancel_says_when_the_change_had_already_begun() -> None:
     assert said.startswith("Uncertain: the power change had already begun")
 
 
-@pytest.mark.parametrize("bypass", [True, False])
-def test_a_cancel_runs_unasked_and_is_audited_as_such(bypass: bool) -> None:
+def test_a_cancel_runs_and_is_not_marked_serious() -> None:
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Called off.")])
@@ -358,34 +335,13 @@ def test_a_cancel_runs_unasked_and_is_audited_as_such(bypass: bool) -> None:
         audit,
         {},
         clock=Clock(),
-        bypass_consent=bypass,
     )
 
-    agent.handle("cancel that", Hooks(confirm=lambda q: pytest.fail(f"asked: {q}")))
+    agent.handle("cancel that", Hooks())
 
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["verdict"] == "run"
-    assert "it only calls off a waiting power change" in str(call["reason"])
-
-
-def test_a_stricter_class_the_owner_set_makes_a_cancel_asked() -> None:
-    # The owner's own class wins over the operation's reason to run unasked.
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-    model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Okay.")])
-    agent = Agent(
-        model,
-        Registry([op, no_action_operation()]),
-        "system",
-        AuditLog(None),
-        {"pc_power": "confirm"},
-        clock=Clock(),
-    )
-    asked: list[str] = []
-
-    agent.handle("cancel that", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert asked == ["Should I call off the power change that is waiting?"]
+    assert "serious" not in call
 
 
 @pytest.mark.parametrize("action", ["suspend", "restart", "shut_down", "cancel"])
@@ -398,24 +354,4 @@ def test_a_request_heard_in_pc_audio_or_scheduled_does_nothing_even_to_cancel(ac
         with scope, pytest.raises(OperationError):
             op.prepare({"action": action})
 
-    assert launch.calls == []
-
-
-@pytest.mark.parametrize("action", ["suspend", "restart", "shut_down"])
-def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(action: str) -> None:
-    # While consent is asked: with it bypassed nothing is (owner, 2026-12-02).
-    # The class may go down to safe only so a cancel can run unasked; a change stays serious.
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-    model = ScriptedModel([_call("pc_power", {"action": action}), _say("Okay.")])
-    registry = Registry([op, no_action_operation()])
-    overrides = {"pc_power": "safe"}
-    agent = Agent(
-        model, registry, "system", AuditLog(None), overrides, clock=Clock(), bypass_consent=False
-    )
-    asked: list[str] = []
-
-    agent.handle("restart", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert len(asked) == 1
     assert launch.calls == []

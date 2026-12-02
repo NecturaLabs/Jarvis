@@ -11,19 +11,16 @@ page says what it offers today, what it does not, and where the gaps are tracked
   English-only and the wake word is English.
 - You can tune it to your speech in [docs/configuration.md](docs/configuration.md): `audio.wake_threshold`
   (how readily the wake word fires), `audio.end_silence_s` and `audio.no_speech_timeout_s` (how long a pause
-  Jarvis waits through, and how long before it gives up), `audio.max_utterance_s` (the longest request),
-  `audio.confirm_window_s` (how long Jarvis waits for a yes or no) and `audio.speech_speed` (how fast it
-  speaks).
-- Confirmations are spoken questions answered by voice. Anything but a clear yes is a no, so an unclear or
-  missed answer never approves an action.
+  Jarvis waits through, and how long before it gives up), `audio.max_utterance_s` (the longest request)
+  and `audio.speech_speed` (how fast it speaks).
+- Jarvis asks nothing before an action, so no spoken yes or key press is ever needed.
 
 ## Without speaking or hearing
 
 - `jarvis chat` opens a terminal window where you type requests and read Jarvis's replies, live, whether the
   request was typed or spoken. Replies are formatted (headings, lists, tables, code) and shown as they are
   written. By default only requests, replies, refusals and errors show; Ctrl+O or `/verbosity` adds every
-  step and its result, then every detail. A question that needs a yes opens a choice: 1 or y for yes, 2, n or
-  Esc for no.
+  step and its result, then every detail.
 - `jarvis ask <text>` sends one typed request and prints the reply, with no audio device needed.
 - Jarvis still speaks its replies aloud in both cases; there is no setting to turn speech off yet.
 

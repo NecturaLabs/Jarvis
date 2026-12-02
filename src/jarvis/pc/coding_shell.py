@@ -25,11 +25,9 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
 - every process it started is killed when it ends: nothing is left running.
 
 The folder must be one the file operations may write (`Boundary.writable`), never a write root
-itself or the workspace root. A command is `confirm`: with consent bypassed it runs unasked, a
-serious one (`jarvis.pc.serious`) included. A command in a request that outside text came into (a
-page, a file, an issue) is serious too, so while consent is asked an injected command is never run
-unasked. Its output is other
-programs' words, kept as data (`Origin.SHELL`).
+itself or the workspace root. A command runs at once (ADR 0041), a serious one
+(`jarvis.pc.serious`) included, and is refused for a request PC audio played over. Its output is
+other programs' words, kept as data (`Origin.SHELL`).
 """
 
 import logging
@@ -65,7 +63,7 @@ from jarvis.pc.shell import (
     run_in_scope,
     start_in_scope,
 )
-from jarvis.policy import ON_THE_PC, OpClass, Origin
+from jarvis.policy import ON_THE_PC, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -453,8 +451,7 @@ class CodingShell:
                     "stops it (stop_command)."
                     if keeps
                     else ""
-                )
-                + " Serious commands (deleting folders, git push, sudo) wait for the owner's yes.",
+                ),
                 {
                     "type": "object",
                     "properties": {
@@ -480,8 +477,6 @@ class CodingShell:
                     "additionalProperties": False,
                 },
                 self.run,
-                default_class=OpClass.CONFIRM,
-                lowest_class=OpClass.SAFE,
                 spoken_summary=self._summary,
                 prepare=self._prepare,
                 serious=self.serious,
@@ -502,7 +497,6 @@ class CodingShell:
                             "additionalProperties": False,
                         },
                         self.stop,
-                        default_class=OpClass.SAFE,
                         side_effect=True,
                         spoken_summary=lambda a: f"stop background command {a.get('id', '')}",
                     )

@@ -39,11 +39,8 @@ The session's todo list (`todo_write`) is sent whole as its plan (`session/updat
 A request is the owner's own typed words, so it has the chat's provenance. A picture block is
 decoded under a size limit and checked like any chat picture (`jarvis.pictures`).
 
-Consent stays Jarvis's own (ADR 0023). The client's `session/request_permission` is never used: T3
-Code answers it by itself in its default mode, so it could not stand for the owner. A question
-about one exact action is written into the reply, the prompt ends, and the owner's next prompt is
-the answer: `is_yes` of its words runs the action, anything else cancels it. That prompt is not a
-new request.
+Nothing is asked before an action (ADR 0041), and the client's `session/request_permission` is
+never used: a request runs to its end within the prompt that began it.
 """
 
 import base64
@@ -62,12 +59,11 @@ from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
 from jarvis.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
 from jarvis.activity import call_target, describe, progress_label
-from jarvis.agent import Declined, Hooks, NoReason, Progress
+from jarvis.agent import Hooks, Progress
 from jarvis.announce import Announcement, written
 from jarvis.config import EFFORTS
 from jarvis.jsonutil import obj, objs
 from jarvis.pictures import MAX_FILE_BYTES, Picture, PictureError, prepare
-from jarvis.policy import is_yes
 from jarvis.statefile import StateFile
 from jarvis.t3push import Delivery
 
@@ -98,7 +94,6 @@ REPLY_WORK = frozenset({"reply", "no_action"})
 MAX_PUSHES = 8  # announcements waiting to be pushed; a hung `t3` loses the oldest
 MAX_PENDING = 50  # announcements a session keeps for its next prompt
 FEED_RETRY_S = 10.0  # how long to wait before looking again for the running Jarvis
-QUESTION_S = 300.0  # how long a question waits for the owner's next prompt
 CANCEL_WAIT_S = 10.0  # how long a new prompt waits for a cancelled request to end
 CLOSE_WAIT_S = 10.0  # the one deadline for every thread to end once the connection closes
 MAX_DEFERRED = 3  # prompts of one session waiting for a stopped request; more are busy
@@ -111,7 +106,6 @@ IMAGE_TYPES = {
 NO_REPLY = "(Jarvis had nothing to say.)"
 FORGED = "That looks like one of my announcements but its tag is not valid, so I ignored it."
 NO_WORDS = "(a picture, no words)"
-ASK_HOW = "Reply yes to go ahead. Anything else cancels it."
 SEPARATOR = "\n\n"
 MODEL_OPTION = "model"
 EFFORT_OPTION = "effort"
@@ -247,21 +241,12 @@ class _Refused(Exception):  # ruff: ignore[error-suffix-on-exception-name] - wha
 
 
 @dataclass(slots=True)
-class _Question:
-    text: str
-    answered: threading.Event = field(default_factory=threading.Event)
-    answer: bool | Declined = False
-
-
-@dataclass(slots=True)
 class _Run:
-    """One request, on its own thread: it may outlive the prompt that began it (a question)."""
+    """One request, on its own thread, answered within the prompt that began it."""
 
-    events: queue.Queue[str] = field(default_factory=queue.Queue[str])  # "asked" or "done"
+    events: queue.Queue[str] = field(default_factory=queue.Queue[str])  # "done" once it ends
     cancel: threading.Event = field(default_factory=threading.Event)
     finished: threading.Event = field(default_factory=threading.Event)
-    question: _Question | None = None  # set while it waits for the owner's next prompt
-    attached: bool = True  # a prompt is waiting on it, so its words may be written
     sent: str = ""  # the draft as last written
     total: str = ""  # everything written for this request
     error: str = ""  # the kind of failure, when it failed
@@ -334,10 +319,7 @@ class AcpServer:
         make_agent: Callable[[str, str], AgentSession],
         out: TextIO,
         *,
-        names: Sequence[str] = (),
-        language: Callable[[], str] = lambda: "",
         version: str = "",
-        question_s: float = QUESTION_S,
         follow: Callable[[], Feed | None] | None = None,
         retry_s: float = FEED_RETRY_S,
         pusher: Pusher | None = None,
@@ -352,8 +334,7 @@ class AcpServer:
         With `models` each session starts on the first and may choose another; without, the
         model `make_agent` is given is "".
 
-        `names` are what the assistant is called, so "yes, Jarvis" is a yes; `question_s` is how
-        long a question waits for its answer. `follow` opens the running Jarvis's announcements
+        `follow` opens the running Jarvis's announcements
         (None when it is not running, and it is tried again every `retry_s`); each is passed on
         to every session, and with a `pusher` also sent into the client's own threads, which turns
         up as a prompt `pusher.verified_delivery` authenticates. The session answers with the
@@ -362,10 +343,7 @@ class AcpServer:
         super().__init__()
         self._make_agent = make_agent
         self._out = out
-        self._names = tuple(names)
-        self._language = language  # the language replies are in: its yes words count too
         self._version = version
-        self._question_s = question_s
         self._write_lock = threading.Lock()
         self._sessions: dict[str, _Session] = {}
         self._threads: list[threading.Thread] = []
@@ -408,7 +386,7 @@ class AcpServer:
         if feed is not None:
             feed.close()
         for session in list(self._sessions.values()):
-            self._cancel(session, NoReason.CLOSED)
+            self._cancel(session)
         with self._threads_lock:
             threads = list(self._threads)
         deadline = time.monotonic() + CLOSE_WAIT_S  # one for all of them, not one each
@@ -519,7 +497,7 @@ class AcpServer:
         with self._write_lock:
             if session is not None and (session.closed or self._closing.is_set()):
                 return False
-            if run is not None and (run.cancel.is_set() or not run.attached):
+            if run is not None and run.cancel.is_set():
                 return False
             try:
                 self._out.write(line + "\n")
@@ -933,7 +911,7 @@ class AcpServer:
 
     def _close_session(self, params: dict[str, Any]) -> dict[str, Any]:
         session = self._session(params)
-        self._cancel(session, NoReason.CLOSED, close=True)
+        self._cancel(session, close=True)
         self._sessions.pop(session.id, None)
         return {}
 
@@ -953,7 +931,7 @@ class AcpServer:
         stops: int | None = None,
         session: _Session | None = None,
     ) -> None:
-        """Begin a prompt: a new request, or the owner's answer to the question being asked.
+        """Begin a prompt: a new request, unless one still runs in this session.
 
         A deferred prompt sets `stops` to reject any stop that came while it waited, and
         `session`, the one it was sent to: a session closed and reopened under the same id
@@ -968,7 +946,6 @@ class AcpServer:
             raise _Rpc(INVALID_PARAMS, "prompt is a list of content blocks")
         if self._answered_here(request_id, session, blocks):
             return
-        answering: _Question | None = None
         with session.lock:
             if session.closed:
                 raise _Rpc(INVALID_PARAMS, "unknown session")
@@ -1008,23 +985,8 @@ class AcpServer:
                 )
                 return
             else:
-                answering = run.question
-                if (
-                    stops is not None
-                    or run.attached
-                    or answering is None
-                    or answering.answered.is_set()
-                ):
-                    raise _Rpc(BUSY, "a request is still being answered")
-                # Only a fresh prompt can answer the question.
-                answering.answer = is_yes(_words(blocks), self._names, self._language())
-                run.attached = True
-        if answering is None:
-            self._spawn(self._begin, request_id, session, run, blocks, name="acp-prompt")
-            return
-        self._flush(session, run)  # before the request goes on and writes
-        answering.answered.set()
-        self._spawn(self._wait, request_id, run, name="acp-answer")
+                raise _Rpc(BUSY, "a request is still being answered")
+        self._spawn(self._begin, request_id, session, run, blocks, name="acp-prompt")
 
     @staticmethod
     def _defer(session: _Session) -> None:
@@ -1043,11 +1005,11 @@ class AcpServer:
         """Answer a prompt the model never sees: Jarvis's own pushed message, or `/clear`.
 
         Raises:
-            _Rpc: `/clear` while a request runs that is neither stopped nor waiting on a question.
+            _Rpc: `/clear` while a request runs that is not stopped.
         """
         if (note := self._announced(blocks)) is not None:
             # Jarvis's own message, pushed into the thread: shown, never given to the model, and
-            # never taken for the owner's answer to a question that waits. One that starts as
+            # never taken for a request. One that starts as
             # such a message but has no valid tag is dropped, also never given to the model.
             if note == FORGED:
                 self._audit("acp_refused", reason="forged_announcement", session=session.id)
@@ -1062,13 +1024,7 @@ class AcpServer:
         with session.lock:
             run = session.run
             if run is not None:
-                question = run.question
-                if question is not None and not question.answered.is_set() and not run.attached:
-                    # A question waits: it is declined and its request stopped, then cleared.
-                    question.answer = Declined(NoReason.CLEARED)
-                    question.answered.set()
-                    run.cancel.set()
-                elif not run.cancel.is_set():
+                if not run.cancel.is_set():
                     raise _Rpc(BUSY, "a request is still being answered")
                 previous, done = session.clearing, threading.Event()
                 session.clearing = done  # a prompt that comes now waits for this clear
@@ -1169,7 +1125,7 @@ class AcpServer:
                 self._result(request_id, {"stopReason": "cancelled"})
                 return
             running = session.run
-            if running is not None and running.attached:
+            if running is not None:
                 if isinstance(note, Delivery):
                     waiting = session.pending.get((note.id, note.at))
                     # Keep the full words, but replace the copy the push worker may remove.
@@ -1213,8 +1169,8 @@ class AcpServer:
         self._wait(request_id, run)
 
     def _wait(self, request_id: str | int, run: _Run) -> None:
-        """Answer the prompt when its request ends or stops to ask the owner something."""
-        run.events.get()  # "asked": the question is written, this prompt is over; or "done"
+        """Answer the prompt when its request ends."""
+        run.events.get()  # "done"
         if run.finished.is_set() and run.error and not run.cancel.is_set():
             self._error(request_id, INTERNAL_ERROR, f"Jarvis failed: {run.error}")
             return
@@ -1231,7 +1187,6 @@ class AcpServer:
     def _work(self, session: _Session, run: _Run, text: str, pictures: list[Picture]) -> None:
         """Run the agent's `handle` for one request, on its own thread."""
         hooks = Hooks(
-            confirm=lambda question: self._ask(session, run, question),
             waking=lambda: self._note(
                 session, run, "Waking the model; the first answer takes longer"
             ),
@@ -1308,30 +1263,6 @@ class AcpServer:
         run.sent = reply
         self._write(session, run, piece)
 
-    def _ask(self, session: _Session, run: _Run, text: str) -> bool | Declined:
-        """Ask the owner in the reply; the next prompt is the answer (`QUESTION_S` to give it)."""
-        question = _Question(text)
-        self._flush(session, run)  # the prompt ends with the question: nothing is written after
-        with session.lock:
-            if self._closing.is_set() or session.closed:
-                return Declined(NoReason.CLOSED)
-            if run.cancel.is_set():
-                return Declined(NoReason.STOPPED)
-            run.question = question
-        self._write(
-            session, run, f"{SEPARATOR if run.total else ''}{text}{SEPARATOR}{ASK_HOW}{SEPARATOR}"
-        )
-        run.sent = ""
-        with session.lock:
-            run.attached = False
-        run.events.put("asked")  # the prompt that began this ends; the next one answers
-        answered = question.answered.wait(self._question_s)
-        with session.lock:
-            run.question = None
-        if not answered:
-            return Declined(NoReason.NO_ANSWER)
-        return question.answer
-
     # Stopping
 
     def _cancel_session(self, params: dict[str, Any]) -> None:
@@ -1339,10 +1270,8 @@ class AcpServer:
         if session is not None:
             self._cancel(session)
 
-    def _cancel(
-        self, session: _Session, reason: NoReason = NoReason.STOPPED, *, close: bool = False
-    ) -> None:
-        """Stop the request in flight; a question it waits on is declined for `reason`."""
+    def _cancel(self, session: _Session, *, close: bool = False) -> None:
+        """Stop the request in flight."""
         with session.lock, self._write_lock:
             if close:
                 session.closed = True
@@ -1351,10 +1280,6 @@ class AcpServer:
             if run is None:
                 return
             run.cancel.set()
-            question = run.question
-            if question is not None and not question.answered.is_set():
-                question.answer = Declined(reason)
-                question.answered.set()
 
 
 def _folder(params: dict[str, Any]) -> str:
@@ -1455,8 +1380,6 @@ def serve(  # ruff: ignore[too-many-arguments] - what one connection is given
     out: TextIO,
     make_agent: Callable[[str, str], AgentSession],
     *,
-    names: Sequence[str] = (),
-    language: Callable[[], str] = lambda: "",
     version: str = "",
     follow: Callable[[], Feed | None] | None = None,
     pusher: Pusher | None = None,
@@ -1473,8 +1396,6 @@ def serve(  # ruff: ignore[too-many-arguments] - what one connection is given
     server = AcpServer(
         make_agent,
         out,
-        names=names,
-        language=language,
         version=version,
         follow=follow,
         pusher=pusher,

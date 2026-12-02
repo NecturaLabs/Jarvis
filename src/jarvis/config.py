@@ -34,7 +34,7 @@ MIN_SPEECH_SPEED = 0.5  # how slow Jarvis may speak: half the voice's own pace
 MAX_SPEECH_SPEED = 3.0  # how fast: three times it
 PC_SPEAKERS = "the PC speakers"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
-OpClassName = Literal["safe", "confirm", "strong", "deny"]
+OpClassName = Literal["safe", "deny"]
 
 type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
@@ -548,9 +548,6 @@ class AudioConfig(_Section):
     no_speech_timeout_s: float = Field(default=4.0, gt=0, le=30)
     end_silence_s: float = Field(default=0.7, gt=0, le=5)
     max_utterance_s: float = Field(default=20.0, gt=1, le=120)
-    confirm_window_s: float = Field(default=8.0, gt=1, le=30)
-    # How long a `strong` action waits for the confirm key (`jarvis confirm`) once asked about.
-    confirm_key_s: float = Field(default=30.0, ge=5, le=120)
     barge_in: bool = True  # the wake word stops Jarvis mid-sentence and starts a new request
     # "speech": half a second of speech in the microphone while Jarvis speaks holds it too, wake
     # word or not. For headphones: on speakers Jarvis's own voice would hold it (nothing cancels
@@ -602,8 +599,6 @@ class AudioConfig(_Section):
     hint_names: int = Field(default=40, ge=0, le=200)
     listen_to_pc: bool = False
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
-    pc_audio_grant_s: float = Field(default=600.0, ge=0, le=86400)
-    confirm_blocks_on_pc_speech: bool = True
     # Legacy setting accepted so existing config files still load.
     pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)
     pc_audio_recall_s: float = Field(default=0.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
@@ -826,8 +821,8 @@ class ChannelsConfig(_Section):
     # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
     shared: bool = True
     # Seconds the shared session may go unused before the turns that hold outside text (a page, a
-    # search, a file) and a summary written from them are dropped, so their mark stops asking for
-    # a yes; the owner's own turns stay. 0 keeps them until the session is cleared.
+    # search, a file) and a summary written from them are dropped, so their mark ends; the
+    # owner's own turns stay. 0 keeps them until the session is cleared.
     outside_idle_s: float = Field(default=900.0, ge=0, le=86400)
 
 
@@ -984,9 +979,8 @@ class FilesConfig(_Section):
     (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files
     and folders under home (shell history, app logins and caches live there) are not read
     unless `hidden_allow` names them; by default it opens the desktop's own settings. Writing
-    asks first, unless `boundaries.bypass_consent` is on, and never touches a hidden file or
-    folder. The `workspace` is Jarvis's own folder, always readable and writable (ADR 0025): what
-    Jarvis makes without a path goes there, and it never asks before making a new file in it.
+    never touches a hidden file or folder. The `workspace` is Jarvis's own folder, always
+    readable and writable (ADR 0025): what Jarvis makes without a path goes there.
     """
 
     read_roots: list[RootPath] = Field(default_factory=lambda: ["~", OMARCHY_SHARE])
@@ -1065,8 +1059,7 @@ class AppsConfig(_Section):
 class ShellConfig(_Section):
     """The opt-in shell operation, `pc_shell` (ADR 0002): off unless `enabled` is set.
 
-    When on, every command is `strong` (the confirm key at the PC; with consent bypassed only a
-    serious one, ADR 0033) and runs once in a user scope
+    When on, a command runs at once (ADR 0041), once, in a user scope
     limited to `memory_max_mib` of memory with no swap, `cpu_percent` of one core (200 is two),
     `tasks_max` processes and threads, and `timeout_s` seconds; never with raised rights.
     """
@@ -1214,20 +1207,14 @@ class CodingConfig(_Section):
 
 
 class BoundariesConfig(_Section):
-    """Per-operation class overrides set by the owner, and whether Jarvis asks before acting.
+    """Per-operation class overrides set by the owner: a tool on (`safe`) or off (`deny`).
 
-    `bypass_consent` (the owner's choice, off by default since schema 2; a file from before keeps
-    the old default, on) asks nothing (the owner, 2026-12-02): every action that would need a
-    spoken yes or the confirm key runs, a serious one included; an operation set to `deny` stays
-    refused. `bypass_floor` is no longer read, kept only so a file that sets it still loads.
-    Whatever the consent mode, at most `max_actions` side-effecting actions run in any
-    `actions_window_s` seconds, counted across the voice service, the chat and `jarvis ask`
+    Nothing asks before acting (ADR 0041). At most `max_actions` side-effecting actions run in
+    any `actions_window_s` seconds, counted across the voice service, the chat and `jarvis ask`
     together.
     """
 
     classes: dict[str, OpClassName] = Field(default_factory=dict[str, OpClassName])
-    bypass_consent: bool = False
-    bypass_floor: Literal["trifecta", "none"] = "trifecta"
     max_actions: int = Field(default=30, ge=1, le=10000)
     actions_window_s: float = Field(default=600.0, ge=1, le=86400)
 
@@ -1631,8 +1618,8 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
     owner's apps, folders and accounts, though it holds no secret.
 
     `base` is the config the caller started from. With it, only what `config` changed from `base`
-    is written, on top of what the file says now, so another command's save in between (a consent
-    switch, say) is not undone. The file is read, checked and written under one lock. Without
+    is written, on top of what the file says now, so another command's save in between (a tool
+    switched off, say) is not undone. The file is read, checked and written under one lock. Without
     `base`, the file says exactly `config`; with it, a file that is not valid is refused as `load`
     refuses it.
     """

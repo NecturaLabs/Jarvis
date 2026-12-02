@@ -171,11 +171,7 @@ def _checked(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _summary(args: dict[str, Any]) -> str:
-    """Return the confirmation's words: the song's length and every word it sings.
-
-    A yes is bound to this exact score, so the owner hears all of what they agree to; a score
-    has at most MAX_NOTES notes, so the question stays short enough to say.
-    """
+    """Return what a call sings, in words: the song's length and every word it sings."""
     try:
         score = _score(args)
     except OperationError:

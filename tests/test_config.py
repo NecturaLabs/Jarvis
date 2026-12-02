@@ -22,7 +22,7 @@ def test_save_then_load_round_trips(tmp_path: Path) -> None:
     original = config.Config(
         spotify=config.SpotifyConfig(client_id="abc"),
         persona=config.PersonaConfig(addendum='Say "sir".\nKeep it short.'),
-        boundaries=config.BoundariesConfig(classes={"spotify_play": "confirm"}),
+        boundaries=config.BoundariesConfig(classes={"spotify_play": "deny"}),
         audio=config.AudioConfig(listen_to_pc=True, pc_audio_apps=["discord", "teamspeak"]),
     )
     path = tmp_path / "config.toml"
@@ -110,8 +110,6 @@ def test_shipped_defaults_are_the_safe_ones() -> None:
 
     assert cfg.audio.listen_to_pc is False
     assert cfg.audio.vocabulary_hint is True
-    assert cfg.audio.pc_audio_grant_s == 600
-    assert cfg.audio.confirm_blocks_on_pc_speech is True
     assert cfg.audio.pc_audio_cooldown_s == pytest.approx(5.0)
     assert not cfg.model.base_url
     assert cfg.agent.reply_tokens == 1024
@@ -311,14 +309,14 @@ def test_a_non_default_config_round_trips_with_the_new_keys(tmp_path: Path) -> N
         agent=config.AgentConfig(reply_tokens=123, memory_idle_s=0),
         chat=config.ChatConfig(max_steps=50, resume=False),
         strata=config.StrataConfig(memory_max="12G", port=9000),
-        audio=config.AudioConfig(confirm_blocks_on_pc_speech=False, pc_audio_cooldown_s=12.5),
+        audio=config.AudioConfig(barge_in=False, pc_audio_cooldown_s=12.5),
     )
     path = tmp_path / "config.toml"
 
     config.save(original, path)
 
     assert config.load(path) == original
-    assert "confirm_blocks_on_pc_speech = false" in path.read_text(encoding="utf-8")
+    assert "barge_in = false" in path.read_text(encoding="utf-8")
 
 
 def test_save_does_not_write_through_a_link_left_at_a_temp_name(tmp_path: Path) -> None:
@@ -415,18 +413,6 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert raw["weather"]["coordinates"] == []
 
 
-def test_a_new_config_asks_unless_the_owner_turns_asking_off() -> None:
-    # S-01: a fresh install asks first; a file from before schema 2 keeps the bypass it had.
-    assert config.Config().boundaries.bypass_consent is False
-    assert config.Config().boundaries.bypass_floor == "trifecta"
-    assert (
-        config.Config.model_validate(
-            {"boundaries": {"bypass_consent": True}}
-        ).boundaries.bypass_consent
-        is True
-    )
-
-
 def test_at_most_30_actions_run_in_10_minutes_unless_the_owner_says_otherwise() -> None:
     boundaries = config.Config().boundaries
     assert (boundaries.max_actions, boundaries.actions_window_s) == (30, 600.0)
@@ -474,11 +460,11 @@ def test_saving_one_change_keeps_the_owners_file_as_written(tmp_path: Path) -> N
     path.write_text(
         f"# my settings\nschema_version = {config.SCHEMA_VERSION}\n\n[audio]\n"
         "follow_up_s = 6.0  # the default, kept on purpose\nbarge_in = false\n\n"
-        '[boundaries.classes]\nspotify_play = "confirm"\nspotify_queue = "deny"\n',
+        '[boundaries.classes]\nspotify_play = "deny"\nspotify_queue = "deny"\n',
         encoding="utf-8",
     )
     before = config.load(path)
-    classes = {"spotify_play": "confirm"}  # spotify_queue taken out
+    classes = {"spotify_play": "deny"}  # spotify_queue taken out
     after = before.model_copy(
         update={
             "audio": before.audio.model_copy(update={"barge_in": True}),
@@ -493,7 +479,6 @@ def test_saving_one_change_keeps_the_owners_file_as_written(tmp_path: Path) -> N
     assert "follow_up_s = 6.0  # the default, kept on purpose" in text
     assert "barge_in" not in text  # back to its default, so it is no longer pinned
     assert "spotify_queue" not in text
-    assert "bypass_consent" not in text
     assert config.load(path) == after
 
 
@@ -533,21 +518,21 @@ def test_a_save_with_a_base_writes_only_what_it_changed(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     config.save(config.Config(), path)
     start = config.load(path)
-    config.save(_with(start, "boundaries", bypass_consent=False), path)  # another command's save
+    config.save(_with(start, "boundaries"), path)  # another command's save
 
     config.save(_with(start, "audio", speech_speed=1.25), path, base=start)
 
     saved = config.load(path)
     assert saved.audio.speech_speed == pytest.approx(1.25)
-    assert saved.boundaries.bypass_consent is False
+    assert saved.boundaries == start.boundaries
 
 
 def test_two_saves_that_change_different_entries_of_one_table_keep_both(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    config.save(_with(config.Config(), "boundaries", classes={"web_fetch": "confirm"}), path)
+    config.save(_with(config.Config(), "boundaries", classes={"web_fetch": "deny"}), path)
     start = config.load(path)
     config.save(
-        _with(start, "boundaries", classes={"web_fetch": "confirm", "reddit_search": "deny"}),
+        _with(start, "boundaries", classes={"web_fetch": "deny", "reddit_search": "deny"}),
         path,
         base=start,
     )
@@ -561,11 +546,11 @@ def test_two_saves_that_change_different_entries_of_one_table_keep_both(tmp_path
 
 def test_a_save_without_a_base_still_writes_the_whole_config(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    config.save(_with(config.Config(), "boundaries", bypass_consent=True), path)
+    config.save(_with(config.Config(), "boundaries"), path)
 
     config.save(config.Config(), path)
 
-    assert config.load(path).boundaries.bypass_consent is False
+    assert config.load(path).boundaries == config.Config().boundaries
 
 
 def test_a_save_that_changes_nothing_leaves_the_file_as_it_is(tmp_path: Path) -> None:
@@ -588,7 +573,7 @@ def test_saves_from_many_threads_each_keep_their_own_change(tmp_path: Path) -> N
     start = config.load(path)
     changes = [
         ("audio", {"speech_speed": 1.3}),
-        ("boundaries", {"bypass_consent": False}),
+        ("boundaries", {"max_actions": 20}),
         ("audio", {"listen_to_pc": True}),
         ("audio", {"pc_audio_apps": ["discord"]}),
     ]
@@ -606,7 +591,7 @@ def test_saves_from_many_threads_each_keep_their_own_change(tmp_path: Path) -> N
 
     saved = config.load(path)
     assert saved.audio.speech_speed == pytest.approx(1.3)
-    assert saved.boundaries.bypass_consent is False
+    assert saved.boundaries.max_actions == 20
     assert saved.audio.listen_to_pc is True
     assert saved.audio.pc_audio_apps == ["discord"]
 

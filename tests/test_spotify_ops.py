@@ -2707,10 +2707,9 @@ SKIP_ARGUMENTS: dict[str, Any] = {
     "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 10}},
     "additionalProperties": False,
 }
-SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
+SHIPPED: list[tuple[str, bool, dict[str, Any]]] = [
     (
         "spotify_play",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2727,10 +2726,9 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
             "type": "object",
         },
     ),
-    ("spotify_pause", "safe", True, NO_ARGUMENTS),
+    ("spotify_pause", True, NO_ARGUMENTS),
     (
         "spotify_resume",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2740,7 +2738,6 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_seek",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2751,11 +2748,10 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
             "type": "object",
         },
     ),
-    ("spotify_next", "safe", True, SKIP_ARGUMENTS),
-    ("spotify_previous", "safe", True, SKIP_ARGUMENTS),
+    ("spotify_next", True, SKIP_ARGUMENTS),
+    ("spotify_previous", True, SKIP_ARGUMENTS),
     (
         "spotify_set_volume",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2766,7 +2762,6 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_change_volume",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2777,7 +2772,6 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_shuffle",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2788,7 +2782,6 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_repeat",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2799,7 +2792,6 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_queue",
-        "safe",
         True,
         {
             "additionalProperties": False,
@@ -2813,10 +2805,9 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
             "type": "object",
         },
     ),
-    ("spotify_like", "safe", True, NO_ARGUMENTS),
+    ("spotify_like", True, NO_ARGUMENTS),
     (
         "spotify_library",
-        "confirm",
         True,
         {
             "additionalProperties": False,
@@ -2829,13 +2820,11 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
     ),
     (
         "spotify_playlists",
-        "safe",
         False,
         {"additionalProperties": False, "properties": {}, "type": "object"},
     ),
     (
         "spotify_now_playing",
-        "safe",
         False,
         {
             "additionalProperties": False,
@@ -2908,9 +2897,7 @@ def _shape(schema: object) -> object:
 def test_every_shipped_operation_is_pinned(tmp_path: Path) -> None:
     ops = build_ops(FakeSpotify(), tmp_path).operations()
 
-    assert [
-        (op.name, op.default_class.value, op.side_effect, _shape(op.parameters)) for op in ops
-    ] == SHIPPED
+    assert [(op.name, op.side_effect, _shape(op.parameters)) for op in ops] == SHIPPED
     assert all(op.description for op in ops)
 
 

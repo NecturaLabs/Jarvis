@@ -18,7 +18,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import OpClass
 
 
 @pytest.mark.parametrize(
@@ -201,9 +200,7 @@ def test_the_operation_is_a_safe_pure_read() -> None:
     (op,) = operations()
 
     assert op.name == "calculate"
-    assert op.default_class is OpClass.SAFE
     assert op.side_effect is False
-    assert op.outbound is False
 
 
 def test_the_operation_answers_with_the_sum_and_its_value_in_groups_of_three() -> None:

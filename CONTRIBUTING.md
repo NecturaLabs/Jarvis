@@ -15,7 +15,7 @@ privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
    [discussion](https://github.com/NecturaLabs/Jarvis/discussions) first; a pull request that arrives
    unannounced may not fit.
 3. Fork the repository, clone it and make a branch named `<type>/<topic>` (`feature/`, `bugfix/`, `docs/`,
-   `chore/`, for example `bugfix/confirmation-timeout`).
+   `chore/`, for example `bugfix/wake-timeout`).
 4. Make the change with its tests, run the [checks](#checks), and commit with
    [Conventional Commits](#commit-messages) and a sign-off (`git commit -s`).
 5. Open a pull request against `dev`, fill in the template and link the issue. `dev` is the default branch
@@ -212,7 +212,7 @@ A new feature area starts after the previous area's owner run in
 [docs/playbook/owner-runs.md](docs/playbook/owner-runs.md) is recorded or waived there: what is built stays
 ahead of what the owner has checked only by the area in progress.
 
-Security-sensitive areas (the policy engine, the confirmation flow, the Spotify login, the PC-operation tools
+Security-sensitive areas (the policy engine and its refusals, the Spotify login, the PC-operation tools
 and the web tools) get a security pass and a review before they merge; [CODEOWNERS](.github/CODEOWNERS) lists
 the paths.
 
@@ -240,7 +240,7 @@ Example: `feat(spotify): queue several songs in one request`.
 
 - [ ] Changes are reviewable as individual commits, based on current `dev`.
 - [ ] `tools/check.sh` passes, and the required GitHub Actions checks pass.
-- [ ] A new or changed tool operation has tests, including a refused and an unconfirmed case.
+- [ ] A new or changed tool operation has tests, including a refused case.
 - [ ] Anything that can make a sound ran silently, and the pull request says how.
 - [ ] Docs (`README.md`, `docs/configuration.md`, `docs/models.md`, `docs/plan.md`, an ADR where a decision
       changed) and `CHANGELOG.md` (Unreleased) are updated where the change touches them.

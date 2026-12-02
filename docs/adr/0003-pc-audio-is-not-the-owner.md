@@ -1,6 +1,6 @@
 # ADR: Treat speech heard in PC audio as someone else's
 
-**Status:** accepted; amended 2026-11-30, and 2026-12-02 (below): a microphone request the speakers played is PC audio
+**Status:** accepted; amended 2026-11-30, and 2026-12-02 (below): a microphone request the speakers played is PC audio; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -183,3 +183,7 @@ runs, and a request the speakers played into the microphone is still PC audio, s
 call such a request asks for (a power change, a serious command, a grant of PC audio's authority) is
 refused instead, audited `serious, PC audio just played`: with no question and no confirm key left, a
 caller's voice from the speakers could otherwise grant itself the owner's tools.
+
+## Amendment (2026-12-02): nothing asks before an action
+
+Nothing asks the owner any more (ADR 0041), so no yes or confirm key can be given or blocked by PC audio. A request heard in PC audio still changes nothing without the owner's grant, and a serious call heard in PC audio, or made while PC audio had just played, is refused.

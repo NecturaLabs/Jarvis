@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis import config, modes, paths, services
-from jarvis.cli.common import load_config, pinned_bytes, terminal_confirm
+from jarvis.cli.common import load_config, pinned_bytes
 from jarvis.cli.shared import setup_persona
 from jarvis.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis.model import NOT_PRIVATE, tls_context
@@ -103,10 +103,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if value is not None
     }
     audio = current.audio.model_copy(update={"source": args.mic} if args.mic is not None else {})
-    bypass = _setup_consent(args.consent, current=current.boundaries.bypass_consent)
     updated = current.model_copy(
         update={
-            "boundaries": current.boundaries.model_copy(update={"bypass_consent": bypass}),
             "spotify": spotify,
             "strata": current.strata.model_copy(update=strata_updates | role),
             "audio": audio,
@@ -128,25 +126,6 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if updated.strata.mode != "local":
         return _setup_split(args, updated, current)
     return _setup_local(args, updated, current)
-
-
-SETUP_CONSENT_QUESTION = (
-    "Jarvis asks for your yes before a risky action, or one after text from the web or a "
-    "message. Should it act without asking instead? A serious action (a restart, a dangerous "
-    "command) is asked about either way."
-)
-
-
-def _setup_consent(chosen: str | None, *, current: bool) -> bool:
-    """Return `boundaries.bypass_consent` for setup: as chosen, asked once, else as it was.
-
-    Only a first setup (no config file yet) on a terminal asks; a later one keeps the setting.
-    """
-    if chosen is not None:
-        return chosen == "bypass"
-    if paths.config_file().exists() or not sys.stdin.isatty():
-        return current
-    return terminal_confirm(SETUP_CONSENT_QUESTION) is True
 
 
 def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:

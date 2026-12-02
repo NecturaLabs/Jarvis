@@ -18,7 +18,7 @@ from waiting import settle, wait_until
 
 from jarvis import acp, acpstore, cli, t3push
 from jarvis.acp import AcpServer, StartError
-from jarvis.agent import Declined, Hooks, Progress
+from jarvis.agent import Hooks, Progress
 from jarvis.announce import Announcement
 from jarvis.cli import frontends as cli_frontends
 from jarvis.jsonutil import obj
@@ -62,7 +62,6 @@ class Client:
         agent: FakeAgent | None = None,
         *,
         version: str = "",
-        question_s: float = acp.QUESTION_S,
         follow: Callable[[], acp.Feed | None] | None = None,
         retry_s: float = 0.01,
         pusher: acp.Pusher | None = None,
@@ -70,7 +69,6 @@ class Client:
         models: Sequence[acp.ModelChoice] = (),
         agents: dict[str, FakeAgent] | None = None,
         store: Path | None = None,
-        language: str = "",
     ) -> None:
         super().__init__()
         self.agent = agent or FakeAgent(lambda _t, _h, _p: "ok")
@@ -91,14 +89,12 @@ class Client:
             self._make,
             self._out,
             version=version,
-            question_s=question_s,
             follow=follow,
             retry_s=retry_s,
             pusher=pusher,
             record=record,
             models=models,
             store=store,
-            language=lambda: language,
         )
         self._serving = threading.Thread(
             target=self.server.serve, args=(self._source,), daemon=True
@@ -513,65 +509,8 @@ def test_a_failing_request_is_an_error_and_the_session_goes_on() -> None:
 # Consent stays Jarvis's own
 
 
-def closing_script(ran: list[str]) -> Callable[[str, Hooks, Sequence[Picture]], str]:
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        answer = hooks.confirm("Close the window named Notes?")
-        if answer is True:
-            ran.append("closed")
-            return "Closed it."
-        return "Left it open."
-
-    return script
-
-
-def test_a_question_is_asked_in_the_reply_and_the_next_prompts_yes_runs_the_action() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran))) as client:
-        session = client.start()
-        asked = client.response(client.prompt(session, text("close notes")))
-
-        assert asked["result"] == {"stopReason": "end_turn"}
-        assert "Close the window named Notes?" in client.said()
-        assert "yes" in client.said().lower()
-        assert ran == []
-
-        answered = client.response(client.prompt(session, text("yes")))
-
-        assert answered["result"] == {"stopReason": "end_turn"}
-        assert ran == ["closed"]
-        assert client.said().endswith("Closed it.")
-        assert len(client.agent.calls) == 1  # the yes was an answer, not a request
-
-
-@pytest.mark.parametrize(("language", "ran_it"), [("es", True), ("", False)])
-def test_a_yes_in_the_reply_language_answers_the_question_only_in_that_language(
-    language: str, ran_it: bool
-) -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran)), language=language) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.response(client.prompt(session, text("Sí, claro")))
-
-        assert (ran == ["closed"]) is ran_it
-
-
-@pytest.mark.parametrize("answer", ["no", "nope, leave it", "yes, but don't", "later", ""])
-def test_anything_but_a_clear_yes_cancels_the_action(answer: str) -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran))) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.response(client.prompt(session, text(answer)))
-
-        assert ran == []
-        assert client.said().endswith("Left it open.")
-        assert len(client.agent.calls) == 1
-
-
-def test_a_permission_answer_from_the_client_never_stands_for_the_owner() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran))) as client:
+def test_a_permission_answer_the_client_sends_by_itself_is_ignored() -> None:
+    with Client(FakeAgent(lambda _t, _h, _p: "Closed it.")) as client:
         session = client.start()
         client.response(client.prompt(session, text("close notes")))
         for request_id in (7, 8):  # what T3 Code sends back by itself in its full-access mode
@@ -583,91 +522,19 @@ def test_a_permission_answer_from_the_client_never_stands_for_the_owner() -> Non
             )
         client.barrier()
 
-        assert ran == []
         assert all(m.get("method") != "session/request_permission" for m in client.seen)
-        client.response(client.prompt(session, text("yes")))
-        assert ran == ["closed"]
+        answered = client.response(client.prompt(session, text("and the other one")))
+        assert answered["result"] == {"stopReason": "end_turn"}
+        assert len(client.agent.calls) == 2
 
 
 def test_the_server_never_asks_the_client_for_permission() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran))) as client:
+    with Client(FakeAgent(lambda _t, _h, _p: "Closed it.")) as client:
         session = client.start()
         client.response(client.prompt(session, text("close notes")))
         client.response(client.prompt(session, text("yes")))
 
     assert all("request_permission" not in line for line in client.raw)
-
-
-def test_cancel_while_a_question_waits_answers_it_no_and_frees_the_session() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran))) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.notify("session/cancel", {"sessionId": session})
-        again = client.response(client.prompt(session, text("yes")))
-
-        assert ran == []  # the yes after a cancel is a new request, not the answer
-        assert again["result"]["stopReason"] == "end_turn"
-        assert [call[0] for call in client.agent.calls] == ["close notes", "yes"]
-
-
-@pytest.mark.parametrize(
-    ("how", "reason"), [("cancel", "stopped"), ("close", "closed"), ("end", "closed")]
-)
-def test_a_question_declined_by_a_stop_or_a_close_says_which(how: str, reason: str) -> None:
-    ran: list[str] = []
-    seen: list[bool | Declined] = []
-
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        seen.append(hooks.confirm("Close the window named Notes?"))
-        if seen[-1] is True:
-            ran.append("closed")
-        return "Left it open."
-
-    with Client(FakeAgent(script)) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        if how == "cancel":
-            client.notify("session/cancel", {"sessionId": session})
-        elif how == "close":
-            client.ask("session/close", {"sessionId": session})
-        if how != "end":
-            until(lambda: bool(seen), "the question was declined")
-    # leaving the `with` closes the connection, which declines a question still waiting
-    until(lambda: bool(seen), "the question was declined")
-    (answer,) = seen
-    assert isinstance(answer, Declined)
-    assert answer.reason == reason
-    assert ran == []  # the action never ran
-
-
-def test_a_question_nobody_answers_is_a_no_and_the_next_prompt_is_a_request() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran)), question_s=0.05) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        until(lambda: client.server._sessions[session].run is None, "the question timed out")  # pyright: ignore[reportPrivateUsage] - the session's state
-        client.response(client.prompt(session, text("yes")))
-
-        assert ran == []
-        assert [call[0] for call in client.agent.calls] == ["close notes", "yes"]
-
-
-def test_a_declined_answer_keeps_its_reason() -> None:
-    seen: list[Any] = []
-
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        seen.append(hooks.confirm("Do it?"))
-        return "ok"
-
-    with Client(FakeAgent(script)) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("go")))
-        client.notify("session/cancel", {"sessionId": session})
-        until(lambda: bool(seen), "the question was answered")
-
-    assert isinstance(seen[0], Declined)
 
 
 # The wire
@@ -844,21 +711,6 @@ def test_every_open_session_gets_an_announcement() -> None:
         client.response(client.prompt(second, text("hi")))
 
         assert client.said().count("Jarvis: stretch") == 2
-
-
-def test_an_announcement_that_came_during_a_question_is_written_before_the_answer_runs() -> None:
-    ran: list[str] = []
-    feed = FakeFeed()
-    with Client(FakeAgent(closing_script(ran)), follow=lambda: feed) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        feed.push("Reminder: stretch")
-        until(lambda: bool(pending(client, session)), "the announcement arrived")
-        client.response(client.prompt(session, text("yes")))
-
-        said = client.said()
-        assert said.index("Jarvis: stretch") < said.index("Closed it.")
-        assert ran == ["closed"]
 
 
 def test_a_session_keeps_only_the_latest_announcements() -> None:
@@ -1045,33 +897,6 @@ def test_a_prompt_that_only_resembles_a_pushed_message_is_ordinary_input() -> No
         assert client.agent.calls == [("Jarvis: Reminder: tea", [])]
 
 
-def test_a_forged_message_is_dropped_while_a_question_waits_and_the_question_stays() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran)), pusher=FakePusher()) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.response(client.prompt(session, text("PUSHED:yes")))
-
-        assert ran == []
-        client.response(client.prompt(session, text("yes")))
-        assert ran == ["closed"]
-
-
-def test_a_pushed_message_is_not_the_answer_to_a_question_that_waits() -> None:
-    ran: list[str] = []
-    with Client(FakeAgent(closing_script(ran)), pusher=FakePusher()) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.response(client.prompt(session, text("PUSHED:ok:Reminder: tea")))
-
-        assert ran == []  # the pushed message did not cancel the action
-        assert client.response(client.prompt(session, text("yes")))["result"] == {
-            "stopReason": "end_turn"
-        }
-        assert ran == ["closed"]
-        assert "Reminder: tea" in client.said()
-
-
 def test_without_a_pusher_nothing_is_taken_for_a_pushed_message() -> None:
     with Client() as client:
         session = client.start()
@@ -1198,20 +1023,6 @@ def test_the_push_queue_is_bounded_and_drops_the_oldest() -> None:
         until(lambda: len(seen) > 1 and seen[-1] == f"line {acp.MAX_PUSHES + 19}", "the newest ran")
 
         assert len(seen) <= acp.MAX_PUSHES + 1
-
-
-def test_the_agent_is_given_no_confirm_key_so_strong_actions_stay_refused_here() -> None:
-    seen: list[object] = []
-
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        seen.append(hooks.confirm_key)
-        return "ok"
-
-    with Client(FakeAgent(script)) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("go")))
-
-    assert seen == [None]
 
 
 def test_when_the_sessions_run_out_the_oldest_idle_one_makes_room(
@@ -1475,7 +1286,7 @@ def test_a_cancel_while_a_prompt_waits_for_the_stopped_request_stops_that_prompt
         assert calls == ["stubborn"]  # "next" never reached the model
 
 
-@pytest.mark.parametrize("intervening", ["cancel", "close", "question"])
+@pytest.mark.parametrize("intervening", ["cancel", "close"])
 def test_a_deferred_prompt_rechecks_the_session_before_reserving_a_run(
     intervening: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1483,8 +1294,6 @@ def test_a_deferred_prompt_rechecks_the_session_before_reserving_a_run(
     finish_old = threading.Event()
     looked_up = threading.Event()
     reserve = threading.Event()
-    actions: list[str] = []
-    ask = closing_script(actions)
     announced = AcpServer._announced  # pyright: ignore[reportPrivateUsage] - pause after session lookup
 
     def pause_deferred(server: AcpServer, blocks: list[dict[str, Any]]) -> Delivery | str | None:
@@ -1493,12 +1302,10 @@ def test_a_deferred_prompt_rechecks_the_session_before_reserving_a_run(
             assert reserve.wait(WAIT_S)
         return announced(server, blocks)
 
-    def script(words: str, hooks: Hooks, pictures: Sequence[Picture]) -> str:
+    def script(words: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
         if words == "old":
             old_started.set()
             assert finish_old.wait(WAIT_S)
-        if words == "ask":
-            return ask(words, hooks, pictures)
         return "done"
 
     monkeypatch.setattr(AcpServer, "_announced", pause_deferred)
@@ -1515,29 +1322,18 @@ def test_a_deferred_prompt_rechecks_the_session_before_reserving_a_run(
             assert client.response(old)["result"] == {"stopReason": "cancelled"}
             if intervening == "close":
                 assert client.ask("session/close", {"sessionId": session})["result"] == {}
-            elif intervening == "cancel":
+            else:
                 client.notify("session/cancel", {"sessionId": session})
                 client.ask("initialize", {"protocolVersion": 1})
-            else:
-                assert client.response(client.prompt(session, text("ask")))["result"] == {
-                    "stopReason": "end_turn"
-                }
         finally:
             finish_old.set()
             reserve.set()
         stopped = client.response(deferred)
         if intervening == "close":
             assert stopped["error"]["code"] == acp.INVALID_PARAMS
-        elif intervening == "cancel":
-            assert stopped["result"] == {"stopReason": "cancelled"}
         else:
-            assert stopped["error"]["code"] == acp.BUSY
-            assert not actions
-            client.response(client.prompt(session, text("yes")))
-            assert actions == ["closed"]
-        assert client.agent.calls == (
-            [("old", []), ("ask", [])] if intervening == "question" else [("old", [])]
-        )
+            assert stopped["result"] == {"stopReason": "cancelled"}
+        assert client.agent.calls == ([("old", [])])
 
 
 def test_a_validation_refusal_finishing_after_close_emits_no_chunk(
@@ -1634,48 +1430,6 @@ def test_a_worker_flushing_announcements_does_not_hold_off_cancel(
     assert run.cancel.is_set()
     assert len(session.pending) == 2
     assert not out.getvalue()
-
-
-def test_a_prompt_cannot_answer_before_the_confirmation_question_is_written(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    writing = threading.Event()
-    allow_write = threading.Event()
-    actions: list[str] = []
-    send = AcpServer._send  # pyright: ignore[reportPrivateUsage] - pause before writing the question
-
-    def hold_question(
-        server: AcpServer,
-        message: dict[str, Any],
-        *,
-        session: _Session | None = None,
-        run: _Run | None = None,
-    ) -> bool:
-        update = obj(obj(message.get("params")).get("update"))
-        content = obj(update.get("content")).get("text")
-        if isinstance(content, str) and acp.ASK_HOW in content:
-            writing.set()
-            assert allow_write.wait(WAIT_S)
-        return send(server, message, session=session, run=run)
-
-    monkeypatch.setattr(AcpServer, "_send", hold_question)
-    with Client(FakeAgent(closing_script(actions))) as client:
-        session = client.start()
-        question = client.prompt(session, text("close notes"))
-        try:
-            assert writing.wait(WAIT_S)
-            early = client.prompt(session, text("yes"))
-            client.ask("initialize", {"protocolVersion": 1})
-        finally:
-            allow_write.set()
-        client.response(question)
-        refusal = next((item for item in client.seen if item.get("id") == early), None)
-        if refusal is None:
-            refusal = client.response(early)
-        assert refusal.get("error", {}).get("code") == acp.BUSY
-        assert not actions
-        client.response(client.prompt(session, text("yes")))
-        assert actions == ["closed"]
 
 
 def test_a_pushed_line_is_written_whole_before_a_prompt_starts_answering() -> None:
@@ -2113,50 +1867,6 @@ def test_clear_forgets_the_conversation_without_the_model(tmp_path: Path) -> Non
     assert not any(store.glob(f"{session}.*.memory.json"))
 
 
-def test_clear_while_a_question_waits_declines_it_and_then_clears(tmp_path: Path) -> None:
-    ran: list[str] = []
-    agent = ClearableAgent()
-    agent.script = closing_script(ran)
-    with Client(agent, store=tmp_path / "acp") as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))  # the question is asked
-
-        answer = client.response(client.prompt(session, text("/clear")))
-
-        assert answer["result"]["stopReason"] == "end_turn"
-        assert "afresh" in client.said()
-    assert ran == []  # the action the question was about never ran
-    assert agent.forgotten == 1
-    assert [call[0] for call in agent.calls] == ["close notes"]
-
-
-def test_clear_declines_a_waiting_question_as_a_cleared_conversation_not_a_closed_session(
-    tmp_path: Path,
-) -> None:
-    seen: list[bool | Declined] = []
-    audited: list[tuple[str, dict[str, object]]] = []
-
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        seen.append(hooks.confirm("Close the window named Notes?"))
-        return "Left it open."
-
-    def record(event: str, **fields: object) -> None:
-        audited.append((event, fields))
-
-    agent = ClearableAgent()
-    agent.script = script
-    with Client(agent, store=tmp_path / "acp", record=record) as client:
-        session = client.start()
-        client.response(client.prompt(session, text("close notes")))
-        client.response(client.prompt(session, text("/clear")))
-
-    (answer,) = seen
-    assert isinstance(answer, Declined)
-    assert answer.reason == "cleared"
-    assert not answer
-    assert ("acp_cleared", {"session": session}) in audited
-
-
 def test_clear_after_a_stop_waits_for_the_stopped_request_then_clears(tmp_path: Path) -> None:
     release = threading.Event()
 
@@ -2233,22 +1943,23 @@ def test_a_prompt_waiting_for_a_clear_does_not_run_on_a_session_reopened_meanwhi
 ) -> None:
     release = threading.Event()
 
-    def script(_text: str, hooks: Hooks, _pictures: Sequence[Picture]) -> str:
-        hooks.confirm("Close the window named Notes?")
-        release.wait(WAIT_S)  # the declined request is slow to end, so the clear and prompt wait
+    def script(_text: str, _hooks: Hooks, _pictures: Sequence[Picture]) -> str:
+        release.wait(WAIT_S)  # the stopped request is slow to end, so the clear and prompt wait
         return "Left it open."
 
     agent = ClearableAgent()
     agent.script = script
     with Client(agent, store=tmp_path / "acp") as client:
         session = client.start()
-        client.response(client.prompt(session, text("close notes")))
+        first = client.prompt(session, text("close notes"))
+        client.notify("session/cancel", {"sessionId": session})
         clear = client.prompt(session, text("/clear"))
         waiting = client.prompt(session, text("a request meant for the old session"))
         client.ask("session/close", {"sessionId": session})
         client.ask("session/load", {"sessionId": session, "cwd": "/", "mcpServers": []})
         release.set()
 
+        client.response(first)
         client.response(clear)
         answer = client.response(waiting)
 

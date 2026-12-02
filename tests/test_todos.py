@@ -14,7 +14,6 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
-from jarvis.policy import OpClass
 from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, progress
 
 if TYPE_CHECKING:
@@ -146,8 +145,6 @@ def test_a_new_conversation_empties_the_list() -> None:
 
 def test_it_is_a_safe_operation_that_changes_nothing_outside_the_chat() -> None:
     op = operation(TodoList())
-
-    assert op.default_class is OpClass.SAFE
     assert not op.side_effect
     assert op.shortcuts == ()
 
@@ -186,7 +183,7 @@ def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compact
     agent = Agent(model, registry, "system", audit, {}, limits=channel_limits(config, "chat"))
     asked: list[str] = []
 
-    reply = agent.handle("fix it", Hooks(confirm=lambda question: asked.append(question) or False))
+    reply = agent.handle("fix it", Hooks())
 
     assert reply == "Working on it."
     assert asked == []  # a safe operation: no question
@@ -212,7 +209,7 @@ def test_it_does_not_count_as_an_action_or_a_look_up() -> None:
         model, registry, "system", AuditLog(None), {}, limits=channel_limits(config, "chat")
     )
 
-    agent.handle("do it", Hooks(confirm=lambda _q: False))
+    agent.handle("do it", Hooks())
 
     turn = agent.memory.turns[-1]
     assert not turn.looked

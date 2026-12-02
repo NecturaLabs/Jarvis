@@ -28,7 +28,7 @@ from jarvis.pc.apps import (
 )
 from jarvis.pc.desktopapps import installed_apps
 from jarvis.pc.spawned import CallerSpawns, WindowId
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -710,20 +710,6 @@ def test_a_page_address_cannot_add_a_command_to_the_launch() -> None:
     assert '"' not in literal[1:-1]  # nothing ends the Lua string early
     command = re.sub(r"\\(\d{3})", lambda m: chr(int(m[1])), literal[1:-1])
     assert shlex.split(command) == ["uwsm-app", "--", "xdg-open", nasty]
-
-
-def test_open_url_asks_first_and_the_question_names_the_site() -> None:
-    op = _page_op(FakeHyprland())
-
-    assert op.default_class is OpClass.CONFIRM
-    assert op.lowest_class is OpClass.CONFIRM
-    assert op.spoken_summary is not None
-    assert op.spoken_summary({"url": PAGE}) == "open kettles.example in your browser"
-    assert op.spoken_summary({"url": "https://kettles.example:8443/a"}) == (
-        "open kettles.example port 8443 in your browser"
-    )
-    assert op.preview is not None
-    assert op.preview({"url": PAGE}) == PAGE  # a window shows the whole address under it
 
 
 def test_a_search_result_is_bound_to_its_address_before_the_owner_is_asked() -> None:

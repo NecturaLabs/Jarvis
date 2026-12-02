@@ -40,7 +40,7 @@ from jarvis.pc import hyprland
 from jarvis.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis.pc.ownerrequest import not_owner_because
 from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -728,7 +728,6 @@ class WindowOps:
                     "additionalProperties": False,
                 },
                 self.close,
-                default_class=OpClass.CONFIRM,
                 spoken_summary=lambda a: (
                     f"close the {a.get('app', 'listed')} window"
                     + (f" called {a['title']}" if a.get("title") else "")

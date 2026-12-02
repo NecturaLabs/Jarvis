@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 from jarvis.jsonutil import objs
 from jarvis.operations import Operation, OperationError, Result, one_line
-from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -152,7 +151,6 @@ def operation(todos: TodoList) -> Operation:
             "required": ["todos"],
         },
         run,
-        default_class=OpClass.SAFE,
         side_effect=False,
         spoken_summary=lambda _args: "update the todo list",
     )

@@ -9,22 +9,18 @@ written whatever the roots say: keys, tokens, password stores, browser profiles 
 state (`SECRET_NAMES`, `SECRET_PATHS`, plus the owner's `files.deny`).
 
 What a file holds, and the names in a folder, were written by someone (a download, a program), so
-they reach the model as `file` data: they never raise a class, side effects need a yes while they
-are in the conversation, and so does sending text off the PC (`policy.decide`), unless the owner
-turned questions off. Hidden files and folders under home stay shut unless `files.hidden_allow`
-opens them.
+they reach the model as `file` data, marked as such; nothing asks before a call (ADR 0041).
+Hidden files and folders under home stay shut unless `files.hidden_allow` opens them.
 
 Jarvis's workspace (`files.workspace`) is always readable and writable, and a path with no
 folder (a bare name, a relative path) is written there. Inside it a hidden name is no bar (only
-secrets and version-control folders are), and a call that makes a new file, or writes one Jarvis
-made, needs no question (`FileOps.unasked`, ADR 0025).
+secrets and version-control folders are).
 
-Writing is `confirm`: it asks first unless the owner turned questions off
-(`boundaries.bypass_consent`). The question names the resolved path, the folders the write would
-make and, for `replace`, the old file's size; the write runs only if that path still resolves to
-itself, needs no folder the question did not name and, for `replace`, finds the size it named. A
-name that turned into a link after the question is refused. A write never touches a hidden file
-or folder (no `~/.bashrc`, `~/.config/…`), never replaces a file by accident (`create` refuses an
+A write is bound before it runs (`bind_write`): the resolved path, the folders it would make and,
+for `replace`, the old file; it runs only if that path still resolves to itself, needs no folder
+the binding did not name and, for `replace`, finds the same file. A name that turned into a link
+in between is refused. Outside the workspace a write never touches a hidden file or folder (no
+`~/.bashrc`, `~/.config/…`); it never replaces a file by accident (`create` refuses an
 existing file) and never makes a file executable.
 """
 
@@ -47,7 +43,6 @@ from typing import TYPE_CHECKING, Any, cast
 from jarvis.config import SYSTEM_FOLDER_NAMES, ConfigError, deny_pattern, workspace_refusal
 from jarvis.operations import (
     DATA_WRAP_CHARS,
-    UNASKED_ARG,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -58,19 +53,16 @@ from jarvis.operations import (
 from jarvis.pc.workspace import folder_problem, workspace_path, workspace_problem
 from jarvis.pictures import MAX_FILE_BYTES, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from jarvis.config import FilesConfig
     from jarvis.pc.regexwork import RegexWorker
-    from jarvis.pc.workspace import Ledger
 
 log = logging.getLogger(__name__)
 
-NEW_FILE = "a new file in the workspace"  # `FileOps.unasked`: the reasons a write needs no yes
-MADE_FILE = "a file Jarvis made in the workspace"
 MAX_PATH = 1000
 MAX_CONTENT = 20000
 MAX_ENTRIES = 200
@@ -86,7 +78,6 @@ MIN_ROOM = 32
 FILE_MODE = 0o644
 FOLDER_MODE = 0o755
 _CARRIED_MODE = 0o666  # what a replace keeps of the old file's mode: never execute or special bits
-PREVIEW_LINES = 3  # of what a write puts in, shown under the question in the chat
 PREVIEW_WIDTH = 160
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _SWAPPED = frozenset({errno.ELOOP, errno.ENOTDIR})  # a name on the way became a link or a file
@@ -368,12 +359,6 @@ class Boundary:
         if not problem and Path(os.path.realpath(given)) != self.workspace:
             problem = "is not where it was when Jarvis started"
         return problem
-
-    def hidden_in_workspace(self, path: Path) -> bool:
-        """Return whether a path in the workspace has a hidden name (a dot) below the folder."""
-        if self.workspace is None or not self.in_workspace(path):
-            return False
-        return any(part.startswith(".") for part in path.relative_to(self.workspace).parts)
 
     def in_workspace(self, path: Path) -> bool:
         """Return whether a resolved path is inside the workspace (the folder itself is not)."""
@@ -871,8 +856,6 @@ class FileOps:
     `max_chars` is the room for one result, so a long file is read in parts the model can ask for.
     `part_chars` is the most text one write carries, so a long file is written in parts too: one
     answer of the model holds the call, and a whole file in one would be cut off at its cap.
-    `made` remembers the files Jarvis made in its workspace; without it only a new file there
-    is written unasked, never a later write to it.
     """
 
     def __init__(
@@ -881,14 +864,12 @@ class FileOps:
         *,
         max_chars: int,
         part_chars: int = MAX_CONTENT,
-        made: Ledger | None = None,
     ) -> None:
         """Work within `boundary`: at most `max_chars` characters a result, `part_chars` a write."""
         super().__init__()
         self._boundary = boundary
         self._max_chars = max_chars
         self._part_chars = max(1, min(part_chars, MAX_CONTENT))
-        self._made = made
 
     # --- reading ------------------------------------------------------------------------------
 
@@ -1382,12 +1363,12 @@ class FileOps:
     # --- writing ------------------------------------------------------------------------------
 
     def bind_write(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Resolve the path before the question, so the yes is for that exact file.
+        """Resolve the path before the write, so the write goes to that exact file.
 
         The bound arguments also say how many folders the write would make (`new_folders`) and,
         for `replace`, the old file's size (`old_size`, None when there is none) and which file it
         is (`old_file`: its inode and its change and modification times in nanoseconds), so the
-        question names them and the write refuses when they no longer hold.
+        write refuses when they no longer hold.
 
         Raises:
             FileRefusalError: the path may not be written, `create` meets an existing file, or
@@ -1409,83 +1390,10 @@ class FileOps:
         new_folders = 0
         while not path.parents[new_folders].exists():
             new_folders += 1
-        if args.get(UNASKED_ARG) == NEW_FILE and os.path.lexists(path):
-            msg = f"{shown} appeared just now, so it was not written without asking."
-            raise FileRefusalError(msg)
         bound = {**args, "path": str(path), "mode": mode, "new_folders": new_folders}
         if mode in {"replace", "edit"}:
             _bind_old(bound, path, shown, single=path.is_relative_to(self._boundary.home))
         return bound
-
-    def unasked(self, args: dict[str, Any]) -> str:
-        """Return why a write needs no question, or "" when it asks as usual (ADR 0025).
-
-        In the workspace a write that makes a new file, or changes one Jarvis made there, is the
-        owner's own request done in Jarvis's own folder: nothing of theirs is lost. Replacing or
-        adding to a file the owner put there, or one Jarvis made that was swapped, changed or
-        given a second name since, asks. So does a hidden name (`.envrc`, `.vscode`: files that
-        act on their own) and any write while the workspace is no longer the owner's alone.
-        The policy still asks after outside text, whatever this says; the write itself holds to
-        what is said here (`bind_write`, `write_file`).
-        """
-        try:
-            path = self._boundary.writable(str(args["path"]))
-        except FileRefusalError, KeyError:
-            return ""
-        if (
-            not self._boundary.in_workspace(path)
-            or self._boundary.hidden_in_workspace(path)
-            or self._boundary.workspace_trouble()
-        ):
-            return ""
-        try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            return NEW_FILE
-        except OSError:
-            return ""
-        return MADE_FILE if self._ours(path, info) else ""
-
-    def _ours(self, path: Path, info: os.stat_result) -> bool:
-        """Whether `info` describes a regular file with one name that Jarvis made at `path`."""
-        return (
-            self._made is not None
-            and stat.S_ISREG(info.st_mode)
-            and info.st_nlink == 1
-            and self._made.made(path, info)
-        )
-
-    def _remembered(self, path: Path, folder: int, claim: object) -> bool:
-        """Return whether the file at `path`, before a write, is new or one Jarvis made.
-
-        A write that was let through unasked (`claim`) must still find what was judged.
-
-        Raises:
-            FileRefusalError: the write was bound as to a file Jarvis made, and that file is not
-                the one now there (swapped, changed or given a second name since).
-        """
-        if not self._boundary.in_workspace(path) or self._made is None:
-            return False
-        try:
-            info = os.stat(path.name, dir_fd=folder, follow_symlinks=False)
-        except FileNotFoundError:
-            ours = True
-        except OSError:
-            ours = False
-        else:
-            ours = self._ours(path, info)
-        if claim == MADE_FILE and not ours:
-            shown = self._boundary.show(path)
-            msg = f"{shown} changed after the owner was asked, so it was not written."
-            raise FileRefusalError(msg)
-        return ours
-
-    def _remember(self, path: Path, folder: int) -> None:
-        """Note that the file just written at `path` is Jarvis's."""
-        if self._made is None:
-            return
-        with contextlib.suppress(OSError):
-            self._made.record(path, os.stat(path.name, dir_fd=folder, follow_symlinks=False))
 
     def _ready_workspace(self, path: Path, shown: str) -> tuple[int, Callable[[int], None]] | None:
         """Before a write into the workspace: judge the folder again, and make it if it is gone.
@@ -1532,17 +1440,8 @@ class FileOps:
 
         return len(boundary.workspace.parts) - 2, vet
 
-    def _verifier(self, path: Path, changed: str) -> Callable[[os.stat_result], None]:
-        """Return the check that a file opened for a "made by Jarvis" write is still that file."""
-
-        def verify(info: os.stat_result) -> None:
-            if not self._ours(path, info):
-                raise FileRefusalError(changed)
-
-        return verify
-
     def write_summary(self, args: dict[str, Any]) -> str:
-        """Return the confirmation question's words: how, which file, and what is made.
+        """Return what a write does, in words: how, which file, and what is made.
 
         It is a sentence the owner can follow by ear: the file by its name and the folder it is
         in, with no path symbols, counts or sizes.
@@ -1575,35 +1474,21 @@ class FileOps:
         names = [path.name, *reversed([part for part in folder.split("/") if part])]
         return " in ".join(_printable(name) for name in names)
 
-    @staticmethod
-    def write_preview(args: dict[str, Any]) -> str:
-        """Return the first lines of what a write puts in, for a window to show under the question.
-
-        Control characters are shown as marks, so the text cannot steer the terminal.
-        """
-        lines = str(args.get("content", "")).splitlines()
-        shown = [_printable(line) for line in lines[:PREVIEW_LINES]]
-        rest = len(lines) - PREVIEW_LINES
-        if rest > 0:
-            shown.append(f"(and {rest} more line{'' if rest == 1 else 's'})")
-        return "\n".join(shown)
-
     def write_file(self, args: dict[str, Any]) -> Result:
-        """Write the confirmed file, if what was asked about still holds.
+        """Write the bound file, if what was bound still holds.
 
         Raises:
-            FileRefusalError: the path, its folders or the old file changed since the question,
+            FileRefusalError: the path, its folders or the old file changed since it was bound,
                 the file is hard-linked under home (for `append`), or the write failed.
         """
         path = Path(str(args["path"]))
         again = self._boundary.writable(str(path))
         shown = self._boundary.show(path)
-        changed = f"{shown} changed after the owner was asked, so it was not written."
+        changed = f"{shown} changed just before the write, so it was not written."
         if again != path:
             raise FileRefusalError(changed)
         vet = self._ready_workspace(path, shown)
-        claim = args.get(UNASKED_ARG)
-        mode, content = _how_written(args, changed)
+        mode, content = _how_written(args)
         try:
             folder = _open_folder(path.parent, create=int(args.get("new_folders") or 0), vet=vet)
         except FileRefusalError:
@@ -1620,14 +1505,10 @@ class FileOps:
             shown,
             single=path.is_relative_to(self._boundary.home),
             old=_named(args.get("old_size"), args.get("old_file")),
-            verify=self._verifier(path, changed) if claim == MADE_FILE else None,
         )
         try:
-            ours = self._remembered(path, folder, claim)
             content = _in_full(target, path, mode, content, args)
             _write(target, content.encode("utf-8"), "replace" if mode == "edit" else mode)
-            if ours:
-                self._remember(path, folder)
         except FileExistsError as exc:
             msg = f"{shown} already exists."
             raise FileRefusalError(
@@ -1779,14 +1660,11 @@ class FileOps:
                     "additionalProperties": False,
                 },
                 self.write_file,
-                default_class=OpClass.CONFIRM,
                 first_note=WRITE_NOTE,
                 spoken_summary=self.write_summary,
                 prepare=self.bind_write,
-                preview=self.write_preview,
                 hashed=frozenset({"content", "find"}),
                 verbatim=frozenset({"content", "find"}),
-                unasked=self.unasked,
             ),
         ]
 
@@ -1811,14 +1689,13 @@ WRITE_NOTE = (
 
 @dataclass(frozen=True, slots=True)
 class _Target:
-    """The file a confirmed write goes to: its folder's descriptor and what was asked about."""
+    """The file a bound write goes to: its folder's descriptor and what was bound."""
 
     folder: int
     name: str
     shown: str
     single: bool  # refuse a file with a second name on disk (under home)
-    old: tuple[int, ...] | None  # for `replace`: the file the question named (`_state`), or none
-    verify: Callable[[os.stat_result], None] | None = None  # for the file as opened (a made one)
+    old: tuple[int, ...] | None  # for `replace`: the file bound (`_state`), or none
 
 
 def _identity(info: os.stat_result) -> list[int]:
@@ -1844,7 +1721,7 @@ def _state(info: os.stat_result) -> tuple[int, ...]:
 
 
 def _named(size: object, identity: object) -> tuple[int, ...] | None:
-    """Return the bound old file as `_state` gives it, None when the question named none."""
+    """Return the bound old file as `_state` gives it, None when none was bound."""
     if not isinstance(size, int) or not isinstance(identity, list):
         return None
     return (size, *(int(part) for part in cast("list[int]", identity)))
@@ -1858,14 +1735,12 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
     sees the old content or the new.
 
     Raises:
-        FileRefusalError: the old file is not the one the question named, or (for `append`) it
+        FileRefusalError: the old file is not the one bound, or (for `append`) it
             is not a regular file or is hard-linked when `target.single`.
     """
     folder, name = target.folder, target.name
     if mode == "replace":
         old = _check_replaced(target)
-        if old is not None and target.verify is not None:
-            target.verify(old)
         carried = None if old is None else stat.S_IMODE(old.st_mode) & _CARRIED_MODE
         temp = f".{name}.{secrets.token_hex(6)}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -1888,40 +1763,26 @@ def _write(target: _Target, data: bytes, mode: str) -> None:
         if not stat.S_ISREG(info.st_mode):
             msg = f"{target.shown} is not a regular file, so it was not written."
         raise FileRefusalError(msg)
-    if mode == "append" and target.verify is not None:
-        try:  # the file as opened, not as looked at a moment ago, is what was judged
-            target.verify(info)
-        except FileRefusalError:
-            os.close(fd)
-            raise
     _fill(fd, data)
 
 
-def _how_written(args: dict[str, Any], changed: str) -> tuple[str, str]:
-    """Return how a confirmed write writes (its mode) and the text it puts in.
+def _how_written(args: dict[str, Any]) -> tuple[str, str]:
+    """Return how a write writes (its mode) and the text it puts in.
 
-    A write let through as "a new file" makes the file exclusively, whatever its mode: one that
-    appeared since is the owner's, and was never asked about. A whole file (`create`, `replace`)
-    ends in a line break unless it is empty; an `append` or an edit's text is put in as it is,
-    since a file written in parts may be cut anywhere.
-
-    Raises:
-        FileRefusalError: an edit was judged as making a new file (there was none to change).
+    A whole file (`create`, `replace`) ends in a line break unless it is empty; an `append` or an
+    edit's text is put in as it is, since a file written in parts may be cut anywhere.
     """
-    claim = args.get(UNASKED_ARG)
     asked = str(args.get("mode", "create"))
-    if asked == "edit" and claim == NEW_FILE:
-        raise FileRefusalError(changed)
     content = str(args["content"])
     if asked in {"create", "replace"} and content and not content.endswith("\n"):
         content += "\n"
-    return ("create" if claim == NEW_FILE else asked), content
+    return asked, content
 
 
 def _in_full(target: _Target, path: Path, mode: str, content: str, args: dict[str, Any]) -> str:
     """Return the whole new text of the file: `content`, or for an edit the file with it in.
 
-    An edit reads the file through the folder as opened, and only the file the question named;
+    An edit reads the file through the folder as opened, and only the file bound;
     one that changed, or no longer holds the passage once, is refused (`FileRefusalError`).
     """
     if mode != "edit":
@@ -1942,8 +1803,8 @@ def _bind_old(bound: dict[str, Any], path: Path, shown: str, *, single: bool) ->
     """Bind the file a `replace` or `edit` changes: its size and identity, None when it is absent.
 
     Raises:
-        FileRefusalError: an `edit` meets no file, or a passage missing or not unique (said now,
-            before any question), or the file is hard-linked when `single`.
+        FileRefusalError: an `edit` meets no file, or a passage missing or not unique (said when
+            the write is bound), or the file is hard-linked when `single`.
     """
     try:
         old = path.stat(follow_symlinks=False)
@@ -1973,7 +1834,7 @@ def _read_text(
     """Return the text of the file an `edit` changes, never through a link at its last name.
 
     With `folder` it is read by name from that open folder, and must be the file `named` (its
-    `_state`), the one the question was about.
+    `_state`), the one bound.
 
     Raises:
         FileRefusalError: it is not a regular file, not that file, hard-linked when `single`, too
@@ -1991,7 +1852,7 @@ def _read_text(
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or (folder is not None and _state(info) != named):
-            msg = f"{shown} changed after the owner was asked, so it was not written."
+            msg = f"{shown} changed just before the write, so it was not written."
             raise FileRefusalError(msg)
         if single and info.st_nlink > 1:
             msg = f"{shown} has another name on disk (a hard link), so it was not written."
@@ -2029,11 +1890,11 @@ def _edited(text: str, args: dict[str, Any], shown: str) -> str:
 
 
 def _check_replaced(target: _Target) -> os.stat_result | None:
-    """Return the old file of a `replace`, refused unless it is the one the question named.
+    """Return the old file of a `replace`, refused unless it is the one bound.
 
     Raises:
-        FileRefusalError: there is a file where the question named none, none where it named
-            one, another file or this one changed (size, inode, times), or something other than
+        FileRefusalError: there is a file where none was bound, none where one was,
+            another file or this one changed (size, inode, times), or something other than
             a regular file.
     """
     try:
@@ -2042,7 +1903,7 @@ def _check_replaced(target: _Target) -> os.stat_result | None:
         info = None
     found = None if info is None else _state(info)
     if (info is not None and not stat.S_ISREG(info.st_mode)) or found != target.old:
-        msg = f"{target.shown} changed after the owner was asked, so it was not written."
+        msg = f"{target.shown} changed just before the write, so it was not written."
         raise FileRefusalError(msg)
     if target.single and info is not None and info.st_nlink > 1:
         msg = f"{target.shown} has another name on disk (a hard link), so it was not written."

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Literal, Self, cast, override
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from zipfile import ZipFile
 
 import numpy as np
@@ -34,7 +34,6 @@ from jarvis import (
     app,
     cli,
     config,
-    control,
     models,
     modes,
     paths,
@@ -64,7 +63,6 @@ from jarvis.cli import speech as cli_speech
 from jarvis.cli import status as cli_status
 from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
-from jarvis.confirmkey import ConfirmKey
 from jarvis.logview import LogView, format_entry
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
@@ -520,7 +518,8 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     assert main(["pc-audio", "--authority", "off"]) == 0
 
     assert not saved_authority(config.load().audio, paths.audio_authority_file())
-    assert "a yes lasts" in capsys.readouterr().out.splitlines()[-1]
+    # Changed on purpose (owner, 2026-12-02: never ask): no yes to last any more.
+    assert "callers may change nothing" in capsys.readouterr().out.splitlines()[-1]
     assert len(restarts) == 3
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
     granted = [e["granted"] for e in events if e["event"] == "pc_audio_authority"]
@@ -1006,7 +1005,7 @@ def test_acp_makes_each_sessions_agent_for_the_mode_it_chose(
     acp = _Acp()
     acp.run(monkeypatch)
     assert acp.made is not None
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
 
     normal, coding = acp.made("s1", "normal"), acp.made("s1", "coding")
 
@@ -1075,7 +1074,7 @@ def test_acp_coding_keeps_the_chosen_effort_on_the_agent_made_for_a_new_model(
     session.set_effort("high")
     _own_coding_model(tmp_path)
 
-    assert session.handle("hello", Hooks(confirm=lambda _q: False)) == "answer"
+    assert session.handle("hello", Hooks()) == "answer"
 
     assert len(acp.built) == 2  # the agent was made again for the coding model's config
     assert acp.agent.thinking[-1][0] == "high"
@@ -1088,7 +1087,7 @@ def test_acp_coding_builds_agents_fixed_in_coding_mode_without_touching_the_mode
     acp.run(monkeypatch, "--coding")
     assert acp.made is not None
     session = acp.made("s1")
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
 
     assert session.handle("hello", hooks) == "answer"
 
@@ -1106,7 +1105,7 @@ def test_acp_coding_loads_the_coding_model_once_before_the_first_request_and_say
     assert acp.made is not None
     first, second = acp.made("s1"), acp.made("s2")
     drafts: list[str] = []
-    hooks = Hooks(confirm=lambda _q: False, draft=drafts.append)
+    hooks = Hooks(draft=drafts.append)
 
     first.handle("one", hooks)
     second.handle("two", hooks)
@@ -1126,7 +1125,7 @@ def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another
     acp.run(monkeypatch, "--coding")
     assert acp.made is not None
     session = acp.made("s1")
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
     session.handle("one", hooks)
     assert acp.switched == [("coding", "acp")]
     modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
@@ -1144,7 +1143,7 @@ def test_acp_coding_without_a_model_of_its_own_never_switches_on_later_requests(
     acp.run(monkeypatch, "--coding")
     assert acp.made is not None
     session = acp.made("s1")
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
     session.handle("one", hooks)
     modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
 
@@ -1162,7 +1161,7 @@ def test_acp_coding_says_so_when_the_server_cannot_go_back_to_coding_mode(
     acp.run(monkeypatch, "--coding")
     assert acp.made is not None
     session = acp.made("s1")
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
     session.handle("one", hooks)
     modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
     acp.reply = "Jarvis is answering a request. Try again when it has finished."
@@ -1180,7 +1179,7 @@ def test_acp_coding_answers_with_the_failed_switch_and_tries_again_next_time(
     acp.run(monkeypatch, "--coding")
     assert acp.made is not None
     session = acp.made("s1")
-    hooks = Hooks(confirm=lambda _q: False)
+    hooks = Hooks()
 
     assert session.handle("one", hooks) == acp.reply
     acp.reply = "Already in coding mode (flash-coder)."
@@ -1205,7 +1204,7 @@ def test_acp_coding_rechecks_the_model_when_its_run_config_is_removed(
         )
     )
 
-    assert session.handle("hello", Hooks(confirm=lambda _q: False)) == "answer"
+    assert session.handle("hello", Hooks()) == "answer"
     assert acp.switched == []
     assert acp.configs[-1].strata.coding_run_config == Path()
 
@@ -1225,7 +1224,7 @@ def test_acp_coding_does_not_switch_after_waiting_cancelled_for_the_first_switch
         yield
 
     monkeypatch.setattr(first, "_lock", wait_for_busy_switch())
-    first.ready(Hooks(confirm=lambda _q: False, cancelled=cancelled.is_set))
+    first.ready(Hooks(cancelled=cancelled.is_set))
 
     assert acp.switched == []
 
@@ -1239,7 +1238,7 @@ def test_acp_coding_uses_the_first_requests_snapshot_for_the_new_model_and_agent
     session = acp.made("s1")
     _own_coding_model(tmp_path)
 
-    assert session.handle("hello", Hooks(confirm=lambda _q: False)) == "answer"
+    assert session.handle("hello", Hooks()) == "answer"
     assert acp.switched == [("coding", "acp")]
     assert acp.switch_configs[0] is acp.configs[-1]
 
@@ -1256,7 +1255,7 @@ def test_acp_coding_keeps_a_reopened_sessions_talk_when_it_builds_the_new_models
     rebuilt = acp.agent = _Said()  # the next build hands out a new agent
     _own_coding_model(tmp_path)
 
-    assert session.handle("hello", Hooks(confirm=lambda _q: False)) == "answer"
+    assert session.handle("hello", Hooks()) == "answer"
     assert rebuilt.asked == ["hello"]
     assert [(t.request, t.outside) for t in rebuilt.memory.turns] == [("earlier question", "web")]
     assert (rebuilt.memory.summary, rebuilt.memory.summary_private) == ("older talk", True)
@@ -1291,7 +1290,7 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
 
     monkeypatch.setattr(cli_status, "_switcher", switcher)
     first = cli_frontends._CodingFirst()  # pyright: ignore[reportPrivateUsage] - use the real switch wrapper
-    first.ready(Hooks(confirm=lambda _q: False, cancelled=cancelled.is_set))
+    first.ready(Hooks(cancelled=cancelled.is_set))
 
     assert not switched
 
@@ -2005,7 +2004,7 @@ def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
     assert app._session_id == session  # pyright: ignore[reportPrivateUsage] - the chat app's session id, which no public name shows
     agent = app._session  # pyright: ignore[reportPrivateUsage] - the chat app's agent, built on the first request
     assert agent is not None
-    assert agent.handle("pause", Hooks(confirm=lambda _q: False)) == "heard pause"
+    assert agent.handle("pause", Hooks()) == "heard pause"
 
 
 def test_a_chat_that_keeps_no_archive_deletes_the_one_kept_before(
@@ -2229,7 +2228,6 @@ class _Run:
         default_factory=list[voices.VoiceControl | None]
     )
     watch: object = field(default_factory=object)  # the service's screen watches, as built
-    consent: list[bool] = field(default_factory=list[bool])  # each `set_bypass_consent(on=...)`
 
     def part(self, *args: object, **kwargs: object) -> _Part:
         made = _Part(*args, **kwargs)
@@ -2285,12 +2283,7 @@ def _cmd_run(
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
 
-    def set_bypass_consent(*, on: bool) -> None:
-        run.consent.append(on)
-
-    agent = SimpleNamespace(
-        prime=run.primed.set, prime_if_changed=lambda: False, set_bypass_consent=set_bypass_consent
-    )
+    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,
@@ -3063,44 +3056,6 @@ def test_screenshots_are_looked_for_where_omarchy_saves_them_then_in_pictures(
     )
 
 
-class _Tty(io.StringIO):
-    @override
-    def isatty(self) -> bool:
-        return True
-
-
-@pytest.mark.parametrize(("typed", "bypass"), [("y\n", True), ("n\n", False)])
-def test_a_first_setup_on_a_terminal_asks_once_whether_to_act_without_asking(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str, bypass: bool
-) -> None:
-    monkeypatch.setattr(sys, "stdin", _Tty(typed))
-
-    assert cli_setup._setup_consent(None, current=False) is bypass  # pyright: ignore[reportPrivateUsage]
-    assert cli.SETUP_CONSENT_QUESTION in capsys.readouterr().out
-
-
-def test_setup_keeps_the_consent_of_an_install_it_finds(monkeypatch: pytest.MonkeyPatch) -> None:
-    config.save(config.Config())
-    monkeypatch.setattr(sys, "stdin", _Tty("y\n"))
-
-    assert cli_setup._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
-
-
-def test_setup_without_a_terminal_asks_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
-
-    assert cli_setup._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
-
-
-@pytest.mark.parametrize(("chosen", "bypass"), [("ask", False), ("bypass", True)])
-def test_setup_consent_flag_answers_the_question(
-    monkeypatch: pytest.MonkeyPatch, chosen: str, bypass: bool
-) -> None:
-    monkeypatch.setattr(sys, "stdin", _Tty(""))  # nothing to read: asking would decline
-
-    assert cli_setup._setup_consent(chosen, current=not bypass) is bypass  # pyright: ignore[reportPrivateUsage]
-
-
 def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
     path = paths.config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3113,190 +3068,6 @@ def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
     assert any("bypass_consent" in note for note in notes[1:])
     config.save(config.load(), base=config.load())
     assert cli_doctor._migration_notes() == []  # pyright: ignore[reportPrivateUsage]
-
-
-def test_consent_toggle_saves_the_setting(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    restarts: list[bool] = []
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
-
-    assert main(["consent"]) == 0
-    assert "asks" in capsys.readouterr().out  # a new install asks first (S-01)
-    assert main(["consent", "bypass"]) == 0
-    assert config.load().boundaries.bypass_consent is True
-    assert "bypassed" in capsys.readouterr().out
-    assert main(["consent", "ask"]) == 0
-    assert config.load().boundaries.bypass_consent is False
-    assert len(restarts) == 2
-
-
-def test_a_consent_change_whose_restart_failed_exits_with_an_error(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: False)
-
-    assert main(["consent", "ask"]) == 1
-
-    assert config.load().boundaries.bypass_consent is False  # saved, and runs once restarted
-    assert "asks" in capsys.readouterr().out
-
-
-@contextlib.contextmanager
-def _service(apply: Callable[[str], dict[str, object]] | None) -> Generator[None]:
-    """Serve the control socket as a running voice service does, taking settings with `apply`."""
-    server = control.ControlServer(
-        lambda _command: {}, apply=apply, started_by_jarvis=lambda _pid: False
-    )
-    server.start()
-    try:
-        yield
-    finally:
-        server.close()
-
-
-def _running_unit(monkeypatch: pytest.MonkeyPatch, *, active: bool = True) -> list[tuple[str, ...]]:
-    """Make the voice unit read as running (or not) and record each `systemctl` call."""
-
-    def state(_unit: str) -> str:
-        return "active" if active else "inactive"
-
-    monkeypatch.setattr(cli_units, "unit_state", state)
-    calls: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        return 0
-
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    return calls
-
-
-def test_a_consent_change_takes_effect_in_the_running_service_without_a_restart(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    calls = _running_unit(monkeypatch)
-    applied: list[str] = []
-
-    def apply(setting: str) -> dict[str, object]:
-        applied.append(setting)
-        return {"applied": True}
-
-    with _service(apply):
-        assert main(["consent", "ask"]) == 0
-
-    assert applied == ["boundaries.bypass_consent"]  # only the name is sent, never the value
-    assert config.load().boundaries.bypass_consent is False
-    assert [call for call in calls if call[0] in {"restart", "reset-failed"}] == []
-    assert "asks" in capsys.readouterr().out
-
-
-def _cannot_take_it_live(_setting: str) -> dict[str, object]:
-    return {"applied": False}
-
-
-@pytest.mark.parametrize(
-    "service",
-    [
-        pytest.param(_cannot_take_it_live, id="cannot take it live"),
-        pytest.param(None, id="an older service that does not know apply"),
-    ],
-)
-def test_a_consent_change_the_service_cannot_take_live_restarts_it(
-    monkeypatch: pytest.MonkeyPatch, service: Callable[[str], dict[str, object]] | None
-) -> None:
-    calls = _running_unit(monkeypatch)
-
-    with _service(service):
-        assert main(["consent", "bypass"]) == 0
-
-    assert ("restart", services.JARVIS_UNIT) in calls
-    assert config.load().boundaries.bypass_consent is True
-
-
-def test_a_consent_change_the_service_does_not_answer_restarts_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = _running_unit(monkeypatch)
-
-    def no_answer(_setting: str) -> dict[str, object]:
-        return {"ok": False, "error": "Jarvis did not answer in time"}
-
-    monkeypatch.setattr(control, "apply", no_answer)
-
-    assert main(["consent", "bypass"]) == 0
-
-    assert ("restart", services.JARVIS_UNIT) in calls
-
-
-def test_a_consent_change_with_no_service_running_does_nothing_more(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = _running_unit(monkeypatch, active=False)
-
-    assert main(["consent", "ask"]) == 0
-
-    assert calls == []
-    assert config.load().boundaries.bypass_consent is False
-
-
-def test_a_consent_change_while_the_service_is_still_starting_restarts_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The unit runs but serves no socket yet, so it may have read the config before the change.
-    calls = _running_unit(monkeypatch)
-
-    assert main(["consent", "ask"]) == 0
-
-    assert ("restart", services.JARVIS_UNIT) in calls
-
-
-def test_the_running_service_takes_the_saved_consent_mode_when_asked(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    served: list[control.Controls] = []
-
-    def serve(handler: control.Controls, _audit: object) -> object:
-        served.append(handler)
-        return types.SimpleNamespace(close=lambda: None)
-
-    monkeypatch.setattr(cli_run, "_serve_controls", serve)
-    run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
-    (handler,) = served
-    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=False)))
-
-    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
-    config.save(config.Config(boundaries=config.BoundariesConfig(bypass_consent=True)))
-    assert handler.apply("boundaries.bypass_consent") == {"applied": True}
-
-    assert run.consent == [False, True]  # what the file held each time, not what was sent
-    assert handler.apply("audio.speech_speed") == {"applied": False}
-    assert run.consent == [False, True]
-
-
-def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
-
-    main(["consent", "ask"])
-    main(["consent"])  # only shows the setting
-    main(["consent", "bypass"])
-
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["event"], e["bypass_consent"]) for e in events] == [
-        ("consent_changed", False),
-        ("consent_changed", True),
-    ]
-
-
-def test_the_voice_service_records_its_consent_mode_when_it_starts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run, code = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
-
-    assert code == 0
-    assert [(e["event"], e["bypass_consent"]) for e in run.audit.events[:1]] == [
-        ("service_started", False)  # a new install asks first (S-01)
-    ]
 
 
 def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_listens(
@@ -3359,51 +3130,6 @@ def test_doctor_points_an_unreachable_strata_at_jarvis_start(
     assert line.endswith("-> jarvis start (it clears a start limit first)")
 
 
-def test_the_run_shares_one_confirm_key_between_the_loop_and_the_socket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    served: list[object] = []
-
-    def serve(handler: object, _audit: object) -> object:
-        served.append(handler)
-        return types.SimpleNamespace(close=lambda: None)
-
-    monkeypatch.setattr(cli_run, "_serve_controls", serve)
-    run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
-
-    key = run.loops[0]["keys"]
-    assert isinstance(key, ConfirmKey)
-    (handler,) = served
-    assert callable(handler)
-    waiting = key.arm("hash-a", "stop process 42", 30.0)
-    assert waiting is not None
-    waiting.armed_at -= 1  # heard a second ago
-    assert handler("confirm") == {"confirmed": "stop process 42"}
-
-
-def test_jarvis_ask_with_yes_has_no_confirm_key(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # `--yes` answers spoken questions only: a `strong` action is refused, as there is no key here.
-    seen: list[Hooks] = []
-
-    def handle(_text: str, hooks: Hooks) -> str:
-        seen.append(hooks)
-        return "I can't."
-
-    agent = types.SimpleNamespace(handle=handle)
-
-    def build(_cfg: object, **_kwargs: object) -> object:
-        return types.SimpleNamespace(agent=agent)
-
-    monkeypatch.setattr(cli_frontends, "build", build)
-
-    assert main(["ask", "--yes", "stop", "it"]) == 0
-
-    assert seen[0].confirm_key is None
-    assert "I can't." in capsys.readouterr().out
-
-
 def _terminal() -> io.StringIO:
     shown = io.StringIO()
     shown.isatty = lambda: True  # type: ignore[method-assign]
@@ -3448,82 +3174,6 @@ def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPa
     assert main(["ask", "think"]) == 0
 
     assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
-
-
-@pytest.mark.parametrize(
-    ("terminal", "typed", "allowed"),
-    [(True, "y", True), (True, "n", False), (True, None, False), (False, "y", False)],
-    ids=["yes", "no", "eof", "piped-yes"],
-)
-def test_jarvis_ask_with_yes_still_asks_here_about_a_serious_action(
-    monkeypatch: pytest.MonkeyPatch, typed: str | None, *, terminal: bool, allowed: bool
-) -> None:
-    # `--yes` never answers for a serious action (ADR 0033): it is asked on the terminal, and with
-    # no terminal to answer on it is refused.
-    answers: list[object] = []
-    asked: list[str] = []
-
-    def handle(_text: str, hooks: Hooks) -> str:
-        assert hooks.confirm_always is not None
-        answers.append(hooks.confirm("Should I pause?"))
-        answers.append(hooks.confirm_always('Should I click the button "Buy"?'))
-        return "ok"
-
-    def typing(prompt: str) -> str:
-        asked.append(prompt)
-        if typed is None:
-            raise EOFError
-        return typed
-
-    def build(_cfg: object, **_kwargs: object) -> object:
-        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
-
-    monkeypatch.setattr(cli_frontends, "build", build)
-    monkeypatch.setattr("builtins.input", typing)
-    monkeypatch.setattr(cli_entry.sys, "stdin", types.SimpleNamespace(isatty=lambda: terminal))
-
-    assert main(["ask", "--yes", "buy", "it"]) == 0
-
-    assert answers[0] is True
-    assert (answers[1] is True) == allowed
-    assert asked == (['Should I click the button "Buy"? [y/n] '] if terminal else [])
-
-
-@pytest.mark.parametrize(
-    ("typed", "allowed"),
-    [
-        ("y", True),
-        ("Y", True),
-        (" y ", True),
-        ("yes", True),
-        ("n", False),
-        ("", False),
-        ("yn", False),
-    ],
-)
-def test_jarvis_ask_takes_a_typed_y_as_yes(
-    monkeypatch: pytest.MonkeyPatch, typed: str, *, allowed: bool
-) -> None:
-    answers: list[object] = []
-
-    def handle(_text: str, hooks: Hooks) -> str:
-        answers.append(hooks.confirm("Should I pause?"))
-        return "ok"
-
-    agent = types.SimpleNamespace(handle=handle)
-
-    def build(_cfg: object, **_kwargs: object) -> object:
-        return types.SimpleNamespace(agent=agent)
-
-    def typing(_prompt: str) -> str:
-        return typed
-
-    monkeypatch.setattr(cli_frontends, "build", build)
-    monkeypatch.setattr("builtins.input", typing)
-
-    assert main(["ask", "pause"]) == 0
-
-    assert answers == [allowed]
 
 
 def test_help_lists_the_commands_as_dash_dash_help_does(capsys: pytest.CaptureFixture[str]) -> None:
@@ -3599,8 +3249,6 @@ def test_every_help_page_is_plain_text_within_80_columns_on_a_wide_colour_termin
 @pytest.mark.parametrize(
     ("command", "said"),
     [
-        ("consent", "confirm key"),
-        ("ask", "confirm key"),
         ("restart", "model server"),
         ("spotify-login", "waits"),
         ("pc-audio", "with no argument"),
@@ -4439,9 +4087,7 @@ def test_tools_lists_every_tool_with_its_setting(capsys: pytest.CaptureFixture[s
 
     out = capsys.readouterr().out
     assert any(line.split()[:2] == ["web_search", "on"] for line in out.splitlines())
-    assert any(
-        line.split()[:4] == ["stop_process", "needs", "the", "confirm"] for line in out.splitlines()
-    )
+    assert any(line.split()[:2] == ["stop_process", "on"] for line in out.splitlines())
 
 
 def test_tools_sets_one_saves_audits_and_restarts_the_voice_service(
@@ -4469,7 +4115,6 @@ def test_tools_sets_one_saves_audits_and_restarts_the_voice_service(
     ("argv", "said"),
     [
         (["tools", "no_such_tool", "off"], "no tool is called"),
-        (["tools", "stop_process", "on"], "stop_process can only be"),
         (["tools", "web_search"], "say how to set it"),
     ],
 )
@@ -4527,9 +4172,9 @@ def test_a_tool_changed_from_the_chat_is_audited_as_such_and_restarts_nothing_ye
 
     now = cli_settings.next_tool_setting("write_file")
 
-    assert now.label == "needs the confirm key"  # shipped as asks first: never lowered from here
+    assert now.label == "off"
     (event,) = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert (event["was"], event["to"], event["source"]) == ("confirm", "strong", "chat")
+    assert (event["was"], event["to"], event["source"]) == ("safe", "deny", "chat")
     assert restarts == []
 
 
@@ -4542,27 +4187,23 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     back = cli_settings.next_tool_setting("write_file", -1)
     on = cli_settings.next_tool_setting("write_file")
 
-    assert back.label == "off"  # asks first, back round the ring: never lowered to on
-    assert on.label == "asks first"  # and on again from off
+    assert back.label == "off"  # on and off: back is the same turn
+    assert on.label == "on"
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["was"], e["to"]) for e in events] == [("confirm", "deny"), ("deny", "confirm")]
+    assert [(e["was"], e["to"]) for e in events] == [("safe", "deny"), ("deny", "safe")]
 
 
 def test_the_chat_sets_jarvis_settings_and_audits_them() -> None:
     config.save(config.Config())
 
     cli_shared.set_shared("audio.speech_speed", 1.5)
-    cli_shared.set_shared("boundaries.bypass_consent", False)
 
     loaded = config.load()
     assert loaded.audio.speech_speed == pytest.approx(1.5)
-    assert loaded.boundaries.bypass_consent is False
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
     assert [(e["event"], e.get("setting"), e["source"]) for e in events] == [
         ("setting_changed", "audio.speech_speed", "chat"),
-        ("consent_changed", None, "chat"),  # as `jarvis consent` records it
     ]
-    assert events[1]["bypass_consent"] is False
     shown = {s.key: s.value for s in cli_shared.shared_settings()}
     assert shown["audio.speech_speed"] == pytest.approx(1.5)
 
@@ -4648,9 +4289,9 @@ def test_a_setting_saved_from_the_chat_is_not_said_to_have_failed_when_its_audit
         raise OSError("disk full")
 
     monkeypatch.setattr(AuditLog, "_append", broken)
-    cli_shared.set_shared("boundaries.bypass_consent", False)
+    cli_shared.set_shared("audio.speech_speed", 1.5)
 
-    assert config.load().boundaries.bypass_consent is False
+    assert config.load().audio.speech_speed == pytest.approx(1.5)
 
 
 def test_the_chats_own_settings_are_audited_once_saved() -> None:
@@ -4990,14 +4631,13 @@ def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyP
     for argv in (
         ["speed", "1.5"],
         ["voice", "af_heart"],
-        ["consent", "ask"],
         ["tools", "reddit_search", "off"],
         ["pc-audio", "on"],
         ["wake", "--words", "hey_jarvis"],
     ):
         assert main(argv) == 0, argv
 
-    assert bases == [True] * 6  # each passes the config it began from
+    assert bases == [True] * 5  # each passes the config it began from
 
 
 def test_a_command_whose_settings_save_times_out_says_so_without_a_traceback(

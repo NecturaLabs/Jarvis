@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -199,3 +199,7 @@ path that exists as written, `?` or `#` and all, stays the path.
 - `docs/adr/0002-typed-operation-policy.md`, `docs/adr/0007-outside-services-for-answers.md`,
   `docs/adr/0009-lookups-without-a-yes-and-searxng-idle.md`
 - `docs/configuration.md` (`[browser]`, `[chat]`, `[agent]`), `docs/privacy.md`
+
+## Amendment (2026-12-02): nothing asks before an action
+
+`browser_act` runs without a yes (ADR 0041). The local proxy, the address checks and a serious act's refusal where the owner cannot be sure stay.

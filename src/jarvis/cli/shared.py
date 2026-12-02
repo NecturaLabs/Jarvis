@@ -80,9 +80,9 @@ SHARED_SETTINGS: tuple[_Shared, ...] = (
         (False, True),
         "Listening",
         "Jarvis also hears requests spoken in the PC's own audio, such as a call or a video. "
-        "Whatever they ask to be done always needs your yes.",
+        "They change nothing without PC audio authority.",
         "Jarvis will take requests from voices in the PC's audio, such as a call or a video; "
-        "each of their actions still needs your yes.",
+        "they change nothing unless you give PC audio authority.",
     ),
     _Shared(
         "audio",
@@ -112,19 +112,7 @@ SHARED_SETTINGS: tuple[_Shared, ...] = (
         "Headless browser by voice",
         (False, True),
         "Voice",
-        "Spoken requests can open and read pages in the headless browser too; every click or "
-        "typing there asks you first. Needs agent-browser.",
-    ),
-    _Shared(
-        "boundaries",
-        "bypass_consent",
-        "Act without asking first",
-        (False, True),
-        "Safety",
-        "Jarvis acts without your yes, even after reading a web page or a file. "
-        "A tool needing the confirm key still waits; an off tool stays off.",
-        "Jarvis will act without asking you first, even when a web page or a file could have "
-        "steered it.",
+        "Spoken requests can open and read pages in the headless browser too. Needs agent-browser.",
     ),
     _Shared(
         "coding",
@@ -286,7 +274,4 @@ def set_shared(key: str, value: object) -> None:
     config.save(valid, base=cfg)
     value = _text_of(value)
     audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
-    if key == "boundaries.bypass_consent":  # recorded as `jarvis consent` records it
-        audit.record("consent_changed", bypass_consent=value, source="chat")
-    else:
-        audit.record("setting_changed", setting=key, was=was, to=value, source="chat")
+    audit.record("setting_changed", setting=key, was=was, to=value, source="chat")

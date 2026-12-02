@@ -17,11 +17,11 @@ which parts exist. Details of what is built are in [configuration.md](configurat
 |---|---|---|
 | 0. Project setup | Built | Git, `AGENTS.md`, docs, uv project, CI. |
 | 1. Strata | Mostly built | `jarvis setup` writes the Strata profile, from the model's own Strata run config (`strata.run_config`, since 2026-11-23; nothing model-specific in Jarvis), and `jarvis-strata.service` (lazy load, idle unload, `MemoryHigh`/`MemoryMax`, `CPUWeight`, a start limit, sandboxing options, 127.0.0.1, API key). Defaults differ from the sketch: `expert_vram_gib` 1.0, no `--mmap-experts` flag, `idle_unload_s` 86400 (24 hours, so the model stays loaded; 300 until 2026-11-22), `memory_max` 40G, context 24576 (raised from 8192 for research, 2026-11-21). Not recorded in the repository: the 200-request model eval and its gate. A start, restart, mode switch or load that would leave less than `strata.min_free_ram_mib` (4 GiB) of `MemAvailable` after the model file is read into RAM is refused ([ADR 0029](adr/0029-refuse-a-load-that-does-not-fit.md), `ramguard.py`). `jarvis run` loads the model at start (owner decision 2026-11-21: keep it loaded). |
-| 2. Ears | Mostly built | `pw-record` capture, the LiveKit wake word, Silero VAD and the state machine (IDLE, CAPTURE, TRANSCRIBE, THINK, CONFIRM, SPEAK). Transcription is **path B** (`voxtype transcribe`, with Jarvis's own `-c` settings); path A (the daemon contract) is not built, and neither is volume lowering over MPRIS. The wake test runs (8 h, 100 wakes) are not recorded. |
-| 3. Boundaries, setup and voice | Partly built | Built: config (one schema version, no migrations), the policy engine and its decision table, provenance, spoken confirmation bound to one action, the audit log, the agent loop, Kokoro and Piper voices, and optional local RVC conversion for spoken output. Not built: the Textual wizard (`jarvis setup` takes flags instead), quiet hours. The `strong` class waits for the confirm key (`jarvis confirm`), from the voice service only; `stop_process` is the first shipped `strong` operation, and an owner override cannot lower it (`Operation.lowest_class`). |
+| 2. Ears | Mostly built | `pw-record` capture, the LiveKit wake word, Silero VAD and the state machine (IDLE, CAPTURE, TRANSCRIBE, THINK, SPEAK, FOLLOW_UP; CONFIRM went with [ADR 0041](adr/0041-nothing-asks-before-an-action.md)). Transcription is **path B** (`voxtype transcribe`, with Jarvis's own `-c` settings); path A (the daemon contract) is not built, and neither is volume lowering over MPRIS. The wake test runs (8 h, 100 wakes) are not recorded. |
+| 3. Boundaries, setup and voice | Partly built | Built: config (one schema version, no migrations), the policy engine and its decision table (run or deny; nothing asks before an action since 2026-12-02, [ADR 0041](adr/0041-nothing-asks-before-an-action.md)), provenance, the audit log, the agent loop, Kokoro and Piper voices, and optional local RVC conversion for spoken output. Not built: the Textual wizard (`jarvis setup` takes flags instead), quiet hours. The `confirm` and `strong` classes, spoken confirmation and the confirm key were removed by ADR 0041. |
 | 4. Spotify | Built | PKCE login, Web API client, and the operations play (track, album, artist, playlist, genre, liked songs), pause, resume, next, previous, set and change volume, shuffle, repeat, queue, like, now playing. Players are found through the Web API, and Spotify is never opened unasked: with no player Jarvis says so and asks (`open_app`, #36); MPRIS is not used. No seek, no separate transfer-to-device or my-playlists operation (playing "my playlist" is `play` with `mine`). |
-| 5. PC operations | Partly built | Built: `pc_stats`, `calculate` (exact arithmetic on an expression the model writes, parsed and never run; a number of 3 or more digits no one gave is refused once, #89), `list_dir`, `read_file` and `search_files` (text or file names, plain Python, same checks as a read) within `[files]` read roots and `write_file` (`confirm`) within write roots, secrets never touched, file text as data that puts outbound operations behind a yes; `find_processes` and `stop_process` (`strong`, #9): a PID `find_processes` listed in the same request, bound to its program and start time and held by a pidfd before the signal, a protected list of the session's and Jarvis's own processes, PC audio needs an explicit authority grant and the key. `open_app` (#36): a program from `[apps]` on the workspace the owner names or in the background, placed by Hyprland and checked there, PC audio needs an explicit authority grant. `open_url` (#90): a web address a search returned or the owner wrote, handed to the default browser after a yes, the owner's own request only, never while a fullscreen window is on screen. `os_skill`: one file of Omarchy's guides, listed at start, read in parts as outside text, no path from the model and no link followed. `pc_volume` (the `set_volume` of the sketch: PipeWire's default output through `wpctl`) and `pc_media` (other MPRIS players through `playerctl`, Spotify left to its own tools), 2026-11-25. `pc_audio_listen` (ADR 0015): what is said in PC audio, heard for the owner from the wake-word watcher's frames, in memory only, 2026-11-26. `pc_windows`, `pc_window` (focus, move, fullscreen, float) and `pc_window_close` (`confirm`), never around a fullscreen window, and `pc_screenshot` (`grim`, off-screen windows and workspaces taken without showing them), 2026-11-26; the model sees its own screenshots (a user message with the picture after the result, as outside data); `pc_watch`, `pc_watches` and `pc_watch_stop` ([ADR 0021](adr/0021-screen-watch.md), proposed): tell the owner by voice when something shows in a window, workspace or the screen, one no-tool YES or NO check by the same model on changed frames, at most two, ending after `for_min`; a listed window can also be watched for a freeze using its picture and process state, 2026-11-26. Not built: `workspace` (moving the owner's own view; `pc_window` focus shows a window instead), `run_omarchy`, and the owner's spoken check of stopping a program. |
-| 6. Research | Mostly built | `deploy/searxng/` (pinned image, JSON on, limiter off, `127.0.0.1:8888`), `web_search`, `web_read` (trafilatura, size caps, public-address checks at every connection and redirect, only pages a search returned or an address the owner wrote), plus `reddit_search` and `reddit_read` (SearXNG and the Arctic Shift archive), `time_now` and `weather` (Open-Meteo), [ADR 0007](adr/0007-outside-services-for-answers.md). A headless browser through agent-browser (`browser_open`, `browser_act`, `browser_screenshot`), every connection through a loopback proxy with the same public-address check, clicks and typing asked unless consent is bypassed, [ADR 0016](adr/0016-headless-browser.md) and [ADR 0033](adr/0033-serious-actions-and-coding-commands.md). Not built: SearXNG in an installer, a spoken check with the owner. |
+| 5. PC operations | Partly built | Built: `pc_stats`, `calculate` (exact arithmetic on an expression the model writes, parsed and never run; a number of 3 or more digits no one gave is refused once, #89), `list_dir`, `read_file` and `search_files` (text or file names, plain Python, same checks as a read) within `[files]` read roots and `write_file` within write roots, secrets never touched, file text as data; `find_processes` and `stop_process` (#9): a PID `find_processes` listed in the same request, bound to its program and start time and held by a pidfd before the signal, a protected list of the session's and Jarvis's own processes, PC audio needs an explicit authority grant. `open_app` (#36): a program from `[apps]` on the workspace the owner names or in the background, placed by Hyprland and checked there, PC audio needs an explicit authority grant. `open_url` (#90): a web address a search returned or the owner wrote, handed to the default browser, the owner's own request only, never while a fullscreen window is on screen. `os_skill`: one file of Omarchy's guides, listed at start, read in parts as outside text, no path from the model and no link followed. `pc_volume` (the `set_volume` of the sketch: PipeWire's default output through `wpctl`) and `pc_media` (other MPRIS players through `playerctl`, Spotify left to its own tools), 2026-11-25. `pc_audio_listen` (ADR 0015): what is said in PC audio, heard for the owner from the wake-word watcher's frames, in memory only, 2026-11-26. `pc_windows`, `pc_window` (focus, move, fullscreen, float) and `pc_window_close`, never around a fullscreen window, and `pc_screenshot` (`grim`, off-screen windows and workspaces taken without showing them), 2026-11-26; the model sees its own screenshots (a user message with the picture after the result, as outside data); `pc_watch`, `pc_watches` and `pc_watch_stop` ([ADR 0021](adr/0021-screen-watch.md), proposed): tell the owner by voice when something shows in a window, workspace or the screen, one no-tool YES or NO check by the same model on changed frames, at most two, ending after `for_min`; a listed window can also be watched for a freeze using its picture and process state, 2026-11-26. Not built: `workspace` (moving the owner's own view; `pc_window` focus shows a window instead), `run_omarchy`, and the owner's spoken check of stopping a program. |
+| 6. Research | Mostly built | `deploy/searxng/` (pinned image, JSON on, limiter off, `127.0.0.1:8888`), `web_search`, `web_read` (trafilatura, size caps, public-address checks at every connection and redirect, only pages a search returned or an address the owner wrote), plus `reddit_search` and `reddit_read` (SearXNG and the Arctic Shift archive), `time_now` and `weather` (Open-Meteo), [ADR 0007](adr/0007-outside-services-for-answers.md). A headless browser through agent-browser (`browser_open`, `browser_act`, `browser_screenshot`), every connection through a loopback proxy with the same public-address check, clicks and typing run at once since ADR 0041, [ADR 0016](adr/0016-headless-browser.md) and [ADR 0033](adr/0033-serious-actions-and-coding-commands.md). Not built: SearXNG in an installer, a spoken check with the owner. |
 | 7. Polish | Partly built | Built: sentence streaming and voice barge-in ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)); echo cancellation is a documented PipeWire setup for the owner, which broke the PC's sound output when applied on 2026-11-21 and was reverted (#13); follow-up listening (`audio.follow_up_s`, 6 s by default; the owner's live run is still to come). The Omarchy bar module is built (`tools/bar_status.py`, #14) and waits for the owner to add it to the bar. |
 | 8. Hardening | Partly built | `install.sh`, `tools/get_models.py` and `jarvis update` (with failed-update rollback and an opt-in timer) are built. Uninstall is manual. `jarvis doctor`, `status` (with `--json`), `pause`, `resume`, `hush`, `logs`, `unload`, `start`, `stop` and `restart` exist. |
 
@@ -109,11 +109,11 @@ behind the same speech setting, as the Piper-licence risk below asked.
 ```
  jarvis.service (user, one process, one agent)
    audio: PipeWire capture 16 kHz mono, timestamped ring buffer
-     └─ state machine: IDLE (wake word) → CAPTURE → TRANSCRIBE → THINK → CONFIRM? → SPEAK → IDLE
+     └─ state machine: IDLE (wake word) → CAPTURE → TRANSCRIBE → THINK → SPEAK → IDLE
           wake: LiveKit wake words      VAD: Silero (end of speech, no-speech, max duration)
           transcribe: Voxtype (path chosen by measurement, see below)
    agent: OpenAI chat + tools against Strata, step/time/output caps, validated tool calls
-   policy: typed operations, default deny, provenance tracking, action-bound confirmation, audit log
+   policy: typed operations, default deny, provenance tracking, audit log
    tools: spotify · pc (typed ops) · os_skill (read Omarchy's guides, in parts) · web (later)
    voice out: Piper → PipeWire
  strata.service (user): `strata serve --profile jarvis` foreground, lazy load, idle unload, mapped experts
@@ -127,7 +127,7 @@ enforced in code before any tool runs.
 ## Design
 
 ### Audio and transcription
-- One state machine owns the mic, Voxtype calls, TTS and confirmation; every state has a timeout and a cancel path.
+- One state machine owns the mic, Voxtype calls and TTS; every state has a timeout and a cancel path.
 - Silence rules: no speech within 4 s after the wake = cancel; 0.7 s trailing silence ends an utterance (speech goes on above `audio.vad_neg_threshold`, 0.15 under the start threshold); a request after the wake word holds at least 0.15 s of speech; 20 s max.
   Wake phrase and chime audio are cut from what is transcribed.
 - Device: explicit PipeWire source chosen in setup; the same source for wake, VAD and Voxtype, checked by `doctor` against the `Audio/Source` nodes in `pw-dump`. A capture that sends nothing for 5 s counts as lost and is reopened.
@@ -149,17 +149,16 @@ enforced in code before any tool runs.
   the command changed volume or playback (then the command's result wins). Voxtype's `pause_media` is the owner's
   setting; path A inherits it, path B does not touch it.
 
-### Speaking, barge-in, confirmation
+### Speaking and barge-in
 - Built: the reply is spoken sentence by sentence while the model writes it, one player for the whole reply, and
   the wake word stays on while Jarvis speaks: saying it stops the speech and the request and starts a new one
   (`audio.barge_in`), at the lower score of `audio.barge_in_threshold` since Jarvis's own voice in the
   microphone lowers the owner's. A sentence that would trigger the wake word by itself is checked before it
   plays, against that score, and cannot be spoken over while it plays. A wake word over a reply with no
   request after it (2 s) lets the reply go on from the sentence it cut (#60). See [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
-- Confirmation starts only after TTS playback has drained, accepts yes/no for 8 s, and is bound to one immutable
-  action (hash of operation + arguments). Anything else, silence, or the wake word over the question, is no. The
-  highest-risk class is confirmed by keybinding (`jarvis confirm`), never by voice, and the consent bypass
-  never skips it.
+- Confirmation was built (a spoken yes for 8 s bound to one exact action, a key for the highest-risk class) and
+  removed on 2026-12-02: nothing asks before an action
+  ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)).
 - Echo cancellation (PipeWire echo-cancel module) is not built; it is the owner's system setting if Jarvis's own
   voice ever reaches the wake word through the room.
 
@@ -181,7 +180,7 @@ enforced in code before any tool runs.
 ### Agent loop
 - One agent; tools passed as JSON schemas; each assembled tool call is validated (schema + semantic checks) before
   the policy sees it.
-- Caps per request: 6 tool steps, 60 s (built as 90 s, plus 180 s more when the model must load first, and not counting the wait for the owner's yes or confirm key), output size per tool. Repeated identical calls are stopped.
+- Caps per request: 6 tool steps, 60 s (built as 90 s, plus 180 s more when the model must load first), output size per tool. Repeated identical calls are stopped.
 - Thinking: each request starts at `thinking` (`none` by default); the model raises its own effort for the rest of
   a request with the typed `think_harder` tool, up to `thinking_max` (`high` by default), never lowering it
   ([ADR 0014](adr/0014-model-raises-its-own-thinking.md)).
@@ -204,23 +203,24 @@ enforced in code before any tool runs.
 - **Typed operations, default deny.** Each tool exposes named operations with validated arguments
   (`pc.open_app(name)`, `pc.set_volume(pct)`, `pc.workspace(n)`, `pc.read_file(path)`, `pc.list_dir(path)`,
   `pc.run_omarchy(cmd)` from an allowlisted set, …). Unknown operations are refused.
-- Each operation has a class: `safe` (runs), `confirm` (spoken yes), `strong` (keybinding confirm), `deny`. The
-  owner sets classes in setup; default profile "ask for risky".
-- Generic shell (`pc.shell`) is off by default; when the owner enables it, every call is `strong`, runs with a
+- Each operation has a class: `safe` (runs, as every operation ships) or `deny` (off). `confirm` (spoken yes)
+  and `strong` (keybinding confirm) were built and removed by
+  [ADR 0041](adr/0041-nothing-asks-before-an-action.md).
+- Generic shell (`pc.shell`) is off by default; when the owner enables it, every call runs with a
   timeout under `systemd-run --user --scope` with memory/CPU limits, no sudo, in a scrubbed environment.
-  Built as `pc_shell` (`src/jarvis/pc/shell.py`, `[shell]`, #19): the class cannot be set below `strong`,
-  `setpriv --no-new-privs` keeps sudo out. PC audio needs an explicit authority grant and the key.
-  A request holding outside text cannot run a shell command.
-- Process control: stop only a PID Jarvis shows, `strong` class; never by name or pattern. Built as
+  Built as `pc_shell` (`src/jarvis/pc/shell.py`, `[shell]`, #19): `setpriv --no-new-privs` keeps sudo out.
+  PC audio needs an explicit authority grant, and a request holding outside text or made by a scheduled job
+  cannot run a shell command.
+- Process control: stop only a PID Jarvis shows; never by name or pattern. Built as
   `find_processes` and `stop_process` (`src/jarvis/pc/processes.py`): the PID must come from
-  `find_processes` in the same request, the class cannot be set below `strong`, and a request heard in
-  PC audio needs an explicit authority grant and the key to stop a process.
+  `find_processes` in the same request, and a request heard in PC audio needs an explicit authority grant
+  to stop a process.
 - File scope: allowed roots for read and write, resolved through symlinks before checking.
-- Network: web access only through the web module, destination checks on every URL and redirect, no file or
-  conversation data sent in URLs without confirmation.
+- Network: web access only through the web module, destination checks on every URL and redirect. Since ADR 0041
+  nothing asks before file or conversation data goes into a URL: the model decides what a search carries.
 - **Provenance:** every message part carries its origin (owner speech, tool result, web, file, Spotify metadata).
-  Non-owner text is data: it cannot raise a class, and while such content is in the session any side-effecting
-  operation needs at least `confirm`.
+  Non-owner text is data, wrapped as such for the model and marked in the audit log; since ADR 0041 it no longer
+  makes an action ask first.
 - Quiet hours (no speech output, optional mic off) and `jarvis pause` (mic released, model unloaded).
 - Audit log (JSONL): request, tool call, decision, outcome.
 
@@ -256,7 +256,7 @@ enforced in code before any tool runs.
 - `jarvis doctor`: one line per check with its fix; never loads the model unless `--load`.
 - `jarvis update`: `git pull --ff-only`, `uv sync --frozen`, Strata update only when idle, restart units, `doctor`;
   keeps the previous checkout and Strata engine for `jarvis rollback`.
-- `jarvis status | logs | pause | resume | unload | stop | confirm | setup | uninstall` (uninstall keeps config and
+- `jarvis status | logs | pause | resume | unload | stop | setup | uninstall` (uninstall keeps config and
   the model unless asked).
 - Lifecycle: units bound to the graphical session; defined behavior on lock (keep listening, configurable),
   suspend/resume (re-open mic, re-check Strata), mic unplug/replug (wait and re-open), missing model disk
@@ -291,7 +291,7 @@ enforced in code before any tool runs.
 2. **Ears** (mostly built) — capture, wake word, VAD, state machine, both transcription paths measured; pick one. Wake test:
    8 h of desk audio with music and calls for false wakes, 100 spoken wakes for misses.
 3. **Boundaries, setup and voice** (partly built) — config + migrations, policy engine with a full decision table, provenance,
-   confirmation, audit log, the wizard, Piper output, the agent loop with fake-model tests. MVP: "Hey Jarvis, what
+   confirmation (removed by ADR 0041), audit log, the wizard, Piper output, the agent loop with fake-model tests. MVP: "Hey Jarvis, what
    time is it?" spoken back, and a denied action refused correctly.
 4. **Spotify** (built) — client, PKCE login in the wizard, MPRIS transport, device handling. Milestone: play artist / song
    / playlist, skip, volume, now playing, queue, like, all by voice, with recorded-fixture tests.
@@ -322,7 +322,8 @@ enforced in code before any tool runs.
   refusal below a reserve. Under RAM pressure the kernel drops cached experts and the next reply is slower.
 - Voxtype contention with the owner's dictation — ownership rule or file path B.
 - Spotify policy and quota changes — clear errors; MPRIS transport still works.
-- Prompt injection from web pages, files or metadata — provenance and action-bound confirmation.
+- Prompt injection from web pages, files or metadata — provenance and the boundaries; since ADR 0041 nothing
+  asks first, so injected text can steer an action within them (accepted by the owner).
 - Piper is GPL-3.0-or-later, so Jarvis is published under GPL-3.0-or-later (`docs/adr/0006-gpl-licence.md`).
 
 ## Co-author review record (Codex gpt-6.1-sol)

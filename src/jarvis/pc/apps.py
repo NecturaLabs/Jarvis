@@ -13,7 +13,7 @@ it saw it there. A window that was open before is never moved, and nothing opens
 that has a fullscreen window: a game there can crash when a window joins it.
 
 `open_url` hands one web address to the owner's default browser (`xdg-open`, started the same
-way). It asks first, runs only in the owner's own request, opens only an address the web tools
+way). It runs only in the owner's own request, opens only an address the web tools
 would read (`WebOps.address`: one a search returned or the owner wrote), and opens nothing while
 a workspace in sight has a fullscreen window, as the browser's window could open there.
 """
@@ -38,7 +38,7 @@ from jarvis.operations import (
 from jarvis.pc import hyprland
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns, WindowId
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -410,7 +410,6 @@ class AppOps:
                     "additionalProperties": False,
                 },
                 self.open_app,
-                default_class=OpClass.SAFE,
                 spoken_summary=lambda a: (
                     f"open {a.get('app', 'a program')} {_where(str(a.get('where', '')))}"
                 ),
@@ -527,11 +526,8 @@ class PageOps:
                     "additionalProperties": False,
                 },
                 self.open_url,
-                default_class=OpClass.CONFIRM,
-                lowest_class=OpClass.CONFIRM,
                 prepare=self.bind,
                 spoken_summary=_page_summary,
-                preview=lambda a: str(a.get("url", "")),
             ),
         ]
 

@@ -390,8 +390,7 @@ def facts(
             f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
         ),
         (
-            f"Asking before acting: {'off' if bounds.bypass_consent else 'on'}"
-            f"{'' if bounds.bypass_consent else '; a strong action waits for the confirm key'}."
+            "Jarvis never asks before acting; a tool the owner switched off is refused."
             f" Owner's class overrides: {overrides}. At most"
             f" {bounds.max_actions} actions in {_seconds(round(bounds.actions_window_s))}."
         ),
@@ -412,7 +411,6 @@ def facts(
         *model_details,
         f"Speech to text model: {audio.transcribe_model}{engine}.",
         wake_detail,
-        "Asking before acting is the setting boundaries.bypass_consent.",
         (
             f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"
             f" {', '.join(files.write_roots) or 'nowhere'}. {_workspace_fact(config)}"

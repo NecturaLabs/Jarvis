@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -73,3 +73,7 @@ A revoke stays unasked: it only removes authority, so `Operation.unasked` lowers
 call; none did before). An owner who sets `boundaries.classes.pc_audio_authority` to a lower class
 gets a spoken question for a grant instead of the key, never none: a serious call is always asked.
 The check stays at the operation, so it still fails closed.
+
+## Amendment (2026-12-02): nothing asks before an action
+
+The grant no longer waits for the confirm key, and its time limit (`audio.pc_audio_grant_s`) is gone with the other question settings (ADR 0041): a grant made by microphone stays on until revoked. Without it a caller still changes nothing.

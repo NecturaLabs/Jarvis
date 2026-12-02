@@ -60,9 +60,9 @@ class VolumeOps:
         return given[0] if given else ""
 
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind a change ("up 10") to the volume it starts from and ends at, before any question.
+        """Bind a change ("up 10") to the volume it starts from and ends at, before it runs.
 
-        A yes is then for that exact volume, not for whatever the volume is when it runs.
+        The audit then names that exact volume, not whatever the volume is when it runs.
         """
         if self._way(args) != "delta":
             return args

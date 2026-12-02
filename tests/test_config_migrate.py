@@ -31,41 +31,13 @@ def test_the_schema_version_follows_the_steps() -> None:
     assert config.SCHEMA_VERSION == config_migrate.SCHEMA_VERSION == len(config_migrate.STEPS) + 1
 
 
-def test_a_file_from_before_asking_became_the_default_keeps_acting_without_asking(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text("schema_version = 1\n[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
-
-    assert config.load(path).boundaries.bypass_consent is True
-
-
 def test_a_file_without_a_schema_version_is_read_as_the_current_one(tmp_path: Path) -> None:
     # Every release wrote the key; a file without it was written by hand, and gets today's
-    # defaults rather than the old one that acted without asking.
+    # defaults.
     path = tmp_path / "config.toml"
     path.write_text("[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
 
-    assert config.load(path).boundaries.bypass_consent is False
-    assert config.pending_migration(path) is None
-
-
-@pytest.mark.parametrize("written", [False, True])
-def test_a_consent_the_owner_wrote_is_kept_by_the_migration(tmp_path: Path, written: bool) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text(
-        f"schema_version = 1\n[boundaries]\nbypass_consent = {str(written).lower()}\n",
-        encoding="utf-8",
-    )
-
-    assert config.load(path).boundaries.bypass_consent is written
-
-
-def test_a_current_file_without_the_key_asks_first(tmp_path: Path) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text(f"schema_version = {config.SCHEMA_VERSION}\n", encoding="utf-8")
-
-    assert config.load(path).boundaries.bypass_consent is False
+    assert config.load(path).audio.speech_speed == pytest.approx(1.1)
     assert config.pending_migration(path) is None
 
 
@@ -108,13 +80,67 @@ def test_saving_an_older_file_writes_it_forward_and_keeps_the_old_one(tmp_path: 
 
     saved = tomllib.loads(path.read_text(encoding="utf-8"))
     assert saved["schema_version"] == config.SCHEMA_VERSION
-    assert saved["boundaries"] == {"bypass_consent": True}
+    assert "boundaries" not in saved  # the bypass step 1 wrote, step 2 took out again
     assert "# mine" in path.read_text(encoding="utf-8")
     backup = config.backup_file(path, 1)
     assert backup.read_text(encoding="utf-8") == old
     assert backup.stat().st_mode & 0o777 == 0o600
     assert config.pending_migration(path) is None
     assert config.load(path) == cfg
+
+
+def test_a_file_from_schema_2_loses_every_asking_setting_with_a_note() -> None:
+    raw: dict[str, object] = {
+        "schema_version": 2,
+        "audio": {"confirm_window_s": 8.0, "pc_audio_grant_s": 600.0, "speech_speed": 1.1},
+        "boundaries": {
+            "bypass_consent": True,
+            "bypass_floor": "trifecta",
+            "max_actions": 20,
+            "classes": {"a": "confirm", "b": "strong", "c": "deny", "d": "safe"},
+        },
+    }
+
+    done = config_migrate.migrate(raw)
+
+    assert raw == {
+        "schema_version": config.SCHEMA_VERSION,
+        "audio": {"speech_speed": 1.1},
+        "boundaries": {"max_actions": 20, "classes": {"c": "deny", "d": "safe"}},
+    }
+    assert done.found == 2
+    assert done.notes == [
+        "boundaries.bypass_consent removed: nothing asks before acting any more",
+        "boundaries.bypass_floor removed: nothing asks before acting any more",
+        "audio.confirm_window_s removed: nothing asks before acting any more",
+        "audio.pc_audio_grant_s removed: nothing asks before acting any more",
+        'boundaries.classes.a = "confirm" removed: it runs now',
+        'boundaries.classes.b = "strong" removed: it runs now',
+    ]
+
+
+def test_a_file_from_schema_2_whose_sections_are_not_tables_is_left_for_the_loader() -> None:
+    raw: dict[str, object] = {"schema_version": 2, "audio": 3, "boundaries": {"classes": "x"}}
+
+    assert config_migrate.migrate(raw).notes == []
+    assert raw["audio"] == 3
+
+
+def test_the_schema_2_fixture_loads_with_nothing_that_asks(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        (FIXTURES / "v2.toml").read_text(encoding="utf-8")
+        + 'web_fetch = "confirm"\nreddit_search = "deny"\n',
+        encoding="utf-8",
+    )
+
+    cfg = config.load(path)
+
+    assert cfg.boundaries.classes == {"reddit_search": "deny"}
+    pending = config.pending_migration(path)
+    assert pending is not None
+    assert 'boundaries.classes.web_fetch = "confirm" removed: it runs now' in pending.notes
+    assert "audio.confirm_key_s removed: nothing asks before acting any more" in pending.notes
 
 
 def test_a_second_save_keeps_the_first_backup(tmp_path: Path) -> None:

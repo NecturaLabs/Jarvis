@@ -1,4 +1,4 @@
-"""The voice loop with scripted fakes: owner requests, failures, confirmation and PC audio."""
+"""The voice loop with scripted fakes: owner requests, failures and PC audio."""
 
 import contextlib
 import itertools
@@ -9,7 +9,6 @@ import signal
 import stat
 import threading
 import time
-import types
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -21,18 +20,17 @@ from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
 from jarvis import announce, modes, voice
-from jarvis.agent import MODEL_MISSING, STOPPED, Declined, NoReason
+from jarvis.agent import MODEL_MISSING, STOPPED
 from jarvis.agent import Agent as RealAgent
 from jarvis.app import no_action_operation
 from jarvis.audio import FRAME, AudioError, PausableMic
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
-from jarvis.confirmkey import MIN_PRESS_S, NOTHING_WAITING, STRAY_HOLD_S, ConfirmKey
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
-from jarvis.operations import Lyric, Operation, Registry, Result, Sound
+from jarvis.operations import Lyric, Registry, Sound
 from jarvis.pc.hearing import PcHearing
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
 from jarvis.session import Session
 from jarvis.shortcuts import Reach
@@ -58,7 +56,7 @@ REQUEST = [WAKE, SPEECH, SPEECH, SPEECH, *[SILENCE] * 5]
 ANSWER = [SPEECH, SPEECH, *[SILENCE] * 5]
 # Follow-up listening is off here, so each scripted request starts with the wake word; the window
 # has its own tests below.
-CFG = AudioConfig(end_silence_s=0.3, no_speech_timeout_s=1.0, confirm_window_s=2.0, follow_up_s=0)
+CFG = AudioConfig(end_silence_s=0.3, no_speech_timeout_s=1.0, follow_up_s=0)
 WAIT_S = 5.0
 
 
@@ -353,7 +351,6 @@ def _loop(
     speaker: Speaker,
     *,
     heard: str = "pause the music",
-    answer: Callable[[NDArray[np.int16]], str] = lambda _s: "yes",
     pc: PcAudio | EndingPcAudio | None = None,
     cfg: AudioConfig = CFG,
     clock: Clock | None = None,
@@ -374,7 +371,6 @@ def _loop(
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
-    language: Callable[[], str] = lambda: "",
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -386,8 +382,6 @@ def _loop(
         cfg,
         transcribe or (lambda _samples: heard),
         pc=listener,
-        transcribe_answer=answer,
-        names=("Jarvis",),
         clock=clock or Clock(),
         pc_retry_s=0,
         dictating=dictating,
@@ -403,7 +397,6 @@ def _loop(
         begin=begin,
         watching=watching,
         notices=notices,
-        language=language,
     )
 
 
@@ -414,15 +407,6 @@ def _run(loop: VoiceLoop) -> None:
         loop.run(stop.is_set)
     finally:
         stop.set()
-
-
-def _asking(question: str) -> Reply:
-    """An agent that asks one question and says whether it was approved."""
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        return "approved" if hooks.confirm(question) else "declined"
-
-    return reply
 
 
 def test_an_owner_request_is_answered_and_the_loop_goes_back_to_idle() -> None:
@@ -887,113 +871,6 @@ def test_an_apology_that_cannot_be_spoken_does_not_end_the_loop() -> None:
     assert len(agent.calls) == 2
 
 
-def test_a_confirmation_that_fails_counts_as_no() -> None:
-    def broken(_samples: NDArray[np.int16]) -> str:
-        msg = "transcriber crashed"
-        raise RuntimeError(msg)
-
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-
-    _run(_loop(agent, Mic(*REQUEST, *ANSWER), speaker, answer=broken))
-
-    assert speaker.said == ["Should I?", "declined"]
-
-
-def test_the_answer_is_transcribed_without_the_vocabulary_hint() -> None:
-    requests: list[int] = []
-    answers: list[int] = []
-
-    def request(_samples: NDArray[np.int16]) -> str:
-        requests.append(1)
-        return "like this song"
-
-    def answer(_samples: NDArray[np.int16]) -> str:
-        answers.append(1)
-        return "yes"
-
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-    loop = VoiceLoop(
-        agent,
-        Mic(*REQUEST, *ANSWER),
-        Wake(),
-        Vad(),
-        speaker,
-        CFG,
-        request,
-        transcribe_answer=answer,
-        clock=Clock(),
-    )
-
-    _run(loop)
-
-    assert (len(requests), len(answers)) == (1, 1)
-    assert speaker.said[-1] == "approved"
-
-
-def test_a_yes_heard_in_a_blip_of_noise_is_a_no() -> None:
-    """Whisper hears "Okay." in a short noise the VAD let through: too little speech for a yes."""
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-
-    blip = [SPEECH, *[SILENCE] * 5]
-    _run(_loop(agent, Mic(*REQUEST, *blip, *blip), speaker, answer=lambda _s: "Okay."))
-
-    # Asked once more, as a lost answer is; a second blip is as little a yes as the first.
-    assert speaker.said == ["Should I?", "I didn't catch that. Should I?", "declined"]
-
-
-def test_yes_with_the_assistants_name_is_a_yes() -> None:
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-
-    _run(_loop(agent, Mic(*REQUEST, *ANSWER), speaker, answer=lambda _s: "Yes, Jarvis."))
-
-    assert speaker.said[-1] == "approved"
-
-
-@pytest.mark.parametrize(("language", "said"), [("es", "approved"), ("", "declined")])
-def test_a_yes_in_the_reply_language_is_a_yes_only_in_that_language(
-    language: str, said: str
-) -> None:
-    agent = Agent(_asking("¿Lo hago?"))
-    speaker = Speaker()
-
-    _run(
-        _loop(
-            agent,
-            Mic(*REQUEST, *ANSWER),
-            speaker,
-            answer=lambda _s: "Sí, claro.",
-            language=lambda: language,
-        )
-    )
-
-    assert speaker.said[-1] == said
-
-
-def test_silence_after_the_question_is_a_no() -> None:
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-
-    _run(_loop(agent, Mic(*REQUEST, *[SILENCE] * 40), speaker))
-
-    assert speaker.said[-1] == "declined"
-
-
-def test_the_confirmation_question_is_spoken_with_nothing_dropped() -> None:
-    agent = Agent(_asking("Should I play [Low Tide](Second Sun) by *Glass Harbor*?"))
-    speaker = Speaker()
-
-    _run(_loop(agent, Mic(*REQUEST, *ANSWER), speaker))
-
-    question = speaker.said[0]
-    for words in ("Low Tide", "Second Sun", "Glass Harbor"):
-        assert words in question
-    assert not set("[]()*") & set(question)
-
-
 @pytest.fixture
 def answer_is_pc_echo(monkeypatch: pytest.MonkeyPatch) -> None:
     """The answer heard while PC audio spoke is that audio played back through the speakers."""
@@ -1002,55 +879,6 @@ def answer_is_pc_echo(monkeypatch: pytest.MonkeyPatch) -> None:
         return False
 
     monkeypatch.setattr(VoiceLoop, "_own_voice", never)
-
-
-@pytest.mark.parametrize(
-    ("blocks", "check", "approved"),
-    [
-        (True, "echo", False),  # the yes was PC audio played through the speakers
-        (True, "broken", False),  # a check that did not run cannot clear it
-        (True, "none", True),  # the owner's own voice counts, whatever PC audio did meanwhile
-        (False, "echo", True),
-    ],
-)
-def test_speech_in_pc_audio_during_the_answer_window_blocks_only_its_own_echo(
-    monkeypatch: pytest.MonkeyPatch, *, blocks: bool, check: str, approved: bool
-) -> None:
-    # Changed on purpose (owner, 2026-12-02): the owner's answer wins over a call talking beside it.
-    holder: list[VoiceLoop] = []
-
-    def checked(*_args: object) -> object:
-        if not holder or holder[0].state is not State.CONFIRM:  # the request's own check
-            return types.SimpleNamespace(echo=False, peak=0.0, share=0.0, lag_s=0.0)
-        if check == "broken":
-            msg = "no FFT today"
-            raise RuntimeError(msg)
-        return types.SimpleNamespace(echo=check == "echo", peak=0.0, share=0.0, lag_s=0.0)
-
-    monkeypatch.setattr(voice, "echo_of", checked)
-    pc_spoke = threading.Event()
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-    pc = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER)
-    loop = _loop(
-        agent,
-        mic,
-        speaker,
-        pc=pc,
-        cfg=CFG.model_copy(update={"confirm_blocks_on_pc_speech": blocks}),
-    )
-    holder.append(loop)
-
-    _run(loop)
-
-    assert speaker.said[-1] == ("approved" if approved else "declined")
-    assert any("I heard speech from discord" in line for line in speaker.said) is not approved
 
 
 def test_a_wake_heard_in_pc_audio_while_capturing_makes_the_request_pc_audio() -> None:
@@ -1350,85 +1178,6 @@ def test_the_wake_chime_plays_while_the_request_is_already_being_heard() -> None
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
 
 
-@pytest.mark.usefixtures("answer_is_pc_echo")
-def test_pc_speech_blocks_the_owners_yes_while_a_pc_capture_was_running() -> None:
-    """PC audio says the wake word and keeps talking; the owner's confirm window opens 3 s later."""
-    clock = Clock()
-    pc_woke = threading.Event()
-    pc_spoke = threading.Event()
-    holder: list[VoiceLoop] = []
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-    pc = PcAudio(
-        WAKE,
-        SPEECH,
-        pc_woke.set,
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(
-        until(pc_woke.is_set),
-        clock.advance(3.0),
-        *REQUEST,
-        until(pc_spoke.is_set),
-        *ANSWER,
-        *[SILENCE] * 3,
-    )
-    loop = _loop(agent, mic, speaker, pc=pc, clock=clock)
-    holder.append(loop)
-
-    _run(loop)
-
-    assert speaker.said[-1] == "declined", speaker.said
-    assert any("I heard speech from discord" in line for line in speaker.said)
-
-
-@pytest.mark.usefixtures("answer_is_pc_echo")
-def test_pc_audio_cannot_approve_its_own_request_after_a_wake_while_it_is_answered() -> None:
-    """PC audio asks, says the wake word while its request is answered, then answers its own
-    question. (A PC request played a chime until 2026-11-28; the wake came during it.)"""
-    pc_woke2 = threading.Event()
-    pc_spoke = threading.Event()
-    holder: list[VoiceLoop] = []
-    asking = _asking("Someone on your PC audio asked me to pause. Should I?")
-
-    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
-        pc_woke2.wait(5)
-        return asking(text, hooks, origin)
-
-    agent = Agent(reply)
-    speaker = Speaker()
-    pc = PcAudio(
-        WAKE,
-        SPEECH,
-        SPEECH,
-        *[SILENCE] * 5,
-        Idle(agent.called.is_set),
-        WAKE,
-        pc_woke2.set,
-        SPEECH,
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(
-        Idle(agent.called.is_set),
-        until(pc_spoke.is_set),
-        *ANSWER,
-        *[SILENCE] * 3,
-    )
-    loop = _loop(agent, mic, speaker, pc=pc)
-    holder.append(loop)
-
-    _run(loop)
-
-    assert agent.calls[0][1].value == "pc_audio"
-    assert "approved" not in speaker.said, speaker.said
-
-
 def test_a_pc_wake_during_a_pc_capture_still_marks_the_mic_request_as_pc_audio() -> None:
     """PC audio: "Hey Jarvis ... (3 s) ... Hey Jarvis, play X"; the mic hears the second wake."""
     clock = Clock()
@@ -1548,8 +1297,6 @@ def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> No
         CFG,
         lambda _samples: "pause the music",
         pc=PcListener(pc, WindowWake(), Vad()),
-        transcribe_answer=lambda _samples: "yes",
-        names=("Jarvis",),
         clock=clock,
         pc_retry_s=0,
     )
@@ -1767,29 +1514,6 @@ def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: st
     assert [(e["text"], e.get("stopped")) for e in replies] == [(preamble, True), ("Okay.", None)]
 
 
-def test_the_thinking_watcher_hands_the_microphone_to_a_spoken_confirmation() -> None:
-    answers: list[bool | Declined] = []
-    answer_samples: list[int] = []
-    mic = CheckingMic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *ANSWER)
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        assert mic.watching.wait(WAIT_S)
-        answers.append(hooks.confirm("Should I continue?"))
-        return "Okay."
-
-    def hear(samples: NDArray[np.int16]) -> str:
-        answer_samples.append(int(np.count_nonzero(samples)))
-        return "yes"
-
-    loop = _loop(Agent(reply), mic, Speaker(), answer=hear)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert answer_samples == [FRAME * 2]
-    assert not mic.overlapped
-
-
 @dataclass
 class BargeWake(Wake):
     """Hears the wake frame only at the lower score a barge-in needs, and keeps one miss."""
@@ -1858,26 +1582,6 @@ def test_a_sentence_that_would_wake_jarvis_itself_is_not_spoken_over() -> None:
 
     assert speaker.hushed == 0
     assert len(agent.calls) == 1  # the wake frame went to the watcher, which ignored it
-
-
-def test_speaking_over_a_confirmation_question_is_a_no_and_starts_a_new_request() -> None:
-    answers: list[bool | Declined] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        if answers:
-            return "Fine."
-        answers.append(hooks.confirm("Should I buy it?"))
-        return "Okay, I'll leave it."
-
-    agent = Agent(reply)
-    speaker = Playing()
-    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
-
-    _run(_loop(agent, mic, speaker))
-
-    assert answers == [Declined(NoReason.SPOKEN_OVER)]
-    assert speaker.said == ["Should I buy it?", "Fine."]
-    assert speaker.held == 0  # a question spoken over ends at once, never to be resumed
 
 
 def test_a_wake_word_over_jarvis_with_no_request_after_it_resumes_the_reply() -> None:
@@ -2658,17 +2362,6 @@ def test_an_unclear_follow_up_is_dropped_without_an_apology() -> None:
 
     assert len(agent.calls) == 1
     assert speaker.said == ["Done."]
-
-
-def test_a_confirmation_answer_is_not_taken_for_a_follow_up() -> None:
-    agent = Agent(_asking("Delete it?"))
-    speaker = Speaker()
-    mic = Mic(*REQUEST, until(lambda: speaker.said != []), *ANSWER, *FOLLOW_UP_REQUEST)
-
-    _run(_follow_loop(agent, mic, speaker))
-
-    assert len(agent.calls) == 2  # the request, then the follow-up; the yes was the answer
-    assert speaker.said[1] == "approved"
 
 
 def test_no_window_follows_a_request_heard_in_pc_audio() -> None:
@@ -3542,322 +3235,6 @@ def test_no_window_opens_while_the_status_is_unknown() -> None:
     assert len(agent.calls) == 1
 
 
-def _asking_for_the_key(
-    question: str = "Should I stop process 42?", answers: list[bool | Declined] | None = None
-) -> Reply:
-    """An agent that waits for the confirm key about one action and says whether it came."""
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        if hooks.confirm_key is None:
-            return "no key here"
-        approved = hooks.confirm_key(question, "hash-a")
-        if answers is not None:
-            answers.append(approved)
-        return "approved" if approved else "declined"
-
-    return reply
-
-
-def _key_loop(  # ruff: ignore[too-many-positional-arguments] - the parts of a loop, each a test seam
-    agent: Agent,
-    mic: Mic,
-    speaker: Speaker,
-    key: ConfirmKey,
-    clock: Clock,
-    wake: Wake | None = None,
-    cfg: AudioConfig = CFG,
-) -> VoiceLoop:
-    return VoiceLoop(
-        agent,
-        mic,
-        wake or Wake(),
-        Vad(),
-        speaker,
-        cfg,
-        lambda _samples: "stop process 42",
-        names=("Jarvis",),
-        clock=clock,
-        keys=key,
-    )
-
-
-def test_the_confirm_key_allows_the_action_jarvis_asked_about() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    agent = Agent(_asking_for_the_key())
-    speaker = Speaker()
-    states: list[State] = []
-    loop = _key_loop(
-        agent,
-        Mic(
-            *REQUEST,
-            SILENCE,
-            lambda: states.append(loop.state),
-            key_clock.advance(1),
-            key.press,
-            SILENCE,
-        ),
-        speaker,
-        key,
-        clock,
-    )
-
-    _run(loop)
-
-    assert speaker.said == [f"Should I stop process 42? {voice.PRESS_KEY}", "approved"]
-    assert states == [State.CONFIRM]
-
-
-def test_the_thinking_watcher_leaves_the_microphone_for_the_confirm_key() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    mic = CheckingMic(
-        *REQUEST,
-        Idle(lambda: loop.state is State.CONFIRM),
-        SILENCE,
-        key_clock.advance(1),
-        key.press,
-        SILENCE,
-    )
-
-    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
-        assert mic.watching.wait(WAIT_S)
-        return _asking_for_the_key(answers=answers)(text, hooks, origin)
-
-    loop = _key_loop(Agent(reply), mic, Speaker(), key, clock)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert not mic.overlapped
-
-
-def test_no_press_before_the_wait_ends_is_a_no() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    agent = Agent(_asking_for_the_key())
-    speaker = Speaker()
-    loop = _key_loop(
-        agent,
-        Mic(
-            *REQUEST,
-            SILENCE,
-            key_clock.advance(CFG.confirm_key_s),
-            key.press,  # late: in the same moment as the wait ran out, before the next frame
-            SILENCE,
-        ),
-        speaker,
-        key,
-        clock,
-    )
-
-    _run(loop)
-
-    assert speaker.said[-1] == "declined"
-
-
-def test_the_wait_for_the_key_ends_when_its_time_is_up() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    mic = Mic(
-        *REQUEST,
-        SILENCE,
-        key_clock.advance(CFG.confirm_key_s),
-        Idle(lambda: bool(answers)),  # the loop gives its answer without waiting for more
-    )
-
-    _run(_key_loop(agent, mic, Speaker(), key, clock))
-
-    assert answers == [False]
-
-
-def test_the_wake_word_while_waiting_for_the_key_is_a_no() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    speaker = Speaker()
-    loop = _key_loop(
-        agent,
-        Mic(*REQUEST, SILENCE, WAKE, key_clock.advance(1), key.press, SILENCE),
-        speaker,
-        key,
-        clock,
-    )
-
-    _run(loop)
-
-    assert answers[0] is False  # the press after the wake word did not count
-    assert "declined" not in speaker.said  # the wake word began the next request instead
-
-
-def test_a_request_said_after_the_wake_word_while_waiting_for_the_key_is_answered() -> None:
-    # The wake word ends the wait as a no, and what follows it is the next request (VC-4).
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    loop = _key_loop(
-        agent,
-        Mic(*REQUEST, SILENCE, *REQUEST, Idle(lambda: len(agent.calls) == 2)),
-        Speaker(),
-        key,
-        clock,
-    )
-
-    _run(loop)
-
-    assert answers[0] is False
-    assert len(agent.calls) == 2
-
-
-def test_hush_while_waiting_for_the_key_is_a_no() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    speaker = Speaker()
-
-    def hush() -> None:
-        loop.hush()
-
-    loop = _key_loop(
-        agent,
-        Mic(*REQUEST, SILENCE, hush, SILENCE, key_clock.advance(1), key.press, SILENCE),
-        speaker,
-        key,
-        clock,
-    )
-
-    _run(loop)
-
-    assert answers == [False]
-
-
-class PressedWithTheWakeWord(Wake):
-    """A wake word heard in the same frame as a press of the confirm key."""
-
-    def __init__(self, key: ConfirmKey) -> None:
-        super().__init__()
-        self.key = key
-        self.wakes = 0
-
-    @override
-    def heard(self, frame: NDArray[np.int16]) -> bool:
-        woke = super().heard(frame)
-        self.wakes += woke
-        # The first wake word starts the request; the second comes while the key is awaited.
-        if woke and self.wakes == 2 and self.key.press()["confirmed"] is None:
-            pytest.fail("the press came when nothing waited")
-        return woke
-
-
-def test_a_press_the_key_took_before_the_wake_word_still_counts() -> None:
-    # `jarvis confirm` already said "confirmed": the first of the two to reach Jarvis decides.
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    mic = Mic(*REQUEST, SILENCE, key_clock.advance(1), WAKE, SILENCE)
-    loop = _key_loop(agent, mic, Speaker(), key, clock, PressedWithTheWakeWord(key))
-
-    _run(loop)
-
-    assert answers == [True]
-
-
-def test_speaking_over_the_confirm_key_question_is_a_no_and_arms_nothing() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    agent = Agent(_asking_for_the_key(answers=answers))
-    speaker = Playing()
-    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
-
-    _run(_key_loop(agent, mic, speaker, key, clock))
-
-    assert answers[0] == Declined(NoReason.SPOKEN_OVER)
-    key_clock.advance(STRAY_HOLD_S)()
-    assert key.press()["confirmed"] is None  # nothing was left waiting
-
-
-def test_a_pause_while_waiting_for_the_key_is_a_no() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    paused = threading.Event()
-    mic = Mic(*REQUEST, SILENCE, paused.set, SILENCE, key_clock.advance(1), key.press, SILENCE)
-    loop = VoiceLoop(
-        Agent(_asking_for_the_key(answers=answers)),
-        mic,
-        Wake(),
-        Vad(),
-        Speaker(),
-        CFG,
-        lambda _samples: "stop process 42",
-        clock=clock,
-        paused=paused.is_set,
-        keys=key,
-    )
-
-    _run(loop)
-
-    assert answers == [False]
-
-
-class PressingWhileSpeaking(Speaker):
-    """A speaker during whose question the confirm key is pressed."""
-
-    def __init__(self, key: ConfirmKey) -> None:
-        super().__init__()
-        self.key = key
-
-    @override
-    def queue(self, text: str, *, track_reply: bool = False) -> None:
-        super().queue(text, track_reply=track_reply)
-        if text.endswith(voice.PRESS_KEY):
-            self.key.press()
-
-
-def test_a_press_before_the_question_was_heard_holds_the_key_off() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    agent = Agent(_asking_for_the_key())
-    speaker = PressingWhileSpeaking(key)
-    loop = _key_loop(
-        agent, Mic(*REQUEST, SILENCE, key_clock.advance(1), key.press, SILENCE), speaker, key, clock
-    )
-
-    _run(loop)
-
-    assert speaker.said[1:] == [voice.KEY_HELD_OFF, "declined"]
-
-
-def test_a_key_that_will_not_arm_says_why() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    speaker = PressingWhileSpeaking(key)
-    mic = Mic(*REQUEST, SILENCE, key_clock.advance(1), key.press, SILENCE)
-    loop = _key_loop(Agent(_asking_for_the_key(answers=answers)), mic, speaker, key, clock)
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.KEY_HELD_OFF)]
-
-
-def test_without_a_confirm_key_the_agent_is_told_there_is_none() -> None:
-    agent = Agent(_asking_for_the_key())
-    speaker = Speaker()
-
-    _run(_loop(agent, Mic(*REQUEST), speaker))
-
-    assert speaker.said == ["no key here"]
-
-
 # --- session transitions the loop meets (docs/playbook/session-transitions.md) -----------------
 
 
@@ -3883,7 +3260,6 @@ def _lost_mic_loop(
     script: Capture,
     speaker: Speaker,
     *,
-    keys: ConfirmKey | None = None,
     clock: Callable[[], float] | None = None,
     asleep_s: Callable[[], float] = lambda: 0.0,
     after_sleep: Callable[[], None] = lambda: None,
@@ -3904,80 +3280,12 @@ def _lost_mic_loop(
         speaker,
         CFG,
         lambda _samples: "stop process 42",
-        transcribe_answer=lambda _samples: "yes",
-        names=("Jarvis",),
         clock=clock or Clock(),
         reopen=reopen,
-        keys=keys,
         asleep_s=asleep_s,
         after_sleep=after_sleep,
     )
     return loop, reopened
-
-
-def test_a_microphone_lost_while_waiting_for_a_spoken_yes_is_a_no_and_is_reopened() -> None:
-    answers: list[bool | Declined] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        answers.append(hooks.confirm("Should I stop process 42?"))
-        return "done" if answers[-1] else "declined"
-
-    def end() -> None:
-        script.end()
-
-    # The first request is asked about and loses the microphone; the second, after the reopen,
-    # is asked about again and answered.
-    script = Capture(*REQUEST, SILENCE, end, SILENCE, *REQUEST, *ANSWER)
-    speaker = Speaker()
-    loop, reopened = _lost_mic_loop(Agent(reply), script, speaker)
-
-    _run(loop)
-
-    assert answers == [
-        Declined(NoReason.MIC_LOST),
-        True,
-    ]  # the lost microphone is a no, never a yes
-    assert reopened == [State.NO_MIC]
-    assert script.starts == 1
-    assert speaker.said == [
-        "Should I stop process 42?",
-        "declined",
-        "Should I stop process 42?",
-        "done",
-    ]
-    assert loop.state is State.IDLE
-
-
-def test_a_microphone_lost_while_waiting_for_the_confirm_key_is_a_no_and_the_next_wait_works() -> (
-    None
-):
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-
-    def end() -> None:
-        script.end()
-
-    script = Capture(
-        *REQUEST,
-        SILENCE,
-        end,
-        SILENCE,
-        *REQUEST,
-        SILENCE,
-        key_clock.advance(1),
-        key.press,
-        SILENCE,
-    )
-    loop, reopened = _lost_mic_loop(
-        Agent(_asking_for_the_key(answers=answers)), script, Speaker(), keys=key, clock=clock
-    )
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.MIC_LOST), True]  # a no, then asked afresh
-    assert reopened == [State.NO_MIC]
-    assert key.press()["confirmed"] is None  # nothing is left waiting
 
 
 def test_a_suspend_while_a_request_is_in_flight_is_noticed_once_it_is_answered() -> None:
@@ -4006,99 +3314,6 @@ def test_a_suspend_while_a_request_is_in_flight_is_noticed_once_it_is_answered()
     assert speaker.said == ["Done.", "Done."]  # the request in flight is answered, not dropped
     assert woke == [True]
     assert slept_before == [0, 1]  # the loop listened afresh before the second request
-
-
-def test_a_yes_spoken_after_a_suspend_is_not_a_yes_to_the_question_asked_before_it() -> None:
-    asleep = [0.0]
-    woke: list[bool] = []
-    answers: list[bool | Declined] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        answers.append(hooks.confirm("Should I stop process 42?"))
-        return "done" if answers[-1] else "declined"
-
-    def suspend() -> None:
-        asleep[0] += 600.0  # the PC sleeps with the question open
-
-    speaker = Speaker()
-    mic = Mic(*REQUEST, SILENCE, suspend, *ANSWER, SILENCE)
-    loop = _loop(
-        Agent(reply),
-        mic,
-        speaker,
-        asleep_s=lambda: asleep[0],
-        after_sleep=lambda: woke.append(True),
-    )
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.SLEPT)]
-    assert speaker.said == ["Should I stop process 42?", "declined"]
-    assert woke == [True]  # and the loop still listens afresh
-
-
-def test_a_yes_that_began_before_a_suspend_is_not_a_yes_either() -> None:
-    # Speech already kept when the PC wakes is what ending the stream hands back: it must not count.
-    asleep = [0.0]
-    answers: list[bool | Declined] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        answers.append(hooks.confirm("Should I stop process 42?"))
-        return "done" if answers[-1] else "declined"
-
-    def suspend() -> None:
-        asleep[0] += 600.0
-
-    mic = Mic(*REQUEST, SPEECH, SPEECH, SPEECH, suspend, SPEECH, *[SILENCE] * 5)
-    loop = _loop(Agent(reply), mic, Speaker(), asleep_s=lambda: asleep[0])
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.SLEPT)]
-
-
-def test_a_confirm_key_wait_open_across_a_suspend_has_run_out_when_the_pc_wakes() -> None:
-    # The key's own clock counts the time asleep, so a press after waking finds the wait over.
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    asleep = [0.0]
-    woke: list[bool] = []
-    answers: list[bool | Declined] = []
-    presses: list[dict[str, str | None]] = []
-
-    def suspend() -> None:
-        asleep[0] += 600.0
-        key_clock.advance(600.0)()
-
-    mic = Mic(
-        *REQUEST,
-        SILENCE,
-        # Past the too-soon guard and well inside the wait: only the jump of the suspend ends it.
-        key_clock.advance(max(1.0, 2 * MIN_PRESS_S)),
-        suspend,
-        lambda: presses.append(key.press()),
-        SILENCE,
-        SILENCE,
-    )
-    loop = VoiceLoop(
-        Agent(_asking_for_the_key(answers=answers)),
-        mic,
-        Wake(),
-        Vad(),
-        Speaker(),
-        CFG,
-        lambda _samples: "stop process 42",
-        clock=clock,
-        keys=key,
-        asleep_s=lambda: asleep[0],
-        after_sleep=lambda: woke.append(True),
-    )
-
-    _run(loop)
-
-    assert answers == [False]
-    assert presses == [{"confirmed": None, "reason": NOTHING_WAITING}]  # not "too soon"
-    assert woke == [True]
 
 
 @pytest.mark.parametrize("frame_between", [True, False], ids=["a frame between", "none between"])
@@ -4269,308 +3484,6 @@ def test_a_spoken_request_with_the_model_drive_missing_is_apologised_for_at_once
     assert " ".join(speaker.said) == MODEL_MISSING  # heard in full, and no second apology
     assert naps == []  # no waiting for a server that is not coming
     assert loop.state is State.IDLE
-
-
-class _AsksOnce:
-    """A model that asks to run `stop` once, then says what it got back."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._turn = 0
-
-    def chat(
-        self,
-        _messages: list[dict[str, Any]],
-        _tools: list[dict[str, Any]],
-        *,
-        on_delta: Callable[[Delta], None] | None = None,
-        **_options: object,
-    ) -> dict[str, Any]:
-        self._turn += 1
-        if self._turn == 1:
-            call = {"id": "c1", "type": "function", "function": {"name": "stop", "arguments": "{}"}}
-            return {"role": "assistant", "content": "", "tool_calls": [call]}
-        if on_delta is not None:
-            on_delta(Delta(text="Okay."))
-        return {"role": "assistant", "content": "Okay."}
-
-    @staticmethod
-    def is_loaded() -> bool | None:
-        return True
-
-
-def _confirming_agent(audit: AuditLog, runs: list[str]) -> RealAgent:
-    def run(_args: dict[str, Any]) -> Result:
-        runs.append("stop")
-        return Result("stopped", Origin.TOOL_STATUS)
-
-    stop = Operation(
-        "stop",
-        "stop",
-        {"type": "object", "properties": {}},
-        run,
-        default_class=OpClass.CONFIRM,
-        spoken_summary=lambda _args: "stop process 42",
-    )
-    model = cast("ChatModel", _AsksOnce())
-    return RealAgent(model, Registry([stop, no_action_operation()]), "system", audit, {})
-
-
-def _confirmation(audit: AuditLog) -> dict[str, object]:
-    return next(e for e in audit.events if e["event"] == "confirmation")
-
-
-def test_a_suspend_with_the_question_open_is_audited_as_the_reason_for_the_no() -> None:
-    asleep = [0.0]
-    audit = AuditLog(None)
-    runs: list[str] = []
-
-    def suspend() -> None:
-        asleep[0] += 600.0
-
-    mic = Mic(*REQUEST, SILENCE, suspend, *ANSWER, SILENCE)
-    loop = _loop(_confirming_agent(audit, runs), mic, Speaker(), asleep_s=lambda: asleep[0])
-
-    _run(loop)
-
-    assert runs == []
-    confirmation = _confirmation(audit)
-    assert confirmation["approved"] is False
-    assert confirmation["reason"] == "slept"
-
-
-def _answering(answers: list[bool | Declined]) -> Reply:
-    """An agent that asks one question and keeps the hook's answer as it came back."""
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        answers.append(hooks.confirm("Should I?"))
-        return "approved" if answers[-1] is True else "declined"
-
-    return reply
-
-
-def _transcriber_failing(error: Exception) -> Callable[[NDArray[np.int16]], str]:
-    def transcribe(_samples: NDArray[np.int16]) -> str:
-        raise error
-
-    return transcribe
-
-
-def _saying(words: str) -> Callable[[NDArray[np.int16]], str]:
-    def transcribe(_samples: NDArray[np.int16]) -> str:
-        return words
-
-    return transcribe
-
-
-@pytest.mark.parametrize(
-    ("after", "answer", "reason"),
-    [
-        # A lost answer is asked for once more, so each of these loses it twice.
-        ([*[SILENCE] * 80], _saying("yes"), NoReason.NO_ANSWER),
-        ([SPEECH, *[SILENCE] * 5] * 2, _saying("Okay."), NoReason.TOO_SHORT),
-        (ANSWER, _saying("no, leave it"), NoReason.SAID_NO),
-        (
-            [*ANSWER, *ANSWER],
-            _transcriber_failing(AudioError("whisper stopped")),
-            NoReason.UNTRANSCRIBED,
-        ),
-        (ANSWER, _transcriber_failing(RuntimeError("bug")), NoReason.FAILED),
-    ],
-    ids=["no-answer", "too-short", "said-no", "untranscribed", "failed"],
-)
-def test_a_spoken_no_says_why(
-    after: list[Step], answer: Callable[[NDArray[np.int16]], str], reason: NoReason
-) -> None:
-    answers: list[bool | Declined] = []
-
-    # The wake watcher can read during THINK. A spoken answer starts after the question.
-    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *after)
-    loop = _loop(Agent(_answering(answers)), mic, Speaker(), answer=answer)
-    _run(loop)
-
-    assert answers == [Declined(reason)]
-
-
-@pytest.mark.usefixtures("answer_is_pc_echo")
-def test_a_yes_blocked_by_pc_speech_twice_says_why() -> None:
-    pc_spoke = [threading.Event(), threading.Event()]
-    answers: list[bool | Declined] = []
-    holder: list[VoiceLoop] = []
-    speaker = Speaker()
-
-    def waiting_for_answer(number: int) -> Callable[[], bool]:
-        return lambda: (
-            bool(holder) and holder[0].state is State.CONFIRM and _questions(speaker) >= number
-        )
-
-    pc = PcAudio(
-        until(waiting_for_answer(1)),
-        SPEECH,
-        SPEECH,
-        pc_spoke[0].set,
-        until(waiting_for_answer(2)),
-        SPEECH,
-        SPEECH,
-        pc_spoke[1].set,
-    )
-    mic = Mic(*REQUEST, until(pc_spoke[0].is_set), *ANSWER, until(pc_spoke[1].is_set), *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc)
-    holder.append(loop)
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.PC_SPEECH)]
-    assert speaker.said[-3:-1] == [
-        "I heard speech from discord over your answer. Should I?",
-        "I heard speech from discord over your answer, so nothing was done.",
-    ]
-
-
-@pytest.mark.usefixtures("answer_is_pc_echo")
-def test_words_that_are_no_yes_under_pc_speech_are_lost_too_and_asked_for_again() -> None:
-    # Review: PC speech can be in the transcript, so a yes it garbled read as a plain no.
-    pc_spoke = threading.Event()
-    answers: list[bool | Declined] = []
-    holder: list[VoiceLoop] = []
-    speaker = Speaker()
-    heard = iter(["yes turn it up no", "yes"])
-    pc = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER, *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc, answer=lambda _s: next(heard))
-    holder.append(loop)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert _questions(speaker) == 2
-
-
-def _questions(speaker: Speaker) -> int:
-    return sum(1 for words in speaker.said if words.endswith("Should I?"))
-
-
-@pytest.mark.usefixtures("answer_is_pc_echo")
-def test_a_yes_lost_under_pc_speech_counts_when_it_is_asked_for_again() -> None:
-    # The owner's report: with PC audio talking over the answer, the action never ran.
-    pc_spoke = threading.Event()
-    answers: list[bool | Declined] = []
-    holder: list[VoiceLoop] = []
-    speaker = Speaker()
-    pc = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER, *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, speaker, pc=pc)
-    holder.append(loop)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert _questions(speaker) == 2
-
-
-@pytest.mark.parametrize(
-    ("lost", "answer", "again"),
-    [
-        ([*[SILENCE] * 40], _saying("yes"), "I didn't hear an answer. Should I?"),
-        ([SPEECH, *[SILENCE] * 5], _saying("yes"), "I didn't catch that. Should I?"),
-    ],
-    ids=["no-answer", "too-short"],
-)
-def test_a_lost_answer_is_asked_for_once_more_and_a_yes_then_counts(
-    lost: list[Step], answer: Callable[[NDArray[np.int16]], str], again: str
-) -> None:
-    answers: list[bool | Declined] = []
-    speaker = Speaker()
-    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *lost, *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, speaker, answer=answer)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert again in speaker.said
-
-
-def test_the_first_lost_answer_is_audited_and_a_yes_after_a_failed_transcription_counts() -> None:
-    answers: list[bool | Declined] = []
-    audit = AuditLog(None)
-    heard = iter([AudioError("whisper stopped"), "yes"])
-
-    def answer(_samples: NDArray[np.int16]) -> str:
-        said = next(heard)
-        if isinstance(said, AudioError):
-            raise said
-        return said
-
-    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *ANSWER, *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, Speaker(), answer=answer, audit=audit)
-
-    _run(loop)
-
-    assert answers == [True]
-    again = [e for e in audit.events if e["event"] == "confirmation_asked_again"]
-    assert [e["reason"] for e in again] == ["untranscribed"]
-
-
-def test_a_plain_no_is_not_asked_about_again() -> None:
-    answers: list[bool | Declined] = []
-    speaker = Speaker()
-    mic = Mic(*REQUEST, Idle(lambda: loop.state is State.CONFIRM), *ANSWER, *ANSWER)
-    loop = _loop(Agent(_answering(answers)), mic, speaker, answer=_saying("no"))
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.SAID_NO)]
-    assert _questions(speaker) == 1
-
-
-def _hushing_then_asking(loop: list[VoiceLoop], answers: list[bool | Declined]) -> Reply:
-    """An agent whose request is hushed (`jarvis hush`) before it asks its one question."""
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        loop[0].hush()
-        answers.append(hooks.confirm("Should I?"))
-        return "approved" if answers[-1] is True else "declined"
-
-    return reply
-
-
-def test_a_yes_to_a_question_that_was_hushed_before_it_was_heard_is_a_no() -> None:
-    # Regression: the question was cut by a hush, and a yes said next still approved it.
-    holder: list[VoiceLoop] = []
-    answers: list[bool | Declined] = []
-    loop = _loop(Agent(_hushing_then_asking(holder, answers)), Mic(*REQUEST, *ANSWER), Speaker())
-    holder.append(loop)
-
-    _run(loop)
-
-    assert answers == [Declined(NoReason.NOT_HEARD)]
-
-
-def test_a_question_that_cannot_be_played_is_a_no() -> None:
-    answers: list[bool | Declined] = []
-
-    _run(_loop(Agent(_answering(answers)), Mic(*REQUEST, *ANSWER), Speaker(broken=True)))
-
-    assert answers == [Declined(NoReason.NOT_HEARD)]
-
-
-def test_an_answer_transcribed_as_nothing_says_so() -> None:
-    answers: list[bool | Declined] = []
-
-    mic = Mic(*REQUEST, *ANSWER, *ANSWER)  # asked once more, and nothing again
-    _run(_loop(Agent(_answering(answers)), mic, Speaker(), answer=_saying(" ")))
-
-    assert answers == [Declined(NoReason.UNTRANSCRIBED)]
 
 
 def _job(ident: int, action: str, text: str) -> Job:
@@ -4747,15 +3660,15 @@ class Runs:
 
 def test_a_due_request_keeps_started_then_how_the_agent_said_it_ended() -> None:
     def declined(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        hooks.finished("declined")
-        return "Okay, I won't."
+        hooks.finished("stopped")
+        return "Stopped."
 
     runs = Runs()
     due = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
 
     _run(_loop(Agent(declined), Mic(SILENCE), Speaker(), due=due, ran=runs))
 
-    assert runs.kept == [(2, "started"), (2, "declined")]
+    assert runs.kept == [(2, "started"), (2, "stopped")]
 
 
 def test_a_due_reminder_said_keeps_completed_and_a_missed_job_keeps_missed() -> None:
@@ -5274,41 +4187,6 @@ def test_a_long_wait_says_what_jarvis_is_doing_before_the_answer() -> None:
     assert speaker.said == ["Searching the web.", "Done."]
 
 
-def test_the_working_line_cannot_restart_the_watcher_during_confirmation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    speaker = Speaker()
-    loop = _loop(Agent(), Mic(), speaker)
-    loop.state = State.THINK
-    ready, confirmed = threading.Event(), threading.Event()
-    watch_work = loop._watch_work  # pyright: ignore[reportPrivateUsage]
-
-    def restart_watcher() -> None:
-        ready.set()
-        assert confirmed.wait(WAIT_S)
-        watch_work()
-
-    def publish() -> None:
-        try:
-            loop._say_working()  # pyright: ignore[reportPrivateUsage]
-        finally:
-            ready.set()
-
-    monkeypatch.setattr(loop, "_watch_work", restart_watcher)
-    timer = threading.Thread(target=publish)
-    timer.start()
-    try:
-        assert ready.wait(WAIT_S)
-        loop.state = State.CONFIRM
-    finally:
-        confirmed.set()
-        timer.join(WAIT_S)
-
-    assert not timer.is_alive()
-    assert loop.state is State.CONFIRM
-    assert speaker.said == ["Still thinking."]
-
-
 def test_the_working_line_is_suppressed_when_the_owner_asked_for_silence() -> None:
     speaker = Speaker()
     loop = _loop(Agent(), Mic(), speaker)
@@ -5405,80 +4283,6 @@ def test_the_working_line_timer_ends_with_the_request() -> None:
     _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=patient))
 
     assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]
-
-
-def test_the_working_line_is_not_said_while_a_confirmation_answer_is_awaited() -> None:
-    answers: list[bool | Declined] = []
-    answer_samples: list[int] = []
-    # The answer comes well after the line is due, with the question long since spoken.
-    mic = CheckingMic(
-        *REQUEST,
-        Idle(lambda: loop.state is State.CONFIRM),
-        lambda: threading.Event().wait(0.6),  # the line is due while the answer is awaited
-        *ANSWER,
-    )
-    speaker = Speaker()
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        assert mic.watching.wait(WAIT_S)
-        answers.append(hooks.confirm("Should I continue?"))
-        return "Okay."
-
-    def hear(samples: NDArray[np.int16]) -> str:
-        answer_samples.append(int(np.count_nonzero(samples)))
-        return "yes"
-
-    loop = _loop(Agent(reply), mic, speaker, answer=hear, cfg=LATE_LINE)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert speaker.said == ["Should I continue?", "Okay."]
-    assert answer_samples == [FRAME * 2]
-    assert not mic.overlapped
-
-
-def test_the_working_line_is_not_said_after_a_question_was_asked_and_answered() -> None:
-    speaker = Speaker()
-    answers: list[bool | Declined] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        answers.append(hooks.confirm("Should I continue?"))
-        threading.Event().wait(0.6)  # the line would be due now
-        return "Okay."
-
-    _run(_loop(Agent(reply), Mic(*REQUEST, *ANSWER), speaker, cfg=LATE_LINE))
-
-    assert answers == [True]
-    assert speaker.said == ["Should I continue?", "Okay."]
-
-
-def test_the_working_line_is_not_said_while_the_confirm_key_is_awaited() -> None:
-    clock, key_clock = Clock(), Clock()
-    key = ConfirmKey(clock=key_clock)
-    answers: list[bool | Declined] = []
-    speaker = Speaker()
-    mic = CheckingMic(
-        *REQUEST,
-        Idle(lambda: loop.state is State.CONFIRM),
-        SILENCE,
-        lambda: threading.Event().wait(0.6),  # the line is due while the answer is awaited
-        key_clock.advance(1),
-        key.press,
-        SILENCE,
-    )
-
-    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
-        assert mic.watching.wait(WAIT_S)
-        return _asking_for_the_key(answers=answers)(text, hooks, origin)
-
-    loop = _key_loop(Agent(reply), mic, speaker, key, clock, cfg=LATE_LINE)
-
-    _run(loop)
-
-    assert answers == [True]
-    assert "Still thinking." not in speaker.said
-    assert not mic.overlapped
 
 
 def test_the_working_line_is_not_said_after_the_owner_hushed_the_request() -> None:
@@ -5674,18 +4478,6 @@ class OneStreamPcAudio:
 
     def drain(self) -> None:
         pass
-
-
-def test_a_pc_stream_that_starts_during_a_confirmation_counts_as_pc_speech() -> None:
-    # A call that starts while Jarvis waits for a yes may be what says "yes"; its first frames
-    # are held back while its recorder is checked, so its start counts (VC-2).
-    loop = _loop(Agent(), Mic(), Speaker(), pc=OneStreamPcAudio())  # pyright: ignore[reportArgumentType]
-    loop.state = State.CONFIRM
-    before = loop._pc_speech  # pyright: ignore[reportPrivateUsage]
-
-    loop._watch_sessions(lambda: False)  # pyright: ignore[reportPrivateUsage]
-
-    assert loop._pc_speech == before + 1  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_repeating_job_held_through_dictation_is_given_once() -> None:
@@ -5988,27 +4780,6 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard
     )
 
     assert speaker.cues == ["listening"]
-
-
-def test_a_wake_word_in_pc_audio_while_jarvis_asks_plays_no_pc_cue() -> None:
-    # Security review: a call's wake word must not chime into the owner's confirmation window.
-    holder: list[VoiceLoop] = []
-    pc_spoke = threading.Event()
-    agent = Agent(_asking("Should I?"))
-    speaker = Speaker()
-    pc = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
-        WAKE,
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    loop = _loop(agent, Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER), speaker, pc=pc)
-    holder.append(loop)
-
-    _run(loop)
-
-    assert speaker.cues == ["listening", "heard"]
 
 
 @pytest.mark.parametrize("held_out", ["locked", "dictating", "updating"])

@@ -2,11 +2,10 @@
 
 Never by name or pattern (docs/plan.md, Boundaries). `find_processes` lists the owner's own
 processes whose names match a spoken name, with PIDs, and `stop_process` stops only a PID that
-listing returned in the same request, after the confirm key (`strong`, which no owner setting can
-lower). Before the question, the PID is bound to its program and start time, so the key allows
-that exact process; just before the signal, the process is held by a pidfd and checked again, so a
-PID that ended and was reused in between is never signalled. A request heard in PC audio may stop
-nothing.
+listing returned in the same request. Before it runs, the PID is bound to its program and start
+time, so the call stops that exact process; just before the signal, the process is held by a
+pidfd and checked again, so a PID that ended and was reused in between is never signalled. A
+request heard in PC audio may stop nothing.
 
 Without a name, `find_processes` lists every running program of the owner's instead, with its
 processes' resident memory and CPU added up (`usage` gives the same to `pc_stats`). That listing
@@ -44,7 +43,7 @@ from jarvis.pc import hyprland
 from jarvis.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.spawned import SPAWNS, CallerSpawns
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
@@ -866,7 +865,7 @@ class ProcessOps:
 
         Its windows closing would change the windows around a fullscreen game, which can crash
         it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
-        what was asked, with the strong question. A window list that cannot be read, or a window
+        what was asked. A window list that cannot be read, or a window
         whose workspace is unknown, rules nothing out.
 
         Raises:
@@ -1085,8 +1084,6 @@ class ProcessOps:
                     "additionalProperties": False,
                 },
                 self.stop,
-                default_class=OpClass.STRONG,
-                lowest_class=OpClass.STRONG,
                 spoken_summary=_stop_summary,
                 prepare=self.prepare,
             ),

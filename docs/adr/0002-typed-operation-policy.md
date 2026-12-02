@@ -1,6 +1,6 @@
 # ADR: Bound every action with typed operations and default deny
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): an operation may mark calls serious, always asked
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): an operation may mark calls serious, always asked; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-20
 
 ## Context and problem statement
@@ -35,7 +35,7 @@ finished speaking, and the `strong` class is confirmed by keybinding, never by v
 ## Status update (2026-11-22)
 
 The keybinding is built: `jarvis confirm`, which the owner binds to a key, reaches the voice service
-through its control socket (`src/jarvis/confirmkey.py`, `src/jarvis/control.py`). It allows the one
+through its control socket (confirmkey.py, removed by ADR 0041, and `src/jarvis/control.py`). It allows the one
 action Jarvis asked about, bound to that action's hash, once, and only after the question was heard. A
 press from a program Jarvis started is refused, and a press with nothing waiting holds the key off for
 30 s; a press after a timeout, `hush` or `pause` finds nothing waiting. Refusing programs Jarvis
@@ -72,3 +72,7 @@ answer was given late.
   the wrong request (PC audio supplying the words after the owner's wake word, a cleared or expired
   conversation, a queued request, a request in between that could not be transcribed). A yes counts only
   inside the answer window, as before.
+
+## Amendment (2026-12-02): nothing asks before an action
+
+The classes are now `safe` and `deny` only: `confirm` and `strong`, and the confirmation bound to one exact action, are gone (ADR 0041). Typed operations, default deny for an unknown operation, provenance on every message part and the audit log stay.

@@ -1,6 +1,6 @@
 # ADR: Let the model put a choice to the owner in the chat, with a timer; an answer is never consent
 
-**Status:** accepted (2026-11-26)
+**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -83,3 +83,7 @@ Chosen option 2.
   `src/jarvis/chat/app.py`
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0013](0013-free-speech-no-new-shortcuts.md),
   [ADR 0028](0028-voice-and-chat-as-two-channels.md)
+
+## Amendment (2026-12-02): nothing asks before an action
+
+With every confirmation gone (ADR 0041), `ask_owner` is the only question Jarvis puts to the owner, and still approves nothing.

@@ -9,7 +9,7 @@ from test_spotify_ops import LOW_TIDE, PC, FakeSpotify, build_ops, find_op, play
 
 from jarvis.config import SpotifyConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis.spotify.auth import SCOPES, scopes
 
@@ -216,11 +216,6 @@ def _with_scopes(
     stored = json.loads(token.read_text(encoding="utf-8"))
     write_private_json(token, {**stored, "scope": granted})
     return find_op(ops, "spotify_library")
-
-
-def test_the_library_changes_need_a_yes(tmp_path: Path) -> None:
-    library = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_library")
-    assert library.default_class is OpClass.CONFIRM
 
 
 def test_unlike_removes_the_song_playing_from_liked_songs(tmp_path: Path) -> None:

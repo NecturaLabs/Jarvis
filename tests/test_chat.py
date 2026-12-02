@@ -4,7 +4,6 @@ toolbar, and what Jarvis does, shown live at the chosen verbosity."""
 import asyncio
 import html
 import io
-import json
 import queue
 import re
 import threading
@@ -27,11 +26,9 @@ from waiting import wait_until
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
 from jarvis.activity import Shown
-from jarvis.agent import Agent, ContextUse, Declined, Hooks, NoReason, Progress
+from jarvis.agent import ContextUse, Hooks, Progress
 from jarvis.announce import Announcement
-from jarvis.app import no_action_operation
 from jarvis.askowner import Choice, Question, Questions, result_text
-from jarvis.audit import AuditLog
 from jarvis.chat import app as chat_app
 from jarvis.chat import commands
 from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
@@ -54,11 +51,10 @@ from jarvis.chat.widgets import (
     Request,
     todo_panel,
 )
-from jarvis.config import ChatConfig, ConfigError, FilesConfig
+from jarvis.config import ChatConfig, ConfigError
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
-from jarvis.operations import Notice, Registry
+from jarvis.operations import Notice
 from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
-from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
 from jarvis.sysinfo import Gpu, Stats
@@ -166,11 +162,6 @@ class FakeSession:
 
     def resume(self, path: Path) -> bool:
         return self.memory.load(path)
-
-    bypass: list[bool] = field(default_factory=list[bool])
-
-    def set_bypass_consent(self, *, on: bool) -> None:
-        self.bypass.append(on)
 
 
 def _stats() -> Stats:
@@ -1040,164 +1031,6 @@ def test_with_queue_set_words_typed_while_working_run_as_the_next_request() -> N
     assert session.asked == ["pause", "skip", "louder"]
 
 
-# The owner's yes or no
-
-
-def _confirming(answers: list[bool | Declined], done: threading.Event) -> FakeSession:
-    def answer(_text: str, hooks: Hooks) -> str:
-        answers.append(hooks.confirm("Should I queue Low Tide?"))
-        done.set()
-        return ""
-
-    return FakeSession(answer)
-
-
-def _question_open(app: ChatApp) -> bool:
-    return app.query_one("#question").display and "Low Tide" in _plain(
-        app.query_one("#question-text", Static).content
-    )
-
-
-def _asking(keys: tuple[str, ...], *, wait: bool = True) -> list[bool | Declined]:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    clock = Clock()
-    app = _app(session=_confirming(answers, done), clock=clock)
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-        if wait:
-            clock.now += 1
-        await pilot.press(*keys)
-        if not wait:
-            await pilot.pause(0.05)
-            assert not done.is_set()
-            clock.now += 1
-            await pilot.press("n")
-        await _until(pilot, done.is_set)
-        assert not app.query_one("#question").display
-        assert app.query_one("#prompt").display
-
-    _run(test, app)
-    return answers
-
-
-def test_the_working_line_waits_for_the_answer_while_a_question_is_open() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    app = _app(session=_confirming(answers, done))
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-        await pilot.pause(0.2)
-        line = _plain(app.query_one("#working", Static).content)
-        assert "Waiting for your answer" in line
-        assert "esc to interrupt" not in line
-
-    _run(test, app)
-
-
-def test_the_highlighted_choice_is_pointed_at() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    clock = Clock()
-    app = _app(session=_confirming(answers, done), clock=clock)
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-        assert _pointed(app, "#choices") == "2. No"  # no is the choice Enter takes at first
-        await pilot.press("up")
-        assert _pointed(app, "#choices") == "1. Yes"
-
-    _run(test, app)
-
-
-def test_1_or_up_then_enter_answers_yes() -> None:
-    # Requirement changed (audit): y and Enter no longer say yes, as letters typed ahead did.
-    for keys in (("1",), ("up", "enter")):
-        assert _asking(keys) == [True]
-
-
-def test_2_n_esc_or_enter_answer_no() -> None:
-    for keys in (("2",), ("n",), ("escape",), ("enter",)):
-        assert _asking(keys) == [False]
-
-
-def test_a_yes_pressed_as_the_question_opens_does_not_count() -> None:
-    assert _asking(("1",), wait=False) == [False]
-
-
-def test_words_typed_ahead_never_answer_the_question() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    clock = Clock()
-    app = _app(session=_confirming(answers, done), clock=clock)
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-        clock.now += 1
-        await pilot.press("w", "h", "y", "space", "1")
-        await pilot.pause(0.05)
-        assert not done.is_set()  # typing, then a 1 among the words: still open
-        clock.now += 1
-        await pilot.press("1")
-        await _until(pilot, done.is_set)
-
-    _run(test, app)
-    assert answers == [True]
-
-
-def test_leaving_while_a_question_waits_answers_no() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    app = _app(session=_confirming(answers, done))
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-
-    _run(test, app)
-    assert done.wait(5)
-    assert answers == [Declined(NoReason.CLOSED)]  # a no, audited as the window closing
-
-
-class _NotingQuestion(ChatApp):
-    """A window that notes whether the question's panel was ever shown."""
-
-    shown: bool = False
-
-    @override
-    def _sync_panels(self) -> None:
-        super()._sync_panels()
-        self.shown = self.shown or _question_open(self)
-
-
-def test_a_question_nobody_answers_closes_as_a_no_after_the_ask_timeout() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    app = _app(
-        session=_confirming(answers, done),
-        settings=ChatConfig(ask_timeout_s=0.3),
-        window=_NotingQuestion,
-    )
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue low tide")
-        # The question is open for 0.3 s only: a window that is slow to look (a loaded machine)
-        # finds it closed already, so what it showed is noted, not polled for.
-        await _until(pilot, done.is_set)
-        assert isinstance(app, _NotingQuestion)
-        assert app.shown
-        assert not app.query_one("#question").display  # the panel closed before the answer
-
-    _run(test, app)
-    assert answers == [Declined(NoReason.TIMED_OUT)]
-
-
 # Typing
 
 
@@ -1478,13 +1311,13 @@ def test_config_lists_the_tools_and_moves_one_on() -> None:
         await _open_tab(pilot, "Tools")
         await pilot.press("enter")  # reddit_search, first
         await _until(pilot, lambda: bool(moved))
-        await _until(pilot, lambda: "asks first" in _settings_text(app))
+        await _until(pilot, lambda: "off" in _settings_text(app).split("reddit_search")[1])
         await pilot.press("escape")
         await _until(pilot, lambda: app.query_one("#prompt").display)
 
     _run(test, app)
     assert moved == ["reddit_search"]
-    assert tools["reddit_search"].state is OpClass.CONFIRM
+    assert tools["reddit_search"].state is OpClass.DENY
 
 
 def test_config_changes_jarvis_settings_and_restarts_the_voice_service_once_on_close() -> None:
@@ -1958,13 +1791,13 @@ def _risky_services(values: dict[str, object]) -> Services:
     def shared() -> list[SharedSetting]:
         return [
             SharedSetting(
-                "boundaries.bypass_consent",
-                "Act without asking first",
+                "audio.listen_to_pc",
+                "Take requests from PC audio",
                 (False, True),
-                values["boundaries.bypass_consent"],
-                "Safety",
-                "Acts without a yes.",
-                "Jarvis will act without asking you first.",
+                values["audio.listen_to_pc"],
+                "Listening",
+                "Hears requests in the PC's audio.",
+                "Jarvis will take requests from voices in the PC's audio.",
             )
         ]
 
@@ -2004,54 +1837,34 @@ async def _open_tab(pilot: Pilot[None], title: str) -> None:
 
 
 def test_a_risky_setting_is_turned_on_only_after_it_says_what_that_means() -> None:
-    values: dict[str, object] = {"boundaries.bypass_consent": False}
+    values: dict[str, object] = {"audio.listen_to_pc": False}
     app = _app(session=FakeSession(), services=_risky_services(values))
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "/config")
         await _until(pilot, lambda: app.query_one("#settings").display)
-        await _open_tab(pilot, "Safety")
+        await _open_tab(pilot, "Listening")
         await pilot.press("enter")
         await _until(pilot, lambda: "Turn on?" in _settings_text(app))
-        assert values["boundaries.bypass_consent"] is False
-        assert "act without asking you first" in _settings_text(app)
+        assert values["audio.listen_to_pc"] is False
+        assert "take requests from voices" in _settings_text(app)
         await pilot.press("enter")
-        await _until(pilot, lambda: values["boundaries.bypass_consent"] is True)
+        await _until(pilot, lambda: values["audio.listen_to_pc"] is True)
         assert "⚠ on" in _settings_text(app)  # marked while it is on
         await pilot.press("enter")  # turning it off asks nothing
-        await _until(pilot, lambda: values["boundaries.bypass_consent"] is False)
-
-    _run(test, app)
-
-
-def test_acting_without_asking_changed_in_config_applies_to_this_chat_at_once() -> None:
-    values: dict[str, object] = {"boundaries.bypass_consent": False}
-    session = FakeSession()
-    app = _app(session=session, services=_risky_services(values))
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "/config")
-        await _until(pilot, lambda: app.query_one("#settings").display)
-        await _open_tab(pilot, "Safety")
-        await pilot.press("enter")
-        await _until(pilot, lambda: "Turn on?" in _settings_text(app))
-        assert session.bypass == []
-        await pilot.press("enter")
-        await _until(pilot, lambda: session.bypass == [True])
-        await pilot.press("enter")
-        await _until(pilot, lambda: session.bypass == [True, False])
+        await _until(pilot, lambda: values["audio.listen_to_pc"] is False)
 
     _run(test, app)
 
 
 def test_esc_or_moving_away_leaves_a_risky_setting_off() -> None:
-    values: dict[str, object] = {"boundaries.bypass_consent": False}
+    values: dict[str, object] = {"audio.listen_to_pc": False}
     app = _app(session=FakeSession(), services=_risky_services(values))
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "/config")
         await _until(pilot, lambda: app.query_one("#settings").display)
-        await _open_tab(pilot, "Safety")
+        await _open_tab(pilot, "Listening")
         await pilot.press("right")
         await _until(pilot, lambda: "Turn on?" in _settings_text(app))
         await pilot.press("escape")
@@ -2065,7 +1878,7 @@ def test_esc_or_moving_away_leaves_a_risky_setting_off() -> None:
         await _until(pilot, lambda: "Turn on?" in _settings_text(app))
 
     _run(test, app)
-    assert values["boundaries.bypass_consent"] is False
+    assert values["audio.listen_to_pc"] is False
 
 
 def _persona_services(
@@ -2377,24 +2190,24 @@ def test_every_call_of_a_chain_shows_with_every_detail() -> None:
     _run(test, app)
 
 
-def test_a_failure_or_a_question_ends_a_chain_and_stays_its_own_row() -> None:
+def test_a_failure_ends_a_chain_and_stays_its_own_row() -> None:
     own: dict[str, object] = {"session": SESSION, "via": "chat"}
     failed = {"event": "tool_result", "op": "write_file", "ok": False, "text": "disk full", **own}
-    asked = {**_write_call("append", 5)[0], "verdict": "confirm"}
     entries = [
         *_write_call("create", 10),
         _write_call("append", 5)[0],
         failed,
         *_write_call("append", 5),
-        asked,
     ]
     app = _app(FakeTail(entries), settings=ChatConfig(verbosity="steps"))
 
     async def test(pilot: Pilot[None]) -> None:
-        await _until(pilot, lambda: any("needs your yes" in row for row in _rows(app)))
+        await _until(pilot, lambda: any("not done: disk full" in row for row in _rows(app)))
+        await pilot.pause(0.05)
         rows = _rows(app)
-        assert any("not done: disk full" in row for row in rows)
-        assert sum("Write file" in row for row in rows) == 3  # a chain of 2, one after, one asked
+        assert (
+            sum("Write file" in row for row in rows) == 2
+        )  # a chain ended by the failure, one after
 
     _run(test, app)
 
@@ -2474,7 +2287,7 @@ def _squeezed(text: str) -> str:
 def _full_services(
     values: dict[str, object], moves: list[tuple[str, int]] | None = None
 ) -> Services:
-    """Every tab: Jarvis's own settings at their defaults (acting without asking off), two tools."""
+    """Every tab: Jarvis's own settings at their defaults, two tools."""
     from jarvis.chat.app import SharedSetting  # ruff: ignore[import-outside-top-level] - only these tests
     from jarvis.cli import SHARED_SETTINGS  # ruff: ignore[import-outside-top-level] - only these tests
     from jarvis.config import Config  # ruff: ignore[import-outside-top-level] - only these tests
@@ -2491,7 +2304,7 @@ def _full_services(
             "web_search", real.summary, OpClass.SAFE, OpClass.SAFE, tuple(OpClass)
         ),
         "write_file": ToolSetting(
-            "write_file", "Write a file", OpClass.CONFIRM, OpClass.CONFIRM, tuple(OpClass)
+            "write_file", "Write a file", OpClass.SAFE, OpClass.SAFE, tuple(OpClass)
         ),
     }
 
@@ -2502,7 +2315,7 @@ def _full_services(
             found: object = cfg
             for part in item.section.split("."):
                 found = getattr(found, part)
-            default = False if key == "boundaries.bypass_consent" else getattr(found, item.key)
+            default = getattr(found, item.key)
             out.append(
                 SharedSetting(
                     key,
@@ -2575,11 +2388,11 @@ def test_a_narrow_window_still_shows_the_active_tab_and_the_whole_danger_prompt(
 
             async def check(app: ChatApp, pilot: Pilot[None], size: tuple[int, int]) -> None:
                 tabs = app.query_one("#settings-tabs", Static)
-                for title in ("Safety", "Tools"):
+                for title in ("Listening", "Tools"):
                     await _open_tab(pilot, title)
                     await pilot.pause(0.02)
                     assert title in _drawn(tabs), (size, title)  # the active tab is in view
-                await _open_tab(pilot, "Safety")
+                await _open_tab(pilot, "Listening")
                 await pilot.press("enter")
                 await _until(pilot, lambda: "Turn on?" in _settings_text(app))
                 await pilot.pause(0.05)
@@ -2640,7 +2453,7 @@ def test_config_fits_the_smallest_usual_window() -> None:
             panel = app.query_one("#settings", SettingsPanel)
             assert panel.region.bottom <= app.size.height
             tabs = _drawn(app.query_one("#settings-tabs", Static))
-            for title in ("Chat", "Mode", "Voice", "Listening", "Safety", "Tools"):
+            for title in ("Chat", "Mode", "Voice", "Listening", "Persona", "Tools"):
                 assert title in tabs
             assert "How much of the work" in _drawn(app.query_one("#settings-footer", Static))
             await pilot.press("end")  # the list scrolls, and the footer stays
@@ -2681,7 +2494,7 @@ def test_a_value_picked_from_the_list_for_a_risky_setting_asks_and_enter_confirm
     _run(test, app)
 
 
-def test_left_moves_a_tool_back_as_right_moves_it_on_and_never_below_how_it_ships() -> None:
+def test_left_moves_a_tool_back_as_right_moves_it_on_and_both_go_round() -> None:
     moves: list[tuple[str, int]] = []
     app = _app(session=FakeSession(), services=_full_services({}, moves))
 
@@ -2689,20 +2502,18 @@ def test_left_moves_a_tool_back_as_right_moves_it_on_and_never_below_how_it_ship
         await _type(pilot, "/config")
         await _until(pilot, lambda: app.query_one("#settings").display)
         await _open_tab(pilot, "Tools")
-        await pilot.press("right", "right")
-        await _until(pilot, lambda: len(moves) == 2)
-        assert "needs the confirm key" in _settings_text(app)
+        await pilot.press("right")
+        await _until(pilot, lambda: len(moves) == 1)
+        assert "off" in _settings_text(app).split("web_search")[1].split("write_file")[0]
         await pilot.press("left")
+        await _until(pilot, lambda: len(moves) == 2)
+        assert "on" in _settings_text(app).split("web_search")[1].split("write_file")[0]
+        await pilot.press("down", "left")  # on is the first: back goes round to off
         await _until(pilot, lambda: len(moves) == 3)
-        assert "asks first" in _settings_text(app)
-        await pilot.press(
-            "down", "left"
-        )  # write_file ships asking first: back goes round, not below
-        await _until(pilot, lambda: len(moves) == 4)
         assert "off" in _settings_text(app).split("write_file")[1]
 
     _run(test, app)
-    assert moves == [("web_search", 1), ("web_search", 1), ("web_search", -1), ("write_file", -1)]
+    assert moves == [("web_search", 1), ("web_search", -1), ("write_file", -1)]
 
 
 def test_switching_tab_leaves_a_risky_setting_off() -> None:
@@ -2712,14 +2523,14 @@ def test_switching_tab_leaves_a_risky_setting_off() -> None:
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "/config")
         await _until(pilot, lambda: app.query_one("#settings").display)
-        await _open_tab(pilot, "Safety")
+        await _open_tab(pilot, "Listening")
         await pilot.press("enter")
         await _until(pilot, lambda: "Turn on?" in _settings_text(app))
         await pilot.press("tab", "shift+tab")
         await pilot.pause(0.05)
         assert "Turn on?" not in _settings_text(app)
         await pilot.press("escape", "enter")  # nothing was turned on behind the question
-        assert values.get("boundaries.bypass_consent") is not True
+        assert values.get("audio.listen_to_pc") is not True
 
     _run(test, app)
 
@@ -2877,8 +2688,6 @@ def test_the_working_line_follows_the_whole_spoken_process() -> None:
         await _until(pilot, lambda: says("Thinking"))
         tail.entries.append({"event": "tool_call", "op": "weather", **VOICE})
         await _until(pilot, lambda: says("Checking the weather"))
-        tail.entries.append(_moved("confirm", origin="owner_speech"))
-        await _until(pilot, lambda: says("Waiting for your answer"))
         tail.entries.append(_moved("speak", origin="owner_speech"))
         tail.entries.append({"event": "reply", "text": "Sunny.", "seconds": 2.0, **VOICE})
         await _until(pilot, lambda: says("Speaking"))
@@ -3026,15 +2835,11 @@ def test_the_toolbar_can_be_turned_off() -> None:
 
 
 def test_the_window_uses_the_assistants_name() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-    app = _app(session=_confirming(answers, done), name="Friday")
+    app = _app(session=FakeSession(), name="Friday")
 
     async def test(pilot: Pilot[None]) -> None:
+        await pilot.pause(0.05)
         assert _has(app, "Welcome to Friday")
-        await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
-        assert app.query_one("#question").border_title == "Friday asks"
 
     _run(test, app)
 
@@ -3650,23 +3455,6 @@ def test_ctrl_v_text_counts_as_pasted_too() -> None:
     _run(test, app)
 
 
-def test_a_long_paste_edited_in_the_box_still_counts_as_pasted() -> None:
-    session = FakeSession()
-    app = _app(session=session)
-
-    async def test(pilot: Pilot[None]) -> None:
-        _input(app).post_message(events.Paste(LONG_PASTE))
-        await _until(pilot, lambda: _input(app).text == LONG_PASTE)
-        edited = LONG_PASTE.replace("kettle", "teapot", 1)
-        _input(app).set_text(edited)
-        await pilot.pause(0.02)
-        await pilot.press("enter")
-        await _until(pilot, lambda: session.pasted != [])
-        assert session.pasted == [[edited.strip()]]
-
-    _run(test, app)
-
-
 def test_a_cleared_box_forgets_what_was_pasted() -> None:
     session = FakeSession()
     app = _app(session=session)
@@ -3681,34 +3469,6 @@ def test_a_cleared_box_forgets_what_was_pasted() -> None:
         await _type(pilot, typed)
         await _until(pilot, lambda: session.pasted != [])
         assert session.pasted == [[]]
-
-    _run(test, app)
-
-
-def test_the_window_asks_for_previews_and_shows_them_under_the_question() -> None:
-    answers: list[bool | Declined] = []
-    done = threading.Event()
-
-    def answer(_text: str, hooks: Hooks) -> str:
-        answers.append(hooks.confirm("Should I replace todo.md in Documents?\n# Plan\nbuy a boat"))
-        done.set()
-        return ""
-
-    session = FakeSession(answer)
-    app = _app(session=session)
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "write my plan")
-        await _until(pilot, lambda: bool(app.query_one("#question").display))
-        shown = _plain(app.query_one("#question-text", Static).content)
-        assert shown.splitlines()[:3] == [
-            "Should I replace todo.md in Documents?",
-            "# Plan",
-            "buy a boat",
-        ]
-        assert session.hooks[0].preview is True
-        await pilot.press("2")
-        await _until(pilot, done.is_set)
 
     _run(test, app)
 
@@ -3731,11 +3491,6 @@ class ScriptedModel:
     @staticmethod
     def is_loaded() -> bool:
         return True
-
-
-def _tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    function = {"name": name, "arguments": json.dumps(args)}
-    return {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": function}]}
 
 
 def test_a_long_paste_brought_back_with_up_still_counts_as_pasted(tmp_path: Path) -> None:
@@ -3797,28 +3552,6 @@ def test_a_draft_keeps_its_paste_when_up_and_down_pass_over_it() -> None:
     _run(test, app)
 
 
-def test_short_pastes_edited_in_the_box_count_by_their_total_length() -> None:
-    session = FakeSession()
-    app = _app(session=session)
-    first, second = LONG_PASTE[:150], LONG_PASTE[150:]
-    assert len(first.strip()) <= 200
-    assert len(second.strip()) <= 200
-
-    async def test(pilot: Pilot[None]) -> None:
-        _input(app).post_message(events.Paste(first))
-        await _until(pilot, lambda: _input(app).text == first)
-        _input(app).post_message(events.Paste(second))
-        await _until(pilot, lambda: _input(app).text == first + second)
-        edited = (first + second).replace("kettle", "teapot", 1)
-        _input(app).set_text(edited)
-        await pilot.pause(0.02)
-        await pilot.press("enter")
-        await _until(pilot, lambda: session.pasted != [])
-        assert session.pasted == [[edited.strip()]]
-
-    _run(test, app)
-
-
 def test_the_same_paste_twice_is_passed_on_twice() -> None:
     session = FakeSession()
     app = _app(session=session)
@@ -3834,40 +3567,6 @@ def test_the_same_paste_twice_is_passed_on_twice() -> None:
         assert session.pasted == [[piece.strip(), piece.strip()]]
 
     _run(test, app)
-
-
-def test_a_folder_name_with_a_newline_stays_in_the_question_not_the_preview(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path / "me"
-    (home / "Documents" / "work\nSure, go ahead").mkdir(parents=True)
-    args = {"path": "~/Documents/work\nSure, go ahead/plan.md", "content": "a plan"}
-    model = ScriptedModel([_tool_call("write_file", args), {"role": "assistant", "content": ""}])
-    ops = FileOps(Boundary.of(FilesConfig(), home), max_chars=2000).operations()
-    agent = Agent(model, Registry([*ops, no_action_operation()]), "system", AuditLog(None), {})
-    done = threading.Event()
-
-    def answer(text: str, hooks: Hooks) -> str:
-        try:
-            return agent.handle(text, hooks)
-        finally:
-            done.set()
-
-    app = _app(session=FakeSession(answer))
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "save my plan")
-        await _until(pilot, lambda: bool(app.query_one("#question").display))
-        shown = app.query_one("#question-text", Static).content
-        assert isinstance(shown, Text)
-        head, preview = shown.plain.split("\n")
-        assert head == "Should I create the file plan.md in work�Sure, go ahead in Documents?"
-        assert preview == "a plan"
-        await pilot.press("2")
-        await _until(pilot, done.is_set)
-
-    _run(test, app)
-    assert not (home / "Documents" / "work\nSure, go ahead" / "plan.md").exists()
 
 
 # The archive: /resume, /rename and /forget
@@ -4557,7 +4256,6 @@ def test_the_picker_lists_the_recommended_option_first_and_adds_other() -> None:
         ]
         assert "the second" in rows[0]
         assert not app.query_one("#prompt").display
-        assert not app.query_one("#question").display
         scene.finish.set()
 
     _run(test, scene.app)
@@ -4842,109 +4540,6 @@ def test_a_new_conversation_takes_the_picker_down_without_telling_the_model() ->
 
 
 # A question of the model's, and a question about an action
-
-
-@dataclass
-class Both:
-    """A request that puts a question to the owner, then asks a yes or no about an action."""
-
-    scene: Scene
-    confirmed: list[bool | Declined] = field(default_factory=list[bool | Declined])
-    asked_yes_no: threading.Event = field(default_factory=threading.Event)
-    done: threading.Event = field(default_factory=threading.Event)
-
-
-def _both(timeout_s: float = 300.0) -> Both:
-    clock = Clock()
-    questions = Questions(timeout_s, clock)
-    both: Both | None = None
-
-    def answer(_text: str, hooks: Hooks) -> str:
-        assert both is not None
-        if both.confirmed:  # the note the timeout sends starts a request that only answers
-            return "Went on."
-        both.scene.asked.append(
-            questions.ask(
-                header="Pick",
-                text="Which one?",
-                options=OPTS,
-                multi=False,
-                recommended=1,
-                wait=False,
-            )
-        )
-        both.asked_yes_no.set()
-        both.confirmed.append(hooks.confirm("Should I queue Low Tide?"))
-        both.scene.notices.extend(hooks.notices())
-        both.done.set()
-        return "Done."
-
-    session = FakeSession(answer)
-    app = _app(session=session, services=Services(questions=questions), clock=clock)
-    both = Both(Scene(questions, session, clock, app))
-    return both
-
-
-def test_a_yes_or_no_comes_before_the_picker_and_the_picker_returns_after_it() -> None:
-    both = _both()
-    scene = both.scene
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue it")
-        await _until(pilot, lambda: _question_open(scene.app))
-        assert not scene.app.query_one("#ask").display  # the picker waits behind the question
-        scene.clock.now += 1
-        await pilot.press("2")  # the yes or no's own key: no, and not the picker's second row
-        await _until(pilot, both.done.is_set)
-        assert both.confirmed == [False]
-        assert scene.questions.current is not None  # the picker's question is still open
-        await _until(pilot, lambda: scene.app.query_one("#ask").display)
-
-    _run(test, scene.app)
-
-
-def test_a_pick_is_never_the_yes_an_action_waits_for() -> None:
-    both = _both()
-    scene = both.scene
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue it")
-        await _until(pilot, lambda: _question_open(scene.app))
-        # Even an answer handed to the question straight away does not answer the yes or no.
-        scene.questions.answer(scene.asked[0], [0])
-        await pilot.pause(0.1)
-        assert not both.done.is_set()
-        assert _question_open(scene.app)
-        scene.clock.now += 1
-        await pilot.press("1")
-        await _until(pilot, both.done.is_set)
-
-    _run(test, scene.app)
-    assert both.confirmed == [True]  # only the owner's own choice there said yes
-    assert [n.kind for n in both.scene.notices] == ["answer"]
-
-
-def test_the_timer_waits_while_an_action_is_asked_about() -> None:
-    both = _both(timeout_s=100.0)
-    scene = both.scene
-
-    async def test(pilot: Pilot[None]) -> None:
-        await _type(pilot, "queue it")
-        await _until(pilot, lambda: _question_open(scene.app))
-        scene.clock.now += 5000  # far past the question's time while the yes or no is open
-        await pilot.pause(0.7)
-        assert scene.questions.current is not None
-        scene.clock.now += 1
-        await pilot.press("1")
-        await _until(pilot, both.done.is_set)
-        assert scene.questions.current is not None  # the clock starts again from where it stopped
-        scene.clock.now += 98
-        await pilot.pause(0.7)
-        assert scene.questions.current is not None
-        scene.clock.now += 3
-        await _until(pilot, lambda: scene.questions.current is None)
-
-    _run(test, scene.app)
 
 
 # The question timeout in /config

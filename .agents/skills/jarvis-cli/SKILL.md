@@ -38,7 +38,6 @@ stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.
 | `tools` | `tools` (each `name`, `setting`, `state`, `shipped`, `changed`, `description` in full); after `tools NAME SETTING`, `tool` |
 | `speed` | `speech_speed` |
 | `voice` | `voice`, `voices` (catalogue entries with `id`, `accent`, `gender`, `grade`, `about`, `current`), including configured RVC voices |
-| `consent` | `consent` (`bypassed` or `asks`), `said` |
 | `archive` | `path`, `transcripts`, `user_recordings`, `jarvis_recordings` |
 | `memory` | `count`, `memories` (each `id`, `text`, `topics`, `saved`, `changed`, `used` as UTC times, `outside`); after `memory forget ID... --yes` (without `--yes` it answers `exit` 2), `forgotten` and `count`; after `memory correct ID TEXT` (`--topics WORDS` for new words to find it by), `corrected` |
 | `plugins` | `marketplaces` (each `source`, `downloaded`, `name`, `commit`, `date`, `refused`, and `plugins` with `name`, `description`, `enabled`, `skills`, `ignored`); after `plugins review`, `reviews` (each `name`, `state` `current`, `held` or `failed`, `installed`, and for a held one `waiting`, `first_seen`, `eligible`, `files`, `skill_files`, `new_sources`, `diff`, `market_diff`, `diff_cut`, `accepted`, and `refused` when `--accept COMMIT` (the id `waiting`, at least its first 32 characters) was not taken; `installed` is empty for a plugin repository not downloaded yet; a failed one `error`) |

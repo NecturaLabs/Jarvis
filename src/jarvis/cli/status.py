@@ -219,26 +219,6 @@ def cmd_hush(_args: argparse.Namespace) -> int:
     return _control("hush", lambda _r: "hushed")
 
 
-def cmd_confirm(_args: argparse.Namespace) -> int:
-    """Press the confirm key: allow the one action Jarvis is waiting on, if any."""
-    reply = control.send("confirm")
-    if reply is None:
-        print("jarvis: not running (start it with `jarvis start`)")
-        return 1
-    if not reply.get("ok"):
-        print(f"jarvis: {reply.get('error', 'the command failed')}")
-        return 1
-    confirmed = reply.get("confirmed")
-    if not isinstance(confirmed, str):
-        print(f"jarvis: {reply.get('reason', 'nothing was confirmed')}")
-        return 1
-    shown = "".join(
-        ch if ch.isprintable() else " " for ch in confirmed
-    )  # the model chose its words
-    print(f'jarvis: confirmed: "{shown}"')
-    return 0
-
-
 def cmd_unload(_args: argparse.Namespace) -> int:
     """Free the model now."""
     cfg = load_config()

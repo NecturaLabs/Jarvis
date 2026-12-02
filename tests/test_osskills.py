@@ -7,7 +7,7 @@ import pytest
 
 from jarvis import osskills
 from jarvis.operations import ArgumentError, OperationError, Result, validate_args
-from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin
+from jarvis.policy import TRUSTED_ORIGINS, Origin
 
 SKILL = """---
 name: {name}
@@ -200,7 +200,6 @@ def test_reads_one_listed_file_whole_as_os_skill_text(root: Path) -> None:
     assert result.note == osskills.note("omarchy", 3000)
     assert result.origin is Origin.OS_SKILL
     assert op.side_effect is False
-    assert op.default_class is OpClass.SAFE
 
 
 def test_a_long_file_is_read_in_parts_that_together_are_the_whole_file(root: Path) -> None:
