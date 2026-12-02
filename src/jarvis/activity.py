@@ -575,6 +575,7 @@ def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | N
 _LABELS = {
     "web_search": "Searching the web",
     "web_read": "Reading a page",
+    "open_url": "Opening a page in your browser",
     "reddit_search": "Searching Reddit",
     "reddit_read": "Reading a Reddit thread",
     "image_search": "Searching for pictures",

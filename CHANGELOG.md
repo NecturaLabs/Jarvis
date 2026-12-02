@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `open_url`: ask Jarvis to open a web page in your own browser. It opens a result of a search it ran or an
+  address you wrote, in your default browser, and asks first; it cannot be set to `safe`. It works only in your own request
+  (never one heard in PC audio or run by a reminder), takes only http and https addresses, and opens nothing
+  while a fullscreen window is on screen (#90).
 - In coding mode `run_command` can keep a command running in the background, such as a dev server started
   with bun: it gets a free port, Jarvis gives you its link while it works, and it is ended by its own systemd
   scope when stopped (`stop_command`), after `[coding.shell] background_max_s`, when the conversation is cleared
@@ -1353,7 +1357,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   product of two numbers nobody had said (#89). A number of 3 or more digits must be in your words of the
   request, in a result of one of its calls that worked, or in the conversation Jarvis remembers; if none is, the
   call is refused once with a note, and the same call made again runs, so numbers you said in words still work.
-
+- A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
+  the result says not to try it again in this request, gives what the search said of that page and up to
+  three results of the same search not read yet, by number, so the model can answer from a snippet or read
+  another page. A site that answered 403 is not asked again for any of its pages until the conversation is
+  forgotten. Both come as outside text (#88).
+- A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
+  is read when a search returned its post id: the thread comes from the archive by that id and nothing is
+  requested from the address. A post id no search returned is still refused (#88).
+- An address the model writes a little differently from the one a search printed (capitals in the host, the
+  default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
+  address is the one requested; any other change is still refused. A refusal lists up to three addresses
+  recent searches returned on the same site, so the model can pick one instead of searching again (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

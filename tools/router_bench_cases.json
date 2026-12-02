@@ -292,6 +292,27 @@
       "expect": [{"tool": "web_read", "args": {"url": {"contains": "example.org"}}}]
     },
     {
+      "id": "open_page_in_own_browser",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Open https://example.org/article in my browser."],
+      "expect": [{"tool": "open_url", "args": {"url": {"contains": "example.org/article"}}}]
+    },
+    {
+      "id": "show_page_in_own_browser",
+      "group": "web",
+      "set": "typed",
+      "turns": ["Pull up https://example.org/guide/setup in my own browser so I can read it."],
+      "expect": [{"tool": "open_url", "args": {"url": {"contains": "example.org/guide/setup"}}}]
+    },
+    {
+      "id": "say_open_search_result_in_browser",
+      "group": "web",
+      "set": "spoken",
+      "turns": ["find the arch wiki page about pacman", "open the first one in my browser"],
+      "expect": [{"tool": "web_search"}, {"tool": "open_url", "args": {"result": 1}}]
+    },
+    {
       "id": "reddit_opinion",
       "group": "web",
       "set": "typed",

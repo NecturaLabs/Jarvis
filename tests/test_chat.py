@@ -240,8 +240,9 @@ def _app(
     settings: ChatConfig | None = None,
     services: Services | None = None,
     clock: Callable[[], float] = time.monotonic,
+    window: type[ChatApp] = ChatApp,
 ) -> ChatApp:
-    return ChatApp(
+    return window(
         tail or FakeTail(),
         session,
         unavailable=unavailable,
@@ -1163,17 +1164,34 @@ def test_leaving_while_a_question_waits_answers_no() -> None:
     assert answers == [Declined(NoReason.CLOSED)]  # a no, audited as the window closing
 
 
+class _NotingQuestion(ChatApp):
+    """A window that notes whether the question's panel was ever shown."""
+
+    shown: bool = False
+
+    @override
+    def _sync_panels(self) -> None:
+        super()._sync_panels()
+        self.shown = self.shown or _question_open(self)
+
+
 def test_a_question_nobody_answers_closes_as_a_no_after_the_ask_timeout() -> None:
     answers: list[bool | Declined] = []
     done = threading.Event()
-    app = _app(session=_confirming(answers, done), settings=ChatConfig(ask_timeout_s=0.3))
+    app = _app(
+        session=_confirming(answers, done),
+        settings=ChatConfig(ask_timeout_s=0.3),
+        window=_NotingQuestion,
+    )
 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "queue low tide")
-        await _until(pilot, lambda: _question_open(app))
+        # The question is open for 0.3 s only: a window that is slow to look (a loaded machine)
+        # finds it closed already, so what it showed is noted, not polled for.
         await _until(pilot, done.is_set)
-        await pilot.pause(0.05)
-        assert not app.query_one("#question").display  # the panel closed with it
+        assert isinstance(app, _NotingQuestion)
+        assert app.shown
+        assert not app.query_one("#question").display  # the panel closed before the answer
 
     _run(test, app)
     assert answers == [Declined(NoReason.TIMED_OUT)]

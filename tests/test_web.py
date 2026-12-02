@@ -40,7 +40,7 @@ from jarvis.web.guard import (
     read_capped,
 )
 from jarvis.web.openmeteo import FORECAST, GEOCODE, OpenMeteo, WeatherUnavailableError
-from jarvis.web.page import READ_LIMIT_S, PageError, PageReader, check_url
+from jarvis.web.page import READ_LIMIT_S, NoTextError, PageError, PageReader, check_url
 from jarvis.web.searxng import SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
@@ -895,6 +895,26 @@ def test_an_error_status_is_reported() -> None:
 
     with pytest.raises(PageError, match="404"):
         PageReader(client).read("http://public.example/gone")
+
+
+def test_an_error_status_is_kept_on_the_error() -> None:
+    client, _ = _guarded(_http("403 Forbidden", b"no", Content_Type="text/html"))
+
+    with pytest.raises(PageError) as refused:
+        PageReader(client).read("http://public.example/blocked")
+
+    assert refused.value.status == 403
+    assert not isinstance(refused.value, NoTextError)
+
+
+def test_a_page_with_no_text_is_told_apart_from_a_failed_one() -> None:
+    page = b"<html><body><script>render()</script></body></html>"
+    client, _ = _guarded(_http("200 OK", page, Content_Type="text/html"))
+
+    with pytest.raises(NoTextError, match="no readable text") as empty:
+        PageReader(client).read("http://public.example/app")
+
+    assert empty.value.status == 0
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"pixels" * 20

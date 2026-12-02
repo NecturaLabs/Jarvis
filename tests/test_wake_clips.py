@@ -56,6 +56,13 @@ END = CFG.model_copy(update={"end_silence_s": 0.7})
 ASKED = [WAKE, *[SPEECH] * 4, *[SILENCE] * 9]
 ALONE = [WAKE, *[SILENCE] * 20]
 FOLLOW = END.model_copy(update={"follow_up_s": 1.0})
+# The follow-up window of a script that waits inside the microphone (`until`) for PC audio, with
+# barge-in off: with it on, the wake watcher reads the microphone while the reply is made, and a
+# reply slower than a frame has the watcher run that wait, which the voice loop then waits on.
+WINDOW = FOLLOW.model_copy(update={"barge_in": False})
+# How long a reply takes: at once, and slower than a frame, as on a machine under load.
+REPLY_TIMES = [0.0, 3 * FRAME_S]
+REPLY_IDS = ["reply at once", "reply slower than a frame"]
 
 
 class Ticking(Clock):
@@ -97,12 +104,15 @@ class Clips(WakeClips):
 
     def __init__(self) -> None:
         self.settled = threading.Event()
-        super().__init__(paths.wake_clips_dir(), settle_s=60.0, wait=self._until_settled)
+        super().__init__(paths.wake_clips_dir(), settle_s=60.0, wait=self.until_settled)
 
-    def _until_settled(self, closing: threading.Event, _seconds: float) -> bool:
+    def until_settled(self, closing: threading.Event, _seconds: float) -> bool:
+        """Wait until `settled`; True when `closing` came first (the clip is then not written)."""
         while not self.settled.wait(0.002):
             if closing.is_set():
-                return True
+                # `finish` settles before it closes, so a wait that timed out just before both
+                # were set still saw the clip settled first.
+                return not self.settled.is_set()
         return False
 
     def finish(self) -> None:
@@ -151,6 +161,16 @@ def _loop(
         notices=notices,
         clips=clips,
     )
+
+
+def _taking(seconds: float) -> Agent:
+    """An agent whose reply takes `seconds`."""
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(seconds)
+        return "Done."
+
+    return Agent(reply)
 
 
 def _run(loop: VoiceLoop, clips: WakeClips | None = None) -> None:
@@ -664,12 +684,13 @@ def test_a_pc_wake_long_before_does_not_drop_a_microphone_wake(
     assert _outcomes() == ["answered"]
 
 
+@pytest.mark.parametrize("reply_s", REPLY_TIMES, ids=REPLY_IDS)
 def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
-    detector: Callable[[], WakeWord], clips: Clips
+    detector: Callable[[], WakeWord], clips: Clips, reply_s: float
 ) -> None:
     holder: list[VoiceLoop] = []
     pc_spoke = threading.Event()
-    agent = Agent()
+    agent = _taking(reply_s)
     pc_audio = PcAudio(
         until(lambda: bool(holder) and holder[0].state is State.FOLLOW_UP),
         SPEECH,
@@ -678,7 +699,7 @@ def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
     )
     mic = Mic(*ASKED, until(pc_spoke.is_set), *ASKED)
     pc = PcListener(pc_audio, detector(), Vad())
-    loop = _loop(detector(), mic, clips, agent=agent, cfg=FOLLOW, pc=pc)
+    loop = _loop(detector(), mic, clips, agent=agent, cfg=WINDOW, pc=pc)
     holder.append(loop)
 
     _run(loop, clips)
@@ -692,8 +713,9 @@ def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
 ECHO = np.full(FRAME, 7, dtype=np.int16)  # sound that must not reach a later wake's clip
 
 
+@pytest.mark.parametrize("reply_s", REPLY_TIMES, ids=REPLY_IDS)
 def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
-    detector: Callable[[], WakeWord], clips: Clips
+    detector: Callable[[], WakeWord], clips: Clips, reply_s: float
 ) -> None:
     holder: list[VoiceLoop] = []
     pc_spoke = threading.Event()
@@ -711,7 +733,7 @@ def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
         *ASKED,
     )
     pc = PcListener(pc_audio, detector(), Vad())
-    loop = _loop(detector(), mic, clips, cfg=FOLLOW, pc=pc)
+    loop = _loop(detector(), mic, clips, agent=_taking(reply_s), cfg=WINDOW, pc=pc)
     holder.append(loop)
 
     _run(loop, clips)
@@ -844,6 +866,25 @@ def test_a_wake_settled_when_jarvis_stops_is_written() -> None:
     clips.close()
 
     assert _outcomes() == ["answered"]
+
+
+def test_the_clips_of_a_test_settled_just_before_it_closes_are_written(clips: Clips) -> None:
+    closing = threading.Event()
+
+    class SettlesAsTheWaitRunsOut(threading.Event):
+        """An event whose wait times out, with the settling and the closing both done by then."""
+
+        @override
+        def wait(self, timeout: float | None = None) -> bool:
+            if not self.is_set():
+                self.set()
+                closing.set()
+                return False
+            return True
+
+    clips.settled = SettlesAsTheWaitRunsOut()
+
+    assert not clips.until_settled(closing, 60.0)  # settled first, so not "closed first"
 
 
 def test_a_closed_store_takes_nothing_more(clips: Clips) -> None:
