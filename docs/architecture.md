@@ -139,20 +139,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/entry.py` | `main`, the table of commands, the agent format's answers; `jarvis.cli` re-exports the rest. | Hold logic tests need elsewhere. |
-| `cli/common.py` | What commands share: config, logging, the model server's client, model file paths. | Know any one command. |
-| `cli/units.py` | Jarvis's user units through `systemctl --user`. | Decide when a unit starts or stops. |
-| `cli/shared.py` | The settings `/config` shares with the config file. | Restart the voice service. |
-| `cli/parser.py` | The commands, their help and arguments. | Read the config. |
-| `cli/setup.py` | `jarvis setup` and `spotify-login`. | Save a config that fails its checks. |
-| `cli/doctor.py` | `jarvis doctor`'s checks; `jarvis update`'s launcher. | Load the model. |
-| `cli/lifecycle.py` | `start`, `stop`, `restart`, `logs`; the load bar. | Start a model that does not fit. |
-| `cli/settings.py` | `consent`, `speed`, `voice`, `tools`, `pc-audio`, `wake`. | Write a value the config refuses. |
-| `cli/status.py` | `status`, `model`, `pause`, `resume`, `hush`, `confirm`, `unload`. | Start or stop the voice service. |
-| `cli/frontends.py` | `ask`, `chat` and `acp`, wired. | Hold the window's or protocol's logic. |
-| `cli/run.py` | `jarvis run`: the voice service, wired. | Hold logic tests need elsewhere. |
-| `cli/speech.py` | `jarvis speech-test`'s microphone and Voxtype. | Score or compare. |
-| `cli/data.py` | `jarvis archive` and `forget`. | Delete while Jarvis runs. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py` | The `jarvis` command and the voice service's wiring, one module per group of commands; `jarvis.cli` re-exports them. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |

@@ -12,7 +12,7 @@ security review lists silently. Work in a topic worktree on a branch of its own.
 1. **Find the seam.** One cohesive group of functions and types that the rest of the module reaches through a
    few names: read the module's docstring, `docs/architecture.md`'s row for it and its section in `docs/reference/`, and list the group's
    callers (`grep -rn "from jarvis.old import\|jarvis.old\." src tests tools`). Pick one seam, name the new
-   module after what it owns, and write its one-line "owns / must not do" row before moving anything. A seam
+   module after what it owns, and write its "owns / must not do" lines (step 5) before moving anything. A seam
    that two other groups call into each other is the wrong cut: pick another.
 2. **Measure before.** `uv run python tools/affected_tests.py src/jarvis/old.py`, run the listed files with
    `uv run pytest -q -m "not local" <files>`, and record the pass count. `uv run .lint/check.sh` is clean.
@@ -28,8 +28,9 @@ security review lists silently. Work in a topic worktree on a branch of its own.
    - `.github/CODEOWNERS`: the new file gets the line its old file had, when the old one is listed;
    - `tests/test_product_rules.py` allow-lists, which are keyed by file (`pc/shell.py`): a moved allowed use
      (an import, a host, a path) is listed under the file that now holds it, with its reason;
-   - `docs/architecture.md`: the old module's row loses what moved, and the new module has its own row (each
-     cell at most 400 characters); the detail goes in the area's `docs/reference/` page, under the module's heading
+   - `docs/architecture.md`: a module split into a package keeps one row, which names every module of the
+     package (each cell at most 400 characters, the map at most 25,000 bytes: the map stays short); what each
+     module owns and must not do goes in the area's `docs/reference/` page, under a heading of its own
      (`tools/check_docs.py` fails for a module the table does not name);
    - `CHANGELOG.md` only if something a user sees changed (it should not have).
 6. **Measure after.** The same affected tests plus those of the new file pass with the same count; lint,
