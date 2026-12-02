@@ -220,7 +220,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
-| `max_lookups` | `3` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvis ask` and coding mode by voice use `[agent]`'s. |
+| `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvis ask` and coding mode by voice use `[agent]`'s. |
 | `max_tool_calls` | `12` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent asking you and waiting for your yes or the confirm key does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
 | `reply_tokens` | `1024` | 64 to 8192 | Most tokens the model writes in one answer. The prompt asks for replies that fit; a reply the cap ends anyway is kept and says it was cut short. An explicit request to repeat words aloud uses a phrase and a count. The expanded text must fit the spoken reply's character limit. One `write_file` call limits both `content` and `find` to about half the reply budget at three characters per token, up to 20,000 characters per field. The coding prompt gives the limit. New files above it are written in parts ending at line breaks. For an edit, use a unique passage within the limit. A tool call the cap cuts off anyway is not run: the model is told how much one answer holds and writes the text in parts (a song one verse to a `sing` call, sung in order); a second cut call ends the request and says so. |
@@ -239,6 +239,12 @@ A spoken reply that drew on outside text (a web page, a song name) is remembered
 follow-up such as "what was the second one?" has it, and while it is remembered an action the model chooses
 needs your yes; a plain command (`pause`, `volume 40`) does not. A request the model answers while such text is
 remembered is marked the same way, so that holds after the turn that read it is forgotten.
+
+Long-term memory (the facts you ask Jarvis to keep, [ADR 0040](adr/0040-long-term-memory.md)) is found by the
+words a request shares with it, never by meaning: "what colour is my bike" does not recall "my bicycle is red".
+Say the fact in the words you will ask with, or give it topics (`memory_save`'s `topics`) in those words. A
+language written without spaces between words (Japanese, Chinese, Thai) keeps a whole run of text as one word,
+so a shorter question in it recalls nothing. No setting changes this: Jarvis has no embedding model.
 
 ## Voice and chat: which settings are each channel's own
 

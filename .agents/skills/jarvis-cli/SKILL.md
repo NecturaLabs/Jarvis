@@ -72,7 +72,7 @@ checks are hidden from the view and can still be read with `journalctl`.
 - Write check, note and closing lines with `jarvis.cliout` (`check`, `note`, `summary`), never with
   hand-made padding or escape codes, so both formats stay in step.
 - A command whose answer an agent acts on gets its own keys: add a function to `AGENT_FIELDS` in
-  `src/jarvis/cli.py` returning them, and keep existing keys stable (add, never rename). A new
+  `src/jarvis/cli/entry.py` returning them, and keep existing keys stable (add, never rename). A new
   interactive command goes in `INTERACTIVE`.
 - Test both formats in `tests/test_cli_agent.py` (agent keys, one line) and `tests/test_cli.py` (the
   lines people read); `tests/test_cliout.py` covers the module itself.

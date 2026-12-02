@@ -174,6 +174,16 @@ searched memory is part of the request the model reads, so it goes where the mod
 - **Unmeasured:** how often the local model saves a fact unasked, fills `topics`, or picks `replaces` when shown
   a close memory; recall on real use (the audit log's `memory_recall` events count it).
 
+## Amendment (2026-12-02): the folder and the opened file are checked at every call
+
+The risk under Consequences is closed. At every call, a read included, the memory file's folder is checked
+before the file: one widened since it was made is narrowed to 0700 again, and one of another user's is not
+used. After SQLite opens the file to read its header (`trusted_schema` off first, nothing else before it),
+the process must hold at least one descriptor on that name as the kernel spells it (the folder's links and
+dots resolved, through `/proc/self/fd`), and each must be the file that was checked, by device and inode. So a
+file put in its place between the check and the open is refused before a row is read or kept; so, rarely, is
+one another process deleted in that moment.
+
 ## Related
 
 - [ADR 0037](0037-memory-across-sessions.md): the index of earlier sessions and the transcript search stay; this

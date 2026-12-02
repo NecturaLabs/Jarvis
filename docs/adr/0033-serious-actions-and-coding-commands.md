@@ -225,3 +225,22 @@ string and after `uv run` or `python` (there a word may be an argument, so a pat
 folder); an argument the shell would expand makes it unreadable, so serious. A serious command is
 refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
 a script that imports Jarvis, or a copy of the command under another name, is not read.
+
+## Amendment (2026-12-02): the command a Python runner starts is judged
+
+`uv run` runs any command in the project's environment, the system's own included, so `uv run rm -rf build`
+deleted a folder as plain `rm -rf build` does, but was not serious: uv was not read as a wrapper. `uvx`,
+`uv tool run` and `pipx run` do the same when handed a package to lend its environment (`uvx --from pip
+uname -s` runs the PC's own `uname`). Now the words after `uvx`, and after the first `run` of `uv` or `pipx`
+whatever stands before it (so an option's value, `uv --directory build run`, cannot hide it), are read for
+the command they start. A word right after an option written without `=` may be its value or already the
+command, so it is judged as a command and the reading goes on; the first word that can only be the command is
+judged with its arguments, and those are the command's own. So `uv run pytest tests/*.py`, `uv run pytest
+$FILES` and `uv run pytest -k mount` stay what `pytest` with those arguments is, while
+`uv run --python-preference only-system rm -rf ~` is serious. The runners' options known to take no value
+(`_RUNNER_FLAGS`) are passed over without that doubt. An option's value may itself be spelled `run`
+(`uv --directory run run rm -rf ~`), so a later `run` is read too while it stands before the command the
+reading from the earlier one found. A word the shell changes (`$v`, `r?n`) before the first `run` of `uv` or
+`pipx`, or anywhere in a `uv` or `pipx` command without one, could be `run`, so the command is not read for
+certain and is serious: `uv pip install $PKG`, `uv add $pkg` and `pipx install *.whl` are asked about,
+the price of not telling such a word from a hidden `run`.

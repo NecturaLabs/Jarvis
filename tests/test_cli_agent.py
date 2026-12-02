@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis import cli, cliout, config
+from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import main
+from jarvis.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -15,8 +17,8 @@ if TYPE_CHECKING:
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test starts as a person would
 def _human_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(cliout.AGENT_ENV, raising=False)
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
-    monkeypatch.setattr(cli, "_user_memlock_limit", lambda: "")
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "")
     config.save(config.Config())
 
 

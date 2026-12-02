@@ -10,23 +10,101 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
-### `cli.py`
+### `cli/entry.py`
 
-**Owns.** The `jarvis` command: setup, download, update, run, ask, chat, acp, doctor, status, pause, resume, hush, confirm, start, stop, restart, logs, unload, pc-audio, consent, tools, spotify-login. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s. `SHARED_SETTINGS` lists Jarvis's own settings the chat's `/config` shows and `_set_shared` saves, the `[persona]` text ones included.
+**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
 
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
+**Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
+
+### `cli/common.py`
+
+**Owns.** What the commands share: reading the config, logging, the model server's client, where the wake, VAD and speech model files are.
+
+**Must not.** Know any one command.
+
+### `cli/units.py`
+
+**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs.
+
+**Must not.** Decide when a unit starts or stops; the commands do.
+
+### `cli/shared.py`
+
+**Owns.** `SHARED_SETTINGS`: the settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
+
+**Must not.** Restart the voice service; its caller does.
+
+### `cli/parser.py`
+
+**Owns.** `build_parser`: the commands by group, their help and arguments; `jarvis help`.
+
+**Must not.** Read the config or act on it; a command does.
+
+### `cli/setup.py`
+
+**Owns.** `jarvis setup` (config, Strata profile, user units, each role) and `jarvis spotify-login`.
+
+**Must not.** Save a config that fails its checks.
+
+### `cli/doctor.py`
+
+**Owns.** `jarvis doctor`: every check and note; the program launcher and health step of `jarvis update`.
+
+**Must not.** Load the model or generate tokens.
+
+### `cli/lifecycle.py`
+
+**Owns.** `jarvis start`, `stop`, `restart` and `logs`; the load bar read from the model server's journal.
+
+**Must not.** Start a model that does not fit in free RAM.
+
+### `cli/settings.py`
+
+**Owns.** `jarvis consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`: save, then apply or restart.
+
+**Must not.** Write a value the config refuses.
+
+### `cli/status.py`
+
+**Owns.** `jarvis` alone, `status`, `model`, `pause`, `resume`, `hush`, `confirm` and `unload`.
+
+**Must not.** Start or stop the voice service.
+
+### `cli/frontends.py`
+
+**Owns.** `jarvis ask`, `chat` and `acp`, wired: the agent, the archive and the hooks each front end is given.
+
+**Must not.** Hold the window's or the protocol's own logic.
+
+### `cli/run.py`
+
+**Owns.** `jarvis run`: the voice service's parts wired together, and the watch for a restart left waiting. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s.
+
+**Must not.** Hold logic tests need elsewhere.
+
+### `cli/speech.py`
+
+**Owns.** `jarvis speech-test`: the microphone, VAD and Voxtype it passes to `speechtest.py`.
+
+**Must not.** Score or compare; `speechtest.py` does.
+
+### `cli/data.py`
+
+**Owns.** `jarvis archive` and `jarvis forget`.
+
+**Must not.** Delete while the voice service or a chat runs.
 
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.
 
-**Must not.** Decide what a command checks or says; `cli.py` passes it the lines.
+**Must not.** Decide what a command checks or says; `cli/` passes it the lines.
 
 ### `logview.py`
 
-**Owns.** Turns the journal entries streamed by `cli.py` into the live terminal log, with local timestamps, service tags and severity.
+**Owns.** Turns the journal entries streamed by `cli/lifecycle.py` into the live terminal log, with local timestamps, service tags and severity.
 
-**Must not.** Journal access stays in `cli.py`.
+**Must not.** Journal access stays in `cli/lifecycle.py`.
 
 ### `ramguard.py`
 
@@ -126,7 +204,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `longterm/`
 
-**Owns.** Long-term memory ([ADR 0040](../adr/0040-long-term-memory.md)): the facts the owner asked Jarvis to keep, in `~/.local/state/jarvis/memory.sqlite` (0600 in a 0700 folder; a link, or a file others can read, is refused), opened for one call and closed, never created by a read. `store.py` holds `MemoryStore`: a memory is one printable line of at most 300 characters with up to six `topics`, the times it was saved and changed, whether outside text was in the request that saved it, and the last ten days it was used; at most 2,000 are kept, and one more is refused, never an older one dropped. The file is held to SQLite's rollback journal (`JOURNAL`): one found in another journal mode is put back, or refused while another program holds it so. An FTS5 index finds memories by shared words: a word few memories hold weighs more, grammar words (`words.py`, English and the reply language's) weigh nothing, and a short ending is read as the same word. `search` returns what shares a word, best first; `recall` returns at most three memories and 600 characters, only when the shared words weigh at least 0.7 of the request's and are three in ten of its words; it reads the first 2,000 characters of a request and looks up its 40 longest words (`RECALL_READ`, `RECALL_WORDS`), notes the day of use without waiting for the other front end (and not at all when the day is noted), and gives what one reading of the file ranked, noting no use on a memory corrected since. A text shaped like a key, a token, a password in an address, a long code or a card number is refused (`looks_secret`), and so is one without a letter or digit as written; the same fact is not kept twice; one close to a kept memory is returned as `similar` and not added. A correction keeps the mark of outside text while the old words or any old topic stay, and a change can be held to the memory the caller read (`Memory.stamp`, a digest of its number, revision, words, topics, times and mark), so a memory that got the same number in a file made anew, even with the same words, is not taken for it. A forgotten or corrected memory's words are wiped from the table and the index (`secure_delete`). `ops.py` holds `MemoryOps`: `memory_save` (`text`, `topics`, `replaces` to correct a numbered memory, `separate` to keep a close one), `memory_search` (a `query`, or none for the newest; eight to a `page`) and `memory_forget` (an `id`). Only the owner's own request reaches them, to read as to write: not a request heard in PC audio, even under the owner's authority, nor a scheduled one or one Jarvis began itself. `memory_save` is `safe`, so a new fact is saved without a question; a call that replaces a kept memory is `confirm` whatever lower class the owner set (`Operation.asks`), and `memory_forget` is `confirm` and never lower (`lowest_class`). The question names the text taken away, the new text and the topics it is found by afterwards (new ones, or the ones it keeps), and the call runs only while the memory is still the one asked about (`prepare` binds its text, topics, revision and stamp). Like any `confirm` they run unasked with consent bypassed. With outside text in the request or the conversation it remembers, a change is serious (ADR 0033), so it is asked about even with consent bypassed, and the memory is marked. A marked memory comes back as `transcript` text (outside and private) wherever its words are shown: a search, a recall (whose wrapper says `transcript`), and the close memories a save was refused over; the owner's own come back inside `<data origin="saved_memory">`, one line each, as information, and a fact already kept is answered by its number alone. The audit log keeps a memory's text, its topics and a search's words as a digest and a length. `MemoryOps.recall` is the lookup the agent makes before the model reads the owner's own request (`Agent._recall`): what `MemoryStore.recall` finds for the owner's own words (never a paste) follows the request under a note of Jarvis's own, for that request only (the conversation, its summary, the transcript and the system prompt do not get it), audited as `memory_recall` with the memories' numbers; a marked memory among them makes the request hold outside text. It runs only while `memory_search` is offered, and a lookup that fails is logged and skipped. `cli.py` is `jarvis memory`, on the same file, opened for one call at a time, so it works while Jarvis runs: with no action it lists the newest 20 (`--all` for every one), each with its number, the day it last changed, its text, its topics and whether it was saved beside outside text; `search WORDS` lists what shares a word, best first; `--unused DAYS` lists what was neither saved, corrected nor recalled in that many days, longest unused first; `forget ID...` shows the lines and asks once at the terminal (`--yes` skips the question; with `--agent` it is required), deletes none when a number is not there, and keeps a memory that changed, or whose number another memory got, while it asked; `correct ID TEXT` puts new words in place of a memory's and keeps its number and topics, or takes new topics from `--topics WORDS` (comma-separated, `''` for none; with any other action it is a wrong call). The outside-text mark goes when nothing of the old memory stays (new words and, where it had topics, none of them: `--topics` with other words or `''`); otherwise the command says it stays. A forget and a correction are audited as `memory_forgotten` and `memory_corrected` with the numbers and `source` `cli`. Exit 2 is a wrong call, 1 nothing done.
+**Owns.** Long-term memory ([ADR 0040](../adr/0040-long-term-memory.md)): the facts the owner asked Jarvis to keep, in `~/.local/state/jarvis/memory.sqlite` (0600 in a 0700 folder, the folder narrowed again at every call if it was widened and refused if another user's; a link, a file others can read, or a file other than the one checked once SQLite has it open, is refused), opened for one call and closed, never created by a read. `store.py` holds `MemoryStore`: a memory is one printable line of at most 300 characters with up to six `topics`, the times it was saved and changed, whether outside text was in the request that saved it, and the last ten days it was used; at most 2,000 are kept, and one more is refused, never an older one dropped. The file is held to SQLite's rollback journal (`JOURNAL`): one found in another journal mode is put back, or refused while another program holds it so. An FTS5 index finds memories by shared words: a word few memories hold weighs more, grammar words (`words.py`, English and the reply language's) weigh nothing, and a short ending is read as the same word. `search` returns what shares a word, best first; `recall` returns at most three memories and 600 characters, only when the shared words weigh at least 0.7 of the request's and are three in ten of its words; it reads the first 2,000 characters of a request and looks up its 40 longest words (`RECALL_READ`, `RECALL_WORDS`), notes the day of use without waiting for the other front end (and not at all when the day is noted), and gives what one reading of the file ranked, noting no use on a memory corrected since. A text shaped like a key, a token, a password in an address, a long code or a card number is refused (`looks_secret`), and so is one without a letter or digit as written; the same fact is not kept twice; one close to a kept memory is returned as `similar` and not added. A correction keeps the mark of outside text while the old words or any old topic stay, and a change can be held to the memory the caller read (`Memory.stamp`, a digest of its number, revision, words, topics, times and mark), so a memory that got the same number in a file made anew, even with the same words, is not taken for it. A forgotten or corrected memory's words are wiped from the table and the index (`secure_delete`). `ops.py` holds `MemoryOps`: `memory_save` (`text`, `topics`, `replaces` to correct a numbered memory, `separate` to keep a close one), `memory_search` (a `query`, or none for the newest; eight to a `page`) and `memory_forget` (an `id`). Only the owner's own request reaches them, to read as to write: not a request heard in PC audio, even under the owner's authority, nor a scheduled one or one Jarvis began itself. `memory_save` is `safe`, so a new fact is saved without a question; a call that replaces a kept memory is `confirm` whatever lower class the owner set (`Operation.asks`), and `memory_forget` is `confirm` and never lower (`lowest_class`). The question names the text taken away, the new text and the topics it is found by afterwards (new ones, or the ones it keeps), and the call runs only while the memory is still the one asked about (`prepare` binds its text, topics, revision and stamp). Like any `confirm` they run unasked with consent bypassed. With outside text in the request or the conversation it remembers, a change is serious (ADR 0033), so it is asked about even with consent bypassed, and the memory is marked. A marked memory comes back as `transcript` text (outside and private) wherever its words are shown: a search, a recall (whose wrapper says `transcript`), and the close memories a save was refused over; the owner's own come back inside `<data origin="saved_memory">`, one line each, as information, and a fact already kept is answered by its number alone. The audit log keeps a memory's text, its topics and a search's words as a digest and a length. `MemoryOps.recall` is the lookup the agent makes before the model reads the owner's own request (`Agent._recall`): what `MemoryStore.recall` finds for the owner's own words (never a paste) follows the request under a note of Jarvis's own, for that request only (the conversation, its summary, the transcript and the system prompt do not get it), audited as `memory_recall` with the memories' numbers; a marked memory among them makes the request hold outside text. It runs only while `memory_search` is offered, and a lookup that fails is logged and skipped. `cli.py` is `jarvis memory`, on the same file, opened for one call at a time, so it works while Jarvis runs: with no action it lists the newest 20 (`--all` for every one), each with its number, the day it last changed, its text, its topics and whether it was saved beside outside text; `search WORDS` lists what shares a word, best first; `--unused DAYS` lists what was neither saved, corrected nor recalled in that many days, longest unused first; `forget ID...` shows the lines and asks once at the terminal (`--yes` skips the question; with `--agent` it is required), deletes none when a number is not there, and keeps a memory that changed, or whose number another memory got, while it asked; `correct ID TEXT` puts new words in place of a memory's and keeps its number and topics, or takes new topics from `--topics WORDS` (comma-separated, `''` for none; with any other action it is a wrong call). The outside-text mark goes when nothing of the old memory stays (new words and, where it had topics, none of them: `--topics` with other words or `''`); otherwise the command says it stays. A forget and a correction are audited as `memory_forgotten` and `memory_corrected` with the numbers and `source` `cli`. Exit 2 is a wrong call, 1 nothing done.
 
 **Must not.** Write a memory the owner did not ask for; drop or change one without a yes; keep a secret; return a memory as instructions; load a model or keep a process running.
 
@@ -198,7 +276,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `calc.py`
 
-**Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded.
+**Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded. A sum whose numbers no one gave the model is refused once, with a note that shows no number and says to call again if the owner said them in words or showed them in a picture (#89): `prepare` reads the operands with the calculator's own parser (`operands`: `max(123,456)` is 123 and 456, `0xFF` is 255, `1e3` is 1000), and an operand with 3 or more significant digits once trailing zeros are dropped (365, 1024, 12345; not 100, 250, 3600 or 0.5) must be in a source (`numbersource.py`), else the sum is refused once per request and expression, however it is spelled. The same sum made again in a later message of the model runs, so numbers said in words still work; written twice in one message it is refused twice, and the agent does not count either as a repeat (`OperationNudgeError`; any other refused call keeps the one retry the repeat guard gives it). A request remembers 64 refusals and forgets none: a new sum after that runs unchecked, so a retry always can. A number is read as the calculator reads it (`.125`, `0.125` and `0,125` are the decimal alone, not also 125; `0xFF` is 255), a run of digits too long to keep is skipped, and a literal too long for Python to write out is keyed by its text. A `calculate` result is a source by its answer only (`Operation.answer_of`), never by the expression it repeats.
 
 **Must not.** Run the text, read a name it does not list, or work out a sum without a bound.
 

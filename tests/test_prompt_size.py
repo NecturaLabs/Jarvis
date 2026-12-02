@@ -25,12 +25,14 @@ if TYPE_CHECKING:
 # for long-term memory (ADR 0040), which the owner asked for: `memory_save`, `memory_search`
 # and `memory_forget` are core tools, 585 tokens together after their descriptions were cut,
 # measured 17,408, and 17,413 with the singing change that landed beside it (its tool
-# description grew by 5), still under the same rounding. Every
+# description grew by 5), still under the same rounding; and to 17,500 for `sing`'s `lyrics`
+# and `song` arguments, which hold a song to its own words and to a look-up (measured 17,485
+# on 2026-12-02; the owner asked for real lyrics and melodies). Every
 # request reads this whole text again whenever the model server's cache misses (5 to 8 s,
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded
 # up) here, and say in the commit why the prompt must grow.
-VOICE_FIRST_CALL_CEILING = 17_450
+VOICE_FIRST_CALL_CEILING = 17_550  # 17,531: the rule to say only what was seen (owner, 2026-12-02)
 
 
 @pytest.fixture(scope="module")

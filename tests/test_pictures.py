@@ -1,6 +1,7 @@
 """Pictures for the model: only real pictures in a few formats, shrunk, re-encoded and named."""
 
 import base64
+import contextlib
 import io
 import os
 import struct
@@ -75,6 +76,15 @@ def test_bytes_that_are_not_a_picture_are_refused() -> None:
 def test_a_broken_picture_is_refused() -> None:
     with pytest.raises(PictureError, match="broken"):
         prepare(_png(200, 200)[:80], "cut.png")
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "BMP", "WEBP"])
+def test_a_picture_cut_short_anywhere_raises_nothing_but_a_picture_error(fmt: str) -> None:
+    whole = _encoded(Image.new("RGB", (40, 30), "red"), fmt)
+
+    for length in range(1, len(whole)):  # Pillow raises a bare OSError at open for some
+        with contextlib.suppress(PictureError):  # a PNG cut after its pixels still reads
+            prepare(whole[:length], f"cut.{fmt.lower()}")
 
 
 def test_a_format_outside_the_list_is_refused() -> None:

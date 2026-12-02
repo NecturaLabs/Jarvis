@@ -22,6 +22,7 @@ from jarvis.sing.score import (
     note_name,
     parse,
     pitch,
+    spelled,
 )
 
 
@@ -308,3 +309,83 @@ def test_the_notes_that_fit_one_song_end_on_a_whole_word_within_the_longest_song
 
 def test_a_song_that_fits_is_all_of_it_even_with_its_last_word_left_open() -> None:
     assert fitting(rows("sun- C4 1, shine E4 1, mor- G4 1"), 60) == 3
+
+
+def _pitched(count: int) -> list[dict[str, Any]]:
+    steps = ["C4", "C4", "G4", "G4", "A4", "A4", "G4", "F4", "F4", "E4", "E4", "D4", "D4", "C4"]
+    return [{"pitch": steps[n % len(steps)], "beats": 1} for n in range(count)]
+
+
+@pytest.mark.parametrize(
+    "lyrics", ["Twin-kle twin-kle lit-tle star", "Twinkle, twinkle little star!"]
+)
+def test_the_words_of_a_song_are_laid_on_its_notes_a_syllable_a_note(lyrics: str) -> None:
+    notes, left = spelled(_pitched(7), lyrics)
+
+    assert left == 0
+    score = parse(notes)
+    assert score.words == ("Twinkle", "twinkle", "little", "star")
+    assert [n.word for n in score.notes] == [0, 0, 1, 1, 2, 2, 3]
+    assert [n.kind for n in score.notes] == [Kind.SYLLABLE] * 7
+
+
+@pytest.mark.parametrize(
+    ("word", "count"),
+    [("star", 1), ("you", 1), ("are", 1), ("like", 1), ("above", 2), ("wonder", 2), ("little", 2),
+     ("while", 1), ("walked", 1), ("wanted", 2), ("banana", 3), ("sky", 1), ("the", 1),
+     ("di-a-mond", 3), ("rhythm", 1), ("I'm", 1)],
+)  # fmt: skip
+def test_a_word_takes_as_many_notes_as_it_has_syllables(word: str, count: int) -> None:
+    notes, _ = spelled(_pitched(count + 1), f"{word} la")
+
+    score = parse(notes)
+    assert [n.word for n in score.notes] == [0] * count + [1]
+
+
+def test_rests_and_holds_take_no_word_and_keep_their_place() -> None:
+    notes = [*_pitched(2), {"pitch": "rest", "beats": 1}, *_pitched(1),
+             {"syllable": "~", "pitch": "E4", "beats": 1}]  # fmt: skip
+
+    laid, left = spelled(notes, "lit-tle star")
+
+    assert left == 0
+    score = parse(laid)
+    assert [n.kind for n in score.notes] == [
+        Kind.SYLLABLE, Kind.SYLLABLE, Kind.REST, Kind.SYLLABLE, Kind.HOLD
+    ]  # fmt: skip
+    assert score.words == ("little", "star")
+
+
+def test_notes_past_the_last_word_hold_it_and_words_past_the_last_note_are_counted() -> None:
+    more_notes, left = spelled(_pitched(4), "lit-tle star")
+    assert left == 0
+    assert [n.kind for n in parse(more_notes).notes][-2:] == [Kind.SYLLABLE, Kind.HOLD]
+
+    more_words, left = spelled(_pitched(3), "little star how I wonder")
+    assert left == 2  # every word on one note, and still two words too many
+    assert parse(more_words).words == ("little", "star", "how")
+
+
+def test_with_a_few_notes_too_few_every_word_is_still_sung_the_last_long_ones_on_fewer() -> None:
+    notes, left = spelled(_pitched(4), "little banana")
+
+    assert left == 0
+    score = parse(notes)
+    assert score.words == ("little", "banana")
+    assert [n.word for n in score.notes] == [0, 0, 1, 1]
+
+    # One note short over a line: no word is dropped, and the first words keep their notes.
+    line, left = spelled(_pitched(6), "Twin-kle twin-kle lit-tle star")
+    assert left == 0
+    assert [n.word for n in parse(line).notes] == [0, 0, 1, 1, 2, 3]
+
+
+def test_words_laid_on_notes_replace_what_the_notes_said_and_are_checked_like_any() -> None:
+    said = [{"syllable": "la", "pitch": "C4", "beats": 1}] * 2
+
+    notes, _ = spelled(said, "lit-tle")
+    assert parse(notes).words == ("little",)
+
+    notes, _ = spelled(said, "4 you")
+    with pytest.raises(ScoreError, match="write numbers as words"):
+        parse(notes)

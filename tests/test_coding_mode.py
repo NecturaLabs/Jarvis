@@ -25,7 +25,13 @@ from jarvis.app import (
     unknown_overrides,
 )
 from jarvis.audit import AuditLog
+from jarvis.cli import doctor as cli_doctor
+from jarvis.cli import frontends as cli_frontends
+from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
+from jarvis.cli import shared as cli_shared
+from jarvis.cli import status as cli_status
+from jarvis.cli import units as cli_units
 from jarvis.config import Config
 from jarvis.model import TODAY
 from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
@@ -44,7 +50,7 @@ if TYPE_CHECKING:
     from jarvis.model import Delta, Thinking
 
 HOOKS = Hooks(confirm=lambda _question: True)
-_coding_checks = cli._coding_checks  # pyright: ignore[reportPrivateUsage] - the doctor's checks for coding mode
+_coding_checks = cli_doctor._coding_checks  # pyright: ignore[reportPrivateUsage] - the doctor's checks for coding mode
 
 
 def _call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -626,9 +632,11 @@ def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...
     def unit_state(_unit: str) -> str:
         return state
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
-    monkeypatch.setattr(cli, "voice_busy", lambda: False)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
+    monkeypatch.setattr(cli_status, "unit_state", unit_state)
+    monkeypatch.setattr(cli_units, "unit_state", unit_state)
+    monkeypatch.setattr(cli_status, "voice_busy", lambda: False)
     return ran
 
 
@@ -700,7 +708,7 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli_status, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 
@@ -731,7 +739,7 @@ def test_the_switch_line_says_only_what_the_server_reported(
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli_status, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 
@@ -760,7 +768,7 @@ def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Con
     assert main(["model", "coding"]) == 0
     services.strata_profile_file().unlink()
 
-    cli._refresh_strata()  # pyright: ignore[reportPrivateUsage] - what `jarvis restart` runs first
+    cli_lifecycle._refresh_strata()  # pyright: ignore[reportPrivateUsage] - what `jarvis restart` runs first
 
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     assert (
@@ -786,9 +794,9 @@ def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
 def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> None:
     config.save(Config.model_validate({"coding": {"context": 32768, "chat": {"max_steps": 9}}}))
 
-    cli._set_shared("coding.voice.auto", True)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("coding.chat.auto", False)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("coding.back_after_s", 600.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_shared.set_shared("coding.voice.auto", True)
+    cli_shared.set_shared("coding.chat.auto", False)
+    cli_shared.set_shared("coding.back_after_s", 600.0)
 
     coding = config.load().coding
     assert (coding.voice.auto, coding.chat.auto, coding.back_after_s) == (True, False, 600.0)
@@ -799,7 +807,7 @@ def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> No
         ("coding.chat.auto", True, False, "chat"),
         ("coding.back_after_s", 1800.0, 600.0, "chat"),
     ]
-    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    shown = {s.key: s for s in cli_shared.shared_settings()}
     assert shown["coding.voice.auto"].value is True
     assert shown["coding.voice.auto"].risky  # asked about before it is turned on
     assert {shown[key].section for key in shown if key.startswith("coding.")} == {"Mode"}
@@ -809,9 +817,9 @@ def test_a_coding_setting_takes_only_the_values_the_chat_offers() -> None:
     config.save(Config())
 
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli._set_shared("coding.back_after_s", 5.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli_shared.set_shared("coding.back_after_s", 5.0)
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli._set_shared("coding.context", 1024)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli_shared.set_shared("coding.context", 1024)
 
 
 def _followed(made: list[str]) -> AgentModes:
@@ -853,7 +861,7 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
     followed.setup("normal")
     chat = config.ChatConfig(thinking="high", thinking_max="high")
 
-    cli._save_chat_settings(chat, followed)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat, followed)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert followed.setup("normal").limits == channel_limits(Config(chat=chat), "chat")
     assert config.load().chat.thinking == "high"
@@ -862,10 +870,10 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
 @pytest.mark.usefixtures("stopped_server")
 def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"response_format": "verbose"})
-    usual = cli._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    usual = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert main(["model", "coding"]) == 0
 
-    coding = cli._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    coding = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert "You are in coding mode" not in usual
     assert "You are in coding mode" in coding
@@ -878,7 +886,7 @@ def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config
 def test_the_chat_prompt_has_the_toolbox_when_routed(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"tools": "routed"})
 
-    prompt = cli._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    prompt = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     served = modes.effective(installed.model_copy(update={"chat": chat}), "normal")
     tools = offered_registry(served, [], "chat", coding=False, via="chat", can_switch=True)

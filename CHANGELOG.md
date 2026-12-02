@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `read_file` shows Jarvis a picture file (PNG, JPEG, WebP, GIF, BMP) without opening a window, so it can
+  describe a picture on the PC instead of guessing from a screenshot of the screen.
+- A picture's name in the note beside it is quoted on one line and cut short, so a file's name cannot
+  read as instructions; a picture cut short inside its header is refused instead of failing the request.
+- Jarvis's instructions tell it to say only what it knows or what a request's tool results, pictures and
+  messages showed, and to say plainly when it could not see or read something, never filling it in.
+
 - Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
   and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
   memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the
@@ -866,6 +873,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
   ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
   consonants on the beat, so the words trailed the rhythm.
+- `agent.max_lookups` is 5 by default, where it was 3: a song's notes often take a search and two or three
+  page reads (a page that cannot be read counts too), and at 3 the request had to answer before it could sing.
+- Asked for a real song, Jarvis looks it up before singing: `sing` names the song, and a known song with
+  nothing looked up in the request is refused once with the steps to take, instead of a tune made up on
+  the spot.
+- A song's words are no longer lost or said in pieces: the model gives the words of a part as one text beside
+  the melody (`sing`'s new `lyrics`) and Jarvis lays them on the notes itself, a syllable a note.
 - Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to
   16 verses, about five minutes), where a request used to end after one to five verses, and the model is told
   to go on to the next verse until the song ends and to sing the song's own words and notes from the page it
@@ -1385,6 +1399,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The default Strata context window is 24,576 tokens (was 8,192), about 8.1 GiB of VRAM with the default model, and the model sees up to 3,000 characters
   of each tool result (was 1,500), so a search and two page reads fit in one request. A saved
   `strata.context` keeps its value; to change it, edit it and run `jarvis setup`.
+- A log line from the command line's or the audio code names the module that wrote it (`jarvis.cli.run`,
+  `jarvis.audio.wake` and so on, shown by `jarvis logs` as `[cli.run]`, `[audio.wake]`) instead of
+  `jarvis.cli` or `jarvis.audio`: each is now a package of small modules (#95). `jarvis.cli` and
+  `jarvis.audio` stay the import paths. The chat window's log lines about the footer's readings, the
+  announcements and attached pictures likewise name `jarvis.chat.status` and `jarvis.chat.prompt` instead of
+  `jarvis.chat.app`: `ChatApp` now stands on a chain of layer classes, one module each (#95).
 
 ### Fixed
 
@@ -1394,6 +1414,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   but came within 10 s of PC audio is still asked about with consent bypassed. The `request` audit event says
   which (`pc_overlap`, `pc_wake_gap_s`, `pc_echo`). The 10 s are only compared, never transcribed or written
   (#86).
+- A command started with `uv run`, `uvx`, `uv tool run` or `pipx run` is judged as the command itself, so
+  `uv run rm -rf build` is serious like `rm -rf build`
+  ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md)).
+- Long-term memory checks its folder at every call, making it private again if it was widened, and refuses a
+  memory file replaced between its check and SQLite's open ([ADR 0040](docs/adr/0040-long-term-memory.md)).
+- The configuration guide says long-term memory is recalled by shared words only, and what that means for
+  languages written without spaces.
+- `calculate` no longer runs a sum on numbers the model made up: after a request for the time it worked out a
+  product of two numbers nobody had said (#89). A number with 3 or more significant digits (365, 1024, 12345;
+  not 100, 250, 3600 or 0.5) must be in your words of the request, in text you pasted or attached, in a result
+  the model read before the call, or in the conversation Jarvis remembers, in any common spelling (`12,345`,
+  `12 345`, `12'345`, `1.2345e4`, `0xFF`, `1_234`); if none is, the call is refused once with a note, and the same call
+  made again in a later message runs, so numbers you said in words, or showed in a picture, still work. A number
+  the model wrote itself, in a call, an error or the answer line of an earlier sum, is never a source. It is a
+  nudge, not a boundary: after 64 refusals in one request a new sum runs unchecked, and a number cut from a
+  result before the model read it, or a failed result wrapped as outside text, can still count as a source.
 - Forgetting the conversation in the chat or by voice now also drops what the other one's tools kept from
   it: the addresses and result numbers its searches returned can no longer be read afterwards. The same
   holds when one of them resumes an older conversation (#104).

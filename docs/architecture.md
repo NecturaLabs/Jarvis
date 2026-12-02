@@ -15,7 +15,7 @@ Reddit and a headless browser (`web/`).
 ```text
  jarvis.service (jarvis run)                          jarvis-strata.service
  ┌──────────────────────────────────────────┐        ┌──────────────────────┐
- │ audio.py  pw-record ─▶ wake ─▶ VAD       │        │ strata serve         │
+ │ audio/    pw-record ─▶ wake ─▶ VAD       │        │ strata serve         │
  │ voice.py  VoiceLoop (main thread)        │  HTTP  │ 127.0.0.1, API key,  │
  │    │  voxtype transcribe (child process) │ ─────▶ │ lazy load, idle      │
  │    ▼                                     │ 127.0.0.1  unload            │
@@ -30,7 +30,7 @@ Reddit and a headless browser (`web/`).
  │         agent-browser, headless Chrome    │
  │           └─▶ web/proxy.py on loopback ───┼──────▶ public web pages only
  │    audit.py ─▶ audit.jsonl               │
- │ audio.py  Speaker ─▶ pw-play             │
+ │ audio/    Speaker ─▶ pw-play             │
  └──────────────────────────────────────────┘
 ```
 
@@ -52,7 +52,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, confirm, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
-| `audio.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
+| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py` | `WakeClips`: microphone wakes kept with how they ended, off by default (ADR 0038). | Read the PC-audio stream; hold up the voice loop. |
@@ -89,6 +89,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `confirmkey.py` | `ConfirmKey`: one `strong` action waiting for the key, bound to its hash. | Carry a press to another action; allow on timeout. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
+| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap (the refusal memory aside); count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
@@ -139,7 +140,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli.py` | The `jarvis` command and the voice service's wiring. | Hold logic tests need elsewhere. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py` | The `jarvis` command and the voice service's wiring, one module per group of commands; `jarvis.cli` re-exports them. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
@@ -187,7 +188,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py` | The Textual window for `jarvis chat`. | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py` | The Textual window for `jarvis chat`, a chain of layer classes from `base` up to `ChatApp`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept chat conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |

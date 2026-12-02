@@ -18,12 +18,23 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import wording
 from jarvis.config import FormatConfig
-from jarvis.operations import Operation, Result
+from jarvis.operations import (
+    Operation,
+    OperationNudgeError,
+    Result,
+    current_request,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 MAX_CHARS = 300  # a spoken sum is far shorter
+# No digits in it: a refusal that repeated a number would be read as its source.
+UNSOURCED = (
+    "the numbers in that sum are not in what the owner said or wrote, in a tool result or earlier"
+    " in the conversation. If the owner said them in words or showed them in a picture, make the"
+    " same call again; if not, don't work out numbers you made up"
+)
 MAX_NODES = 200  # numbers, signs and calls in one expression
 MAX_DEPTH = 30  # brackets inside brackets
 MAX_BITS = 100_000  # the size of an exact number (about 30,000 digits)
@@ -454,6 +465,20 @@ def _parse(expression: str) -> ast.expr:
     return tree.body
 
 
+def operands(tree: ast.expr) -> list[Fraction]:
+    """Return the numbers written in a parsed expression, as the calculator reads them.
+
+    `0xFF` is 255 and `1e3` is 1000; the digits of `max(123,456)` are 123 and 456.
+    """
+    return [
+        Fraction(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and type(node.value) is not bool
+        and isinstance(node.value, (int, Fraction))
+    ]
+
+
 def _shown(value: Number) -> str:
     """Return the answer as people write it: whole, or to ten significant digits."""
     if isinstance(value, Fraction):
@@ -520,13 +545,37 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             return Result(wording.line(wording.FAILED, reason, step), ok=False)
         return Result(f"{expression} = {_grouped(value, separator)}")
 
+    def prepare(args: dict[str, Any]) -> dict[str, Any]:
+        """Refuse once a sum whose numbers no one gave the model: it made them up (#89).
+
+        Only a nudge, so a sum that cannot be read is left to fail on its own, as it would.
+
+        Raises:
+            OperationNudgeError: a number with 3 or more significant digits is in no source,
+                and this sum was not refused in an earlier message of the model.
+        """
+        request = current_request()
+        if request is None:
+            return args
+        try:
+            tree = _parse(str(args["expression"]).strip())
+        except CalcError, RecursionError, ValueError:
+            return args
+        try:
+            key = ast.dump(tree)
+        except ValueError:  # a number too long for Python to write out: its text will do
+            key = "".join(str(args["expression"]).split())  # whatever the spacing
+        if request.unsourced(operands(tree)) and request.refuse_once(f"calculate:{key}"):
+            raise OperationNudgeError(UNSOURCED)
+        return args
+
     return [
         Operation(
             "calculate",
-            "Work out arithmetic exactly, instead of your own sums. Write the owner's words as an"
-            " expression, numbers without commas: 48 * 31; 30 / 120 * 100 for a percentage;"
-            " 15% * 80; 100 * (1 - 20%) for 20 percent off. n% is a percentage; use mod for the"
-            " remainder (7 mod 3). Has // ** ! mod sqrt"
+            "Exact arithmetic, only for a sum the owner asked for or on numbers a tool returned;"
+            " never numbers you made up. Write it as an expression, numbers without commas:"
+            " 48 * 31; 30 / 120 * 100 for a percentage; 15% * 80; 100 * (1 - 20%) for 20 percent"
+            " off. n% is a percentage; use mod for the remainder. Has // ** ! mod sqrt"
             " round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",
             {
                 "type": "object",
@@ -538,6 +587,8 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             },
             calculate,
             side_effect=False,
+            prepare=prepare,
+            answer_of=lambda text: text.rpartition(" = ")[2],
             spoken_summary=lambda args: f"work out {args.get('expression', 'that')}",
         )
     ]

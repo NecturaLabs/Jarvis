@@ -56,6 +56,8 @@ from jarvis.operations import (
     inert_chars,
 )
 from jarvis.pc.workspace import folder_problem, workspace_path, workspace_problem
+from jarvis.pictures import MAX_FILE_BYTES, PictureError, prepare
+from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
@@ -820,6 +822,49 @@ class _Search:
             raise _StopError("time")
 
 
+FILE_PICTURE = "the picture file you read"
+_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
+
+
+def _picture_like(path: Path, data: bytes) -> bool:
+    """Whether a file is meant as a picture: by its name, or by how its bytes begin."""
+    return (
+        path.suffix.lower() in PICTURE_SUFFIXES
+        or data.startswith(_PICTURE_STARTS)
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+    )
+
+
+def _picture(path: Path, shown: str, data: bytes, info: os.stat_result) -> Result | None:
+    """Return a picture file for the model to see, shrunk as a screenshot is; no window opens.
+
+    What it shows was made by anyone: it comes as a file's content (`Origin.FILE`), and the
+    agent shows it as outside data (`Agent._show_looks`). A file named or begun like a picture
+    whose bytes are text ("BMI log", a `notes.gif` of words) is not one: None, read it as text.
+
+    Raises:
+        FileRefusalError: it is too large, or not a picture Jarvis can read.
+    """
+    text = b"\x00" not in data[:BINARY_PROBE]  # every picture format's header holds a zero byte
+    if info.st_size > MAX_FILE_BYTES:
+        if text:
+            return None
+        msg = f"{shown} is a picture too large to look at ({_size(info.st_size)})."
+        raise FileRefusalError(msg)
+    try:
+        look = prepare(data, FILE_PICTURE)  # the file's own name is anyone's: only in `said`
+    except PictureError as exc:
+        if text:
+            return None
+        msg = f"{shown} could not be read as a picture: {exc}"
+        raise FileRefusalError(msg) from exc
+    said = (
+        f"Picture {path.name} ({_size(info.st_size)}, {look.width} by {look.height} as you see"
+        f" it, changed {_when(info.st_mtime)})."
+    )
+    return Result(said, Origin.FILE, look=look)
+
+
 class FileOps:
     """`list_dir`, `read_file`, `search_files` and `write_file` within a `Boundary`.
 
@@ -864,6 +909,11 @@ class FileOps:
         fd, info = _open_regular(path, shown, single=path.is_relative_to(self._boundary.home))
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_READ_BYTES)
+            if _picture_like(path, data):
+                whole = data + handle.read(MAX_FILE_BYTES - len(data))
+                picture = _picture(path, shown, whole, info)
+                if picture is not None:
+                    return picture
         if b"\x00" in data[:BINARY_PROBE]:
             msg = f"{shown} is not text ({_size(info.st_size)}), so it cannot be shown."
             raise FileRefusalError(msg)
@@ -1640,7 +1690,7 @@ class FileOps:
             ),
             Operation(
                 "read_file",
-                "Read a text file on the owner's PC, in parts if long.",
+                "Read a text file in parts, or see a picture file.",
                 {
                     "type": "object",
                     "properties": {

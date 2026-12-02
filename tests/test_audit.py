@@ -557,7 +557,7 @@ SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "jarvis"
 NO_PRIVACY = {
     ("update.py", "_logged"): ("update.py",),
     ("ramguard.py", "refusal"): ("ramguard.py",),
-    ("cli.py", "_back_when_idle"): ("strataguard.py",),
+    ("run.py", "_back_when_idle"): ("strataguard.py",),
 }
 
 

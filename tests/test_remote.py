@@ -17,6 +17,12 @@ import pytest
 from strata_fixture import engine_run_config, install_engine
 
 from jarvis import app, audio, cli, config, modes, paths, services
+from jarvis.cli import common as cli_common
+from jarvis.cli import doctor as cli_doctor
+from jarvis.cli import lifecycle as cli_lifecycle
+from jarvis.cli import setup as cli_setup
+from jarvis.cli import status as cli_status
+from jarvis.cli import units as cli_units
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
 
@@ -35,8 +41,14 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def systemctl(*_args: str) -> int:
         return 0
 
-    monkeypatch.setattr(cli, "_unit_state", running)
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli_doctor, "unit_state", running)
+    monkeypatch.setattr(cli_status, "unit_state", running)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", running)
+    monkeypatch.setattr(cli_setup, "unit_state", running)
+    monkeypatch.setattr(cli_units, "unit_state", running)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     return tmp_path
 
 
@@ -50,7 +62,7 @@ def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(cmd)
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(cli.subprocess, "run", run)
+    monkeypatch.setattr(cli_units.subprocess, "run", run)
     return calls
 
 
@@ -59,7 +71,9 @@ def _stub_systemctl(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> 
         calls.append(["systemctl", "--user", *args])
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
 
 # The default stays all-local, byte for byte.
@@ -424,7 +438,8 @@ def test_remote_lifecycle_never_touches_local_strata(monkeypatch: pytest.MonkeyP
         calls.append(["is-active", unit])
         return "active"
 
-    monkeypatch.setattr(cli, "_unit_state", active)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", active)
+    monkeypatch.setattr(cli_units, "unit_state", active)
     root = services.unit_dir()
     root.mkdir(parents=True)
     (root / services.JARVIS_UNIT).write_text(DEV_VOICE_UNIT)
@@ -450,7 +465,7 @@ def _fake_strata(
         return replace(real(cfg, key), transport=transport)
 
     monkeypatch.setattr(app, "strata_model", make)
-    monkeypatch.setattr(cli, "strata_model", make)
+    monkeypatch.setattr(cli_common, "strata_model", make)
 
 
 def test_remote_doctor_and_status_use_only_authenticated_health_checks(
@@ -803,7 +818,7 @@ def test_the_doctor_report_on_a_backend_says_when_its_strata_is_behind(
         }
         return SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
 
-    monkeypatch.setattr(cli, "launch_for_update", feed)
+    monkeypatch.setattr(cli_doctor, "launch_for_update", feed)
 
     report = cli.doctor_report(_DOCTOR_ARGS)
 
@@ -825,7 +840,7 @@ def test_the_update_health_step_writes_only_the_files_of_its_role(
         settings["run_config"] = engine_run_config(home)
     config.save(config.Config(strata=config.StrataConfig.model_validate(settings)))
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-    monkeypatch.setattr(cli, "essential_checks", _no_checks)
+    monkeypatch.setattr(cli_doctor, "essential_checks", _no_checks)
     cli.finish_update()
     assert (services.unit_dir() / services.JARVIS_UNIT).exists() is voice
     assert (services.unit_dir() / services.STRATA_UNIT).exists() is strata
