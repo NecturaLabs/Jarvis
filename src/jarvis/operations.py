@@ -362,7 +362,7 @@ class Result:
     that cannot play sound turns the result into a failure the model is told about.
     `mode` asks the agent to go on in that mode, on that mode's model (`switch_model`).
     `groups` asks the agent to offer those tool groups for the rest of the request (`use_tools`).
-    `look` is a picture the model is to see next (a screenshot just taken), when it can see
+    `look` is a picture the model is to see next (a screenshot, a picture file), when it can see
     pictures; the agent adds it to the conversation as outside data, and says in the result's
     text whether it did. `delivered` is told the result as the model got it, cut to the agent's
     cap (and wrapped, for outside text), so an operation can hold to what was really read.

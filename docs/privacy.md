@@ -179,7 +179,7 @@ Files Jarvis reads stay on the PC. Their text can go to the configured model. Wh
 command's output, is in the conversation, a search or a place lookup that could carry it out needs your yes
 first.
 
-Pictures you attach in the chat go to the configured model, shrunk; the conversation keeps only their names,
+Pictures you attach in the chat, and picture files Jarvis reads with `read_file`, go to the configured model, shrunk; the conversation keeps only their names,
 and, unless `privacy.transcripts` is off, the session transcript keeps each picture once, in its `pictures/` folder, for as long as it keeps the
 session. The clipboard is read only when you press Ctrl+V in the chat.
 
