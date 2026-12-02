@@ -1217,12 +1217,9 @@ class BoundariesConfig(_Section):
     """Per-operation class overrides set by the owner, and whether Jarvis asks before acting.
 
     `bypass_consent` (the owner's choice, off by default since schema 2; a file from before keeps
-    the old default, on) runs every action that would need a spoken yes without asking: `confirm`
-    actions, actions after outside or file text, and requests heard in PC audio. With
-    `bypass_floor` at `trifecta` (the default), a call that sends words off the PC while the
-    conversation holds both outside text and file text is still asked about. A `strong` action
-    still waits for the confirm key, except a `pc_shell` command that is not serious; a serious
-    action is always asked about (ADR 0033), and an operation set to `deny` stays refused.
+    the old default, on) asks nothing (the owner, 2026-12-02): every action that would need a
+    spoken yes or the confirm key runs, a serious one included; an operation set to `deny` stays
+    refused. `bypass_floor` is no longer read, kept only so a file that sets it still loads.
     Whatever the consent mode, at most `max_actions` side-effecting actions run in any
     `actions_window_s` seconds, counted across the voice service, the chat and `jarvis ask`
     together.

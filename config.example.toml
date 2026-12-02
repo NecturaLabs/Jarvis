@@ -322,11 +322,11 @@ keep_days = 30
 audit_text = "full"
 
 [boundaries]
-# false: ask for a yes first; true: act without asking (deny still refuses). `jarvis consent ask|bypass`.
+# false: ask for a yes first; true: never ask, serious actions and the confirm key included (deny still
+# refuses). `jarvis consent ask|bypass`.
 # A config from before schema 2 that left this out keeps true, the default it was written with.
 bypass_consent = false
-# With bypass_consent on: "trifecta" still asks before sending words off the PC while the conversation
-# holds both outside text (web, messages) and text from your files; "none" asks about nothing more.
+# No longer read (2026-12-02): with bypass_consent on nothing is asked. Kept so old files still load.
 bypass_floor = "trifecta"
 # The most side-effecting actions in any actions_window_s seconds, voice and chat together, in both modes.
 max_actions = 30

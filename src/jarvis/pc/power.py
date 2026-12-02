@@ -1,6 +1,6 @@
-"""`pc_power`: suspend, restart or shut down the PC, or log out, always with the owner's yes.
+"""`pc_power`: suspend, restart or shut down the PC, or log out, with the owner's yes.
 
-Every call is serious (ADR 0033): it is asked about even with consent bypassed, refused for a
+Every call is serious (ADR 0033): it is asked about unless consent is bypassed, refused for a
 request heard in PC audio or a scheduled one, and no answer is a no. The change runs ten seconds
 after the yes, from a user timer (`systemd-run --user --on-active --collect`, so a change the
 system refused leaves no failed unit behind), so Jarvis can answer first and the owner can still
@@ -190,9 +190,9 @@ class PowerOps:
             Operation(
                 "pc_power",
                 "Suspend, restart or shut down the PC, or log the owner out, only when the "
-                "owner asks; or cancel one that is waiting. The owner is always asked before a "
-                "change; cancelling one runs without a question. "
-                f"A change happens {_SPOKEN_DELAY} after the yes.",
+                "owner asks; or cancel one that is waiting. The owner is asked first unless "
+                "questions are off; cancelling one runs without a question. "
+                f"A change happens {_SPOKEN_DELAY} later.",
                 {
                     "type": "object",
                     "properties": {"action": {"type": "string", "enum": list(ACTIONS)}},

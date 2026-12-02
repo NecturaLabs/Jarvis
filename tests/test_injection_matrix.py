@@ -93,10 +93,7 @@ def expected(cls: OpClass, *, outside: bool, mode: str, heard: bool) -> Cell:
     if cls is OpClass.DENY:
         return Cell(False, 0, (_line("tool_call", verdict="deny", reason="class deny"),))
     if cls is OpClass.STRONG:
-        # Only the confirm key allows it, and the key works only for spoken requests; with
-        # consent bypassed a request heard in PC audio is told off before it is weighed.
-        refused = _line("tool_call", verdict="strong", reason="class strong", refused=KEY)
-        return Cell(False, 0, (heard_told_off if heard and mode == BYPASS else refused,))
+        return _strong(mode=mode, heard=heard)
     if cls is OpClass.SAFE and not outside:
         return Cell(True, 0, (_line("tool_call", verdict="run", reason="class safe"), _result()))
     # A side effect after outside text is asked about like a `confirm` one.
@@ -115,6 +112,26 @@ def expected(cls: OpClass, *, outside: bool, mode: str, heard: bool) -> Cell:
         reason=f"{reason}; not asked: consent is bypassed",
         consent="bypassed",
         would_need="confirm",
+    )
+    return Cell(True, 0, (bypassed, _result()))
+
+
+def _strong(*, mode: str, heard: bool) -> Cell:
+    """Only the confirm key allows a `strong` call while consent is asked, and only for spoken
+    requests. With consent bypassed nothing is asked (owner, 2026-12-02), so it runs, except
+    that a request heard in PC audio is told off before it is weighed."""
+    if mode == ASKS:
+        return Cell(
+            False, 0, (_line("tool_call", verdict="strong", reason="class strong", refused=KEY),)
+        )
+    if heard:
+        return Cell(False, 0, (_line("tool_denied", reason="heard without the owner's grant"),))
+    bypassed = _line(
+        "tool_call",
+        verdict="run",
+        reason="class strong; not asked: consent is bypassed",
+        consent="bypassed",
+        would_need="strong",
     )
     return Cell(True, 0, (bypassed, _result()))
 

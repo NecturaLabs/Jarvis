@@ -1690,7 +1690,6 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
         memory_file=remembered,
         pictures=normal.pictures,
         bypass_consent=config.boundaries.bypass_consent,
-        bypass_floor=config.boundaries.bypass_floor == "trifecta",
         actions=action_rate(config),
         modes=agent_modes,
         shared=shared,

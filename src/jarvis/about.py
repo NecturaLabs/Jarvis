@@ -390,8 +390,9 @@ def facts(
             f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
         ),
         (
-            f"Asking before acting: {'off' if bounds.bypass_consent else 'on'}; a strong action"
-            f" always waits for the confirm key. Owner's class overrides: {overrides}. At most"
+            f"Asking before acting: {'off' if bounds.bypass_consent else 'on'}"
+            f"{'' if bounds.bypass_consent else '; a strong action waits for the confirm key'}."
+            f" Owner's class overrides: {overrides}. At most"
             f" {bounds.max_actions} actions in {_seconds(round(bounds.actions_window_s))}."
         ),
         (

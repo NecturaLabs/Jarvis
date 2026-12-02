@@ -1136,7 +1136,8 @@ def _own_words(text: str, outside: Sequence[str]) -> str:
     return "".join(" " if pasted else piece for piece, pasted in _stretches(text, outside))
 
 
-# The owner's own data, for the bypass floor: private, and not outside text an attacker could write.
+# The owner's own data, for the question before words leave the PC while consent is asked: private,
+# and not outside text an attacker could write.
 # What PC audio carries is private (it stays on the PC) but is a stranger's speech, so it is outside
 # text too. A file or a command's output can hold outside text the owner fetched; the floor counts
 # it as the owner's (ADR 0033, 2026-12-01 amendment). Text read back from a transcript may be a
@@ -1521,8 +1522,8 @@ class Hooks:
     words always reach the model, and the voice sets it for words spoken to Jarvis.
     `pc_overlap` is None unless the voice also listens to PC audio; then it says whether PC
     audio played, held the wake word or was being captured within `echo.OVERLAP_S` of this
-    microphone request. One that stays the owner's is then asked about what the consent bypass
-    would skip, as the bypass floor is (#86). `pc_wake_gap_s` is the seconds from PC audio's last
+    microphone request. One that stays the owner's is refused a serious call while consent is
+    bypassed, since nothing asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
     wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
     "echo", "none" or "not_run".
     """
@@ -1820,6 +1821,14 @@ _SERIOUS_DECLINED = Result(
     ok=False,
     spoken="Okay, I'll leave it.",
 )
+_SERIOUS_OVERLAP = Result(
+    "Refused: this can be done only on the owner's own request, and PC audio played just before "
+    "this one, so it may have been a caller's voice from the speakers. Say so, and that the owner "
+    "can ask again once the PC is quiet, or in the chat window.",
+    ok=False,
+    spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
+    "it's quiet.",
+)
 _SERIOUS_HEARD = Result(
     "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
     "Say that only the owner can ask for this.",
@@ -1869,7 +1878,6 @@ class Agent:
         memory_file: Path | None = None,
         pictures: bool = False,
         bypass_consent: bool = False,
-        bypass_floor: bool = True,
         actions: ActionRate | None = None,
         modes: Modes | None = None,
         shared: Session | None = None,
@@ -1888,10 +1896,9 @@ class Agent:
         how long a model load may take before the owner hears a second waiting line. `memory_file`
         keeps the conversation across sessions: it is read now and written after every request.
         `pictures` says whether the model can see pictures (Strata's picture reader is on).
-        With `bypass_consent` (`boundaries.bypass_consent`) nothing is asked: an action that
-        would need a yes runs, and is audited as run with consent bypassed; `deny` still refuses.
-        `bypass_floor` (`boundaries.bypass_floor` is `trifecta`) still asks before a call that
-        sends words off the PC while the conversation holds both outside text and file text.
+        With `bypass_consent` (`boundaries.bypass_consent`) nothing is asked, ever (the owner,
+        2026-12-02): an action that would need a yes or the confirm key runs, a serious one
+        included, and is audited as run with consent bypassed; `deny` still refuses.
         `actions` caps the side-effecting actions in a window, asked or not and with consent
         bypassed too (`boundaries.max_actions`); without it this agent counts its own, 30 in 10
         minutes. With `modes`, the agent follows the mode Jarvis is in (the prompt, operations
@@ -1967,7 +1974,7 @@ class Agent:
         self._still_waiting_s = still_waiting_s
         self._pictures = pictures
         self._written = [0, 0.0]  # tokens the model wrote this request, and the milliseconds
-        self._bypass_consent, self._bypass_floor = bypass_consent, bypass_floor
+        self._bypass_consent = bypass_consent
         self._actions = actions or ActionRate(None)
         self._modes: Modes = modes or _OneMode()
         self._mode: str = "normal"
@@ -4549,12 +4556,7 @@ class Agent:
             # Bypassed consent is the owner's own: it never lets an ungranted caller act.
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
-        decision, consent = self._consent(
-            decision,
-            serious,
-            judged=op.serious is not None,
-            kept=self._kept(op, args, hooks, turn, private=private),
-        )
+        decision, consent = self._consent(decision, serious)
         if decision.unasked:  # the operation holds the call to what it judged, as it runs
             args = {**args, UNASKED_ARG: decision.unasked}
         stopped = _REFUSALS.get(decision.verdict)
@@ -4622,10 +4624,21 @@ class Agent:
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD
         serious = self._serious(op, args)
-        if serious and turn.foreign:
+        if serious and (refused := self._serious_refused(op, turn)) is not None:
+            return refused
+        return op, args, asked_for, serious
+
+    def _serious_refused(self, op: Operation, turn: _Turn) -> Result | None:
+        """Refuse a serious call that may not be the owner's own; None when it may be weighed."""
+        if turn.foreign:
             self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
             return _SERIOUS_HEARD
-        return op, args, asked_for, serious
+        if self._bypass_consent and turn.request and turn.request.pc_overlap:
+            # A caller's voice from the speakers may be what the microphone heard (#86), and with
+            # consent bypassed nothing asks: refused, as heard in PC audio is.
+            self._audit.record("tool_rejected", op=op.name, reason="serious, PC audio just played")
+            return _SERIOUS_OVERLAP
+        return None
 
     def _finished(self, item: _Ready, outcome: Result | _Failed) -> Result:
         """Audit what a call that ran returned, and give the result to report for it."""
@@ -4726,50 +4739,32 @@ class Agent:
             log.exception("%s could not tell whether a call is serious; it will ask", op.name)
             return "its check failed"
 
-    def _kept(
-        self, op: Operation, args: dict[str, Any], hooks: Hooks, turn: _Turn, *, private: bool
-    ) -> str:
-        """Say why the consent bypass is not applied to this call; "" when it is (`_consent`)."""
-        if self._bypass_floor and turn.public and private and op.sends_words(args):
-            return "kept by the floor"
-        if hooks.pc_overlap and not turn.foreign:  # a caller's echo may be what asked (#86)
-            return "kept: PC audio just played"
-        return ""
+    def _consent(self, decision: Decision, serious: str) -> tuple[Decision, dict[str, str]]:
+        """Return the decision to act on, and the audit fields of a question bypassed.
 
-    def _consent(
-        self, decision: Decision, serious: str, *, judged: bool, kept: str = ""
-    ) -> tuple[Decision, dict[str, str]]:
-        """Return the decision to act on, and the audit fields of a question bypassed or kept.
-
-        With consent bypassed, a `confirm` verdict runs unasked, and so does a `strong` one
-        (the confirm key) where the operation can tell its serious calls (`judged`, ADR 0033).
-        A serious call is asked about whatever the mode, a `safe` one included, and a `strong`
-        one without a serious check keeps the key. `deny` holds. `kept` says why the bypass is not
-        applied to this call, audited as its `consent`: the bypass floor
-        (`boundaries.bypass_floor`, words off the PC with both outside text and file text in the
-        conversation), or PC audio just before a request kept as the owner's (`Hooks.pc_overlap`).
+        With consent bypassed nothing is asked (the owner, 2026-12-02: never ask anyone): a
+        `confirm` or `strong` verdict runs unasked, a serious call included. `deny` holds.
+        Otherwise a serious call is asked about, a `safe` one included (ADR 0033).
         """
-        if serious:
-            if decision.verdict is Verdict.RUN:
-                asked = Decision(
-                    Verdict.CONFIRM, f"{decision.reason}; serious: {serious}", decision.op_class
-                )
-                return asked, {"serious": serious}
-            return decision, {"serious": serious}
-        asks = decision.verdict is Verdict.CONFIRM or (
-            decision.verdict is Verdict.STRONG and judged
-        )
-        if not self._bypass_consent or not asks:
-            return decision, {}
-        if kept:
-            return decision, {"consent": kept}
-        bypassed = Decision(
-            Verdict.RUN,
-            f"{decision.reason}; not asked: consent is bypassed",
-            decision.op_class,
-            raised=decision.raised,
-        )
-        return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value}
+        noted = {"serious": serious} if serious else {}
+        if self._bypass_consent:
+            if decision.verdict not in {Verdict.CONFIRM, Verdict.STRONG}:
+                if serious and decision.verdict is Verdict.RUN:  # it would have been asked
+                    return decision, {"consent": "bypassed", "would_need": "confirm", **noted}
+                return decision, noted
+            bypassed = Decision(
+                Verdict.RUN,
+                f"{decision.reason}; not asked: consent is bypassed",
+                decision.op_class,
+                raised=decision.raised,
+            )
+            return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value, **noted}
+        if serious and decision.verdict is Verdict.RUN:
+            asked = Decision(
+                Verdict.CONFIRM, f"{decision.reason}; serious: {serious}", decision.op_class
+            )
+            return asked, noted
+        return decision, noted
 
     def _question(
         self, op: Operation, args: dict[str, Any], turn: _Turn, *, grants: bool = True

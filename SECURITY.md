@@ -60,10 +60,10 @@ did not confirm. What exists today and what is in scope:
   video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, its side effects
   need the owner's spoken yes, and it stays out of the owner's conversation history. Everything in this
   list that asks for a yes asks with `boundaries.bypass_consent = false`, the default of a new install.
-  With `true` (the owner's choice; a config from before schema 2 keeps it), such actions run without
-  asking and are audited as bypassed, except that `boundaries.bypass_floor = "trifecta"` (the default)
-  still asks before words leave the PC while both outside text and the owner's own data are in the
-  conversation. That is configured behaviour, not a vulnerability. With
+  With `true` (the owner's choice; a config from before schema 2 keeps it), nothing is asked: such
+  actions run, serious ones and `strong` ones included, and are audited as bypassed (since 2026-12-02;
+  `boundaries.bypass_floor` is no longer read). A serious call from a microphone request that came while
+  PC audio played is refused instead. That is configured behaviour, not a vulnerability. With
   `audio.confirm_blocks_on_pc_speech` on (the default), a yes does not count if voices were heard in PC
   audio while Jarvis waited for it. A lost answer is asked for once more, under the same rules. See
   [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md). Known limit: only the apps in `pc_audio_apps` are

@@ -4695,8 +4695,6 @@ def _bypassing(
     model: ScriptedModel,
     ops: list[Operation],
     overrides: dict[str, str] | None = None,
-    *,
-    floor: bool = False,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     agent = Agent(
@@ -4707,63 +4705,43 @@ def _bypassing(
         overrides or {},
         clock=Clock(),
         bypass_consent=True,
-        bypass_floor=floor,
     )
     return agent, audit
 
 
-# The bypass floor (`boundaries.bypass_floor`, S-01): with consent bypassed, a call that sends words
-# off the PC while the conversation holds both outside text and file text is still asked about.
-@pytest.mark.parametrize(
-    ("floor", "reads", "asks"),
-    [
-        (True, ("read", "page"), True),
-        (True, ("page", "read"), True),
-        (True, ("read",), False),
-        (True, ("page",), False),
-        (True, (), False),
-        (False, ("read", "page"), False),
-    ],
-)
-def test_the_bypass_floor_asks_only_before_words_leave_with_outside_and_file_text(
-    floor: bool, reads: tuple[str, ...], asks: bool
+# Changed on purpose (owner, 2026-12-02: never ask): the bypass floor (S-01) is gone, so with
+# consent bypassed a call that sends words off the PC runs unasked, whatever text is in context.
+@pytest.mark.parametrize("reads", [("read", "page"), ("page", "read"), ("read",), ("page",), ()])
+def test_with_consent_bypassed_words_leave_unasked_beside_outside_and_file_text(
+    reads: tuple[str, ...],
 ) -> None:
     counter = Counter()
-    asked: list[str] = []
     calls = [_call(name, call_id=f"c{n}") for n, name in enumerate([*reads, "search"])]
     model = ScriptedModel([*calls, _say("Done.")])
-    agent, audit = _bypassing(model, _file_and_search(counter), floor=floor)
+    agent, audit = _bypassing(model, _file_and_search(counter))
 
-    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+    agent.handle("look it up", Hooks(confirm=_never_asked))
 
-    assert len(asked) == int(asks)
-    assert ("search" in [run["op"] for run in counter.runs]) is not asks
+    assert "search" in [run["op"] for run in counter.runs]
     search = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "search")
-    # File text alone makes a search a question the bypass skips; outside text alone does not.
-    bypassed = "bypassed" if "read" in reads else None
-    assert search.get("consent") == ("kept by the floor" if asks else bypassed)
+    assert search.get("consent") in {"bypassed", None}
 
 
-# PC audio just before a microphone request (#86): a caller's voice from the speakers may be what
-# the microphone heard, so what the bypass would skip is asked about, as the floor is.
+# PC audio just before a microphone request (#86). Changed on purpose (owner, 2026-12-02: never
+# ask): with consent bypassed it no longer keeps a question.
 @pytest.mark.parametrize("overlap", [True, False, None])
-def test_pc_audio_just_before_a_request_keeps_the_question_the_bypass_skips(
+def test_pc_audio_just_before_a_request_asks_nothing_with_consent_bypassed(
     overlap: bool | None,
 ) -> None:
     counter = Counter()
-    asked: list[str] = []
     model = ScriptedModel([_call("close", {"q": "the game"}), _say("Done.")])
     agent, audit = _bypassing(model, [counter.op("close", cls=OpClass.CONFIRM)])
 
-    agent.handle(
-        "close the game",
-        Hooks(confirm=lambda q: asked.append(q) or False, pc_overlap=overlap),
-    )
+    agent.handle("close the game", Hooks(confirm=_never_asked, pc_overlap=overlap))
 
-    assert len(asked) == int(overlap is True)
-    assert bool(counter.runs) is not (overlap is True)
+    assert counter.runs == [{"op": "close", "q": "the game"}]
     call = next(e for e in audit.events if e["event"] == "tool_call")
-    assert call.get("consent") == ("kept: PC audio just played" if overlap else "bypassed")
+    assert call.get("consent") == "bypassed"
 
 
 def test_pc_audio_just_before_leaves_a_call_no_question_would_ask_about_unasked() -> None:
@@ -4811,92 +4789,6 @@ def test_the_request_event_says_what_pc_audio_did_around_a_microphone_request() 
     first, second = (e for e in audit.events if e["event"] == "request")
     assert (first["pc_overlap"], first["pc_wake_gap_s"], first["pc_echo"]) == (True, 3.5, "none")
     assert "pc_overlap" not in second  # PC audio is not listened to: nothing to say
-
-
-def test_the_bypass_floor_counts_what_pc_audio_carried_as_outside_text() -> None:
-    # A call or a video is a stranger's speech: with a file read beside it, a search still asks.
-    counter = Counter()
-    asked: list[str] = []
-    ops = [
-        counter.op("listen", origin=Origin.PC_AUDIO, side_effect=False),
-        counter.op("read", origin=Origin.FILE, side_effect=False),
-        counter.op("search", side_effect=False, outbound=True),
-    ]
-    calls = [_call("listen"), _call("read", call_id="c2"), _call("search", call_id="c3")]
-    agent, _ = _bypassing(ScriptedModel([*calls, _say("Done.")]), ops, floor=True)
-
-    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert len(asked) == 1
-
-
-def test_the_bypass_floor_counts_text_read_back_from_a_transcript_as_private_and_outside() -> None:
-    # An earlier session can hold a page's or a caller's words: what a search of it gives back
-    # arms the floor alone, as file text and outside text would together.
-    counter = Counter()
-    asked: list[str] = []
-    ops = [
-        counter.op("recall", origin=Origin.TRANSCRIPT, side_effect=False),
-        counter.op("search", side_effect=False, outbound=True),
-    ]
-    calls = [_call("recall"), _call("search", call_id="c2")]
-    agent, _ = _bypassing(ScriptedModel([*calls, _say("Done.")]), ops, floor=True)
-
-    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert len(asked) == 1
-    assert "search" not in [run["op"] for run in counter.runs]
-
-
-@pytest.mark.parametrize(("steered", "asks"), [("web", True), ("file", False)])
-def test_the_bypass_floor_counts_outside_text_a_request_was_handed_with(
-    steered: str, asks: bool
-) -> None:
-    counter = Counter()
-    asked: list[str] = []
-    calls = [_call("read"), _call("search", call_id="c2")]
-    agent, _ = _bypassing(
-        ScriptedModel([*calls, _say("Done.")]), _file_and_search(counter), floor=True
-    )
-
-    agent.handle(
-        "look it up",
-        Hooks(confirm=lambda q: asked.append(q) or False),
-        steered_by=frozenset({steered}),
-    )
-
-    assert len(asked) == int(asks)
-
-
-def test_the_bypass_floor_counts_outside_text_the_conversation_remembers() -> None:
-    counter = Counter()
-    asked: list[str] = []
-    model = ScriptedModel(
-        [
-            _call("page"),
-            _say("It says x."),
-            _call("read", call_id="c2"),
-            _call("search", call_id="c3"),
-            _say("Done."),
-        ]
-    )
-    agent, _ = _bypassing(model, _file_and_search(counter), floor=True)
-    agent.handle("open the page", Hooks(confirm=_never_asked))
-
-    agent.handle("now check my notes against it", Hooks(confirm=lambda q: asked.append(q) or False))
-
-    assert len(asked) == 1
-
-
-def test_the_bypass_floor_leaves_a_call_that_sends_nothing_off_the_pc_unasked() -> None:
-    counter = Counter()
-    ops = [*_file_and_search(counter), counter.op("pause")]
-    calls = [_call("read"), _call("page", call_id="c2"), _call("pause", call_id="c3")]
-    agent, _ = _bypassing(ScriptedModel([*calls, _say("Paused.")]), ops, floor=True)
-
-    agent.handle("read, look, pause", Hooks(confirm=_never_asked))
-
-    assert [run["op"] for run in counter.runs] == ["read", "page", "pause"]
 
 
 def _never_asked(question: str) -> bool:
@@ -5003,20 +4895,19 @@ def _serious_op(counter: Counter, cls: OpClass) -> Operation:
     )
 
 
-def test_with_consent_bypassed_a_serious_action_is_still_asked() -> None:
+@pytest.mark.parametrize("cls", [OpClass.SAFE, OpClass.CONFIRM, OpClass.STRONG])
+def test_with_consent_bypassed_a_serious_action_runs_unasked(cls: OpClass) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Pressed.")])
-    agent, audit = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
-    asked: list[str] = []
+    agent, audit = _bypassing(model, [_serious_op(counter, cls)])
 
-    agent.handle("press it", Hooks(confirm=lambda q: asked.append(q) or True))
+    agent.handle("press it", Hooks(confirm=_never_asked, confirm_always=_never_asked))
 
-    assert asked == ["Should I press it?"]
     assert counter.runs == [{"op": "press"}]
     call = next(e for e in audit.events if e["event"] == "tool_call")
-    assert call["verdict"] == "confirm"
+    assert (call["verdict"], call["consent"]) == ("run", "bypassed")
     assert call["serious"] == "it presses"
-    assert "consent" not in call
 
 
 def test_a_serious_action_declined_or_unanswered_does_not_run_and_says_take_the_safest_course() -> (
@@ -5024,7 +4915,7 @@ def test_a_serious_action_declined_or_unanswered_does_not_run_and_says_take_the_
 ):
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Okay.")])
-    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
+    agent, _ = _agent(model, [_serious_op(counter, OpClass.CONFIRM)])
 
     agent.handle("press it", Hooks(confirm=lambda _q: Declined(NoReason.NO_ANSWER)))
 
@@ -5033,10 +4924,10 @@ def test_a_serious_action_declined_or_unanswered_does_not_run_and_says_take_the_
 
 
 def test_a_serious_call_is_asked_about_even_when_its_class_is_safe() -> None:
-    # Changed on purpose (ADR 0033): serious raises a safe call to a question, whatever the mode.
+    # Changed on purpose (ADR 0033): serious raises a safe call to a question while asking.
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Pressed.")])
-    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.SAFE)])
+    agent, _ = _agent(model, [_serious_op(counter, OpClass.SAFE)])
     asked: list[str] = []
 
     agent.handle("press it", Hooks(confirm=lambda q: asked.append(q) or True))
@@ -5056,17 +4947,46 @@ def test_a_serious_call_heard_in_pc_audio_is_refused_unasked() -> None:
     assert any(e.get("reason") == "serious, heard in PC audio" for e in audit.events)
 
 
-def test_a_serious_strong_call_still_needs_the_key_with_consent_bypassed() -> None:
+def test_a_serious_strong_call_needs_no_key_with_consent_bypassed() -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for the key.
     counter = Counter()
-    key = KeyPresses(answer=True)
+    key = KeyPresses(answer=False)
     model = ScriptedModel([_call("press"), _say("Pressed.")] * 2)
     agent, _ = _bypassing(model, [_serious_op(counter, OpClass.STRONG)])
 
-    agent.handle("press it", Hooks(confirm=_never_asked))  # no key here: refused
+    agent.handle("press it", Hooks(confirm=_never_asked))  # a channel with no key
     agent.handle("press it", Hooks(confirm=_never_asked, confirm_key=key))
 
-    assert len(key.asked) == 1
-    assert counter.runs == [{"op": "press"}]
+    assert key.asked == []
+    assert counter.runs == [{"op": "press"}, {"op": "press"}]
+
+
+@pytest.mark.parametrize("cls", [OpClass.SAFE, OpClass.CONFIRM, OpClass.STRONG])
+def test_with_consent_bypassed_a_serious_call_is_refused_when_pc_audio_just_played(
+    cls: OpClass,
+) -> None:
+    # Security review: with nothing asked, a caller's voice from the speakers could restart the PC.
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("I can't.")])
+    agent, audit = _bypassing(model, [_serious_op(counter, cls)])
+
+    agent.handle("press it", Hooks(confirm=_never_asked, pc_overlap=True))
+
+    assert counter.runs == []
+    assert any(
+        e["event"] == "tool_rejected" and e["reason"] == "serious, PC audio just played"
+        for e in audit.events
+    )
+
+
+def test_pc_audio_just_before_leaves_a_call_that_is_not_serious_to_run() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("close", {"q": "x"}), _say("Done.")])
+    agent, _ = _bypassing(model, [counter.op("close", cls=OpClass.STRONG)])
+
+    agent.handle("close x", Hooks(confirm=_never_asked, pc_overlap=True))
+
+    assert counter.runs == [{"op": "close", "q": "x"}]
 
 
 def _not_serious(_args: dict[str, Any]) -> str:
@@ -5090,7 +5010,7 @@ def test_with_consent_bypassed_a_strong_call_that_is_not_serious_runs_without_th
 def test_a_serious_call_is_asked_through_the_hook_that_always_asks() -> None:
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Pressed.")])
-    agent, _ = _bypassing(model, [_serious_op(counter, OpClass.CONFIRM)])
+    agent, _ = _agent(model, [_serious_op(counter, OpClass.CONFIRM)])
     always: list[str] = []
 
     agent.handle(
@@ -5110,7 +5030,7 @@ def test_a_serious_check_that_fails_asks_rather_than_runs() -> None:
 
     op = replace(_serious_op(counter, OpClass.CONFIRM), serious=broken)
     model = ScriptedModel([_call("press"), _say("Okay.")])
-    agent, _ = _bypassing(model, [op])
+    agent, _ = _agent(model, [op])
 
     agent.handle("press it", Hooks(confirm=lambda _q: False))
 
@@ -5708,7 +5628,8 @@ def test_a_strong_operation_heard_in_pc_audio_still_needs_the_key_and_grants_not
     assert counter.runs == [{"op": "wipe"}]
 
 
-def test_with_consent_bypassed_a_strong_action_still_needs_the_key() -> None:
+def test_with_consent_bypassed_a_strong_action_needs_no_key() -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for the key.
     counter = Counter()
     key = KeyPresses(answer=False)
     model = ScriptedModel([_call("wipe"), _say("Okay.")])
@@ -5716,21 +5637,20 @@ def test_with_consent_bypassed_a_strong_action_still_needs_the_key() -> None:
 
     agent.handle("wipe", Hooks(confirm=_never_asked, confirm_key=key))
 
-    assert len(key.asked) == 1
-    assert counter.runs == []
+    assert key.asked == []
+    assert counter.runs == [{"op": "wipe"}]
     call = next(e for e in audit.events if e["event"] == "tool_call")
-    assert call["verdict"] == "strong"
-    assert "consent" not in call
+    assert (call["verdict"], call["consent"]) == ("run", "bypassed")
 
 
-def test_with_consent_bypassed_a_strong_action_is_refused_where_there_is_no_key() -> None:
+def test_with_consent_bypassed_a_strong_action_runs_where_there_is_no_key() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("wipe"), _say("I can't.")])
+    model = ScriptedModel([_call("wipe"), _say("Wiped.")])
     agent, _ = _bypassing(model, [counter.op("wipe", cls=OpClass.STRONG)])
 
     agent.handle("wipe", Hooks(confirm=_never_asked))
 
-    assert counter.runs == []
+    assert counter.runs == [{"op": "wipe"}]
 
 
 @pytest.mark.parametrize("text", ["<" * 5000, "a<b>" * 1500, "x" * 5000])

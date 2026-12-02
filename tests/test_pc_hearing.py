@@ -82,16 +82,27 @@ def _authority_agent(
     return agent, authority, audit
 
 
-@pytest.mark.parametrize("bypass", [True, False])
-def test_a_grant_waits_for_the_confirm_key_whatever_the_consent_mode(
-    tmp_path: Path, bypass: bool
-) -> None:
+def test_with_consent_bypassed_a_grant_runs_without_the_key(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was waited for the key.
+    grant = call("pc_audio_authority", {"action": "grant"})
+    agent, authority, _ = _authority_agent(tmp_path, [grant, say("Okay.")], bypass=True)
+
+    agent.handle("Let Discord make requests", Hooks(confirm=_never_asked))
+
+    assert authority.allows(100)
+
+
+def _never_asked(question: str) -> bool:
+    raise AssertionError(f"asked: {question}")
+
+
+def test_a_grant_waits_for_the_confirm_key_while_consent_is_asked(tmp_path: Path) -> None:
     """An echo of a caller's voice can say "yes", but cannot press the owner's key (ADR 0031)."""
     grant = call("pc_audio_authority", {"action": "grant"})
     agent, authority, audit = _authority_agent(
         tmp_path,
         [grant, say("Not now."), grant, say("Not now."), grant, say("Okay.")],
-        bypass=bypass,
+        bypass=False,
     )
     spoken: list[str] = []
     asked: list[tuple[str, str]] = []
@@ -267,7 +278,10 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
     assert "under the owner's authority" in model.seen[2][-1]["content"]
 
 
-def test_delegated_audio_still_needs_the_key_for_a_strong_tool(tmp_path: Path) -> None:
+def test_delegated_audio_runs_a_strong_tool_without_the_key_with_consent_bypassed(
+    tmp_path: Path,
+) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was waited for the key.
     clock = Clock()
     audit = AuditLog(None)
     authority = PcAudioAuthority(AudioConfig(), tmp_path / "authority.json", audit, clock=clock)
@@ -291,13 +305,7 @@ def test_delegated_audio_still_needs_the_key_for_a_strong_tool(tmp_path: Path) -
         bypass_consent=True,
     )
     agent.handle(
-        "Stop the fixture", Hooks(confirm=lambda _: True, pc_audio_at=100), Origin.PC_AUDIO
-    )
-    assert runs == []
-    agent.handle(
-        "Stop the fixture",
-        Hooks(confirm=lambda _: False, confirm_key=lambda _q, _h: True, pc_audio_at=100),
-        Origin.PC_AUDIO,
+        "Stop the fixture", Hooks(confirm=lambda _: False, pc_audio_at=100), Origin.PC_AUDIO
     )
     assert runs == [True]
 

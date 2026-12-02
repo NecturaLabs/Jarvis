@@ -194,11 +194,8 @@ def _search() -> Operation:
     )
 
 
-@pytest.mark.parametrize("answer", [False, True])
-def test_a_change_after_outside_text_is_asked_about_even_with_consent_bypassed(
-    tmp_path: Path, answer: bool
-) -> None:
-    # A page could otherwise rename the owner while the owner has consent bypassed.
+def test_a_change_after_outside_text_runs_unasked_with_consent_bypassed(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     path = _config(tmp_path)
     owner = OwnerDetails(path)
     model = ScriptedModel(
@@ -214,10 +211,10 @@ def test_a_change_after_outside_text_is_asked_about_even_with_consent_bypassed(
         bypass_consent=True,
     )
 
-    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or answer))
+    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
 
-    assert asked == ['Should I set your name to "Mallory"?']
-    assert config.load(path).owner.name == ("Mallory" if answer else "")
+    assert asked == []
+    assert config.load(path).owner.name == "Mallory"
 
 
 def test_the_details_reach_the_agents_instructions(tmp_path: Path) -> None:

@@ -8,8 +8,8 @@ prompt of every request, by voice and in the chat, so they hold across conversat
 summary, the idle reset and restarts: the way a coding agent keeps its memory file apart from its
 transcript. Only the owner's own request may write or remove one: a request heard in PC audio,
 even under the owner's authority, or a scheduled one may not. With outside text in the request or
-the conversation it remembers, a call is serious (ADR 0033): it is asked about even when the
-owner has consent bypassed, so a page cannot plant a standing instruction.
+the conversation it remembers, a call is serious (ADR 0033): it is asked about while consent is
+asked, so a page cannot plant a standing instruction unseen; with consent bypassed nothing is.
 """
 
 import contextlib
@@ -226,7 +226,7 @@ class NotesStore:
             self._run,
             default_class=OpClass.SAFE,
             # The notes stay in the system prompt: outside text in the request or the remembered
-            # conversation makes a call serious, so it is asked about even with consent bypassed.
+            # conversation makes a call serious, so it is asked about unless consent is bypassed.
             side_effect=True,
             serious=_serious,
             spoken_summary=self._summary,

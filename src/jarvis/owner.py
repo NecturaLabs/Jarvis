@@ -9,8 +9,8 @@ conversations and restarts.
 
 Only the owner's own request may change them: a request heard in PC audio, even under the owner's
 authority, or a scheduled one may not. With outside text in the request or the conversation it
-remembers, a call is serious (ADR 0033), as `remember`'s is: it is asked about even when the owner
-has consent bypassed, so a page cannot rename the owner or plant a line about them.
+remembers, a call is serious (ADR 0033), as `remember`'s is: it is asked about while consent is
+asked, so a page cannot rename the owner unseen; with consent bypassed nothing is.
 """
 
 import logging
@@ -150,7 +150,7 @@ class OwnerDetails:
             self._run,
             default_class=OpClass.SAFE,
             # The details stay in the system prompt: outside text in the request or the remembered
-            # conversation makes a call serious, so it is asked about even with consent bypassed.
+            # conversation makes a call serious, so it is asked about unless consent is bypassed.
             side_effect=True,
             serious=_serious,
             spoken_summary=_summary,

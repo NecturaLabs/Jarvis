@@ -92,7 +92,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `pc/power.py`
 
-**Owns.** `PowerOps`: `pc_power` (`confirm`, serious but for `cancel`, which runs unasked through `unasked` whatever the consent setting; a change is asked whatever class the owner sets, being serious): suspend, restart, shut down or log out, set on a user timer (`systemd-run --user --on-active=10 --collect`, unit `jarvis-power`, so a refused change leaves no failed unit) after the yes so Jarvis answers first, or cancel the one waiting (the timer and the service stopped one at a time, a failed service cleared); refused for a request not the owner's own.
+**Owns.** `PowerOps`: `pc_power` (`confirm`, serious but for `cancel`, which runs unasked through `unasked` whatever the consent setting; a change is asked whatever class the owner sets, being serious, unless consent is bypassed): suspend, restart, shut down or log out, set on a user timer (`systemd-run --user --on-active=10 --collect`, unit `jarvis-power`, so a refused change leaves no failed unit) after the yes so Jarvis answers first, or cancel the one waiting (the timer and the service stopped one at a time, a failed service cleared); refused for a request not the owner's own.
 
 **Must not.** Change the power from PC audio or a schedule, or without the owner's yes.
 

@@ -244,3 +244,12 @@ reading from the earlier one found. A word the shell changes (`$v`, `r?n`) befor
 `pipx`, or anywhere in a `uv` or `pipx` command without one, could be `run`, so the command is not read for
 certain and is serious: `uv pip install $PKG`, `uv add $pkg` and `pipx install *.whl` are asked about,
 the price of not telling such a word from a hidden `run`.
+
+## Amendment (2026-12-02): with consent bypassed, nothing is asked
+
+The owner, after a session in which questions kept getting in the way of plain requests: never ask. With
+`boundaries.bypass_consent` on, a serious call runs unasked like any other, a `strong` one needs no confirm
+key (a grant of PC audio's authority included), and `boundaries.bypass_floor` is no longer read. `deny`
+still refuses, a serious call heard in PC audio is still refused (and `pc_power` refuses a scheduled
+request too), and a caller without the grant still cannot act (ADR 0031). With bypass off, everything above stands. Bad: a serious command the
+model was talked into by a web page or a file runs without the owner seeing it; the owner chose that.
