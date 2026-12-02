@@ -192,3 +192,16 @@ model to sing the next one until the song's end, unless the owner asked for a pa
 description asks for the song's letter notes with its lyrics, so the words are the song's own too.
 
 None of this was listened to: the tests measure where the vowel and the pitch land in the rendered sound.
+
+## Amendment (2026-12-02): the words as one text, laid on the notes in code
+
+Tried against the model after the audit, two songs showed the same fault: the model cannot split words into
+syllables and line them up with notes. A made-up song had "fall" and "ing" as two words, each said alone;
+a looked-up one put a whole word on one note and left the notes after it without a word, sung on "la", so
+half the lyrics were lost. `sing` now takes `lyrics`, the words of the part as one text, beside the melody:
+`score.spelled` lays them on the notes, a syllable a note, splitting a word at the hyphens the model wrote
+or else by its vowels, with rests and holds keeping their place. Notes past the last word hold it; words
+past the last note are not sung and the result names where the notes ran out, so the next call goes on from
+there. The call is then its notes with their words, which is what the owner is asked about and what a yes is
+bound to. `lyrics` comes before `notes` in the schema, so a call cut at the length of one answer keeps its
+words. A note may still carry its own syllable when no lyrics are given.

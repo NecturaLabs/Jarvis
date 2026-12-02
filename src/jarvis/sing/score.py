@@ -9,6 +9,7 @@ number of notes have caps, and a song written outside the range of pitches is mo
 whole octaves.
 """
 
+import itertools
 import re
 import unicodedata
 from collections import Counter
@@ -225,6 +226,93 @@ def goes_on(row: Mapping[str, Any], *, going: bool) -> bool:
     if text in _HOLD:
         return going
     return text.endswith("-")
+
+
+_VOWELS = "aeiouy"
+_VOWEL_RUN = re.compile(f"[{_VOWELS}]+")
+_SYLLABIC = re.compile(r"[^\W\d_]", re.UNICODE)
+
+
+def _plain(word: str) -> str:
+    """Return a word's letters in lower case without accents, to count its vowels."""
+    folded = unicodedata.normalize("NFKD", word.lower())
+    return "".join(ch for ch in folded if ch.isalpha() and not unicodedata.combining(ch))
+
+
+def _syllable_count(word: str) -> int:
+    """Return how many syllables an English word most likely has (at least one).
+
+    Counted from its spelling: each run of vowels is one, less an `e` or `ed` at the end that is
+    not said (like, above, walked). A word the count gets wrong can be written with hyphens.
+    """
+    letters = _plain(word)
+    count = len(_VOWEL_RUN.findall(letters))
+    before = letters[-3:-2]  # the letter before a two-letter ending
+    silent_e = letters.endswith("e") and letters[-2:-1] not in _VOWELS
+    said_le = letters.endswith("le") and bool(before) and before not in _VOWELS
+    silent_ed = letters.endswith("ed") and bool(before) and before not in _VOWELS + "td"
+    if count > 1 and ((silent_e and not said_le) or silent_ed):
+        count -= 1
+    return max(1, count)
+
+
+def _parts(word: str, count: int) -> list[str]:
+    """Split a word's letters into `count` parts, each ending after a run of vowels."""
+    if count <= 1:
+        return [word]
+    ends = [m.end() for m in _VOWEL_RUN.finditer(word.lower())][: count - 1]
+    cuts = [0, *[e for e in ends if 0 < e < len(word)], len(word)]
+    return [word[a:b] for a, b in itertools.pairwise(cuts) if b > a]
+
+
+def _lyric_words(lyrics: str) -> list[list[str]]:
+    """Return each word of a lyric as the syllables to sing it on (hyphens split a word)."""
+    words: list[list[str]] = []
+    for raw in unicodedata.normalize("NFKC", lyrics).split():
+        text = _DROPPED.sub("", raw).strip("-\u2013\u2014")
+        if not text or not (_SYLLABIC.search(text) or any(ch.isdigit() for ch in text)):
+            continue  # a dash or a mark standing alone
+        written = [part for part in text.split("-") if part]
+        words.append(written if len(written) > 1 else _parts(text, _syllable_count(text)))
+    return words
+
+
+def spelled(notes: Sequence[Mapping[str, Any]], lyrics: str) -> tuple[list[dict[str, Any]], int]:
+    """Lay the words of `lyrics` on `notes`, a syllable a note, and count the words left over.
+
+    The model gives a song's words as one text and its melody as notes, and never has to split
+    and line them up itself. Each sung note takes the next syllable: a word written with hyphens
+    is split there, any other by its vowels. Rests and `~` holds keep their place and take no
+    word. Notes past the last word hold it. With fewer notes than syllables, words are sung on
+    fewer notes than they have syllables, the last words first, so a count that is off by a
+    little loses no word; only with fewer notes than words are the last words not sung, and
+    their number is returned.
+    """
+    slots = [
+        i
+        for i, row in enumerate(notes)
+        if str(row.get("pitch") or "").strip().lower() != REST
+        and str(row.get("syllable") or "").strip() not in _HOLD
+    ]
+    rows = [dict(row) for row in notes]
+    words = _lyric_words(lyrics)
+    spare = sum(len(word) for word in words) - len(slots)
+    for word in reversed(words):  # too few notes: the last long words give a syllable up each
+        while spare > 0 and len(word) > 1:
+            word[-2:] = ["".join(word[-2:])]
+            spare -= 1
+    at = sung = 0
+    for word in words:
+        if at >= len(slots):
+            break
+        parts = word
+        for n, part in enumerate(parts):
+            rows[slots[at + n]]["syllable"] = part + ("-" if n < len(parts) - 1 else "")
+        at += len(parts)
+        sung += 1
+    for slot in slots[at:]:
+        rows[slot]["syllable"] = "~" if at else HUMMED
+    return rows, len(words) - sung
 
 
 class _Builder:

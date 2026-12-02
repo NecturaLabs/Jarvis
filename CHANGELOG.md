@@ -866,6 +866,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
   ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
   consonants on the beat, so the words trailed the rhythm.
+- A song's words are no longer lost or said in pieces: the model gives the words of a part as one text beside
+  the melody (`sing`'s new `lyrics`) and Jarvis lays them on the notes itself, a syllable a note.
 - Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to
   16 verses, about five minutes), where a request used to end after one to five verses, and the model is told
   to go on to the next verse until the song ends and to sing the song's own words and notes from the page it
