@@ -472,48 +472,66 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     return ""
 
 
-def _after_run(rest: list[_Word]) -> int | None:
-    """Return where the words after `uv`'s or `pipx`'s first `run` start, or None without one.
+def _launched(name: str, rest: list[_Word]) -> str | None:
+    """Return why the command a wrapper or a Python runner starts is serious; None for neither.
 
     `uv run` runs any command in the project's environment, and `uv tool run`, `uvx` and
     `pipx run` run any command too when handed a package to lend its environment
-    (`uvx --from pip uname -s` runs the PC's own `uname`). The first `run` is taken whatever
-    stands before it, so an option's value (`uv --directory build run`) cannot hide it.
+    (`uvx --from pip uname -s` runs the PC's own `uname`). After `uv` or `pipx` the words after
+    each `run` are read, whatever stands before it, so an option's value cannot hide it.
     """
-    return next((index + 1 for index, word in enumerate(rest) if word.text == "run"), None)
-
-
-def _launched(name: str, rest: list[_Word]) -> str | None:
-    """Return why the command a wrapper or a Python runner starts is serious; None for neither."""
     if name in _WRAPPERS:
         return _wrapped(name, rest)
-    at = 0 if name == "uvx" else _after_run(rest) if name in {"uv", "pipx"} else None
-    return None if at is None else _runner(rest[at:])
+    if name == "uvx":
+        return _runner(rest)[0]
+    return _after_runs(rest) if name in {"uv", "pipx"} else None
 
 
-def _runner(rest: list[_Word]) -> str:
-    """Return why the command a Python runner starts is serious, from the words after its `run`.
+def _after_runs(rest: list[_Word]) -> str | None:
+    """Return why the command after `uv`'s or `pipx`'s `run` is serious; None without a `run`."""
+    runs = [index for index, word in enumerate(rest) if word.text == "run" and not word.expanded]
+    # A word the shell changes before the first `run` (or anywhere, without one) could be `run`.
+    if any(word.expanded or word.globbed for word in rest[: runs[0] if runs else len(rest)]):
+        return _UNREADABLE
+    if not runs:
+        return None
+    # An option's value may be spelled `run` (`uv --directory run run …`), so a later `run` is
+    # tried too, while it stands where the reading from the one before found no command yet.
+    reach = len(rest)
+    for at in runs:
+        if at > reach:
+            break
+        why, start = _runner(rest[at + 1 :])
+        if why:
+            return why
+        reach = at + 1 + start
+    return ""
 
-    The runner's own options come first. A word right after an option written without `=` may
-    be that option's value or already the command, so it is judged as where the command could
-    start, and the reading goes on; the first word that can only be the command is judged with
-    its arguments, and the reading stops there, so those arguments are the command's own
-    (`uv run pytest tests/*.py`). The options known to take no value (`_RUNNER_FLAGS`) are
-    passed over without that doubt.
+
+def _runner(rest: list[_Word]) -> tuple[str, int]:
+    """Return why the command a Python runner starts is serious, and where that command starts.
+
+    The words are those after the runner's `run`. Its own options come first. A word right
+    after an option written without `=` may be that option's value or already the command, so
+    it is judged as where the command could start, and the reading goes on; the first word that
+    can only be the command is judged with its arguments, and the reading stops there, so those
+    arguments are the command's own (`uv run pytest tests/*.py`). The options known to take no
+    value (`_RUNNER_FLAGS`) are passed over without that doubt. The index returned is that first
+    word's (the length of `rest` when there is none).
     """
     after_option = False
     for index, word in enumerate(rest):
         if word.text == "--":
-            return _serious_words(rest[index + 1 :], guessed=True)
+            return _serious_words(rest[index + 1 :], guessed=True), index + 1
         if word.text.startswith("-") and not word.expanded:
             after_option = "=" not in word.text and word.text not in _RUNNER_FLAGS
             continue
         if why := _serious_words(rest[index:], guessed=True):
-            return why
+            return why, index
         if not after_option:
-            return ""
+            return "", index
         after_option = False
-    return ""
+    return "", len(rest)
 
 
 def _shell(texts: list[str]) -> str:

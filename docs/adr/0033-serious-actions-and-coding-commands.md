@@ -238,4 +238,8 @@ command, so it is judged as a command and the reading goes on; the first word th
 judged with its arguments, and those are the command's own. So `uv run pytest tests/*.py`, `uv run pytest
 $FILES` and `uv run pytest -k mount` stay what `pytest` with those arguments is, while
 `uv run --python-preference only-system rm -rf ~` is serious. The runners' options known to take no value
-(`_RUNNER_FLAGS`) are passed over without that doubt.
+(`_RUNNER_FLAGS`) are passed over without that doubt. An option's value may itself be spelled `run`
+(`uv --directory run run rm -rf ~`), so a later `run` is read too while it stands before the command the
+reading from the earlier one found. A word the shell changes (`$v`, `r?n`) before the first `run` of `uv` or
+`pipx`, or anywhere in a `uv` or `pipx` command without one, could be `run`, so the command is not read for
+certain and is serious: `uv pip install $PKG` is asked about.

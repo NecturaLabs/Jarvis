@@ -347,6 +347,15 @@ def test_a_uv_option_value_named_like_a_uv_command_does_not_hide_the_run(
         "uv run --offline rm -rf ~",
         "uv run -- rm -rf ~",
         "uv run $CMD",
+        "uv --directory run run rm -rf ~",
+        "uv --project run run sudo reboot",
+        "uv --config-file run run sudo reboot",
+        "uv run --directory x run rm -rf ~",
+        "uv --directory x $v sudo reboot",
+        "uv -p 3.14 $v sudo reboot",
+        "uv --directory x ru$y sudo reboot",
+        "uv --directory x r?n sudo reboot",
+        "pipx $v sudo reboot",
     ],
 )
 def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
@@ -377,6 +386,8 @@ def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
         "uv run --offline pytest tests/*.py",
         "uv run --with httpx pytest tests/*.py",
         "uvx ruff check src/*.py",
+        "uv run make run",
+        "uv run pytest -k run tests/*.py",
     ],
 )
 def test_everyday_uv_commands_stay_not_serious(command: str) -> None:
