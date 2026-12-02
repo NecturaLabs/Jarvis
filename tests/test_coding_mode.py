@@ -626,8 +626,8 @@ def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...
     def unit_state(_unit: str) -> str:
         return state
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", unit_state)
     monkeypatch.setattr(cli, "voice_busy", lambda: False)
     return ran
 
@@ -700,7 +700,7 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 
@@ -731,7 +731,7 @@ def test_the_switch_line_says_only_what_the_server_reported(
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 
@@ -786,9 +786,9 @@ def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
 def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> None:
     config.save(Config.model_validate({"coding": {"context": 32768, "chat": {"max_steps": 9}}}))
 
-    cli._set_shared("coding.voice.auto", True)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("coding.chat.auto", False)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("coding.back_after_s", 600.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("coding.voice.auto", True)
+    cli.set_shared("coding.chat.auto", False)
+    cli.set_shared("coding.back_after_s", 600.0)
 
     coding = config.load().coding
     assert (coding.voice.auto, coding.chat.auto, coding.back_after_s) == (True, False, 600.0)
@@ -799,7 +799,7 @@ def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> No
         ("coding.chat.auto", True, False, "chat"),
         ("coding.back_after_s", 1800.0, 600.0, "chat"),
     ]
-    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    shown = {s.key: s for s in cli.shared_settings()}
     assert shown["coding.voice.auto"].value is True
     assert shown["coding.voice.auto"].risky  # asked about before it is turned on
     assert {shown[key].section for key in shown if key.startswith("coding.")} == {"Mode"}
@@ -809,9 +809,9 @@ def test_a_coding_setting_takes_only_the_values_the_chat_offers() -> None:
     config.save(Config())
 
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli._set_shared("coding.back_after_s", 5.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.set_shared("coding.back_after_s", 5.0)
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli._set_shared("coding.context", 1024)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.set_shared("coding.context", 1024)
 
 
 def _followed(made: list[str]) -> AgentModes:

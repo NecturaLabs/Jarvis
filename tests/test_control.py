@@ -808,7 +808,7 @@ def _model_server(state: str | None) -> Callable[[object], Model]:
 def test_status_json_when_jarvis_is_not_running(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_strata", _model_server("loaded"))
+    monkeypatch.setattr(cli, "strata_client", _model_server("loaded"))
 
     assert cli.main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {
@@ -825,7 +825,7 @@ def test_status_without_jarvis_names_a_missing_model_file(
     def missing(_cfg: object) -> Model:
         return Model(None, missing=True)
 
-    monkeypatch.setattr(cli, "_strata", missing)
+    monkeypatch.setattr(cli, "strata_client", missing)
 
     assert cli.main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["model"] == "missing"
@@ -838,7 +838,7 @@ def test_status_without_jarvis_names_a_missing_model_file(
 def test_status_without_jarvis_or_model_server_fails(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_strata", _model_server(None))
+    monkeypatch.setattr(cli, "strata_client", _model_server(None))
 
     assert cli.main(["status"]) == 1
     assert capsys.readouterr().out == "jarvis: not running, model: server unreachable\n"
@@ -959,7 +959,7 @@ def test_a_jarvis_that_does_not_answer_in_time_is_not_reported_as_not_running() 
 def test_status_json_exits_zero_even_with_nothing_reachable(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_strata", _model_server(None))
+    monkeypatch.setattr(cli, "strata_client", _model_server(None))
 
     assert cli.main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == "unavailable"

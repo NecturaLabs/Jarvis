@@ -759,7 +759,7 @@ def test_a_setting_changed_in_the_chat_leaves_a_note_while_a_spoken_request_runs
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     with modes.voice_request() as admitted:
         assert admitted
@@ -774,7 +774,7 @@ def test_the_voice_service_restarts_for_the_note_once_it_is_idle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", _restart_recorder(restarts))
+    monkeypatch.setattr(cli, "restart_if_running", _restart_recorder(restarts))
     monkeypatch.setattr(cli, "PENDING_CHECK_S", 0.01)
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")
@@ -811,7 +811,7 @@ def test_a_request_beginning_at_the_moment_of_the_restart_is_not_admitted(
             admitted_during.append(admitted)
         return True
 
-    monkeypatch.setattr(cli, "_restart_if_running", restart)
+    monkeypatch.setattr(cli, "restart_if_running", restart)
 
     assert not cli._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert admitted_during == [False]
@@ -823,7 +823,7 @@ def test_a_setting_changed_in_the_chat_restarts_at_once_when_nothing_is_spoken(
     restarts: list[bool] = []
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert not cli._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert restarts == [True]
@@ -1034,8 +1034,8 @@ def test_the_chat_says_when_a_pause_keeps_the_model_loaded_for_its_request(
     def paused(*_a: object, **_k: object) -> dict[str, object]:
         return {"ok": True, "paused": True}
 
-    monkeypatch.setattr(cli, "_unit_state", active)
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli, "unit_state", active)
+    monkeypatch.setattr(cli, "strata_client", strata)
     monkeypatch.setattr(control, "send", paused)
 
     line = cli._chat_status(Config())  # pyright: ignore[reportPrivateUsage] - the toolbar's line
@@ -1135,7 +1135,7 @@ def test_a_restart_for_the_note_is_not_blocking_and_the_note_goes_once_it_was_ac
         notes.append(paths.restart_pending_file().exists())
         return True
 
-    monkeypatch.setattr(cli, "_restart_if_running", restart)
+    monkeypatch.setattr(cli, "restart_if_running", restart)
     monkeypatch.setattr(cli, "PENDING_CHECK_S", 0.01)
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")
@@ -1158,7 +1158,7 @@ def test_a_restart_for_the_note_is_not_blocking_and_the_note_goes_once_it_was_ac
 
 
 def test_a_restart_that_was_refused_keeps_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", _restart_refused)
+    monkeypatch.setattr(cli, "restart_if_running", _restart_refused)
     monkeypatch.setattr(cli, "PENDING_CHECK_S", 0.01)
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")
@@ -1184,7 +1184,7 @@ def test_a_failure_in_the_watcher_is_logged_and_it_goes_on(
         attempts.append(True)
         raise OSError("systemctl is gone")
 
-    monkeypatch.setattr(cli, "_restart_if_running", restart)
+    monkeypatch.setattr(cli, "restart_if_running", restart)
     monkeypatch.setattr(cli, "PENDING_CHECK_S", 0.01)
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")

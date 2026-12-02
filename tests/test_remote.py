@@ -35,8 +35,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def systemctl(*_args: str) -> int:
         return 0
 
-    monkeypatch.setattr(cli, "_unit_state", running)
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", running)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
     return tmp_path
 
 
@@ -59,7 +59,7 @@ def _stub_systemctl(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> 
         calls.append(["systemctl", "--user", *args])
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
 
 
 # The default stays all-local, byte for byte.
@@ -424,7 +424,7 @@ def test_remote_lifecycle_never_touches_local_strata(monkeypatch: pytest.MonkeyP
         calls.append(["is-active", unit])
         return "active"
 
-    monkeypatch.setattr(cli, "_unit_state", active)
+    monkeypatch.setattr(cli, "unit_state", active)
     root = services.unit_dir()
     root.mkdir(parents=True)
     (root / services.JARVIS_UNIT).write_text(DEV_VOICE_UNIT)

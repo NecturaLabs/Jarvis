@@ -199,7 +199,7 @@ def test_wake_word_thresholds_round_trip_through_the_config_file(tmp_path: Path)
 def test_the_wake_listing_shows_a_wake_word_s_own_threshold(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
     cfg = config.load()
     _models(cfg.data_dir, "hey_jarvis", "jarvis")
     audio = cfg.audio.model_copy(
@@ -240,7 +240,7 @@ def test_the_wake_command_turns_wake_words_on_and_lists_every_model(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
     _models(config.load().data_dir, "hey_jarvis", "jarvis", "yo_jarvis")
 
     assert main(["wake", "--words", "jarvis, hey_jarvis.onnx"]) == 0
@@ -257,7 +257,7 @@ def test_the_wake_command_turns_wake_words_on_and_lists_every_model(
 def test_the_wake_command_shows_a_wake_word_that_is_on_but_has_no_file(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
     _models(config.load().data_dir, "hey_jarvis")
 
     assert main(["wake"]) == 0
@@ -271,7 +271,7 @@ def test_the_wake_command_shows_a_wake_word_that_is_on_but_has_no_file(
 def test_the_wake_command_refuses_a_bad_list_and_keeps_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], words: str
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
     before = config.load().audio.wake_words
 
     assert main(["wake", "--words", words]) == 2
@@ -288,7 +288,7 @@ def test_the_wake_command_refuses_an_empty_name() -> None:
 def test_the_wake_listing_leaves_out_files_wake_words_cannot_name(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
     data = config.load().data_dir
     _models(data, "hey_jarvis", "Odd name")
     (data / "wake" / "folder.onnx").mkdir()
@@ -457,7 +457,7 @@ def test_the_doctor_notes_a_threshold_for_a_name_that_is_not_a_wake_word(
 def test_the_wake_header_shows_each_own_threshold(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
     cfg = config.load()
     audio = cfg.audio.model_copy(
         update={

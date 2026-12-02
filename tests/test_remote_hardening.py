@@ -99,8 +99,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
-    monkeypatch.setattr(cli, "_systemctl", _no_systemctl)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
+    monkeypatch.setattr(cli, "systemctl", _no_systemctl)
     return tmp_path
 
 
@@ -241,7 +241,7 @@ def test_status_of_a_remote_client_with_the_backend_down_still_says_it_runs(
 ) -> None:
     config.save(_remote())
     services.write_remote_key(config.load(), KEY)
-    monkeypatch.setattr(cli, "_unit_state", _active)
+    monkeypatch.setattr(cli, "unit_state", _active)
 
     def slow(_command: str, **_kwargs: object) -> None:  # no answer: the service is still probing
         return None
@@ -753,11 +753,11 @@ def test_the_doctor_says_when_a_local_strata_still_runs_on_a_remote_client(
     )
     args = argparse.Namespace(essential=False, wait=False, no_service=False)
 
-    monkeypatch.setattr(cli, "_unit_state", _only_strata_active)
+    monkeypatch.setattr(cli, "unit_state", _only_strata_active)
     notes = " ".join(cli.doctor_report(args).notes)
     assert "systemctl --user disable --now jarvis-strata.service" in notes
 
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
     assert "jarvis-strata" not in " ".join(cli.doctor_report(args).notes)
 
 

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test starts as a person would
 def _human_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(cliout.AGENT_ENV, raising=False)
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
     monkeypatch.setattr(cli, "_user_memlock_limit", lambda: "")
     config.save(config.Config())
 

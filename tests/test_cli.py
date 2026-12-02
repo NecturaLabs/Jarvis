@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from jarvis.audio import Converter
 
 
-real_systemctl = cli._systemctl  # pyright: ignore[reportPrivateUsage] - the `home` fixture replaces it in `cli`
+real_systemctl = cli.systemctl
 
 
 @pytest.fixture
@@ -90,8 +90,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def systemctl(*_args: str) -> int:
         return 0
 
-    monkeypatch.setattr(cli, "_unit_state", inactive)
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", inactive)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
     return tmp_path
 
 
@@ -202,8 +202,8 @@ def test_live_log_formats_both_services_and_hides_successful_probes(
         return SimpleNamespace(status=lambda: None)
 
     monkeypatch.setattr(subprocess, "Popen", fake_journal)
-    monkeypatch.setattr(cli, "_unit_state", active)
-    monkeypatch.setattr(cli, "_strata", fake_strata)
+    monkeypatch.setattr(cli, "unit_state", active)
+    monkeypatch.setattr(cli, "strata_client", fake_strata)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
@@ -468,7 +468,7 @@ def test_pc_audio_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["pc-audio", "on"]) == 0
     assert config.load().audio.listen_to_pc
@@ -487,7 +487,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
     assert main(["pc-audio", "--authority", "on"]) == 0
     assert "authority on, for when listening is on" in capsys.readouterr().out
     assert main(["pc-audio", "on"]) == 0
@@ -513,7 +513,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
 def test_pc_audio_without_arguments_changes_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["pc-audio"]) == 0
     assert not (home / "config" / "jarvis" / "config.toml").exists()
@@ -1831,14 +1831,14 @@ def test_a_config_command_clears_a_failed_state_before_restarting_jarvis(
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
 
     def active(_unit: str) -> str:
         return "active"
 
-    monkeypatch.setattr(cli, "_unit_state", active)
+    monkeypatch.setattr(cli, "unit_state", active)
 
-    cli._restart_if_running()  # pyright: ignore[reportPrivateUsage] - the helper three commands share
+    cli.restart_if_running()
 
     assert calls == [("reset-failed", "jarvis.service"), ("restart", "jarvis.service")]
 
@@ -2054,7 +2054,7 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     heard = _transcribed(monkeypatch, "pause")
-    request, answer = cli._transcribers(config.Config(), lambda: "Jarvis. play, pause.")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    request, answer = cli.transcribers(config.Config(), lambda: "Jarvis. play, pause.")
 
     assert request(SAMPLES) == "pause"
     assert answer(SAMPLES) == "pause"
@@ -2072,7 +2072,7 @@ def test_the_settings_written_for_voxtype_are_private_in_a_private_folder(
     paths.config_dir().mkdir(parents=True)
     paths.config_dir().chmod(0o755)
 
-    cli._transcribers(config.Config(), lambda: "")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    cli.transcribers(config.Config(), lambda: "")
 
     settings = paths.config_dir() / "voxtype.toml"
     assert stat.S_IMODE(settings.stat().st_mode) == 0o600
@@ -2085,7 +2085,7 @@ def test_a_gguf_engine_gets_its_model_in_jarvis_settings_and_no_hint(
     """Only Whisper reads `--initial-prompt`; the other engines would ignore the hint."""
     heard = _transcribed(monkeypatch, "pause")
     audio = config.AudioConfig(transcribe_engine="parakeet", transcribe_model="/m/p.gguf")
-    request, _ = cli._transcribers(config.Config(audio=audio), lambda: "Jarvis. play.")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    request, _ = cli.transcribers(config.Config(audio=audio), lambda: "Jarvis. play.")
 
     request(SAMPLES)
 
@@ -2101,7 +2101,7 @@ def test_the_gguf_backend_setting_reaches_jarvis_settings(monkeypatch: pytest.Mo
     audio = config.AudioConfig(
         transcribe_engine="gguf", transcribe_model="/m/q.gguf", transcribe_backend="cpu"
     )
-    request, _ = cli._transcribers(config.Config(audio=audio), lambda: "")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    request, _ = cli.transcribers(config.Config(audio=audio), lambda: "")
 
     request(SAMPLES)
 
@@ -2116,7 +2116,7 @@ def test_a_transcript_that_only_repeats_the_hint_is_dropped(
 ) -> None:
     hint = "Jarvis. play, pause, skip, queue songs."
     _transcribed(monkeypatch, "play, pause, skip, queue songs.")
-    request, _ = cli._transcribers(config.Config(), lambda: hint)  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    request, _ = cli.transcribers(config.Config(), lambda: hint)
 
     assert not request(SAMPLES)
 
@@ -2124,7 +2124,7 @@ def test_a_transcript_that_only_repeats_the_hint_is_dropped(
 def test_without_the_vocabulary_hint_requests_get_none(monkeypatch: pytest.MonkeyPatch) -> None:
     heard = _transcribed(monkeypatch, "pause")
     cfg = config.Config(audio=config.AudioConfig(vocabulary_hint=False))
-    request, _ = cli._transcribers(cfg, lambda: "Jarvis.")  # pyright: ignore[reportPrivateUsage] - the helper that builds both transcribers
+    request, _ = cli.transcribers(cfg, lambda: "Jarvis.")
 
     request(SAMPLES)
 
@@ -2222,7 +2222,7 @@ def _cmd_run(
         run.handlers[signum] = handler
 
     monkeypatch.setattr(cli.signal, "signal", signal_handler)
-    monkeypatch.setattr(cli, "_load", lambda: cfg or config.Config())
+    monkeypatch.setattr(cli, "load_config", lambda: cfg or config.Config())
     model = SimpleNamespace(
         warm=lambda **_kw: run.warmed.set() or True,  # pyright: ignore[reportUnknownLambdaType] - a stand-in
         is_loaded=lambda: True,
@@ -2540,7 +2540,7 @@ def test_the_speech_model_file_is_the_one_voxtype_will_read(
 ) -> None:
     audio = config.AudioConfig(transcribe_engine=engine, transcribe_model=model)
 
-    found = cli._speech_model_file(audio)  # pyright: ignore[reportPrivateUsage] - the helper the run and doctor share
+    found = cli.speech_model_file(audio)
 
     data = str(paths.xdg_data_home())
     assert (None if found is None else str(found)) == (expected and expected.format(data=data))
@@ -2695,7 +2695,7 @@ def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> li
     started or restarted read as running afterwards, as systemd leaves it."""
     calls: list[tuple[str, ...]] = []
     began: set[str] = set()
-    before = cli._unit_state  # pyright: ignore[reportPrivateUsage] - the test's own state stand-in
+    before = cli.unit_state
 
     def systemctl(*args: str) -> int:
         calls.append(args)
@@ -2706,8 +2706,8 @@ def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> li
     def state(unit: str) -> str:
         return "active" if unit in began else before(unit)
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", state)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", state)
     return calls
 
 
@@ -2888,7 +2888,7 @@ def _states(monkeypatch: pytest.MonkeyPatch, **states: str) -> None:
     def state(unit: str) -> str:
         return states.get(names[unit], "inactive")
 
-    monkeypatch.setattr(cli, "_unit_state", state)
+    monkeypatch.setattr(cli, "unit_state", state)
 
 
 def test_start_clears_a_failed_state_before_starting_both_units(
@@ -2914,7 +2914,7 @@ def test_start_resets_only_a_unit_that_failed(monkeypatch: pytest.MonkeyPatch) -
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
     _states(monkeypatch, jarvis="inactive", strata="active")
 
     assert cli.main(["start"]) == 0
@@ -3062,7 +3062,7 @@ def test_consent_toggle_saves_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["consent"]) == 0
     assert "asks" in capsys.readouterr().out  # a new install asks first (S-01)
@@ -3077,7 +3077,7 @@ def test_consent_toggle_saves_the_setting(
 def test_a_consent_change_whose_restart_failed_exits_with_an_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: False)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: False)
 
     assert main(["consent", "ask"]) == 1
 
@@ -3104,14 +3104,14 @@ def _running_unit(monkeypatch: pytest.MonkeyPatch, *, active: bool = True) -> li
     def state(_unit: str) -> str:
         return "active" if active else "inactive"
 
-    monkeypatch.setattr(cli, "_unit_state", state)
+    monkeypatch.setattr(cli, "unit_state", state)
     calls: list[tuple[str, ...]] = []
 
     def systemctl(*args: str) -> int:
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
     return calls
 
 
@@ -3218,7 +3218,7 @@ def test_the_running_service_takes_the_saved_consent_mode_when_asked(
 
 
 def test_a_consent_change_is_audited(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
     main(["consent", "ask"])
     main(["consent"])  # only shows the setting
@@ -3565,7 +3565,7 @@ def test_the_overview_asks_systemd_for_each_unit_once(
         asked.append(unit)
         return "inactive"
 
-    monkeypatch.setattr(cli, "_unit_state", state)
+    monkeypatch.setattr(cli, "unit_state", state)
 
     assert main([]) == 0
     capsys.readouterr()
@@ -3686,16 +3686,16 @@ def test_setup_refuses_an_invalid_persona_and_writes_nothing(
 
 def test_the_chat_sets_the_persona_as_text_and_audits_it(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
-    cli._set_shared("persona.name", "  Friday ")  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("persona.traits", "calm; precise ;; warm, but brief")  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("persona.address", "")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("persona.name", "  Friday ")
+    cli.set_shared("persona.traits", "calm; precise ;; warm, but brief")
+    cli.set_shared("persona.address", "")
 
     persona = config.load().persona
     assert persona.name == "Friday"
     assert persona.traits == ("calm", "precise", "warm, but brief")
-    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    shown = {s.key: s for s in cli.shared_settings()}
     assert shown["persona.name"].value == "Friday"
     assert shown["persona.traits"].value == "calm; precise; warm, but brief"
     assert shown["persona.name"].text
@@ -3713,10 +3713,10 @@ def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
-    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
+    shown = {s.key: s for s in cli.shared_settings()}
 
-    cli._set_shared("persona.traits", str(shown["persona.traits"].value))  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("persona.traits", str(shown["persona.traits"].value))
 
     assert config.load().persona.traits == config.PERSONA_TRAITS
 
@@ -3735,11 +3735,11 @@ def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
     monkeypatch: pytest.MonkeyPatch, key: str, value: str, said: str
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
     before = paths.config_file().read_text(encoding="utf-8")
 
     with pytest.raises(config.ConfigError, match=f"^{said}"):
-        cli._set_shared(key, value)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.set_shared(key, value)
 
     assert paths.config_file().read_text(encoding="utf-8") == before
     assert not paths.audit_file().exists()
@@ -3838,7 +3838,7 @@ def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Con
         return transcribe, transcribe
 
     monkeypatch.setattr(cli, "build", build)
-    monkeypatch.setattr(cli, "_transcribers", transcribers)
+    monkeypatch.setattr(cli, "transcribers", transcribers)
     return given
 
 
@@ -4397,7 +4397,7 @@ def test_tools_sets_one_saves_audits_and_restarts_the_voice_service(
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["tools", "reddit_search", "off"]) == 0
     assert capsys.readouterr().out.strip() == "reddit_search: off"
@@ -4425,7 +4425,7 @@ def test_tools_refuses_what_it_cannot_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], said: str
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
     assert main(argv) == 2
     assert said in capsys.readouterr().err
@@ -4437,7 +4437,7 @@ def test_speed_shows_and_sets_how_fast_jarvis_speaks(
 ) -> None:
     config.save(config.Config())
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["speed"]) == 0
     assert capsys.readouterr().out.strip() == "speech speed: 1"
@@ -4471,9 +4471,9 @@ def test_a_tool_changed_from_the_chat_is_audited_as_such_and_restarts_nothing_ye
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
-    now = cli._next_tool_setting("write_file")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    now = cli.next_tool_setting("write_file")
 
     assert now.label == "needs the confirm key"  # shipped as asks first: never lowered from here
     (event,) = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
@@ -4485,10 +4485,10 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config(spotify=config.SpotifyConfig(client_id="id")))
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
-    back = cli._next_tool_setting("write_file", -1)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    on = cli._next_tool_setting("write_file")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    back = cli.next_tool_setting("write_file", -1)
+    on = cli.next_tool_setting("write_file")
 
     assert back.label == "off"  # asks first, back round the ring: never lowered to on
     assert on.label == "asks first"  # and on again from off
@@ -4498,10 +4498,10 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
 
 def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
-    cli._set_shared("audio.speech_speed", 1.5)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("boundaries.bypass_consent", False)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("audio.speech_speed", 1.5)
+    cli.set_shared("boundaries.bypass_consent", False)
 
     loaded = config.load()
     assert loaded.audio.speech_speed == pytest.approx(1.5)
@@ -4512,7 +4512,7 @@ def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.Monke
         ("consent_changed", None, "chat"),  # as `jarvis consent` records it
     ]
     assert events[1]["bypass_consent"] is False
-    shown = {s.key: s.value for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    shown = {s.key: s.value for s in cli.shared_settings()}
     assert shown["audio.speech_speed"] == pytest.approx(1.5)
 
 
@@ -4520,10 +4520,10 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
-    cli._set_shared("agent.browser", True)  # pyright: ignore[reportPrivateUsage] - the chat's hook
-    cli._set_shared("browser.idle_close_s", 300.0)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("agent.browser", True)
+    cli.set_shared("browser.idle_close_s", 300.0)
 
     loaded = config.load()
     assert loaded.agent.browser is True
@@ -4533,7 +4533,7 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
         ("setting_changed", "agent.browser", "chat"),
         ("setting_changed", "browser.idle_close_s", "chat"),
     ]
-    shown = {s.key: s for s in cli._shared_settings()}  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    shown = {s.key: s for s in cli.shared_settings()}
     assert shown["agent.browser"].value is True
     assert shown["agent.browser"].section == "Voice"
     assert shown["browser.idle_close_s"].value == pytest.approx(300.0)
@@ -4556,7 +4556,7 @@ def test_the_chat_cannot_set_what_it_does_not_offer(key: str, value: object) -> 
     config.save(config.Config())
 
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli._set_shared(key, value)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.set_shared(key, value)
 
 
 def test_a_restart_that_fails_says_the_old_settings_still_hold(
@@ -4568,10 +4568,10 @@ def test_a_restart_that_fails_says_the_old_settings_still_hold(
     def systemctl(*args: str) -> int:
         return 1 if args[0] == "restart" else 0
 
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", unit_state)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
 
-    cli._restart_if_running()  # pyright: ignore[reportPrivateUsage] - the step itself
+    cli.restart_if_running()
 
     assert "still runs on the old settings" in capsys.readouterr().err
 
@@ -4584,9 +4584,9 @@ def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(config, "save", broken)
     with pytest.raises(OSError, match="disk full"):
-        cli._set_shared("audio.speech_speed", 1.5)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.set_shared("audio.speech_speed", 1.5)
     with pytest.raises(OSError, match="disk full"):
-        cli._next_tool_setting("write_file")  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli.next_tool_setting("write_file")
 
     assert not paths.audit_file().exists() or not paths.audit_file().read_text()
 
@@ -4600,7 +4600,7 @@ def test_a_setting_saved_from_the_chat_is_not_said_to_have_failed_when_its_audit
         raise OSError("disk full")
 
     monkeypatch.setattr(AuditLog, "_append", broken)
-    cli._set_shared("boundaries.bypass_consent", False)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli.set_shared("boundaries.bypass_consent", False)
 
     assert config.load().boundaries.bypass_consent is False
 
@@ -4645,8 +4645,8 @@ def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
     def systemctl(*args: str) -> int:
         return 1 if args[0] == "restart" else 0
 
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", unit_state)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
 
     with pytest.raises(cli.RestartError, match="still runs on the old settings"):
         cli._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -4711,8 +4711,8 @@ def test_restart_keeps_mode_switches_out_while_it_writes_and_restarts_strata(
     def running(_unit: str) -> str:
         return "active"
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", running)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", running)
     monkeypatch.setattr(cli, "_started_at", started)
 
     assert cli.main(["restart"]) == 0
@@ -4916,7 +4916,7 @@ def test_a_setting_whose_restart_failed_is_saved_and_exits_with_an_error(
     saved: Callable[[config.Config], bool],
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: False)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: False)
 
     assert main(argv) == 1
 
@@ -4935,7 +4935,7 @@ def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyP
         real(cfg, path, base=base)
 
     monkeypatch.setattr(config, "save", save)
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
     for argv in (
         ["speed", "1.5"],
@@ -4988,7 +4988,7 @@ def _stopped(monkeypatch: pytest.MonkeyPatch, state: str = "inactive") -> None:
     def unit_state(_unit: str) -> str:
         return state
 
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
+    monkeypatch.setattr(cli, "unit_state", unit_state)
 
 
 def _keep_something() -> tuple[Path, Path]:
@@ -5078,7 +5078,7 @@ def test_forget_is_refused_while_the_model_server_runs(
     def unit_state(unit: str) -> str:
         return "active" if unit == cli.STRATA_UNIT else "inactive"
 
-    monkeypatch.setattr(cli, "_unit_state", unit_state)
+    monkeypatch.setattr(cli, "unit_state", unit_state)
     asked = _typed(monkeypatch, "forget everything")
 
     assert main(["forget", "--everything"]) == 2

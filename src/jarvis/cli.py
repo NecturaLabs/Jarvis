@@ -131,7 +131,7 @@ _TTY = Path("/dev/tty")
 WAKE_NAME = re.compile(r"\bjarvis\b", re.IGNORECASE)  # what an Azure model also wakes on
 
 
-def _azure_files(cfg: config.Config) -> tuple[Path, Path]:
+def azure_files(cfg: config.Config) -> tuple[Path, Path]:
     """Return the Azure keyword model file and the Python that runs its helper."""
     model = Path(cfg.audio.azure_keyword_model).expanduser()
     python = (
@@ -177,7 +177,7 @@ def wake_word(cfg: config.Config) -> WakeWord | FallbackWake:
         return livekit_wake(cfg)
 
     if cfg.audio.wake_engine == "azure":
-        model, python = _azure_files(cfg)
+        model, python = azure_files(cfg)
         if not cfg.audio.azure_keyword_model or not model.is_file():
             log.warning("no Azure keyword model at %r; using LiveKit's wake word", str(model))
         else:
@@ -733,7 +733,12 @@ def setup_logging() -> None:
         logging.getLogger(library).setLevel(logging.WARNING)
 
 
-def _load() -> config.Config:
+def load_config() -> config.Config:
+    """Return the config.
+
+    Raises:
+        SystemExit: it cannot be read; the reason is printed and the command ends with 2.
+    """
     try:
         return config.load()
     except config.ConfigError as exc:
@@ -789,7 +794,7 @@ def _remote_setup_settings(
     return updates
 
 
-def _setup_persona(args: argparse.Namespace, current: config.PersonaConfig) -> config.PersonaConfig:
+def setup_persona(args: argparse.Namespace, current: config.PersonaConfig) -> config.PersonaConfig:
     """Return `[persona]` with the flags given set; the rest stays as it is.
 
     Raises:
@@ -813,12 +818,12 @@ def _setup_persona(args: argparse.Namespace, current: config.PersonaConfig) -> c
 
 def cmd_setup(args: argparse.Namespace) -> int:
     """Write the config, key and units for the selected role."""
-    current = _load()
+    current = load_config()
     if args.has_run_config:
         return int(current.strata.mode == "local" and current.strata.run_config == Path())
     try:
         role = _setup_role(args, current)
-        persona = _setup_persona(args, current.persona)
+        persona = setup_persona(args, current.persona)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
@@ -880,7 +885,7 @@ def _setup_consent(chosen: str | None, *, current: bool) -> bool:
         return chosen == "bypass"
     if paths.config_file().exists() or not sys.stdin.isatty():
         return current
-    return _terminal_confirm(SETUP_CONSENT_QUESTION) is True
+    return terminal_confirm(SETUP_CONSENT_QUESTION) is True
 
 
 def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
@@ -916,7 +921,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         return 2 if args.enable else 0
     try:
         with modes.locked():  # not in the middle of a switch of modes, which writes them too
-            served, profile = _write_mode_profiles(updated)
+            served, profile = write_mode_profiles(updated)
             units = services.write_units(served, strata_key_file())
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
@@ -928,7 +933,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     return result
 
 
-def _write_mode_profiles(cfg: config.Config) -> tuple[config.Config, Path]:
+def write_mode_profiles(cfg: config.Config) -> tuple[config.Config, Path]:
     """Write the Strata profile for the mode Jarvis is in; return that mode's config and the file.
 
     The other mode's learned expert profile is started too, so the doctor finds it ready before
@@ -1042,7 +1047,7 @@ def _read_remote_key() -> str:
     return key
 
 
-_PLAIN_BACKEND = (
+PLAIN_BACKEND = (
     "warning: the backend listens beyond this machine over plain HTTP, so its key and the "
     "conversations cross the network unencrypted. Keep strata.listen on 127.0.0.1 and use an SSH "
     "tunnel, or put an HTTPS proxy in front of it."
@@ -1098,10 +1103,10 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
         config.save(cfg, base=current)
     _setup_workspace(cfg)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
-    active = args.enable and _unit_state(JARVIS_UNIT) == "active"
+    active = args.enable and unit_state(JARVIS_UNIT) == "active"
     code = _setup_units(JARVIS_UNIT, enable=args.enable)
     if code == 0 and active:
-        code = _systemctl("restart", JARVIS_UNIT)
+        code = systemctl("restart", JARVIS_UNIT)
     _setup_spotify(cfg, failed=code)
     return code
 
@@ -1121,19 +1126,19 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
         config.save(cfg, base=current)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
-        print(_PLAIN_BACKEND)
+        print(PLAIN_BACKEND)
     target_note = (
         " (replace <ssh-target> with the backend's SSH destination)" if not args.ssh_target else ""
     )
     print(f"On the Jarvis client{target_note}:\n{command}")
-    active = args.enable and _unit_state(STRATA_UNIT) == "active"
+    active = args.enable and unit_state(STRATA_UNIT) == "active"
     code = _setup_units(STRATA_UNIT, enable=args.enable)
-    return _systemctl("restart", STRATA_UNIT) if code == 0 and active else code
+    return systemctl("restart", STRATA_UNIT) if code == 0 and active else code
 
 
 def cmd_spotify_login(args: argparse.Namespace) -> int:
     """Run the PKCE login and store the tokens."""
-    cfg = _load()
+    cfg = load_config()
     if not cfg.spotify.client_id:
         print(
             "jarvis: set the client ID first: jarvis setup --spotify-client-id <id>",
@@ -1164,7 +1169,7 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
     return 0
 
 
-def _terminal_confirm(question: str) -> bool | Declined:
+def terminal_confirm(question: str) -> bool | Declined:
     """Ask on the terminal; a typed `y` is a yes, as are the spoken ones (`is_yes`)."""
     try:
         answer = input(f"{question} [y/n] ")
@@ -1178,18 +1183,18 @@ def _terminal_confirm_always(question: str) -> bool | Declined:
     """Require an answer from an interactive terminal, even when ordinary consent is bypassed."""
     if not sys.stdin.isatty():
         return Declined(NoReason.NO_ANSWER)
-    return _terminal_confirm(question)
+    return terminal_confirm(question)
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
     """Answer one typed request and print the reply."""
     try:
-        jarvis = build(_load(), via="ask", session=secrets.token_hex(8), units=StrataUnits())
+        jarvis = build(load_config(), via="ask", session=secrets.token_hex(8), units=StrataUnits())
     except SetupError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
     confirm: Callable[[str], bool | Declined] = (
-        (lambda q: print(q, "-> yes") is None) if args.yes else _terminal_confirm
+        (lambda q: print(q, "-> yes") is None) if args.yes else terminal_confirm
     )
     # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
     always = _terminal_confirm_always if args.yes else None
@@ -1213,10 +1218,10 @@ def cmd_ask(args: argparse.Namespace) -> int:
 
 
 def _chat_status(cfg: config.Config) -> str:
-    voice = _unit_state(JARVIS_UNIT)
+    voice = unit_state(JARVIS_UNIT)
     if cfg.strata.mode == "remote":
-        return f"voice {voice} · {_probe_strata(cfg).report(cfg.model.model)}"
-    model = _strata(cfg).status() if _unit_state(STRATA_UNIT) == "active" else None
+        return f"voice {voice} · {probe_strata(cfg).report(cfg.model.model)}"
+    model = strata_client(cfg).status() if unit_state(STRATA_UNIT) == "active" else None
     line = f"voice {voice} · model {model or 'server not running'}"
     answer = control.send("status", timeout=1.0)
     if model == "loaded" and answer is not None and answer.get("paused") is True:
@@ -1228,7 +1233,7 @@ def _chat_details(cfg: config.Config) -> list[tuple[str, str]]:
     """Return what /status adds to the services: versions, the model and where things live."""
     mode = modes.current()
     if cfg.strata.mode == "remote":
-        cfg = with_remote_metadata(cfg, _probe_strata(cfg))
+        cfg = with_remote_metadata(cfg, probe_strata(cfg))
     served = modes.effective(cfg, mode)
     chat = served.chat
     return [
@@ -1427,7 +1432,7 @@ def _with_setting(model: BaseModel, dotted: str, name: str, value: object) -> Ba
     return model.model_copy(update={head: changed})
 
 
-def _shared_settings() -> list[SharedSetting]:
+def shared_settings() -> list[SharedSetting]:
     """Return the shared settings with their values in the config on disk."""
     from jarvis.chat.app import SharedSetting
 
@@ -1474,7 +1479,7 @@ def _plain_refusal(exc: ValidationError) -> str:
     return f"{message}."
 
 
-def _set_shared(key: str, value: object) -> None:
+def set_shared(key: str, value: object) -> None:
     """Write one shared setting from the chat into the config on disk and audit it.
 
     The voice service is restarted once, when the chat's settings close (`_apply_from_chat`).
@@ -1530,7 +1535,7 @@ def _apply_from_chat() -> str:
     with modes.voice_idle() as idle:
         if idle:
             note.unlink(missing_ok=True)
-            if not _restart_if_running():
+            if not restart_if_running():
                 raise RestartError(RESTART_FAILED)
             return ""
     write_atomic(note, "settings changed\n", 0o600)
@@ -1567,7 +1572,7 @@ def _restart_now(note: Path, stop: threading.Event) -> None:
         if not idle:
             return
         log.info("restarting for the settings the chat changed")
-        if _restart_if_running(no_block=True):
+        if restart_if_running(no_block=True):
             note.unlink(missing_ok=True)
             stop.wait(RESTART_WAIT_S)  # the unit stops this process: no request begins meanwhile
         else:
@@ -1898,7 +1903,7 @@ class _CodingSession:
 
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, for a coding app."""
-    cfg = _load()
+    cfg = load_config()
     setup_logging()
     first = _CodingFirst()
     default: modes.Mode = "coding" if args.coding else "normal"
@@ -1997,7 +2002,7 @@ def _run_chat_window() -> int:
     """Run the chat and its spoken handoff listener with its conversation locked."""
     from jarvis.chat.app import ChatApp, Services
 
-    cfg = _load()
+    cfg = load_config()
     session_id = secrets.token_hex(8)
     agent = None
     followed = None
@@ -2020,8 +2025,8 @@ def _run_chat_window() -> int:
         temperature_unit=cfg.weather.temperature_unit,
         save_settings=_chat_settings_saver(cfg.chat, followed),
         system_prompt=_chat_prompt,
-        tools=lambda: _tool_settings(config.load()),
-        next_tool_setting=_next_tool_setting,
+        tools=lambda: all_tool_settings(config.load()),
+        next_tool_setting=next_tool_setting,
         # The config as it is now: `jarvis setup` or /config may have changed coding mode since.
         model_report=lambda: model_report(config.load()),
         switch_model=lambda to, say, only_if: switch_model(
@@ -2032,8 +2037,8 @@ def _run_chat_window() -> int:
         effort=shown_effort(agent),
         project=project_line.read,
         close_project=project_line.close,
-        shared=_shared_settings,
-        set_shared=_set_shared,
+        shared=shared_settings,
+        set_shared=set_shared,
         apply=_apply_from_chat,
         history=InputHistory(paths.chat_history_file(), cfg.chat.history_size),
         archive=_chat_archive(cfg.chat.archive_keep, cfg.privacy.keep_days),
@@ -2111,7 +2116,7 @@ def _pc_listening(
     return Listening(PcHearing(cfg.audio.pc_audio_recall_s, paused=paused), heard)
 
 
-def _transcribers(
+def transcribers(
     cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
 ) -> tuple[_Transcriber, _Transcriber]:
     """Return the request transcriber (with the vocabulary hint) and the yes/no one (without).
@@ -2274,7 +2279,7 @@ def _load_client() -> config.Config:
     Raises:
         SystemExit: this machine is a backend only, which has no client.
     """
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode == "backend":
         print(
             "jarvis: backend mode only serves the model. Run this command on the Jarvis client.",
@@ -2290,7 +2295,7 @@ def _remote_status(
     """What the control server reports about a remote model (a probe, never a generation)."""
     if cfg.strata.mode != "remote":
         return None
-    return lambda: _probe_fields(model.probe(), model.config.model)
+    return lambda: probe_fields(model.probe(), model.config.model)
 
 
 def _load_for_run() -> config.Config:
@@ -2428,7 +2433,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     start.phase("config")
     # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
     # first asked for once a request is heard.
-    request, answer = _transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda] - `jarvis` is built below
+    request, answer = transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda] - `jarvis` is built below
     mic = PausableMic(Microphone(cfg.audio.source, stall_s=MIC_STALL_S))
     listening = _pc_listening(cfg, answer, paused=lambda: mic.paused)
     recording = OutputRecorder(
@@ -2480,7 +2485,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     # warm, so the first request does not wait for them.
     if jarvis.ops is not None:
         jarvis.ops.start_refresh(refresh_stop)
-    model_file = _speech_model_file(cfg.audio)
+    model_file = speech_model_file(cfg.audio)
     speech_model = FileWarmer(model_file)
     mic.start()
     pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
@@ -2706,8 +2711,8 @@ class _KeptUnit:
 
     def start(self) -> bool:
         """Clear a failed state (and its start limit), then start the unit without waiting."""
-        _reset_failed(self._unit)
-        return _systemctl("start", "--no-block", self._unit) == 0
+        reset_failed(self._unit)
+        return systemctl("start", "--no-block", self._unit) == 0
 
 
 @contextlib.contextmanager
@@ -2763,7 +2768,7 @@ def _strata_journal() -> Generator[Iterator[str]]:
                 reader.stdout.close()
 
 
-def _load_bar(mode: modes.Mode) -> loadbar.LoadBar:
+def load_bar(mode: modes.Mode) -> loadbar.LoadBar:
     """Return the progress line for loading `mode`'s model, measured by the last such load."""
     return loadbar.LoadBar(modes.read_state().load_s.get(mode), _strata_journal)
 
@@ -2948,7 +2953,7 @@ def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> Pin
     return pinner
 
 
-def _speech_model_file(audio: config.AudioConfig) -> Path | None:
+def speech_model_file(audio: config.AudioConfig) -> Path | None:
     """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell.
 
     A Parakeet, Cohere or GGUF model is the file the config names. A Whisper model is that too, or
@@ -2987,7 +2992,7 @@ def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
         found = name in installed
         said = "installed" if found else "not installed"
         return [(found, f"speech model {name} (Voxtype reports it {said})", fix)]
-    model = _speech_model_file(audio)
+    model = speech_model_file(audio)
     return [(model is not None and model.is_file(), f"speech model {model}", fix)]
 
 
@@ -3012,7 +3017,7 @@ def _model_url(cfg: config.Config) -> list[tuple[bool, str, str]]:
 RENEW_WARNING_DAYS = 14
 
 
-def _spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
+def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
     """Return the doctor check for the Spotify login, saying how long Spotify still honours it.
 
     Spotify ends a login six months after it was granted; refreshing does not extend it.
@@ -3253,14 +3258,14 @@ def _setup_fix(cfg: config.Config) -> str:
 def strata_status(cfg: config.Config) -> str | None:
     """Read Strata's state without generating tokens or loading its model."""
     if cfg.strata.mode != "local":
-        probe = _probe_strata(cfg)
+        probe = probe_strata(cfg)
         return (probe.state or "unknown") if probe.reachable else None
-    return _strata(cfg).status() if read_api_key(strata_key_file()) else None
+    return strata_client(cfg).status() if read_api_key(strata_key_file()) else None
 
 
 def _split_model_check(cfg: config.Config) -> tuple[bool, str, str]:
     """The reachability, model name and latency of a Strata that runs on another machine."""
-    probe = _probe_strata(cfg)
+    probe = probe_strata(cfg)
     if cfg.strata.mode == "remote":
         return (
             probe.reachable and probe.state != "failed",
@@ -3362,7 +3367,7 @@ def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     notes: list[str] = []
     if cfg.strata.plain_lan():
         notes.append("warning: unencrypted HTTP sends the model's key and requests in cleartext")
-    if not no_service and _unit_state(STRATA_UNIT) in {"active", "activating"}:
+    if not no_service and unit_state(STRATA_UNIT) in {"active", "activating"}:
         notes.append(
             f"note {STRATA_UNIT} still runs on this PC and holds RAM and VRAM this remote client "
             f"does not use; free them with: systemctl --user disable --now {STRATA_UNIT}"
@@ -3405,14 +3410,14 @@ def _migration_notes() -> list[str]:
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvis doctor` runs; print nothing."""
-    cfg = _load()
+    cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
     notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
         return _backend_report(cfg, checks, wait=args.wait, no_service=args.no_service)
     if cfg.spotify.client_id:
-        login = _spotify_login(cfg)
+        login = spotify_login(cfg)
         if not login[0] and args.essential:
             notes.append(f"note {login[1]}: {login[2]}")
         else:
@@ -3461,7 +3466,7 @@ def _backend_report(
         if wait:
             update.wait_for(lambda: strata_status(cfg))
         checks.append(_split_model_check(cfg))
-    notes = [_PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
+    notes = [PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
     update_notes = update.strata_notes(cfg, launch_for_update)  # `jarvis update --apply` updates it
     return DoctorReport(
@@ -3560,7 +3565,7 @@ def _launch_watched(
 
 def finish_update() -> int:
     """Run the health work in the checkout's newly synced environment."""
-    cfg = _load()
+    cfg = load_config()
     if sys.argv[1] == "ready":
         if "strata" in sys.argv[2:]:
             state = update.wait_for(lambda: strata_status(cfg))
@@ -3583,7 +3588,7 @@ def finish_update() -> int:
             services.write_strata_profile(cfg)
             services.write_strata_unit(cfg, services.key_file(cfg))
         case _:
-            served, _profile = _write_mode_profiles(cfg)
+            served, _profile = write_mode_profiles(cfg)
             services.write_units(served, paths.strata_key_file())
     checks, _notes = essential_checks(cfg)
     return int(bool(print_checks([check for check in checks if not check[0]])))
@@ -3683,7 +3688,7 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
 
     if cfg.audio.wake_engine != "azure":
         return []
-    model, python = _azure_files(cfg)
+    model, python = azure_files(cfg)
     have_model = bool(cfg.audio.azure_keyword_model) and model.is_file()
     checks = [
         (
@@ -3726,11 +3731,13 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     return checks
 
 
-def _strata(cfg: config.Config) -> StrataModel:
+def strata_client(cfg: config.Config) -> StrataModel:
+    """Return the model server's client, with the key this config names."""
     return strata_model(cfg, services.read_key(cfg) or "")
 
 
-def _probe_strata(cfg: config.Config) -> ModelStatus:
+def probe_strata(cfg: config.Config) -> ModelStatus:
+    """Return the model server's state; unreachable, with why, when its key cannot be used."""
     try:
         key = services.read_key(cfg)
     except OSError, ValueError:
@@ -3740,7 +3747,8 @@ def _probe_strata(cfg: config.Config) -> ModelStatus:
     return strata_model(cfg, key).probe()
 
 
-def _probe_fields(probe: ModelStatus, name: str) -> dict[str, object]:
+def probe_fields(probe: ModelStatus, name: str) -> dict[str, object]:
+    """Return a probe as a status answer's model fields; `name` when the server gave none."""
     return {
         "model": (probe.state or "unknown") if probe.reachable else "unreachable",
         "model_name": probe.name or name,
@@ -3756,21 +3764,21 @@ class StrataUnits:
     @staticmethod
     def active() -> bool:
         """Return whether the model server runs."""
-        return _unit_state(STRATA_UNIT) in {"active", "activating", "reloading"}
+        return unit_state(STRATA_UNIT) in {"active", "activating", "reloading"}
 
     @staticmethod
     def restart() -> bool:
         """Reload the units and restart the model server; return whether systemd took it."""
-        _systemctl("daemon-reload")
-        _reset_failed(STRATA_UNIT)
-        return _systemctl("restart", STRATA_UNIT) == 0
+        systemctl("daemon-reload")
+        reset_failed(STRATA_UNIT)
+        return systemctl("restart", STRATA_UNIT) == 0
 
 
 def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
     """Return the switch of modes for a command or a window, audited as coming from `source`."""
     audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
     return modes.Switcher(
-        cfg, StrataUnits(), _strata, audit, busy=voice_busy, ram_reason=ramguard.switch_reason
+        cfg, StrataUnits(), strata_client, audit, busy=voice_busy, ram_reason=ramguard.switch_reason
     )
 
 
@@ -3778,7 +3786,7 @@ def model_report(cfg: config.Config) -> list[str]:
     """Return what `jarvis model` and the chat's /model show: the mode and each mode's model."""
     state = modes.read_state()
     if cfg.strata.mode == "remote":
-        probe = _probe_strata(cfg)
+        probe = probe_strata(cfg)
         served = with_remote_metadata(cfg, probe)
         return [
             f"mode: {state.mode}",
@@ -3787,9 +3795,9 @@ def model_report(cfg: config.Config) -> list[str]:
             "Use model normal or model coding to change client settings without changing Strata.",
         ]
     if cfg.strata.mode == "backend":
-        return [_probe_strata(cfg).report(services.model_name(cfg), "Strata backend")]
-    running = _unit_state(STRATA_UNIT) == "active"
-    loaded = (_strata(cfg).status() if running else None) or "server not running"
+        return [probe_strata(cfg).report(services.model_name(cfg), "Strata backend")]
+    running = unit_state(STRATA_UNIT) == "active"
+    loaded = (strata_client(cfg).status() if running else None) or "server not running"
     lines = [f"mode: {state.mode} (model {loaded})"]
     for mode in modes.MODES:
         served = modes.effective(cfg, mode)
@@ -3861,11 +3869,11 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
 
 def cmd_model(args: argparse.Namespace) -> int:
     """Show the mode and the models, or switch between normal and coding mode."""
-    cfg = _load()
+    cfg = load_config()
     if args.mode is None:
         print("\n".join(model_report(cfg)))
         return 0
-    line = switch_model(cfg, args.mode, print, "cli", waiting=_load_bar)
+    line = switch_model(cfg, args.mode, print, "cli", waiting=load_bar)
     print(line)
     return 0 if line.startswith(("Now in", "Already in")) else 1
 
@@ -3879,7 +3887,7 @@ _MODEL_SHOWN = {
 
 def cmd_status(args: argparse.Namespace) -> int:
     """Print what the running Jarvis is doing, or the model state when it is not running."""
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode != "local":
         return _split_status(cfg, as_json=args.json)
     reply = control.send("status")
@@ -3887,7 +3895,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if reply is not None and reply.get("ok"):
         shown = {key: value for key, value in reply.items() if key != "ok"}
     else:
-        strata = _strata(cfg)
+        strata = strata_client(cfg)
         model = strata.status() or control.unreachable_model(strata)
         shown = {"state": "unavailable", "paused": False, "model": model}
         if reply is not None:
@@ -3914,13 +3922,13 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
     remote = cfg.strata.mode == "remote"
     reply = control.send("status") if remote else None
     unit = JARVIS_UNIT if remote else STRATA_UNIT
-    running = _unit_state(unit) in {"active", "activating"}
+    running = unit_state(unit) in {"active", "activating"}
     if reply and reply.get("ok") and "model_reachable" in reply:
         shown = {key: value for key, value in reply.items() if key != "ok"}
     else:
-        probe = _probe_strata(cfg)
+        probe = probe_strata(cfg)
         name = cfg.model.model if remote else services.model_name(cfg)
-        shown = _probe_fields(probe, name)
+        shown = probe_fields(probe, name)
         shown["state"] = str(reply.get("state", "unavailable")) if reply else "unavailable"
         shown["paused"] = bool(reply and reply.get("paused"))
     shown["running"] = running
@@ -3987,16 +3995,16 @@ def cmd_confirm(_args: argparse.Namespace) -> int:
 
 def cmd_unload(_args: argparse.Namespace) -> int:
     """Free the model now."""
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode == "remote":
         print("The remote model is managed on the backend. Run jarvis unload there.")
         return 1
-    ok = _strata(cfg).unload()
+    ok = strata_client(cfg).unload()
     print("model unloaded" if ok else "could not unload (busy or unreachable)")
     return 0 if ok else 1
 
 
-def _systemctl(*args: str) -> int:
+def systemctl(*args: str) -> int:
     """Run `systemctl --user` with `args`; a call that hangs is given up after SYSTEMCTL_S."""
     try:
         return subprocess.run(
@@ -4007,7 +4015,8 @@ def _systemctl(*args: str) -> int:
         return 1
 
 
-def _unit_state(unit: str) -> str:
+def unit_state(unit: str) -> str:
+    """Return a user unit's state from `systemctl --user is-active`; "unknown" when it has none."""
     try:
         done = subprocess.run(
             ["systemctl", "--user", "is-active", unit],
@@ -4021,15 +4030,15 @@ def _unit_state(unit: str) -> str:
     return done.stdout.strip() or "unknown"
 
 
-def _reset_failed(*units: str) -> None:
+def reset_failed(*units: str) -> None:
     """Clear the failed state (and start limit) of the units that are in it, before a start.
 
     A unit stopped by its start limit refuses to start until reset. Only a failed unit is reset:
     systemd unloads a stopped unit that nothing needs, and `reset-failed` on it prints an error.
     """
-    failed = [unit for unit in units if _unit_state(unit) == "failed"]
+    failed = [unit for unit in units if unit_state(unit) == "failed"]
     if failed:
-        _systemctl("reset-failed", *failed)
+        systemctl("reset-failed", *failed)
 
 
 def cmd_help(_args: argparse.Namespace) -> int:
@@ -4038,7 +4047,7 @@ def cmd_help(_args: argparse.Namespace) -> int:
     return 0
 
 
-_RUNNING = {"active", "activating", "reloading"}
+RUNNING = {"active", "activating", "reloading"}
 
 
 def _no_room(cfg: config.Config, where: str) -> bool:
@@ -4061,7 +4070,7 @@ def _not_started(cfg: config.Config, where: str) -> bool:
     server stopped: the memory check of its unit, a model file that is not there. When the load
     would not fit now, that reason is printed, as for a refusal up front.
     """
-    if _unit_state(STRATA_UNIT) in _RUNNING:
+    if unit_state(STRATA_UNIT) in RUNNING:
         return False
     print(
         "jarvis: the model server did not start; see jarvis doctor and "
@@ -4074,17 +4083,17 @@ def _not_started(cfg: config.Config, where: str) -> bool:
 
 def cmd_start(_args: argparse.Namespace) -> int:
     """Start both services, unless loading the model would take the memory a program needs."""
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode != "local":
         return _split_lifecycle("start", cfg)
-    if _unit_state(STRATA_UNIT) not in _RUNNING and _no_room(cfg, "start"):
+    if unit_state(STRATA_UNIT) not in RUNNING and _no_room(cfg, "start"):
         print("jarvis: nothing was started", file=sys.stderr)
         return 1
-    _reset_failed(STRATA_UNIT, JARVIS_UNIT)
-    code = _systemctl("start", STRATA_UNIT, JARVIS_UNIT)
+    reset_failed(STRATA_UNIT, JARVIS_UNIT)
+    code = systemctl("start", STRATA_UNIT, JARVIS_UNIT)
     if not code and sys.stderr.isatty():  # where the progress line is drawn
         _wait_for_model(cfg)
-    print(f"jarvis: {_unit_state(JARVIS_UNIT)}, model server: {_unit_state(STRATA_UNIT)}")
+    print(f"jarvis: {unit_state(JARVIS_UNIT)}, model server: {unit_state(STRATA_UNIT)}")
     return code or int(_not_started(cfg, "start"))
 
 
@@ -4098,9 +4107,9 @@ def _wait_for_model(cfg: config.Config) -> None:
     Ctrl+C ends only the wait: the model goes on loading in the background.
     """
     mode = modes.current()
-    server = _strata(modes.effective(cfg, mode))
+    server = strata_client(modes.effective(cfg, mode))
     try:
-        with _load_bar(mode):
+        with load_bar(mode):
             loaded = _wait_until_loaded(server, time.monotonic() + START_WAIT_S)
     except KeyboardInterrupt:
         print("jarvis: stopped waiting; the model goes on loading in the background")
@@ -4113,7 +4122,7 @@ def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
     """Wait until the model is loaded or no load can come; return False when time ran out."""
     while time.monotonic() < deadline:
         # Only the voice service asks the server to load: with either stopped, no load comes.
-        stopped = {_unit_state(STRATA_UNIT), _unit_state(JARVIS_UNIT)} - _RUNNING
+        stopped = {unit_state(STRATA_UNIT), unit_state(JARVIS_UNIT)} - RUNNING
         if stopped or server.status() == "loaded":
             return True
         time.sleep(START_POLL_S)
@@ -4122,18 +4131,18 @@ def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
 
 def cmd_stop(_args: argparse.Namespace) -> int:
     """Stop the voice service, then the model server (which frees the model)."""
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode != "local":
         return _split_lifecycle("stop", cfg)
-    code = _systemctl("stop", JARVIS_UNIT, STRATA_UNIT)
-    print(f"jarvis: {_unit_state(JARVIS_UNIT)}, model server: {_unit_state(STRATA_UNIT)}")
+    code = systemctl("stop", JARVIS_UNIT, STRATA_UNIT)
+    print(f"jarvis: {unit_state(JARVIS_UNIT)}, model server: {unit_state(STRATA_UNIT)}")
     return code
 
 
 def _split_lifecycle(action: str, cfg: config.Config) -> int:
     remote = cfg.strata.mode == "remote"
     unit = JARVIS_UNIT if remote else STRATA_UNIT
-    loads = not remote and (action == "restart" or _unit_state(unit) not in _RUNNING)
+    loads = not remote and (action == "restart" or unit_state(unit) not in RUNNING)
     if action != "stop":
         if loads and _no_room(cfg, action):
             print("jarvis: nothing was changed", file=sys.stderr)
@@ -4147,10 +4156,10 @@ def _split_lifecycle(action: str, cfg: config.Config) -> int:
                 file=sys.stderr,
             )
             return 1
-        _reset_failed(unit)
-    code = _systemctl(action, unit)
+        reset_failed(unit)
+    code = systemctl(action, unit)
     label = "jarvis" if remote else "Strata backend"
-    print(f"{label}: {_unit_state(unit)}")
+    print(f"{label}: {unit_state(unit)}")
     return code or int(action != "stop" and not remote and _not_started(cfg, action))
 
 
@@ -4165,7 +4174,7 @@ def _prepare_split_unit(cfg: config.Config, action: str) -> int:
             services.write_strata_unit(cfg, services.key_file(cfg))
     else:
         return 0
-    return _systemctl("daemon-reload")
+    return systemctl("daemon-reload")
 
 
 def _started_at(unit: str) -> float | None:
@@ -4185,7 +4194,7 @@ def _started_at(unit: str) -> float | None:
         )
     except subprocess.TimeoutExpired:
         return None
-    if _unit_state(unit) != "active":
+    if unit_state(unit) != "active":
         return None
     return parse_systemd_time(done.stdout)
 
@@ -4212,7 +4221,7 @@ def _refresh_strata() -> None:
     except (config.ConfigError, OSError) as exc:
         print(f"jarvis: the model server's settings were left as they were: {exc}")
         return
-    _systemctl("daemon-reload")
+    systemctl("daemon-reload")
 
 
 def cmd_restart(_args: argparse.Namespace) -> int:
@@ -4229,11 +4238,11 @@ def cmd_restart(_args: argparse.Namespace) -> int:
         cfg = config.load()
     except config.ConfigError as exc:
         print(f"jarvis: the model server's settings were left as they were: {exc}")
-        _reset_failed(JARVIS_UNIT)
-        return _systemctl("restart", JARVIS_UNIT)
+        reset_failed(JARVIS_UNIT)
+        return systemctl("restart", JARVIS_UNIT)
     if cfg.strata.mode != "local":
         return _split_lifecycle("restart", cfg)
-    _reset_failed(STRATA_UNIT, JARVIS_UNIT)
+    reset_failed(STRATA_UNIT, JARVIS_UNIT)
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(modes.locked())
@@ -4248,12 +4257,12 @@ def cmd_restart(_args: argparse.Namespace) -> int:
             print("jarvis: nothing was restarted", file=sys.stderr)
             return 1
         cut = changed and not free
-        code = _systemctl("restart" if changed else "start", STRATA_UNIT)
+        code = systemctl("restart" if changed else "start", STRATA_UNIT)
         if not code and _not_started(cfg, "restart"):
             print("jarvis: the voice service was not restarted", file=sys.stderr)
             return 1
-    code = code or _systemctl("restart", JARVIS_UNIT)
-    print(f"jarvis: {_unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
+    code = code or systemctl("restart", JARVIS_UNIT)
+    print(f"jarvis: {unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
     if cut:
         print("jarvis: a request that was being answered was cut off by the model server's restart")
     return code
@@ -4265,7 +4274,7 @@ def cmd_logs(_args: argparse.Namespace) -> int:
         "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT],
         "remote": ["-u", JARVIS_UNIT],
         "backend": ["-u", STRATA_UNIT],
-    }[_load().strata.mode]
+    }[load_config().strata.mode]
     cmd = [
         "journalctl",
         "--user",
@@ -4309,7 +4318,8 @@ def _follow_journal(cmd: list[str]) -> int:
                 journal.terminate()
 
 
-def _pc_audio_summary(audio: config.AudioConfig) -> str:
+def pc_audio_summary(audio: config.AudioConfig) -> str:
+    """Return one line on PC audio: on or off, which apps, and how long a yes lasts."""
     try:
         granted = saved_authority(audio, paths.audio_authority_file())
     except OSError, ValueError, RecursionError:
@@ -4331,18 +4341,18 @@ class RestartError(RuntimeError):
     """The voice service did not restart after a change, so it runs on the old settings."""
 
 
-def _restart_if_running(*, no_block: bool = False) -> bool:
+def restart_if_running(*, no_block: bool = False) -> bool:
     """Restart the voice service if it runs; return False when that restart failed.
 
     With `no_block` the call returns once systemd has accepted the restart, which is what the
     voice service itself needs: the unit's own SIGTERM cannot then read as a failure.
     """
-    if _unit_state(JARVIS_UNIT) != "active":
+    if unit_state(JARVIS_UNIT) != "active":
         return True
     # A restart counts against the start limit (5 in 15 min): clear it first, so a few
     # config changes in a row do not leave the voice service stopped.
-    _systemctl("reset-failed", JARVIS_UNIT)
-    if _systemctl(*(["--no-block"] if no_block else []), "restart", JARVIS_UNIT) != 0:
+    systemctl("reset-failed", JARVIS_UNIT)
+    if systemctl(*(["--no-block"] if no_block else []), "restart", JARVIS_UNIT) != 0:
         print(f"jarvis: {RESTART_FAILED}", file=sys.stderr)
         return False
     return True
@@ -4353,14 +4363,14 @@ def _apply_or_restart(setting: str) -> bool:
 
     The service applies it in place when it can (`_live_settings`), and then nothing restarts. With
     no answer, an error or `applied: false` (an older service, a setting it takes only at start)
-    the restart is today's: `_restart_if_running`, which does nothing when the service is stopped.
+    the restart is today's: `restart_if_running`, which does nothing when the service is stopped.
     A service whose socket is not up yet may have read the config before the change, so it too is
     restarted. Return False when a restart was needed and failed.
     """
     reply = control.apply(setting)
     if reply is not None and reply.get("ok") is True and reply.get("applied") is True:
         return True
-    return _restart_if_running()
+    return restart_if_running()
 
 
 CONSENT_SAID = {
@@ -4372,7 +4382,7 @@ CONSENT_SAID = {
 
 def cmd_consent(args: argparse.Namespace) -> int:
     """Show or set whether Jarvis asks for a yes before acting."""
-    cfg = _load()
+    cfg = load_config()
     if args.mode is not None:
         bypass = args.mode == "bypass"
         before = cfg
@@ -4414,12 +4424,12 @@ def _speech_speed(text: str) -> float:
 
 def cmd_speed(args: argparse.Namespace) -> int:
     """Show or set how fast Jarvis speaks; a change restarts the voice service."""
-    cfg = _load()
+    cfg = load_config()
     if args.value is not None:
         audio = cfg.audio.model_copy(update={"speech_speed": args.value})
         before, cfg = cfg, cfg.model_copy(update={"audio": audio})
         config.save(cfg, base=before)
-        restarted = _restart_if_running()  # it says why on its own when it could not
+        restarted = restart_if_running()  # it says why on its own when it could not
         print(f"speech speed: {cfg.audio.speech_speed:g}")
         return 0 if restarted else 1
     print(f"speech speed: {cfg.audio.speech_speed:g}")
@@ -4428,7 +4438,7 @@ def cmd_speed(args: argparse.Namespace) -> int:
 
 def cmd_voice(args: argparse.Namespace) -> int:
     """List the voices with what each sounds like, or switch to one and restart the voice."""
-    cfg = _load()
+    cfg = load_config()
     if args.name is not None:
         chosen = voices.find(args.name, cfg.audio.rvc)
         if chosen is None:
@@ -4438,7 +4448,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
             )
             return 2
         config.save(voices.with_voice(cfg, chosen.setting), base=cfg)
-        restarted = _restart_if_running()
+        restarted = restart_if_running()
         print(f"voice: {chosen.choice} ({chosen.summary})")
         return 0 if restarted else 1
     current = cfg.audio.voice
@@ -4457,7 +4467,8 @@ def cmd_voice(args: argparse.Namespace) -> int:
     return 0
 
 
-def _tool_settings(cfg: config.Config) -> list[ToolSetting]:
+def all_tool_settings(cfg: config.Config) -> list[ToolSetting]:
+    """Return every tool's setting under this config."""
     return tool_settings(cfg, spotify_operations(cfg))
 
 
@@ -4473,12 +4484,12 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
         ConfigError: no tool has that name, or it does not allow that class.
     """
     cfg = config.load()
-    found = next((s for s in _tool_settings(cfg) if s.name == name), None)
+    found = next((s for s in all_tool_settings(cfg) if s.name == name), None)
     if found is None:
         msg = f"no tool is called {name!r}; `jarvis tools` lists them"
         raise config.ConfigError(msg)
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
-    now = next(s for s in _tool_settings(changed) if s.name == name)
+    now = next(s for s in all_tool_settings(changed) if s.name == name)
     config.save(changed, base=cfg)
     AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
         "tool_class_changed", op=name, was=found.state.value, to=now.state.value, source=source
@@ -4486,7 +4497,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
     return now
 
 
-def _next_tool_setting(name: str, by: int = 1) -> ToolSetting:
+def next_tool_setting(name: str, by: int = 1) -> ToolSetting:
     """Move one tool on (`by` 1) or back (`by` -1) round its settings, for the chat.
 
     The settings are on, asks first, needs the key, off, never below how the tool ships.
@@ -4494,7 +4505,7 @@ def _next_tool_setting(name: str, by: int = 1) -> ToolSetting:
     Raises:
         ConfigError: as `set_tool`.
     """
-    found = next((s for s in _tool_settings(config.load()) if s.name == name), None)
+    found = next((s for s in all_tool_settings(config.load()) if s.name == name), None)
     if found is None:
         msg = f"no tool is called {name!r}"
         raise config.ConfigError(msg)
@@ -4504,7 +4515,7 @@ def _next_tool_setting(name: str, by: int = 1) -> ToolSetting:
 
 def cmd_tools(args: argparse.Namespace) -> int:
     """List the tools and their settings, or set one."""
-    cfg = _load()
+    cfg = load_config()
     if args.name is not None and args.setting is None:
         print("say how to set it: on, ask, key, off or default", file=sys.stderr)
         return 2
@@ -4516,10 +4527,10 @@ def cmd_tools(args: argparse.Namespace) -> int:
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
-        restarted = _restart_if_running()
+        restarted = restart_if_running()
         print(f"{now.name}: {now.label}")
         return 0 if restarted else 1
-    rows = _tool_settings(cfg)
+    rows = all_tool_settings(cfg)
     width = max(len(s.name) for s in rows)
     label = max(len(s.label) for s in rows)
     for s in rows:
@@ -4531,9 +4542,9 @@ def cmd_tools(args: argparse.Namespace) -> int:
 
 def cmd_pc_audio(args: argparse.Namespace) -> int:
     """Show or set whether Jarvis takes requests heard in PC audio, and from which apps."""
-    cfg = _load()
+    cfg = load_config()
     if args.state is None and args.apps is None and not args.all_output and not args.authority:
-        print(f"pc audio: {_pc_audio_summary(cfg.audio)}")
+        print(f"pc audio: {pc_audio_summary(cfg.audio)}")
         return 0
     update: dict[str, object] = {}
     if args.state is not None:
@@ -4555,13 +4566,13 @@ def cmd_pc_audio(args: argparse.Namespace) -> int:
         AuditLog(paths.audit_file(), privacy=new.privacy).record(
             "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
         )
-    print(f"pc audio: {_pc_audio_summary(new.audio)}")
-    return 0 if _restart_if_running() else 1
+    print(f"pc audio: {pc_audio_summary(new.audio)}")
+    return 0 if restart_if_running() else 1
 
 
 def cmd_wake(args: argparse.Namespace) -> int:
     """Show or set which wake word model Jarvis listens with: LiveKit's or an Azure keyword."""
-    cfg = _load()
+    cfg = load_config()
     update: dict[str, object] = {}
     if args.engine is not None:
         update["wake_engine"] = args.engine
@@ -4587,7 +4598,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
             "no Azure keyword model file found: Jarvis listens with LiveKit's until "
             "`jarvis wake azure --model FILE` names one"
         )
-    return 0 if _restart_if_running() else 1
+    return 0 if restart_if_running() else 1
 
 
 def _wake_summary(audio: config.AudioConfig) -> str:
@@ -4623,16 +4634,16 @@ _UNIT_SHOWN = {"active": "running", "inactive": "stopped", "activating": "starti
 
 def cmd_overview(args: argparse.Namespace) -> int:
     """Show what is running and the model state, then follow the live log."""
-    cfg = _load()
+    cfg = load_config()
     if cfg.strata.mode != "local":
         return _split_status(cfg, as_json=False)
-    voice, server = _unit_state(JARVIS_UNIT), _unit_state(STRATA_UNIT)
-    state = _strata(cfg).status() if server == "active" else None
+    voice, server = unit_state(JARVIS_UNIT), unit_state(STRATA_UNIT)
+    state = strata_client(cfg).status() if server == "active" else None
     shown = (_UNIT_SHOWN.get(unit, unit) for unit in (voice, server))
     print("jarvis: {}   model server: {}".format(*shown), end="")
     print(f"   model: {state}" if state else "")
-    print(f"pc audio: {_pc_audio_summary(cfg.audio)}")
-    ok, login, fix = _spotify_login(cfg)
+    print(f"pc audio: {pc_audio_summary(cfg.audio)}")
+    ok, login, fix = spotify_login(cfg)
     print(login if ok else f"{login}: run {fix}")
     print("All commands: jarvis help")
     if voice != "active":
@@ -4714,7 +4725,7 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
 
     if args.action == "compare":
         return _compare_scores(args.scores)
-    cfg = _load()
+    cfg = load_config()
     folder = args.dir or cfg.data_dir / "speech-test"
     audio = cfg.audio.model_copy(
         update={
@@ -4744,7 +4755,7 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
         print("No artists from Spotify, so every card is an open request.")
     try:
         # ValueError: a --model path TOML can't hold
-        request, _answer = _transcribers(cfg, jarvis.hint, "voxtype-speech-test.toml")
+        request, _answer = transcribers(cfg, jarvis.hint, "voxtype-speech-test.toml")
         if args.action == "record":
             return _record_set(cfg, folder, request, args, (artists, heard_with))
         print(f"Scoring {folder} with {heard_with} …")
@@ -4853,9 +4864,9 @@ def cmd_forget(_args: argparse.Namespace) -> int:
 def _forget_blocked(*, voice_held: bool) -> str | None:
     """Return why nothing may be forgotten now (something of Jarvis runs), or None."""
     stop = "stop Jarvis first (`jarvis stop`, and close any `jarvis ask` or `jarvis acp`)"
-    if voice_held or _unit_state(JARVIS_UNIT) in _RUNNING:
+    if voice_held or unit_state(JARVIS_UNIT) in RUNNING:
         return f"{stop}; the voice service would write it all again."
-    if _unit_state(STRATA_UNIT) in _RUNNING:
+    if unit_state(STRATA_UNIT) in RUNNING:
         return f"{stop}; the model server is writing its log."
     with modes.nobody_answering() as free:
         if not free:
@@ -5018,7 +5029,7 @@ def _tool_entry(s: ToolSetting) -> dict[str, object]:
 
 
 def _agent_tools(args: argparse.Namespace) -> dict[str, object]:
-    rows = _tool_settings(config.load())
+    rows = all_tool_settings(config.load())
     if args.name is not None:
         return {"tool": next((_tool_entry(s) for s in rows if s.name == args.name), None)}
     return {"tools": [_tool_entry(s) for s in rows]}

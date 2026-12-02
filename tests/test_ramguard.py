@@ -338,8 +338,8 @@ def _systemctl(monkeypatch: pytest.MonkeyPatch, states: dict[str, str]) -> list[
     def state(unit: str) -> str:
         return "active" if unit in began else states.get(unit, "inactive")
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", state)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", state)
     return calls
 
 
@@ -1166,8 +1166,8 @@ def _skipped_start(
             meminfo(tmp_path, monkeypatch, available=17 * GIB)
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
     return calls
 
 
@@ -1188,8 +1188,8 @@ def test_start_does_not_report_success_when_the_server_did_not_start_for_any_rea
 ) -> None:
     # Memory fits both times: the unit was skipped (or failed) for another reason.
     local(tmp_path)
-    monkeypatch.setattr(cli, "_systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli, "systemctl", _systemctl_ok)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
 
     assert cli.main(["start"]) == 1
 
@@ -1208,8 +1208,8 @@ def test_restart_does_not_report_success_when_the_server_did_not_start_for_any_r
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
     monkeypatch.setattr(cli, "_started_at", _started(None))
 
     assert cli.main(["restart"]) == 1
@@ -1253,8 +1253,8 @@ def test_a_backends_start_for_another_reason_is_not_success_either(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _backend(tmp_path)
-    monkeypatch.setattr(cli, "_systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli, "systemctl", _systemctl_ok)
+    monkeypatch.setattr(cli, "unit_state", _inactive)
 
     assert cli.main(["start"]) == 1
 

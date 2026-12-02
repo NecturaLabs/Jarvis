@@ -596,7 +596,7 @@ def test_the_wake_command_switches_the_engine_and_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
     table = tmp_path / "hey.table"
     table.write_bytes(b"model")
 
@@ -614,7 +614,7 @@ def test_the_wake_command_switches_the_engine_and_back(
 def test_switching_to_azure_without_a_model_says_livekit_stays(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
     assert main(["wake", "azure"]) == 0
 
@@ -624,7 +624,7 @@ def test_switching_to_azure_without_a_model_says_livekit_stays(
 def test_switching_with_no_arguments_only_shows_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["wake"]) == 0
 

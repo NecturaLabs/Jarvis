@@ -269,7 +269,7 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
         return None
 
     monkeypatch.setattr(cli, "essential_checks", no_checks)
-    monkeypatch.setattr(cli, "_write_mode_profiles", no_profiles)
+    monkeypatch.setattr(cli, "write_mode_profiles", no_profiles)
     monkeypatch.setattr(services, "write_units", no_units)
 
     assert cli.finish_update() == 0

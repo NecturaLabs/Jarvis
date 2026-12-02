@@ -319,7 +319,7 @@ def _unload_run(
     def strata(_cfg: object) -> Model:
         return model
 
-    monkeypatch.setattr(cli, "_strata", strata)
+    monkeypatch.setattr(cli, "strata_client", strata)
     code = cli.main(["unload"])
     return code, capsys.readouterr().out
 
@@ -352,12 +352,12 @@ def _systemctl_calls(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[tup
         calls.append(args)
         return code
 
-    monkeypatch.setattr(cli, "_systemctl", systemctl)
+    monkeypatch.setattr(cli, "systemctl", systemctl)
 
     def inactive(_unit: str) -> str:
         return "inactive"
 
-    monkeypatch.setattr(cli, "_unit_state", inactive)
+    monkeypatch.setattr(cli, "unit_state", inactive)
     return calls
 
 

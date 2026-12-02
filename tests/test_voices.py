@@ -108,7 +108,7 @@ def test_voice_switches_and_restarts_the_voice_service(
 ) -> None:
     config.save(config.Config())
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["voice", "af_heart"]) == 0
 
@@ -121,7 +121,7 @@ def test_voice_refuses_a_name_it_does_not_list(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", pytest.fail)
+    monkeypatch.setattr(cli, "restart_if_running", pytest.fail)
 
     assert main(["voice", "nobody"]) == 2
 
@@ -158,7 +158,7 @@ def test_voice_switches_to_the_male_default_and_marks_the_defaults(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "_restart_if_running", lambda: True)
+    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
 
     assert main(["voice"]) == 0
     listing = capsys.readouterr().out
