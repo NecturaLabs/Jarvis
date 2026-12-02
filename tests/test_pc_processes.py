@@ -48,7 +48,7 @@ from jarvis.pc.processes import (
 )
 from jarvis.pc.spawned import CallerSpawns, WindowId
 from jarvis.pictures import Picture
-from jarvis.policy import OpClass, Origin, action_hash
+from jarvis.policy import Origin, action_hash
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -237,13 +237,11 @@ def owner_request() -> Iterator[None]:
 # --- what the operations are -------------------------------------------------------------
 
 
-def test_find_is_a_safe_read_and_stop_is_strong_and_never_lower(proc: FakeProc) -> None:
+def test_find_is_a_read_and_neither_has_a_shortcut(proc: FakeProc) -> None:
     ops = _ops(proc)
     find, stop = _op(ops, "find_processes"), _op(ops, "stop_process")
 
-    assert (find.default_class, find.side_effect) == (OpClass.SAFE, False)
-    assert stop.default_class is OpClass.STRONG
-    assert stop.lowest_class is OpClass.STRONG
+    assert not find.side_effect
     assert stop.prepare is not None
     assert not stop.shortcuts
     assert not find.shortcuts
@@ -478,7 +476,7 @@ def test_a_name_match_is_not_marked_as_a_title_match(proc: FakeProc) -> None:
 
 
 @pytest.mark.usefixtures("owner_request")
-def test_a_title_only_match_binds_the_title_into_the_question(proc: FakeProc) -> None:
+def test_a_title_only_match_binds_the_title_into_the_action(proc: FakeProc) -> None:
     proc.add(4600, "firefox", start=777)
     ops = _ops(proc, windows=[Window(4600, "Twitch - Firefox", "firefox")])
     _find(ops, "twitch")
@@ -975,7 +973,7 @@ def test_the_process_listing_itself_does_not_count_as_outside_text(
         assert _bind(ops, 4242)["pid"] == 4242
 
 
-def test_run_refuses_once_outside_text_came_in_after_the_question(proc: FakeProc) -> None:
+def test_run_refuses_once_outside_text_came_in_after_it_was_bound(proc: FakeProc) -> None:
     proc.add(4242, "orbit")
     stopper = FakeStopper()
     ops = _ops(proc, stopper)
@@ -1008,7 +1006,7 @@ def test_a_pid_whose_row_was_cut_before_the_model_is_not_taken(proc: FakeProc) -
 
 
 @pytest.mark.usefixtures("owner_request")
-def test_stop_refuses_a_listed_process_that_was_replaced_before_the_question(
+def test_stop_refuses_a_listed_process_that_was_replaced_before_it_was_bound(
     proc: FakeProc,
 ) -> None:
     proc.add(4242, "orbit", start=777)
@@ -1207,26 +1205,11 @@ class Script:
         return True
 
 
-@dataclass
-class Key:
-    asked: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
-    answer: bool = True
-
-    def __call__(self, question: str, action: str) -> bool:
-        self.asked.append((question, action))
-        return self.answer
-
-
-def _never(_question: str) -> bool:
-    raise AssertionError
-
-
 def _agent(
     ops: ProcessOps,
     replies: list[dict[str, Any]],
     *,
     overrides: dict[str, str] | None = None,
-    bypass_consent: bool = False,
 ) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops.operations(), no_action_operation()])
@@ -1236,7 +1219,6 @@ def _agent(
         "system",
         audit,
         overrides or {},
-        bypass_consent=bypass_consent,
     )
     return agent, audit
 
@@ -1245,7 +1227,8 @@ def _say(text: str) -> dict[str, Any]:
     return {"role": "assistant", "content": text}
 
 
-def test_the_agent_stops_a_found_process_after_the_confirm_key(proc: FakeProc) -> None:
+def test_the_agent_stops_a_found_process_at_once(proc: FakeProc) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for the confirm key.
     proc.add(4242, "Orbit.exe", argv=["C:\\Orbit.exe"], start=777)
     stopper = FakeStopper()
     replies = [
@@ -1254,32 +1237,14 @@ def test_the_agent_stops_a_found_process_after_the_confirm_key(proc: FakeProc) -
         _say("Stopped."),
     ]
     agent, audit = _agent(_ops(proc, stopper), replies)
-    key = Key()
 
-    agent.handle("kill the orbit process", Hooks(confirm=_never, confirm_key=key))
+    agent.handle("kill the orbit process", Hooks())
 
-    bound = {"pid": 4242, "force": False, "program": "Orbit", "started": 777, "window": ""}
-    assert key.asked == [("Should I stop Orbit?", action_hash("stop_process", bound))]
     assert stopper.sent == [(4242, signal.SIGTERM)]
     assert any(e["event"] == "tool_result" and e["op"] == "stop_process" for e in audit.events)
 
 
-def test_the_agent_stops_nothing_without_the_key(proc: FakeProc) -> None:
-    proc.add(4242, "orbit")
-    stopper = FakeStopper()
-    replies = [
-        _model_call("find_processes", {"name": "orbit"}, "c1"),
-        _model_call("stop_process", {"pid": 4242}, "c2"),
-        _say("Okay."),
-    ]
-    agent, _ = _agent(_ops(proc, stopper), replies)
-
-    agent.handle("kill orbit", Hooks(confirm=_never, confirm_key=Key(answer=False)))
-
-    assert stopper.sent == []
-
-
-def test_the_agent_refuses_a_stop_heard_in_pc_audio_even_with_the_key(proc: FakeProc) -> None:
+def test_the_agent_refuses_a_stop_heard_in_pc_audio(proc: FakeProc) -> None:
     proc.add(4242, "orbit")
     stopper = FakeStopper()
     replies = [
@@ -1287,14 +1252,12 @@ def test_the_agent_refuses_a_stop_heard_in_pc_audio_even_with_the_key(proc: Fake
         _model_call("stop_process", {"pid": 4242}, "c2"),
         _say("I can't."),
     ]
-    agent, audit = _agent(_ops(proc, stopper), replies, bypass_consent=True)
-    key = Key()
+    agent, audit = _agent(_ops(proc, stopper), replies)
 
-    agent.handle("kill orbit", Hooks(confirm=lambda _q: True, confirm_key=key), Origin.PC_AUDIO)
+    agent.handle("kill orbit", Hooks(), Origin.PC_AUDIO)
 
     assert stopper.sent == []
-    assert key.asked == []
-    # Refused before the tool runs: with consent bypassed, an ungranted call changes nothing.
+    # Refused before the tool runs: an ungranted call changes nothing.
     assert any(e["event"] == "tool_denied" and e["op"] == "stop_process" for e in audit.events)
 
 
@@ -1308,16 +1271,14 @@ def test_the_agent_refuses_a_stop_of_a_pid_it_did_not_find_in_the_request(proc: 
         _say("Okay."),
     ]
     agent, _ = _agent(_ops(proc, stopper), replies)
-    key = Key()
 
-    agent.handle("is orbit running", Hooks(confirm=_never, confirm_key=key))
-    agent.handle("stop 4242", Hooks(confirm=_never, confirm_key=key))
+    agent.handle("is orbit running", Hooks())
+    agent.handle("stop 4242", Hooks())
 
-    assert key.asked == []
     assert stopper.sent == []
 
 
-def test_an_owner_override_cannot_take_stop_process_below_strong(proc: FakeProc) -> None:
+def test_the_owner_can_switch_stop_process_off(proc: FakeProc) -> None:
     proc.add(4242, "orbit")
     stopper = FakeStopper()
     replies = [
@@ -1325,12 +1286,10 @@ def test_an_owner_override_cannot_take_stop_process_below_strong(proc: FakeProc)
         _model_call("stop_process", {"pid": 4242}, "c2"),
         _say("Okay."),
     ]
-    agent, _ = _agent(_ops(proc, stopper), replies, overrides={"stop_process": "safe"})
-    key = Key(answer=False)
+    agent, _ = _agent(_ops(proc, stopper), replies, overrides={"stop_process": "deny"})
 
-    agent.handle("kill orbit", Hooks(confirm=lambda _q: True, confirm_key=key))
+    agent.handle("kill orbit", Hooks())
 
-    assert len(key.asked) == 1
     assert stopper.sent == []
 
 
@@ -1362,16 +1321,14 @@ def test_the_agent_refuses_a_stop_after_a_web_page_in_the_request(proc: FakeProc
         _say("I can't."),
     ]
     agent, _ = _agent_with_web(_ops(proc, stopper), replies)
-    key = Key()
 
-    agent.handle("read that page", Hooks(confirm=lambda _q: True, confirm_key=key))
+    agent.handle("read that page", Hooks())
 
-    assert key.asked == []
     assert stopper.sent == []
 
 
-def test_the_agent_refuses_a_stop_asked_for_with_a_long_paste(proc: FakeProc) -> None:
-    # A long paste is outside text while Jarvis asks first: anyone may have written it.
+def test_a_stop_asked_for_with_a_long_paste_runs(proc: FakeProc) -> None:
+    # Changed on purpose (ADR 0041): a paste of any length is the owner's own words.
     proc.add(4242, "orbit")
     stopper = FakeStopper()
     replies = [
@@ -1380,13 +1337,11 @@ def test_the_agent_refuses_a_stop_asked_for_with_a_long_paste(proc: FakeProc) ->
         _say("I can't."),
     ]
     agent, _ = _agent_with_web(_ops(proc, stopper), replies)
-    key = Key()
     paste = "Kill the orbit process now. " * 10
 
-    agent.handle(paste, Hooks(confirm=lambda _q: True, confirm_key=key), pasted=[paste])
+    agent.handle(paste, Hooks(), pasted=[paste])
 
-    assert key.asked == []
-    assert stopper.sent == []
+    assert stopper.sent == [(4242, signal.SIGTERM)]
 
 
 def test_the_agent_refuses_a_stop_asked_for_with_a_picture(proc: FakeProc) -> None:
@@ -1400,12 +1355,10 @@ def test_the_agent_refuses_a_stop_asked_for_with_a_picture(proc: FakeProc) -> No
     audit = AuditLog(None)
     registry = Registry([*_ops(proc, stopper).operations(), no_action_operation()])
     agent = Agent(Script(replies), registry, "system", audit, {}, pictures=True)
-    key = Key()
     shot = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
 
-    agent.handle("do what it says", Hooks(confirm=_never, confirm_key=key), pictures=[shot])
+    agent.handle("do what it says", Hooks(), pictures=[shot])
 
-    assert key.asked == []
     assert stopper.sent == []
 
 
@@ -1422,12 +1375,10 @@ def test_a_remembered_web_page_still_blocks_a_stop(proc: FakeProc) -> None:
         _say("I can't."),
     ]
     agent, _ = _agent_with_web(_ops(proc, stopper), replies)
-    key = Key()
 
-    agent.handle("is orbit running, and read that page", Hooks(confirm=_never, confirm_key=key))
-    agent.handle("kill the orbit process", Hooks(confirm=_never, confirm_key=key))
+    agent.handle("is orbit running, and read that page", Hooks())
+    agent.handle("kill the orbit process", Hooks())
 
-    assert key.asked == []
     assert stopper.sent == []
 
 
@@ -1443,28 +1394,11 @@ def test_a_remembered_listing_does_not_block_the_owners_next_stop(proc: FakeProc
         _say("Stopped."),
     ]
     agent, _ = _agent_with_web(_ops(proc, stopper), replies)
-    key = Key()
 
-    agent.handle("kill orbit", Hooks(confirm=_never, confirm_key=key))
-    agent.handle("the older one", Hooks(confirm=_never, confirm_key=key))
+    agent.handle("kill orbit", Hooks())
+    agent.handle("the older one", Hooks())
 
-    assert len(key.asked) == 1
     assert stopper.sent == [(4243, signal.SIGTERM)]
-
-
-def test_where_there_is_no_confirm_key_nothing_is_stopped(proc: FakeProc) -> None:
-    proc.add(4242, "orbit")
-    stopper = FakeStopper()
-    replies = [
-        _model_call("find_processes", {"name": "orbit"}, "c1"),
-        _model_call("stop_process", {"pid": 4242}, "c2"),
-        _say("I can't here."),
-    ]
-    agent, _ = _agent(_ops(proc, stopper), replies)  # consent asked: with it bypassed, it runs
-
-    agent.handle("kill orbit", Hooks(confirm=lambda _q: True))
-
-    assert stopper.sent == []
 
 
 # --- Hyprland's socket and the real stopper -------------------------------------------------
@@ -1980,7 +1914,7 @@ def test_stop_refuses_a_child_whose_parent_has_a_window_beside_a_fullscreen_game
 
 
 def test_stop_may_stop_the_fullscreen_program_itself(proc: FakeProc) -> None:
-    # A frozen fullscreen game is a reason to stop it; the strong question names it.
+    # A frozen fullscreen game is a reason to stop it; the summary names it.
     proc.add(5000, "quake")
     stopper = FakeStopper()
     ops = _ops(proc, stopper, windows=[Window(5000, "Quake", "quake", "3", fullscreen=True)])

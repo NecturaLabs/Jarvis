@@ -36,7 +36,6 @@ from test_voice import (
 
 from jarvis import audio, modes, paths, wakeclips
 from jarvis.audio import FRAME, RATE, AudioError, Detection, FallbackWake, MicPausedError, WakeWord
-from jarvis.confirmkey import ConfirmKey
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, State, VoiceLoop
 from jarvis.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, WakeClips
@@ -139,7 +138,6 @@ def _loop(
     clock: Clock | None = None,
     pc: PcListener | None = None,
     dictating: Callable[[], bool | None] = lambda: False,
-    keys: ConfirmKey | None = None,
     locked: Callable[[], bool] = lambda: False,
     notices: Callable[[], list[str]] = list,
 ) -> VoiceLoop:
@@ -152,11 +150,9 @@ def _loop(
         cfg,
         transcribe,
         pc=pc,
-        names=("Jarvis",),
         clock=clock or Ticking(),
         pc_retry_s=0,
         dictating=dictating,
-        keys=keys,
         locked=locked,
         notices=notices,
         clips=clips,
@@ -410,39 +406,6 @@ def test_a_wake_at_an_idle_locked_screen_keeps_nothing(
     assert not paths.wake_clips_dir().exists()
 
 
-def test_a_confirm_key_wake_while_pc_audio_held_speech_is_not_kept(
-    detector: Callable[[], WakeWord], clips: Clips
-) -> None:
-    asked: list[object] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        if not asked:
-            assert hooks.confirm_key is not None
-            asked.append(hooks.confirm_key("Should I stop it?", "digest"))
-        return "Okay."
-
-    holder: list[VoiceLoop] = []
-    waiting, pc_spoke = threading.Event(), threading.Event()
-    pc_audio = PcAudio(until(waiting.is_set), SPEECH, SPEECH, pc_spoke.set)
-    mic = Mic(
-        *ASKED,
-        Idle(lambda: holder[0].state is State.CONFIRM),
-        SILENCE,
-        waiting.set,  # the wait for the key has begun
-        until(pc_spoke.is_set),
-        *ASKED,
-    )
-    pc = PcListener(pc_audio, detector(), Vad())
-    agent = Agent(reply)
-    loop = _loop(detector(), mic, clips, agent=agent, pc=pc, keys=ConfirmKey(clock=Clock()))
-    holder.append(loop)
-
-    _run(loop, clips)
-
-    assert len(agent.calls) == 2
-    assert _outcomes() == ["cut_off"]  # the first wake only
-
-
 def test_a_wake_while_dictating_is_not_kept(detector: Callable[[], WakeWord], clips: Clips) -> None:
     _run(_loop(detector(), Mic(*ASKED), clips, dictating=lambda: True), clips)
 
@@ -602,29 +565,6 @@ def test_a_wake_in_the_follow_up_window_is_kept(
 
     assert len(agent.calls) == 2
     assert _outcomes() == ["answered", "answered"]
-
-
-def test_a_wake_instead_of_the_confirm_key_is_kept(
-    detector: Callable[[], WakeWord], clips: Clips
-) -> None:
-    asked: list[object] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        if not asked:
-            assert hooks.confirm_key is not None
-            asked.append(hooks.confirm_key("Should I stop it?", "digest"))
-        return "Okay."
-
-    loop_ref: list[VoiceLoop] = []
-    mic = Mic(*ASKED, Idle(lambda: loop_ref[0].state is State.CONFIRM), SILENCE, *ASKED)
-    agent = Agent(reply)
-    loop = _loop(detector(), mic, clips, agent=agent, keys=ConfirmKey(clock=Clock()))
-    loop_ref.append(loop)
-
-    _run(loop, clips)
-
-    assert len(agent.calls) == 2
-    assert _outcomes() == ["cut_off", "answered"]
 
 
 # --- PC audio is never kept -------------------------------------------------------------------

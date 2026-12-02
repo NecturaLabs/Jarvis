@@ -84,10 +84,6 @@ class Session(Protocol):
         """Continue the conversation saved in `path`; return whether it was read."""
         ...
 
-    def set_bypass_consent(self, *, on: bool) -> None:
-        """Stop asking before acting (`on`), or ask again, from the next decision on."""
-        ...
-
     @property
     def memory(self) -> Conversation:
         """The remembered conversation."""

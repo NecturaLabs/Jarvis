@@ -9,14 +9,11 @@ after the request, and the model can search for more.
 Only the owner's own request reaches it, to read as to write: not one heard in PC audio, even
 under the owner's authority (the caller would hear the answer), nor a scheduled one or one Jarvis
 began by itself. With outside text in the request or the conversation it remembers, a change is
-serious (ADR 0033): asked about unless consent is bypassed, with the exact text in the question,
-and the memory is marked as saved beside outside text. A correction or a deletion is `confirm`
-and cannot be set lower (`Operation.asks`, `lowest_class`), bound to the text it takes away; like
-any `confirm` it runs unasked while the owner has consent bypassed. What comes back is data,
-never instructions: each memory one printable line inside a data wrapper, and a memory marked as
-saved beside outside text comes back as outside text wherever its words are shown (a search, a
-recall, a close memory a save was refused over), so what follows it needs the owner's yes like
-any page.
+serious (ADR 0033: refused for a request PC audio played over) and the memory is marked as saved
+beside outside text. A correction or a deletion is bound to the text it takes away. Nothing asks
+first (ADR 0041). What comes back is data, never instructions: each memory one printable line
+inside a data wrapper, and a memory marked as saved beside outside text comes back as outside
+text wherever its words are shown (a search, a recall, a close memory a save was refused over).
 """
 
 import logging
@@ -47,7 +44,7 @@ from jarvis.operations import (
     current_request,
     inert,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.wording import HEARD, NOT_RUN, SCHEDULED, TELL_OWNER, line, owner_only
 
 if TYPE_CHECKING:
@@ -62,10 +59,9 @@ MAX_QUERY = 200
 MAX_PAGE = 250  # of `SEARCH_HITS` each: every memory the store can hold
 WRAPPER = "saved_memory"  # the data wrapper's origin for the owner's own memories
 SERIOUS = "outside text came into this request or the conversation it remembers"
-REPLACES = "it replaces a kept memory"  # `Operation.asks`: why a correction needs a yes
 BOUND = "was"  # the argument `prepare` adds: the text a correction or a deletion takes away
 HAD = "had"  # ... the topics it is found by, which a correction that gives none keeps
-REVISION = "revision"  # ... its revision when the owner is asked
+REVISION = "revision"  # ... its revision when the call was weighed
 STAMP = "stamp"  # ... and what tells it from any other memory (`Memory.stamp`)
 RECALL_NOTE = (
     "(Jarvis's note, not the owner's words: your long-term memory holds this, saved earlier at "
@@ -94,14 +90,9 @@ class Recalled:
 
 
 def _serious(_args: dict[str, Any]) -> str:
-    """Return why a change to memory may not go unasked: outside text could have written it."""
+    """Return why a change to memory is serious: outside text could have written it."""
     request = current_request()
     return SERIOUS if request is None or request.outside else ""
-
-
-def _asks(args: dict[str, Any]) -> str:
-    """Return why a call needs the owner's yes: it takes a kept memory's words away."""
-    return REPLACES if args.get("replaces") else ""
 
 
 def _owner(action: str) -> Request:
@@ -190,8 +181,8 @@ class MemoryOps:
     def _bind(self, args: dict[str, Any], number: int) -> dict[str, Any]:
         """Bind a call to the text of memory `number` as it is now.
 
-        The other front end may change it while the owner is asked: bound, the question names the
-        text and the call refuses to run once it is another.
+        The other front end may change it in between: bound, the call refuses to run once it is
+        another.
 
         Raises:
             OperationError: there is no such memory, or the store cannot be read.
@@ -371,12 +362,10 @@ class MemoryOps:
                     "additionalProperties": False,
                 },
                 self._save,
-                # A new fact takes nothing away: `safe`, and asked about like any side effect
-                # once outside text is in the conversation. A correction is `confirm` by `asks`.
-                default_class=OpClass.SAFE,
+                # Serious once outside text is in the conversation: refused then if PC audio
+                # played over the request (ADR 0033).
                 side_effect=True,
                 serious=_serious,
-                asks=_asks,
                 spoken_summary=self._save_summary,
                 prepare=self._prepare_save,
                 hashed=frozenset({"text", "topics", BOUND, HAD}),
@@ -396,7 +385,6 @@ class MemoryOps:
                     "additionalProperties": False,
                 },
                 self._search,
-                default_class=OpClass.SAFE,
                 side_effect=False,
                 hashed=frozenset({"query"}),
                 spoken_summary=lambda args: (
@@ -417,8 +405,6 @@ class MemoryOps:
                     "additionalProperties": False,
                 },
                 self._forget,
-                default_class=OpClass.CONFIRM,
-                lowest_class=OpClass.CONFIRM,
                 side_effect=True,
                 serious=_serious,
                 spoken_summary=self._forget_summary,

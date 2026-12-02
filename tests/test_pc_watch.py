@@ -231,7 +231,6 @@ def test_the_limits_are_in_the_schema() -> None:
     assert props["every_s"]["default"] == 20
     assert (props["for_min"]["maximum"], props["for_min"]["default"]) == (720, 120)
     assert props["repeat"]["default"] is True
-    assert op.default_class.value == "safe"
     # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     assert validate_args(op, {"of": "screen", "condition": "x", "every_s": 5})["every_s"] == 10
     with pytest.raises(ArgumentError, match="every_s"):
@@ -442,14 +441,10 @@ def test_a_stopped_watch_says_nothing_even_if_its_check_was_under_way(rig: Rig) 
     assert watch.active is False
 
 
-def test_the_operations_are_safe_and_the_listing_is_a_pure_read(rig: Rig) -> None:
+def test_the_listing_is_a_pure_read(rig: Rig) -> None:
     ops = {op.name: op for op in rig.watch.operations()}
 
-    assert {name: op.default_class.value for name, op in ops.items()} == {
-        "pc_watch": "safe",
-        "pc_watches": "safe",
-        "pc_watch_stop": "safe",
-    }
+    assert set(ops) == {"pc_watch", "pc_watches", "pc_watch_stop"}
     assert ops["pc_watches"].side_effect is False
     assert all(not op.shortcuts for op in ops.values())
     assert "picture reader" in ops["pc_watch"].description

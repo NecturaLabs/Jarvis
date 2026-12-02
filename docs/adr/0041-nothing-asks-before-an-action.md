@@ -1,0 +1,84 @@
+# ADR: Nothing asks before an action
+
+**Status:** accepted
+**Date:** 2026-12-02
+**Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0003](0003-pc-audio-is-not-the-owner.md),
+[ADR 0009](0009-lookups-without-a-yes-and-searxng-idle.md), [ADR 0016](0016-headless-browser.md),
+[ADR 0023](0023-acp-front-end.md), [ADR 0025](0025-workspace-folder.md),
+[ADR 0026](0026-ask-the-owner-never-consent.md), [ADR 0031](0031-pc-audio-authority.md),
+[ADR 0033](0033-serious-actions-and-coding-commands.md)
+
+## Context and problem statement
+
+Jarvis asked the owner before many actions: a spoken or typed yes for a `confirm` tool, the confirm key
+for a `strong` one, a yes for any side effect once outside text was in the conversation, and a yes for
+every serious call. On 2026-12-02 the owner turned that off with `boundaries.bypass_consent`, then found
+the questions still spoiling conversations and asked for all of it to go: "get rid of it". Asked whether
+anyone should still be asked, the owner chose "Never ask anyone": no confirmation code path at all, PC
+audio included.
+
+The product rule in `AGENTS.md` names "confirmation bound to one exact action" among the boundaries
+enforced in code. The owner's decision overrules that part of the rule; the rest stands.
+
+## Considered options
+
+1. Remove every question and the confirm key; keep the refusals that never asked.
+2. Keep the machinery and leave `bypass_consent` on (step one, landed the same day).
+3. Remove the questions for the owner only, and keep asking for requests heard in PC audio.
+
+## Decision outcome
+
+Chosen option: 1, because the owner asked for no confirmation path at all, and dead code that once
+asked is code a later change could wake.
+
+- **Classes.** A tool is `safe` (on, as every tool ships) or `deny` (off, never offered). `confirm` and
+  `strong` are gone. The config migration (schema 2 to 3) drops a class set to either, so that tool runs
+  as shipped, and keeps `deny`.
+- **Settings.** `boundaries.bypass_consent`, `boundaries.bypass_floor`, `audio.confirm_window_s`,
+  `audio.confirm_key_s`, `audio.pc_audio_grant_s` and `audio.confirm_blocks_on_pc_speech` are gone; the
+  migration drops them with a note. `jarvis consent` and `jarvis confirm`, the confirm key, the chat's
+  question panel and the ACP permission request are removed.
+- **What still refuses.** A tool set to `deny`. A request heard in PC audio without the owner's grant
+  (ADR 0031): it may look things up and changes nothing. A request heard in PC audio under the grant
+  runs no shell command (`pc_shell`, `run_command`), and neither does a microphone request PC audio
+  played over (#86): the confirm key was the only thing between them and the shell, and a quiet upload
+  is not serious. A serious call (ADR 0033) heard in PC audio,
+  made while PC audio had just played (#86), or made by a scheduled job: refused, since nothing can ask
+  and the caller may not be the owner. A shell command the owner did not say. Every file, web and
+  boundary check that refused before still refuses. A refusal is never a question.
+- **Provenance stays.** Outside text still reaches the model wrapped as data, a serious call is still
+  marked as such in the audit log, and the action rate limit still counts every side effect.
+- **Pastes.** A paste of any length is the owner's own words; `Origin.PASTE` is gone.
+- **Kept.** `ask_owner` (ADR 0026) puts a choice to the owner and never approves anything; `jarvis memory
+  forget --yes` is the owner's own terminal command.
+
+## Consequences
+
+- **Good:** no question interrupts a conversation; one decision path (`run` or `deny`) is easier to read
+  and test; about four thousand lines of asking code and tests are gone.
+- **Bad:** an instruction planted in outside text (a page, a file, a song title, a transcript) can now
+  steer a side effect the model makes, within the boundaries: write a file in the write roots, send words
+  off the PC, act in the browser, change a memory. Only the owner's `deny` classes, the boundaries and
+  the model's own judgement stand in its way. That includes a hidden file in the workspace (`.envrc`,
+  `.vscode/tasks.json`), which another program may act on when the owner opens the folder, and the
+  PC-audio grant itself, which the owner's own request gives without a key (it is still refused after
+  fresh outside text and for anyone but the owner). It also includes what outlives the request: a
+  note, the owner's details or the persona, all written into the system prompt, a memory, and a
+  repeating scheduled job; the action rate limit is the only brake on how many. A paste is the owner's
+  words, so a pasted instruction can drive even a shell command or an address to open. Requests heard
+  in PC audio under the grant may write files too, hidden names in the workspace included, and one
+  without the grant may still read a file and then search the web with words from it, since neither
+  is a side effect. `run_command` (coding mode) is not refused after outside text, unlike `pc_shell`:
+  it runs in a sandbox that holds only the project folder, though it shares the network.
+- **The echo check is off by default.** A request the speakers played that the microphone took for the
+  owner's is caught only by the echo check (#86), which compares against the PC audio Jarvis hears and
+  so works only with `audio.listen_to_pc` on. With it off (the default), a serious call from such a
+  request runs; before, it was asked about.
+- **Scheduled jobs.** A scheduled request runs unasked like any other, and its serious calls are
+  refused; adding one tells the model so, so it can tell the owner.
+
+## Related
+
+- ADR 0033, linked: its serious check stays, as a refusal where no owner can be sure
+- ADR 0031, linked: the PC-audio grant is unchanged; without it a caller changes nothing
+- `src/jarvis/policy.py`, `src/jarvis/agent.py`, `src/jarvis/config_migrate.py`, `docs/reference/agent-and-policy.md`

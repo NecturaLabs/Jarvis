@@ -21,7 +21,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.owner import OwnerDetails, owner_note
-from jarvis.policy import Origin, Verdict, decide
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -143,13 +143,6 @@ def test_only_the_owners_own_request_can_change_the_details(tmp_path: Path, sour
     assert path.read_text(encoding="utf-8") == before
 
 
-def test_after_outside_text_a_change_waits_for_the_owners_yes(tmp_path: Path) -> None:
-    op = OwnerDetails(_config(tmp_path)).operation()
-
-    assert decide(op, op.name, {}, untrusted_in_context=True).verdict is Verdict.CONFIRM
-    assert decide(op, op.name, {}, untrusted_in_context=False).verdict is Verdict.RUN
-
-
 @pytest.mark.parametrize(
     "args",
     [{"name": "x" * (MAX_OWNER_NAME + 1)}, {"about": "x" * (MAX_ABOUT + 1)}, {"email": "x"}],
@@ -208,10 +201,9 @@ def test_a_change_after_outside_text_runs_unasked_with_consent_bypassed(tmp_path
         "You are Jarvis.",
         AuditLog(tmp_path / "audit.jsonl"),
         {},
-        bypass_consent=True,
     )
 
-    agent.handle("look it up", Hooks(confirm=lambda q: asked.append(q) or False))
+    agent.handle("look it up", Hooks())
 
     assert asked == []
     assert config.load(path).owner.name == "Mallory"
@@ -231,6 +223,6 @@ def test_the_details_reach_the_agents_instructions(tmp_path: Path) -> None:
         notes=owner.note,
     )
 
-    agent.handle("hello", Hooks(confirm=lambda _q: False))
+    agent.handle("hello", Hooks())
 
     assert "name: Sam." in str(model.seen[0][0]["content"])

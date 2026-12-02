@@ -1,21 +1,9 @@
-"""The control socket: `jarvis status`, `pause`, `resume`, `hush` and `confirm` reach Jarvis.
+"""The control socket: `jarvis status`, `pause`, `resume` and `hush` reach Jarvis.
 
 `jarvis run` serves a Unix socket in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600) and
 answers only processes of the same user (`SO_PEERCRED`). Each connection carries one JSON line
 (`{"command": "status"}`) and gets one JSON line back. The socket does nothing while nobody
 connects: its thread sleeps in `accept`.
-
-`confirm` is the confirm key (`confirmkey`), which allows a `strong` action. As a best effort it
-is refused from a program Jarvis started (`started_by_jarvis`: its descendants and, under systemd,
-its control group). That is no guarantee: a program can leave both (a `systemd-run --user` unit,
-`hyprctl dispatch exec`), and any program running as the owner can run `jarvis confirm`. An
-operation that starts programs must not let the model start them that way (#19).
-
-`apply` (`{"command": "apply", "setting": "boundaries.bypass_consent"}`) is how a command that just
-saved a setting has the running service take it without a restart. The request only names the
-setting: the service reads its value from the saved config itself, and only for a setting it can
-take while running (`Controls`' `live` table); for any other it answers `applied: false` and the
-command restarts the service instead. Like `confirm`, it is refused from a program Jarvis started.
 
 `subscribe` is the one request that keeps its connection: the service answers `{"ok": true,
 "subscribed": true}` and then writes one JSON line for each announcement (`jarvis.announce`: a
@@ -53,15 +41,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
-COMMANDS = ("status", "pause", "resume", "hush", "confirm")
+COMMANDS = ("status", "pause", "resume", "hush")
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
-APPLY = "apply"  # names a saved setting for the service to take now
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
 STREAM_POLL_S = 1.0  # how often a stream looks whether its client has gone
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
-APPLY_WAIT_S = 3.0  # how long a command waits for the service to take a setting
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
 _UCRED = struct.Struct("3i")  # pid, uid, gid
 
@@ -70,7 +56,6 @@ _LOOP_STATES = {
     "idle": "idle",
     "capture": "listening",
     "follow-up": "listening",
-    "confirm": "listening",
     "transcribe": "thinking",
     "think": "thinking",
     "speak": "speaking",
@@ -94,17 +79,6 @@ class _Mic(Protocol):
     def paused(self) -> bool: ...
     def pause(self) -> bool: ...
     def resume(self) -> bool: ...
-
-
-class _Key(Protocol):
-    def press(self) -> dict[str, str | None]: ...
-    def cancel(self) -> None: ...
-
-
-NO_KEY = "this Jarvis has no confirm key"
-FROM_JARVIS = "the confirm key cannot come from a program Jarvis started"
-APPLY_FROM_JARVIS = "a setting cannot be applied from a program Jarvis started"
-NO_SETTING = "name the setting to apply"
 
 
 class _Audit(Protocol):
@@ -180,8 +154,6 @@ class Controls:
         model: _Model,
         audit: _Audit | None = None,
         *,
-        keys: _Key | None = None,
-        live: Mapping[str, Callable[[], Mapping[str, object]]] | None = None,
         prime: Callable[[], object] = lambda: None,
         prime_if_changed: Callable[[], object] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
@@ -192,17 +164,10 @@ class Controls:
     ) -> None:
         """Act on `loop`, `mic` and `model`; slow work (unloading, loading) goes to `background`.
 
-        `keys` is the confirm key `confirm` presses; it audits each press itself. `live` maps the
-        name of each setting the running service can take (`apply`) to what takes it: that reads
-        the saved value, puts it to work and returns it as the fields to audit
-        (`{"bypass_consent": True}`). `prime` has
-        the model read its prompt once it is loaded at start or on resume (`Agent.prime`), so the
-        first request does not wait for that.
+        `prime` has the model read its prompt once it is loaded at start or on resume
+        (`Agent.prime`), so the first request does not wait for that.
         """
         super().__init__()
-        self._keys = keys
-        self._live = dict(live or {})
-        self._applying = threading.Lock()  # a setting is read and put to work in one step
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._remote_status = remote_status
         self._loop = loop
@@ -225,44 +190,11 @@ class Controls:
             case "resume":
                 return self._resume()
             case "hush":
-                if self._keys is not None:
-                    self._keys.cancel()  # first: a press from now on finds nothing waiting
                 self._loop.hush()
                 self._audit.record("control", command="hush")
                 return {}
-            case "confirm":
-                if self._keys is None:
-                    return {"confirmed": None, "reason": NO_KEY}
-                return dict(self._keys.press())
             case _:
                 return self._status()
-
-    def apply(self, setting: str) -> dict[str, Any]:
-        """Take the saved `setting` now if the service can, and say whether it did.
-
-        Only the name comes from the request; what takes the setting reads its value from the
-        saved config. Applies take turns, so of two at once the later reads the newer file and
-        its value is the one left in force. The audit names the setting only when it is one of
-        `live`, never a string from the request.
-        """
-        take = self._live.get(setting)
-        if take is None:
-            self._audit.record("control", command=APPLY, applied=False)
-            return {"applied": False}
-        with self._applying:
-            try:
-                fields = take()
-            except Exception as exc:
-                self._audit.record(
-                    "control",
-                    command=APPLY,
-                    setting=setting,
-                    applied=False,
-                    error=type(exc).__name__,
-                )
-                raise
-            self._audit.record("control", command=APPLY, setting=setting, applied=True, **fields)
-        return {"applied": True}
 
     def _status(self) -> dict[str, Any]:
         if self._remote_status is not None:
@@ -282,8 +214,6 @@ class Controls:
         }
 
     def _pause(self) -> dict[str, Any]:
-        if self._keys is not None:
-            self._keys.cancel()
         self._loop.hush()
         with self._commands:  # a pause and a resume arriving together are taken in turn
             changed = self._mic.pause()
@@ -298,7 +228,7 @@ class Controls:
         deadline = self._clock() + IDLE_WAIT_S
         while self._in_flight() and self._clock() < deadline:
             self._sleep(IDLE_POLL_S)
-        # A request in a chat window may run for minutes (or wait for the owner's yes): the
+        # A request in a chat window may run for minutes: the
         # unload waits for it for as long as this pause stands, and is made while holding off
         # any request that would begin, so no model call is ever cut. The model's turn is taken
         # first, as `_warm` does before its prompt read takes the Answering mark: the other
@@ -429,50 +359,6 @@ def serving_pid(path: Path | None = None, *, proc: Path = _PROC) -> int | None:
     return None
 
 
-_MAX_DEPTH = 4096  # more parents than this is a loop in a broken /proc: refuse
-
-
-def _parent(pid: int, proc: Path) -> int:
-    stat_line = (proc / str(pid) / "stat").read_text()
-    # The name sits in parentheses and may hold anything, ") S 1 (" too: the fields after the
-    # last ")" are the state, then the parent's PID.
-    return int(stat_line.rsplit(")", 1)[1].split()[1])
-
-
-def _cgroup(pid: int, proc: Path) -> str:
-    return (proc / str(pid) / "cgroup").read_text().strip()
-
-
-def started_by_jarvis(pid: int, *, me: int | None = None, proc: Path = _PROC) -> bool:
-    """Return True if `pid` is Jarvis (`me`), runs under it, or cannot be checked.
-
-    Under it means a descendant, or, when Jarvis runs as a systemd service, any process in the
-    service's control group: a child that forked again and was handed to another parent stays
-    there. A process that is gone before it can be checked counts as started by Jarvis.
-    """
-    me = os.getpid() if me is None else me
-    try:
-        return _in_own_service(pid, me, proc) or _descends(pid, me, proc)
-    except OSError, ValueError, IndexError:
-        return True
-
-
-def _in_own_service(pid: int, me: int, proc: Path) -> bool:
-    own = _cgroup(me, proc)
-    return own.endswith(".service") and _cgroup(pid, proc) == own
-
-
-def _descends(pid: int, me: int, proc: Path) -> bool:
-    current = pid
-    for _ in range(_MAX_DEPTH):
-        if current == me:
-            return True
-        if current <= 1:
-            return False
-        current = _parent(current, proc)
-    return True  # a loop of parents: refuse
-
-
 def _read_line(conn: socket.socket) -> bytes | None:
     """Read one request line within `TIMEOUT_S` in all, not per read.
 
@@ -525,17 +411,6 @@ def _after(line: bytes | None) -> int | None:
     return after if isinstance(after, int) and not isinstance(after, bool) and after >= 0 else None
 
 
-def _setting(line: bytes | None) -> str | None:
-    """Return the setting an `apply` names, or None when it names none."""
-    if line is None:
-        return None
-    try:
-        setting = obj(json.loads(line)).get("setting")
-    except ValueError:
-        return None
-    return setting if isinstance(setting, str) and setting else None
-
-
 def _client_gone(conn: socket.socket) -> bool:
     """Whether the client of a streaming connection closed it (what it sends is ignored)."""
     if not select.select([conn], [], [], 0)[0]:
@@ -549,30 +424,22 @@ def _client_gone(conn: socket.socket) -> bool:
 class ControlServer:
     """Serves the control socket on a thread of its own until `close`."""
 
-    def __init__(  # ruff: ignore[too-many-arguments] - collaborators, each a test seam
+    def __init__(
         self,
         handler: Handler,
         path: Path | None = None,
         audit: _Audit | None = None,
         *,
-        started_by_jarvis: Callable[[int], bool] = started_by_jarvis,
         hub: announce.Hub | None = None,
-        apply: Callable[[str], Mapping[str, Any]] | None = None,
     ) -> None:
         """Answer each known command with `handler(command)`; `path` defaults to `socket_path`.
 
-        `apply` takes the setting an `apply` request names (`Controls.apply`); without it that
-        request is an unknown command.
-
         `subscribe` streams the announcements of `hub` (this process's `announce.HUB` by default).
 
-        A connection refused for coming from another user, or a `confirm` or `apply` from a program
-        `started_by_jarvis`, is recorded in `audit`.
+        A connection refused for coming from another user is recorded in `audit`.
         """
         super().__init__()
         self._handler = handler
-        self._apply = apply
-        self._started_by_jarvis = started_by_jarvis
         self.path = path or socket_path()
         self._audit = audit or _NoAudit()
         self._hub = hub or announce.HUB
@@ -677,24 +544,8 @@ class ControlServer:
             return
         if command is None:
             reply: Mapping[str, Any] = {"ok": False, "error": "send one JSON line with a command"}
-        elif command not in COMMANDS and not (command == APPLY and self._apply is not None):
+        elif command not in COMMANDS:
             reply = {"ok": False, "error": f"unknown command {command!r}"}
-        elif command == "confirm" and self._started_by_jarvis(peer[0]):
-            log.warning("refused the confirm key from a program Jarvis started (PID %d)", peer[0])
-            self._audit.record(
-                "control_refused", command="confirm", reason="started by Jarvis", peer_pid=peer[0]
-            )
-            reply = {"ok": False, "error": FROM_JARVIS}
-        elif command == APPLY and self._started_by_jarvis(peer[0]):
-            log.warning(
-                "refused a setting to apply from a program Jarvis started (PID %d)", peer[0]
-            )
-            self._audit.record(
-                "control_refused", command=APPLY, reason="started by Jarvis", peer_pid=peer[0]
-            )
-            reply = {"ok": False, "error": APPLY_FROM_JARVIS}
-        elif command == APPLY:
-            reply = self._applied(_setting(line))
         else:
             try:
                 reply = {"ok": True, **self._handler(command)}
@@ -702,17 +553,6 @@ class ControlServer:
                 log.exception("control command %s failed", command)
                 reply = {"ok": False, "error": f"{command} failed; see the log"}
         conn.sendall(json.dumps(reply).encode() + b"\n")
-
-    def _applied(self, setting: str | None) -> Mapping[str, Any]:
-        """Return the answer to an `apply` of `setting`."""
-        if setting is None:
-            return {"ok": False, "error": NO_SETTING}
-        assert self._apply is not None  # ruff: ignore[assert] - the request is unknown without it
-        try:
-            return {"ok": True, **self._apply(setting)}
-        except Exception:
-            log.exception("could not apply the setting %s", setting)
-            return {"ok": False, "error": "apply failed; see the log"}
 
     def _stream(self, conn: socket.socket, after: int | None) -> None:
         """Write each announcement as one JSON line until the client goes, or this closes."""
@@ -756,17 +596,6 @@ def send(command: str, path: Path | None = None, timeout: float = 10.0) -> dict[
     A Jarvis that is running but does not answer in time gets an `ok: false` reply.
     """
     return _exchange({"command": command}, path, timeout)
-
-
-def apply(
-    setting: str, path: Path | None = None, timeout: float = APPLY_WAIT_S
-) -> dict[str, Any] | None:
-    """Ask the running Jarvis to take the saved `setting` now; return its reply, or None.
-
-    The reply says `applied: true` when it did. `ok: false` is an error, a refusal or an older
-    Jarvis that does not know `apply`; None is no Jarvis serving the socket.
-    """
-    return _exchange({"command": APPLY, "setting": setting}, path, timeout)
 
 
 def _exchange(request: dict[str, str], path: Path | None, timeout: float) -> dict[str, Any] | None:

@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
-from jarvis.confirmkey import boot_clock
+from jarvis.clock import boot_clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable

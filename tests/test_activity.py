@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis.activity import (
-    NO_REASON_WORDS,
     AuditTail,
     clock_time,
     describe,
@@ -19,7 +18,6 @@ from jarvis.activity import (
     working_label,
     working_line,
 )
-from jarvis.agent import NoReason
 from jarvis.audit import AuditLog
 from jarvis.memory import NOTED
 
@@ -174,21 +172,7 @@ def _line(entry: dict[str, object]) -> str:
         ({"event": "request", "text": "pause", "via": "chat"}, "you", "pause"),
         ({"event": "reply", "text": "Paused it.", "seconds": 0.3}, "jarvis", "Paused it."),
         ({"event": "tool_call", "op": "spotify_pause", "verdict": "allow"}, "step", "Pause"),
-        ({"event": "tool_call", "op": "spotify_queue", "verdict": "confirm"}, "ask", "yes"),
         ({"event": "tool_call", "op": "x", "verdict": "deny", "reason": "off"}, "warn", "off"),
-        ({"event": "confirmation", "approved": True}, "result", "yes"),
-        ({"event": "confirmation", "approved": False}, "warn", "no"),
-        ({"event": "confirmation", "approved": False, "reason": "slept"}, "warn", "PC slept"),
-        ({"event": "confirmation", "approved": False, "reason": "no_answer"}, "warn", "in time"),
-        ({"event": "confirmation", "approved": False, "reason": "closed"}, "warn", "closed"),
-        ({"event": "tool_call", "op": "x", "verdict": "strong"}, "ask", "confirm key"),
-        ({"event": "tool_call", "op": "x", "verdict": "strong", "refused": "no"}, "warn", "key"),
-        ({"event": "confirmation", "approved": True, "method": "key"}, "result", "pressed"),
-        ({"event": "confirmation", "approved": False, "method": "key"}, "warn", "no key press"),
-        ({"event": "confirm_key", "outcome": "pressed"}, "detail", "pressed"),
-        ({"event": "confirm_key", "outcome": "nothing waiting"}, "warn", "nothing was waiting"),
-        ({"event": "confirm_key", "outcome": "too soon"}, "warn", "too soon"),
-        ({"event": "confirm_key", "outcome": "held off"}, "warn", "held off"),
         ({"event": "tool_result", "ok": False, "text": "Nothing is playing."}, "warn", "not done"),
         (
             {"event": "tool_result", "ok": False, "acted": True, "text": "Exit 1"},
@@ -388,93 +372,6 @@ def test_a_control_command_shows_as_a_note(command: str, text: str) -> None:
     assert (shown.kind, shown.text) == ("note", text)
 
 
-def test_a_confirm_key_press_from_a_program_jarvis_started_is_a_warning() -> None:
-    shown = describe(
-        {
-            "ts": "2026-11-22T10:00:00+00:00",
-            "event": "control_refused",
-            "command": "confirm",
-            "reason": "started by Jarvis",
-        }
-    )
-
-    assert shown is not None
-    assert (shown.kind, shown.text) == (
-        "warn",
-        "refused the confirm key from a program Jarvis started",
-    )
-
-
-def test_a_setting_applied_to_the_running_service_shows_as_a_note() -> None:
-    shown = describe(
-        {
-            "ts": "2026-11-22T10:00:00+00:00",
-            "event": "control",
-            "command": "apply",
-            "setting": "boundaries.bypass_consent",
-            "applied": True,
-        }
-    )
-
-    assert shown is not None
-    assert (shown.kind, shown.text) == ("note", "A changed setting was applied without a restart")
-
-
-def test_an_apply_the_service_could_not_take_is_a_warning() -> None:
-    shown = describe(
-        {
-            "ts": "2026-11-22T10:00:00+00:00",
-            "event": "control",
-            "command": "apply",
-            "setting": "boundaries.bypass_consent",
-            "applied": False,
-            "error": "ConfigError",
-        }
-    )
-
-    assert shown is not None
-    assert (shown.kind, shown.text) == (
-        "warn",
-        "Applying a changed setting failed; the service restarts to take it",
-    )
-
-
-def test_a_setting_the_service_takes_only_at_start_shows_as_a_note() -> None:
-    shown = describe(
-        {
-            "ts": "2026-11-22T10:00:00+00:00",
-            "event": "control",
-            "command": "apply",
-            "applied": False,
-        }
-    )
-
-    assert shown is not None
-    assert (shown.kind, shown.text) == (
-        "note",
-        "A changed setting is taken at start; the service restarts to take it",
-    )
-
-
-def test_an_apply_from_a_program_jarvis_started_is_a_warning_that_names_the_setting_change() -> (
-    None
-):
-    shown = describe(
-        {
-            "ts": "2026-11-22T10:00:00+00:00",
-            "event": "control_refused",
-            "command": "apply",
-            "reason": "started by Jarvis",
-        }
-    )
-
-    assert shown is not None
-    assert (shown.kind, shown.text) == (
-        "warn",
-        "refused a changed setting from a program Jarvis started",
-    )
-
-
 def test_a_refused_control_connection_is_a_warning() -> None:
     shown = describe({"ts": "2026-11-21T10:00:00+00:00", "event": "control_refused"})
 
@@ -507,9 +404,7 @@ def test_a_request_dropped_when_dictation_started_shows_as_a_note() -> None:
 @pytest.mark.parametrize(
     ("entry", "text"),
     [
-        ({"event": "consent_changed", "bypass_consent": True}, "Questions turned off"),
-        ({"event": "consent_changed", "bypass_consent": False}, "Questions turned on"),
-        ({"event": "service_started", "bypass_consent": True}, "acting without asking"),
+        ({"event": "service_started"}, "The voice service started"),
         (
             {"event": "setting_changed", "setting": "chat.thinking", "was": "none", "to": "high"},
             "Setting chat.thinking: none → high",
@@ -524,7 +419,7 @@ def test_a_request_dropped_when_dictation_started_shows_as_a_note() -> None:
         ),
     ],
 )
-def test_consent_changes_and_the_services_start_show_as_notes(
+def test_setting_changes_and_the_services_start_show_as_notes(
     entry: dict[str, object], text: str
 ) -> None:
     shown = describe({"ts": "2026-11-22T10:00:00+00:00", **entry})
@@ -532,11 +427,6 @@ def test_consent_changes_and_the_services_start_show_as_notes(
     assert shown is not None
     assert shown.kind == "note"
     assert text in shown.text
-
-
-def test_every_no_reason_has_words_in_the_window() -> None:
-    asked = {NoReason.EARLIER_NO, NoReason.NO_KEY}  # shown as "not asked", or by the key lines
-    assert set(NO_REASON_WORDS) == {reason.value for reason in NoReason} - asked
 
 
 @pytest.mark.parametrize(

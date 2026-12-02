@@ -1,9 +1,8 @@
-"""Switching Jarvis's tools on and off, and how much each asks first (`boundaries.classes`).
+"""Switching Jarvis's tools on and off (`boundaries.classes`).
 
-Each tool's setting is its class: on (`safe`), asks first (`confirm`), needs the confirm key
-(`strong`) or off (`deny`), which is not even offered to the model. Only the classes a tool allows
-are offered (`stop_process` takes only the key or off), and its shipped class is written as no
-entry at all, so a later release's default still reaches it.
+Each tool's setting is its class: on (`safe`) or off (`deny`), which is not even offered to the
+model; nothing asks first (ADR 0041). Its shipped class is written as no entry at all, so a later
+release's default still reaches it.
 """
 
 from __future__ import annotations
@@ -20,15 +19,9 @@ if TYPE_CHECKING:
     from jarvis.config import Config
     from jarvis.operations import Operation
 
-_RANK = {OpClass.SAFE: 0, OpClass.CONFIRM: 1, OpClass.STRONG: 2, OpClass.DENY: 3}
-LABELS = {
-    OpClass.SAFE: "on",
-    OpClass.CONFIRM: "asks first",
-    OpClass.STRONG: "needs the confirm key",
-    OpClass.DENY: "off",
-}
+LABELS = {OpClass.SAFE: "on", OpClass.DENY: "off"}
 # The words `jarvis tools <name> <word>` takes; `default` goes back to the shipped class.
-WORDS = {"on": OpClass.SAFE, "ask": OpClass.CONFIRM, "key": OpClass.STRONG, "off": OpClass.DENY}
+WORDS = {"on": OpClass.SAFE, "off": OpClass.DENY}
 _SUMMARY = 70  # characters of a tool's description shown beside it
 
 
@@ -45,7 +38,7 @@ class ToolSetting:
 
     @property
     def label(self) -> str:
-        """The setting as it is shown: "on", "asks first", "needs the confirm key" or "off"."""
+        """The setting as it is shown: "on" or "off"."""
         return LABELS[self.state]
 
     @property
@@ -54,11 +47,7 @@ class ToolSetting:
         return LABELS[self.shipped]
 
     def following(self) -> OpClass:
-        """Return the next class for a menu that cycles: from as shipped, stricter, then back.
-
-        A menu never takes a tool below its shipped class (`write_file` from asking first to
-        on): that takes `jarvis tools NAME on`, said on purpose.
-        """
+        """Return the next class for a menu that cycles: on, off, then back."""
         return self._step(1)
 
     def preceding(self) -> OpClass:
@@ -66,7 +55,7 @@ class ToolSetting:
         return self._step(-1)
 
     def _step(self, by: int) -> OpClass:
-        ring = [c for c in self.choices if _RANK[c] >= _RANK[self.shipped]]
+        ring = list(self.choices)
         if self.state not in ring:
             return ring[0]
         return ring[(ring.index(self.state) + by) % len(ring)]

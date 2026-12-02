@@ -278,7 +278,6 @@ def test_the_tool_takes_no_words_of_the_models() -> None:
 
     assert op.parameters["properties"] == {}
     assert op.parameters["additionalProperties"] is False
-    assert op.default_class.value == "safe"
 
 
 def _run_tool(
@@ -396,7 +395,7 @@ def test_the_voice_request_ends_with_one_short_line_after_a_hand_off() -> None:
     agent = Agent(model, Registry([op, no_action_operation()]), "system", AuditLog(None), {})
     spoken: list[str] = []
 
-    reply = agent.handle(SPOKEN, Hooks(confirm=lambda _q: False, speak=spoken.append))
+    reply = agent.handle(SPOKEN, Hooks(speak=spoken.append))
 
     assert reply == "Added to what the chat is working on."
     assert model.calls == 1  # no second model call: the request ended
@@ -416,7 +415,7 @@ def test_a_failed_hand_off_does_not_end_the_request() -> None:
         {},
     )
 
-    reply = agent.handle(SPOKEN, Hooks(confirm=lambda _q: False))
+    reply = agent.handle(SPOKEN, Hooks())
 
     assert model.calls == 2
     assert reply == "I did it myself."
@@ -861,7 +860,7 @@ def test_a_hand_off_beside_other_calls_does_not_end_the_request() -> None:
     op = handoff.operation(lambda said: sent.append(said) or Sent(State.STARTED))
     agent = Agent(model, Registry([op, other, no_action_operation()]), "system", AuditLog(None), {})
 
-    reply = agent.handle(SPOKEN, Hooks(confirm=lambda _q: False))
+    reply = agent.handle(SPOKEN, Hooks())
 
     assert model.calls == 2
     assert "40" in reply
@@ -892,11 +891,11 @@ def test_the_model_is_offered_the_tool_whether_or_not_a_chat_answers() -> None:
     agent = _hand_off_model(model)
     handoff.forget_chat_probe()
 
-    agent.handle("hello", Hooks(confirm=lambda _q: False))
+    agent.handle("hello", Hooks())
     listener = ChatListener("w1", Chat().take, allowed=_any_peer)
     listener.start()  # forgets what the probe saw
     try:
-        agent.handle("hello again", Hooks(confirm=lambda _q: False))
+        agent.handle("hello again", Hooks())
     finally:
         listener.close()
 
@@ -923,7 +922,7 @@ def test_a_hand_off_the_window_may_have_taken_is_neither_resent_nor_done_by_the_
         {},
     )
 
-    reply = agent.handle(SPOKEN, Hooks(confirm=lambda _q: False))
+    reply = agent.handle(SPOKEN, Hooks())
 
     assert reply == "I can't tell if it arrived."
     assert any(e["event"] == "tool_uncertain" for e in audit.events)
@@ -941,7 +940,7 @@ def test_a_request_that_already_tried_an_action_cannot_be_handed_over() -> None:
     op = handoff.operation(lambda said: sent.append(said) or Sent(State.STARTED))
     agent = Agent(model, Registry([play, op, no_action_operation()]), "system", AuditLog(None), {})
 
-    agent.handle("play jazz and add tests in the chat", Hooks(confirm=lambda _q: False))
+    agent.handle("play jazz and add tests in the chat", Hooks())
 
     assert sent == []
 
@@ -962,8 +961,8 @@ def test_a_handed_over_request_is_audited_with_its_source() -> None:
     audit = AuditLog(None)
     agent = Agent(_Model([_reply_of("Done.")]), Registry([no_action_operation()]), "s", audit, {})
 
-    agent.handle(SPOKEN, Hooks(confirm=lambda _q: False), spoken=True)
-    agent.handle("typed", Hooks(confirm=lambda _q: False))
+    agent.handle(SPOKEN, Hooks(), spoken=True)
+    agent.handle("typed", Hooks())
 
     requests = [e for e in audit.events if e["event"] == "request"]
     assert requests[0]["source"] == "spoken"

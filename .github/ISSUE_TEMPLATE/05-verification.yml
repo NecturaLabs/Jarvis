@@ -25,7 +25,7 @@ body:
     description: A maintainer applies the matching label during triage.
     options:
     - Wake word, microphone and transcription
-    - Speech output and confirmation
+    - Speech output and interruption
     - Agent loop and prompts
     - Boundaries, provenance and audit log
     - Model and Strata

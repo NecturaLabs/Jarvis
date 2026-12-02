@@ -1,13 +1,10 @@
 """Answers from outside this PC: the time, the weather, web search, web pages and Reddit.
 
-None of these changes anything, so none needs confirmation on its own; every one sends only what
-it is asked about (a place, a search) to the service named in docs/adr/0007. Text written by
-someone else (search results, pages, Reddit) keeps the `web` origin, so it stays data and never
-raises a class. Weather and time answers carry no `web` origin: they are built here from numbers,
-codes, checked identifiers and the place the model asked about, so they do not make the next
-action need a yes. Every operation that sends words the model wrote (a place, a query) is
-`outbound`: while text from the owner's files is in the conversation it needs a yes. The time and
-the weather send such words only in a place, so asked about here, they need none.
+None of these changes anything; every one sends only what it is asked about (a place, a search)
+to the service named in docs/adr/0007. Text written by someone else (search results, pages,
+Reddit) keeps the `web` origin, so it reaches the model as data. Weather and time answers carry
+no `web` origin: they are built here from numbers, codes, checked identifiers and the place the
+model asked about.
 
 A page or a Reddit thread can be opened only when a search in this conversation returned it: the
 model cannot be talked into sending conversation text to an address a page made up. The same holds
@@ -27,7 +24,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from jarvis import wording
-from jarvis.confirmkey import boot_clock
+from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -805,10 +802,10 @@ class WebOps:
         Return the address to open: the one the search returned, when `url` is another spelling
         of it (`_canonical`), so what is requested is always an address a search listed. An
         address the owner wrote counts only as written, in their own words of a request
-        (`Request.words`): never one in a paste, a page, a file or PC audio, where anyone could
-        have put an address that carries data off in its query. Once written it is remembered
-        like a search result, until the conversation is forgotten. `web_read` and the browser
-        both open only what this allows.
+        (`Request.words`, a paste included since ADR 0041): never one in a page, a file or PC
+        audio, where anyone could have put an address that carries data off in its query. Once
+        written it is remembered like a search result, until the conversation is forgotten.
+        `web_read` and the browser both open only what this allows.
 
         Raises:
             OperationRefusedError: the address came from no search and not from the owner.
@@ -1176,7 +1173,7 @@ class WebOps:
         raise OperationError(msg)
 
     def _read_summary(self, args: dict[str, Any]) -> str:
-        """Return the question's words for a page read, naming its site."""
+        """Return the words for a page read, naming its site."""
         try:
             return f"read {_host(self._named(args, 'url', self._found.listed, 'web_search'))}"
         except OperationError:
@@ -1224,8 +1221,6 @@ class WebOps:
                 self.time,
                 side_effect=False,
                 concurrent=True,
-                outbound=True,
-                outbound_args=_PLACE_ARG,
                 spoken_summary=lambda _a: "tell you the time",
                 shortcuts=(_TIME, _DATE),
             ),
@@ -1260,8 +1255,6 @@ class WebOps:
                 self.weather,
                 side_effect=False,
                 concurrent=True,
-                outbound=True,
-                outbound_args=_PLACE_ARG,
                 spoken_summary=lambda _a: "check the weather",
                 shortcuts=(_WEATHER_NOW, _WEATHER_TODAY, _WEATHER_TOMORROW),
             ),
@@ -1284,7 +1277,6 @@ class WebOps:
                 first_note=SEARCH_NOTE,
                 concurrent=True,
                 slow=True,
-                outbound=True,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
             ),
@@ -1334,7 +1326,6 @@ class WebOps:
                 first_note=REDDIT_NOTE,
                 concurrent=True,
                 slow=True,
-                outbound=True,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
             ),
@@ -1379,7 +1370,6 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 slow=True,
-                outbound=True,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"

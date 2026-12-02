@@ -142,7 +142,7 @@ class Speaker:
         return [at for at, _ in self.handed]
 
     def hooks(self) -> Hooks:
-        return Hooks(confirm=lambda _q: False, speak=self.speak, hush=self.hush)
+        return Hooks(speak=self.speak, hush=self.hush)
 
 
 def _run(

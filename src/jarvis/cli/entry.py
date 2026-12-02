@@ -15,9 +15,7 @@ from jarvis.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
 from jarvis.cli.parser import build_parser, cmd_help
 from jarvis.cli.run import cmd_run
 from jarvis.cli.settings import (
-    CONSENT_SAID,
     all_tool_settings,
-    cmd_consent,
     cmd_pc_audio,
     cmd_speed,
     cmd_tools,
@@ -27,7 +25,6 @@ from jarvis.cli.settings import (
 from jarvis.cli.setup import cmd_setup, cmd_spotify_login
 from jarvis.cli.speech import cmd_speech_test
 from jarvis.cli.status import (
-    cmd_confirm,
     cmd_hush,
     cmd_model,
     cmd_overview,
@@ -74,10 +71,8 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "pause": cmd_pause,
     "resume": cmd_resume,
     "hush": cmd_hush,
-    "confirm": cmd_confirm,
     "unload": cmd_unload,
     "pc-audio": cmd_pc_audio,
-    "consent": cmd_consent,
     "tools": cmd_tools,
     "plugins": lambda args: pluginsync.command(args, launch_for_update),
     "speed": cmd_speed,
@@ -164,11 +159,6 @@ def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _agent_consent(_args: argparse.Namespace) -> dict[str, object]:
-    bypass = config.load().boundaries.bypass_consent
-    return {"consent": "bypassed" if bypass else "asks", "said": CONSENT_SAID[bypass]}
-
-
 def _tool_entry(s: ToolSetting) -> dict[str, object]:
     return {
         "name": s.name,
@@ -204,7 +194,6 @@ AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "plugins": _agent_plugins,
     "speed": _agent_speed,
     "voice": _agent_voice,
-    "consent": _agent_consent,
     "tools": _agent_tools,
 }
 

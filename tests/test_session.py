@@ -26,7 +26,7 @@ from jarvis.memory import (
     shared_budget,
     view_of,
 )
-from jarvis.operations import Operation, Registry, Result
+from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
 from jarvis.session import Session, SessionBusyError
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-NO = Hooks(confirm=lambda _q: False)
+NO = Hooks()
 
 
 def _agent(
@@ -309,27 +309,35 @@ def _search() -> Operation:
     )
 
 
-def _act() -> Operation:
+def _act(seen: list[set[str]] | None = None) -> Operation:
+    """An action that notes which outside text its request held when it ran."""
+
+    def run(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        if seen is not None and request is not None:
+            seen.append(set(request.outside))
+        return Result("Done.")
+
     return Operation(
-        "act",
-        "act",
-        {"type": "object", "properties": {}, "additionalProperties": False},
-        lambda _args: Result("Done."),
+        "act", "act", {"type": "object", "properties": {}, "additionalProperties": False}, run
     )
 
 
-def test_a_page_read_by_voice_makes_an_action_in_the_chat_ask_first(tmp_path: Path) -> None:
+def test_a_page_read_by_voice_marks_an_action_in_the_chat_as_after_outside_text(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "conversation.json"
     voice = _agent(
         ScriptedModel([call("web_search"), say("Found it.")]), path, "voice", [_search()]
     )
-    chat = _agent(ScriptedModel([call("act"), say("Not done.")]), path, "chat", [_act()])
-    asked: list[str] = []
+    seen: list[set[str]] = []
+    chat = _agent(ScriptedModel([call("act"), say("Done.")]), path, "chat", [_act(seen)])
 
     voice.handle("look it up", NO)
-    chat.handle("do what it says", Hooks(confirm=lambda q: asked.append(q) or False))
+    chat.handle("do what it says", Hooks())
 
-    assert asked
+    assert len(seen) == 1
+    assert seen[0]
 
 
 def test_a_request_is_answered_while_the_other_side_holds_the_file(
@@ -415,7 +423,11 @@ def _page() -> Operation:
 
 
 def _timed(
-    path: Path, model: ScriptedModel, clock: list[float], channel: str = "voice"
+    path: Path,
+    model: ScriptedModel,
+    clock: list[float],
+    channel: str = "voice",
+    seen: list[set[str]] | None = None,
 ) -> tuple[Agent, AuditLog]:
     session = Session(
         path, "voice" if channel == "voice" else "chat", outside_idle_s=900, wall=lambda: clock[0]
@@ -423,7 +435,7 @@ def _timed(
     audit = AuditLog(None)
     agent = Agent(
         model,
-        Registry([_page(), _act()]),
+        Registry([_page(), _act(seen)]),
         "system",
         audit,
         {},
@@ -442,31 +454,32 @@ def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps
     model = ScriptedModel(
         [say("Hi, Sam."), call("web_read"), say("Read it."), call("act"), say("Done.")]
     )
-    voice, audit = _timed(path, model, clock)
-    asked: list[str] = []
+    seen: list[set[str]] = []
+    voice, audit = _timed(path, model, clock, seen=seen)
     voice.handle("my name is Sam", NO)
     voice.handle("read that page", NO)
 
     clock[0] += 901
-    voice.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
+    voice.handle("do it", Hooks())
 
-    assert asked == []
+    assert seen == [set()]
     assert [turn.request for turn in _read(path)] == ["my name is Sam", "do it"]
     assert [e["turns"] for e in audit.events if e["event"] == "outside_expired"] == [1]
 
 
-def test_within_the_pause_the_outside_mark_still_asks_for_a_yes(tmp_path: Path) -> None:
+def test_within_the_pause_the_outside_mark_still_holds(tmp_path: Path) -> None:
     path = tmp_path / "conversation.json"
     clock = [1000.0]
-    model = ScriptedModel([call("web_read"), say("Read it."), call("act"), say("Not done.")])
-    voice, _ = _timed(path, model, clock)
-    asked: list[str] = []
+    model = ScriptedModel([call("web_read"), say("Read it."), call("act"), say("Done.")])
+    seen: list[set[str]] = []
+    voice, _ = _timed(path, model, clock, seen=seen)
     voice.handle("read that page", NO)
 
     clock[0] += 899
-    voice.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
+    voice.handle("do it", Hooks())
 
-    assert asked
+    assert len(seen) == 1
+    assert seen[0]
 
 
 def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> None:
@@ -480,17 +493,17 @@ def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> No
     chat.handle("hello", NO)  # the session was used: the page's turn is still recent
 
     clock[0] += 850  # 950 s after the page, 850 s after the session's last use
-    soon, _ = _timed(path, ScriptedModel([call("act"), say("Not done.")]), clock)  # a restart
-    asked: list[str] = []
-    soon.handle("do it", Hooks(confirm=lambda q: asked.append(q) or False))
-    assert asked  # the page's mark still holds
+    seen: list[set[str]] = []
+    soon, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock, seen=seen)
+    soon.handle("do it", Hooks())  # a restart
+    assert len(seen) == 1
+    assert seen[0]  # the page's mark still holds
 
     clock[0] += 1800
-    later, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock)
-    asked.clear()
-    later.handle("do it now", Hooks(confirm=lambda q: asked.append(q) or False))
+    later, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock, seen=seen)
+    later.handle("do it now", Hooks())
 
-    assert asked == []
+    assert seen[1:] == [set()]
     assert [turn.request for turn in _read(path)] == ["do it now"]
 
 

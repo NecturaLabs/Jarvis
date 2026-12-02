@@ -12,9 +12,9 @@ from jarvis.agent import MAX_SIDE_BY_SIDE, Agent, Hooks, Limits
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, OperationError, Registry, Result, current_request
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
-NO_CONFIRM = Hooks(confirm=lambda _q: False)
+NO_CONFIRM = Hooks()
 WAIT_S = 5.0
 
 
@@ -83,7 +83,6 @@ def _lookup(
     then: threading.Event | None = None,
     error: str = "",
     crash: bool = False,
-    cls: OpClass = OpClass.SAFE,
 ) -> Operation:
     """A read-only look-up; `meet` makes it wait until the others reach it too."""
 
@@ -109,7 +108,6 @@ def _lookup(
         name,
         {"type": "object", "properties": {"q": {"type": "string"}}},
         run,
-        default_class=cls,
         side_effect=False,
         concurrent=concurrent,
     )
@@ -221,25 +219,6 @@ def test_a_refused_look_up_runs_nothing_and_the_others_still_run() -> None:
     assert [e["verdict"] for e in audit.events if e["event"] == "tool_call"] == ["deny", "run"]
 
 
-def test_a_look_up_that_needs_a_yes_is_asked_before_any_runs() -> None:
-    board = Board()
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        asked.append(f"running then: {len(board.log)}")
-        return True
-
-    model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
-    ops = [_lookup(board, "a"), _lookup(board, "b", cls=OpClass.CONFIRM)]
-    agent, _ = _agent(model, ops)
-
-    agent.handle("look both up", Hooks(confirm=confirm))
-
-    assert asked[1] == "running then: 0"
-    assert {"start a", "start b"} <= set(board.log)
-
-
 def test_a_failing_look_up_is_reported_for_itself_only() -> None:
     board = Board()
     model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
@@ -346,24 +325,6 @@ def test_a_group_over_the_cap_on_tool_calls_runs_only_what_fits() -> None:
     assert "already took as many actions as one may" in _tool_messages(model)[1]["content"]
 
 
-def test_a_no_in_a_group_declines_the_later_questions_unasked() -> None:
-    board = Board()
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool:
-        asked.append(question)
-        return False
-
-    model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
-    ops = [_lookup(board, "a", cls=OpClass.CONFIRM), _lookup(board, "b", cls=OpClass.CONFIRM)]
-    agent, _ = _agent(model, ops)
-
-    agent.handle("look both up", Hooks(confirm=confirm))
-
-    assert len(asked) == 1
-    assert board.log == []
-
-
 def test_a_look_up_repeated_from_an_earlier_message_is_not_run_again() -> None:
     board = Board()
     model = ScriptedModel(
@@ -379,43 +340,6 @@ def test_a_look_up_repeated_from_an_earlier_message_is_not_run_again() -> None:
 
     assert board.log.count("start a") == 1
     assert "start b" in board.log
-
-
-def test_look_ups_approved_before_jarvis_stopped_do_not_run() -> None:
-    board = Board()
-    stopping = threading.Event()
-
-    def confirm(_question: str) -> bool:
-        stopping.set()  # Jarvis is told to stop while the second call is asked about
-        return True
-
-    model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
-    ops = [_lookup(board, "a"), _lookup(board, "b", cls=OpClass.CONFIRM)]
-    agent, audit = _agent(model, ops)
-
-    agent.handle("look both up", Hooks(confirm=confirm, cancelled=stopping.is_set))
-
-    assert board.log == []
-    results = [e for e in audit.events if e["event"] == "tool_result"]
-    assert [e["ok"] for e in results] == [False, False]
-
-
-def test_a_confirmed_action_does_not_run_when_stopped_after_the_yes() -> None:
-    board = Board()
-    stopping = threading.Event()
-
-    def confirm(_question: str) -> bool:
-        stopping.set()  # the owner says yes, then stops the request before the action starts
-        return True
-
-    model = ScriptedModel([_message(("a", {"q": "1"})), _say("Done.")])
-    agent, audit = _agent(model, [_lookup(board, "a", concurrent=False, cls=OpClass.CONFIRM)])
-
-    agent.handle("do it", Hooks(confirm=confirm, cancelled=stopping.is_set))
-
-    assert board.log == []
-    results = [e for e in audit.events if e["event"] == "tool_result"]
-    assert [e["ok"] for e in results] == [False]
 
 
 def test_a_queued_look_up_does_not_start_once_the_request_was_stopped() -> None:
@@ -436,7 +360,7 @@ def test_a_queued_look_up_does_not_start_once_the_request_was_stopped() -> None:
     model = ScriptedModel([_message(*((name, {"q": name}) for name in names)), _say("Done.")])
     agent, _ = _agent(model, ops)
 
-    agent.handle("look them up", Hooks(confirm=lambda _q: False, cancelled=stopping.is_set))
+    agent.handle("look them up", Hooks(cancelled=stopping.is_set))
 
     assert board.log.count(f"start {names[-1]}") == 0
     assert "end a" in board.log  # what was already running finished with its real outcome
@@ -466,7 +390,7 @@ def test_a_slow_operation_is_told_as_it_starts(concurrent: bool) -> None:
         ],
     )
 
-    agent.handle("look it up", Hooks(confirm=lambda _q: False, started_slow=told.append))
+    agent.handle("look it up", Hooks(started_slow=told.append))
 
     assert told == ["lookup"]
 
@@ -478,12 +402,11 @@ def test_a_slow_operation_that_is_refused_is_not_told() -> None:
         "lookup",
         {"type": "object", "properties": {}},
         lambda _a: Result("ok"),
-        default_class=OpClass.CONFIRM,
         slow=True,
     )
     model = ScriptedModel([_message(("lookup", {})), _say("Done.")])
-    agent, _ = _agent(model, [refused])
+    agent, _ = _agent(model, [refused], overrides={"lookup": "deny"})
 
-    agent.handle("look it up", Hooks(confirm=lambda _q: False, started_slow=told.append))
+    agent.handle("look it up", Hooks(started_slow=told.append))
 
     assert told == []

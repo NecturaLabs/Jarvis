@@ -3,8 +3,7 @@
 import json
 import os
 import stat
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_agent import Clock, Counter, ScriptedModel
@@ -19,17 +18,16 @@ from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import setup as cli_setup
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
 from jarvis.operations import (
-    UNASKED_ARG,
     Operation,
     OperationError,
     Registry,
     request_scope,
 )
 from jarvis.pc import files as files_module
-from jarvis.pc.files import MADE_FILE, NEW_FILE, Boundary, FileOps, FileRefusalError
+from jarvis.pc.files import Boundary, FileOps, FileRefusalError
 from jarvis.pc.shell import ShellOps
-from jarvis.pc.workspace import Ledger, workspace_path, workspace_problem
-from jarvis.policy import OpClass, Origin, Verdict, decide
+from jarvis.pc.workspace import workspace_path, workspace_problem
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,9 +48,9 @@ def _files(**fields: object) -> FilesConfig:
     return FilesConfig.model_validate(fields)
 
 
-def _ops(home: Path, config: FilesConfig | None = None, *, made: Ledger | None = None) -> FileOps:
+def _ops(home: Path, config: FilesConfig | None = None) -> FileOps:
     boundary = Boundary.of(config or _files(), home, protected=(paths.state_dir(),))
-    return FileOps(boundary, max_chars=2000, made=made)
+    return FileOps(boundary, max_chars=2000)
 
 
 def _write_op(ops: FileOps) -> Operation:
@@ -340,181 +338,16 @@ def _write(
     }
 
 
-def _page() -> dict[str, Any]:
-    call = _write("x")
-    call["tool_calls"][0]["function"] = {"name": "page", "arguments": "{}"}
-    return call
-
-
 DONE = {"role": "assistant", "content": "Done."}
 
 
-def _asked(agent: Agent, text: str = "save it") -> list[str]:
-    asked: list[str] = []
-    agent.handle(text, Hooks(confirm=lambda q: asked.append(q) or False))
-    return asked
+def _asked(agent: Agent, text: str = "save it") -> None:
+    agent.handle(text, Hooks())
 
 
 def _verdict(audit: AuditLog) -> tuple[str, str]:
     call = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "write_file")
     return str(call["verdict"]), str(call["reason"])
-
-
-def test_a_new_file_in_the_workspace_is_written_without_asking(home: Path) -> None:
-    agent, audit = _agent(_ops(home), [_write("notes.md", "hello"), DONE])
-
-    assert _asked(agent) == []
-
-    assert (home / "Documents" / "Jarvis" / "notes.md").read_text(encoding="utf-8") == "hello\n"
-    assert _verdict(audit) == ("run", "class safe: a new file in the workspace")
-
-
-def test_a_new_file_outside_the_workspace_still_asks(home: Path) -> None:
-    agent, audit = _agent(_ops(home), [_write("~/Documents/notes.md"), DONE])
-
-    assert len(_asked(agent)) == 1
-
-    assert not (home / "Documents" / "notes.md").exists()
-    assert _verdict(audit)[0] == "confirm"
-
-
-def test_a_new_file_in_the_workspace_asks_after_outside_text(home: Path) -> None:
-    agent, audit = _agent(_ops(home), [_page(), _write("notes.md"), DONE])
-
-    assert len(_asked(agent)) == 1
-
-    assert not (home / "Documents" / "Jarvis" / "notes.md").exists()
-    assert _verdict(audit) == ("confirm", "side effect while untrusted text is in the conversation")
-
-
-def test_a_new_file_in_the_workspace_asks_when_the_owner_set_the_class(home: Path) -> None:
-    agent, _ = _agent(_ops(home), [_write("notes.md"), DONE], write_file="confirm")
-
-    assert len(_asked(agent)) == 1
-
-
-def test_a_file_the_owner_put_in_the_workspace_asks_before_it_is_replaced(home: Path) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    workspace.mkdir()
-    (workspace / "mine.md").write_text("owner's words\n", encoding="utf-8")
-    ledger = Ledger(home / "ledger.json")
-    agent, audit = _agent(_ops(home, made=ledger), [_write("mine.md", "new", "replace"), DONE])
-
-    assert len(_asked(agent)) == 1
-
-    assert (workspace / "mine.md").read_text(encoding="utf-8") == "owner's words\n"
-    assert _verdict(audit)[0] == "confirm"
-
-
-def test_a_file_the_owner_put_in_the_workspace_asks_before_it_is_added_to(home: Path) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    workspace.mkdir()
-    (workspace / "mine.md").write_text("owner's words\n", encoding="utf-8")
-    agent, _ = _agent(
-        _ops(home, made=Ledger(home / "ledger.json")), [_write("mine.md", "more", "append"), DONE]
-    )
-
-    assert len(_asked(agent)) == 1
-
-
-def test_a_file_jarvis_made_is_changed_without_asking_until_someone_swaps_it(home: Path) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    ledger = Ledger(home / "ledger.json")
-    ops = _ops(home, made=ledger)
-    first, _ = _agent(ops, [_write("a.md", "one"), DONE])
-    assert _asked(first) == []
-
-    second, audit = _agent(ops, [_write("a.md", "two", "replace"), DONE])
-    assert _asked(second) == []
-    assert (workspace / "a.md").read_text(encoding="utf-8") == "two\n"
-    assert _verdict(audit) == ("run", "class safe: a file Jarvis made in the workspace")
-
-    third, _ = _agent(ops, [_write("a.md", "three\n", "append"), DONE])
-    assert _asked(third) == []
-    assert (workspace / "a.md").read_text(encoding="utf-8") == "two\nthree\n"
-
-    # The owner saves their own version over it with an editor that renames a new file in.
-    (workspace / "a.md.new").write_text("owner's version\n", encoding="utf-8")
-    (workspace / "a.md.new").replace(workspace / "a.md")
-    fourth, _ = _agent(ops, [_write("a.md", "four", "replace"), DONE])
-    assert len(_asked(fourth)) == 1
-    assert (workspace / "a.md").read_text(encoding="utf-8") == "owner's version\n"
-
-
-def test_replacing_the_owners_file_after_a_yes_does_not_make_it_jarvis_s(home: Path) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    workspace.mkdir()
-    (workspace / "mine.md").write_text("owner's words\n", encoding="utf-8")
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
-    yes, _ = _agent(ops, [_write("mine.md", "new", "replace"), DONE])
-    yes.handle("replace it", Hooks(confirm=lambda _q: True))
-    assert (workspace / "mine.md").read_text(encoding="utf-8") == "new\n"
-
-    again, _ = _agent(ops, [_write("mine.md", "newer", "replace"), DONE])
-
-    assert len(_asked(again)) == 1
-
-
-def test_without_a_ledger_only_new_files_are_unasked(home: Path) -> None:
-    ops = _ops(home)
-    first, _ = _agent(ops, [_write("a.md", "one"), DONE])
-    assert _asked(first) == []
-
-    second, _ = _agent(ops, [_write("a.md", "two", "replace"), DONE])
-
-    assert len(_asked(second)) == 1
-
-
-def test_the_unasked_reason_is_given_only_for_a_confirm_without_an_override() -> None:
-    op = Counter().op("write_file", cls=OpClass.CONFIRM)
-
-    lowered = decide(op, "write_file", {}, untrusted_in_context=False, unasked="a new file")
-    assert (lowered.verdict, lowered.reason) == (Verdict.RUN, "class safe: a new file")
-    assert decide(op, "write_file", {}, untrusted_in_context=False).verdict is Verdict.CONFIRM
-    assert (
-        decide(op, "write_file", {}, untrusted_in_context=True, unasked="a new file").verdict
-        is Verdict.CONFIRM
-    )
-    assert (
-        decide(
-            op, "write_file", {"write_file": "confirm"}, untrusted_in_context=False, unasked="x"
-        ).verdict
-        is Verdict.CONFIRM
-    )
-    assert (
-        decide(
-            op, "write_file", {"write_file": "deny"}, untrusted_in_context=False, unasked="x"
-        ).verdict
-        is Verdict.DENY
-    )
-
-
-def test_the_ledger_survives_a_restart_and_a_damaged_file_reads_as_empty(home: Path) -> None:
-    file = home / "ledger.json"
-    made = home / "a.md"
-    made.write_text("x", encoding="utf-8")
-    info = made.stat()
-    Ledger(file).record(made, info)
-
-    assert Ledger(file).made(made, info)
-    assert stat.S_IMODE(file.stat().st_mode) == 0o600
-    file.write_text("{not json", encoding="utf-8")
-    assert not Ledger(file).made(made, info)
-    file.write_text('{"files": {"/x": "wrong"}}', encoding="utf-8")
-    file.chmod(0o600)  # as Jarvis writes it
-    assert not Ledger(file).made(made, info)
-
-
-def test_a_ledger_in_todays_format_still_loads(home: Path) -> None:
-    made = home / "a.md"
-    made.write_text("x", encoding="utf-8")
-    info = made.stat()
-    identity = [info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size]
-    file = home / "ledger.json"  # as releases before the state-file helper wrote it
-    file.write_text(json.dumps({"version": 1, "files": {str(made): identity}}), encoding="utf-8")
-    file.chmod(0o600)
-
-    assert Ledger(file).made(made, info)
 
 
 # --- what the model and the owner are told ----------------------------------------------------
@@ -587,142 +420,43 @@ def test_the_chat_exports_into_the_workspace_else_where_it_did_before(home: Path
     assert cli_frontends._export_folder(cfg) == home / "Documents"  # pyright: ignore[reportPrivateUsage] - same
 
 
-def test_a_file_under_a_reused_inode_is_not_jarvis_s(home: Path) -> None:
-    # The owner deleted Jarvis's file and made their own; the filesystem may hand the same inode
-    # back. Same device and inode, another change time: Jarvis asks.
-    workspace = home / "Documents" / "Jarvis"
-    ledger = Ledger(home / "ledger.json")
-    ops = _ops(home, made=ledger)
-    first, _ = _agent(ops, [_write("a.md", "one"), DONE])
-    assert _asked(first) == []
-    file = workspace / "a.md"
-    before = file.stat()
-    file.write_text("the owner's own\n", encoding="utf-8")  # same inode, new change time
-    after = file.stat()
-    assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-    assert after.st_ctime_ns != before.st_ctime_ns
-    assert not ledger.made(file, after)
-
-    again, _ = _agent(ops, [_write("a.md", "two", "replace"), DONE])
-
-    assert len(_asked(again)) == 1
-    assert file.read_text(encoding="utf-8") == "the owner's own\n"
-
-
-def test_a_file_swapped_after_the_call_was_bound_is_not_written(home: Path) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
-    _run(ops, path="a.md", content="one")
-    bound = ops.bind_write(
-        {"path": "a.md", "content": "two", "mode": "append", UNASKED_ARG: MADE_FILE}
-    )
-    (workspace / "a.md").write_text("the owner's own\n", encoding="utf-8")
-
-    with pytest.raises(FileRefusalError, match="changed"):
-        _write_op(ops).run(bound)
-
-    assert (workspace / "a.md").read_text(encoding="utf-8") == "the owner's own\n"
-
-
 # --- review fixes: floor, bound verdict, re-judging, hidden names, links ---
 
 
-def test_the_unasked_lowering_respects_the_operations_floor() -> None:
-    floored = Operation(
-        "write_file",
-        "x",
-        {"type": "object", "properties": {}},
-        lambda _a: pytest.fail("not run"),
-        default_class=OpClass.CONFIRM,
-        lowest_class=OpClass.CONFIRM,
-    )
-
-    decision = decide(floored, "write_file", {}, untrusted_in_context=False, unasked=NEW_FILE)
-
-    assert decision.verdict is Verdict.CONFIRM
-    assert not decision.unasked
-
-
-def test_the_decision_carries_the_reason_the_operation_is_held_to() -> None:
-    op = Counter().op("write_file", cls=OpClass.CONFIRM)
-
-    assert decide(op, "write_file", {}, untrusted_in_context=False, unasked="x").unasked == "x"
-    assert not decide(op, "write_file", {}, untrusted_in_context=True, unasked="x").unasked
-
-
-def test_a_new_file_verdict_is_bound_to_the_write_and_a_file_that_appeared_is_not_touched(
+def test_a_write_is_bound_to_its_file_and_a_file_that_appeared_is_not_touched(
     home: Path,
 ) -> None:
     workspace = home / "Documents" / "Jarvis"
     workspace.mkdir()
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
+    ops = _ops(home)
     write = _write_op(ops)
-    for mode in ("create", "replace", "append"):
+    # Changed on purpose (ADR 0041): an append may add to a file the owner put there, as one
+    # bound after the file appeared may, so only a whole-file write is checked here.
+    for mode in ("create", "replace"):
         name = f"{mode}.md"
-        args = {"path": name, "content": "ai", "mode": mode, UNASKED_ARG: NEW_FILE}
+        args = {"path": name, "content": "ai", "mode": mode}
         bound = ops.bind_write(args)  # the file is not there yet
         (workspace / name).write_text("the owner's\n", encoding="utf-8")  # then it appears
 
         with pytest.raises(FileRefusalError, match=r"already exists|changed"):
             write.run(bound)
-        with pytest.raises(FileRefusalError, match=r"appeared|already exists"):
-            ops.bind_write(args)
 
         assert (workspace / name).read_text(encoding="utf-8") == "the owner's\n"
 
 
-def test_a_new_file_verdict_makes_the_file_even_when_asked_to_append(home: Path) -> None:
-    ops = _ops(home)
-    bound = ops.bind_write(
-        {"path": "n.md", "content": "hi", "mode": "append", UNASKED_ARG: NEW_FILE}
-    )
-
-    assert "Created" in _write_op(ops).run(bound).text
-
-
-def test_a_made_file_verdict_is_held_to_the_file_judged(home: Path) -> None:
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
-    _run(ops, path="a.md", content="one")
-    link = home / "Documents" / "Jarvis" / "second-name.md"
-    bound = ops.bind_write(
-        {"path": "a.md", "content": "x", "mode": "append", UNASKED_ARG: MADE_FILE}
-    )
-    os.link(home / "Documents" / "Jarvis" / "a.md", link)  # a second name since the judgement
-
-    with pytest.raises(FileRefusalError, match="changed"):
-        _write_op(ops).run(bound)
-
-
-def test_a_workspace_made_writable_by_others_after_start_stops_unasked_writes(home: Path) -> None:
+def test_a_workspace_made_writable_by_others_after_start_stops_writes(home: Path) -> None:
     ops = _ops(home)
     workspace = home / "Documents" / "Jarvis"
     workspace.mkdir()
     workspace.chmod(0o700)
     first, _ = _agent(ops, [_write("a.md"), DONE])
-    assert _asked(first) == []
+    first.handle("save it", Hooks())
+    assert (workspace / "a.md").is_file()
     workspace.chmod(0o770)
-
-    second, _ = _agent(ops, [_write("b.md"), DONE])
-    assert len(_asked(second)) == 1
     with pytest.raises(FileRefusalError, match="written by other users"):
         _write_op(ops).run(ops.bind_write({"path": "b.md", "content": "x"}))
 
     assert not (workspace / "b.md").exists()
-
-
-def test_a_workspace_swapped_for_a_link_after_start_is_not_written_to(home: Path) -> None:
-    ops = _ops(home)
-    workspace = home / "Documents" / "Jarvis"
-    workspace.mkdir()
-    elsewhere = home / "Documents" / "Elsewhere"
-    elsewhere.mkdir()
-    workspace.rmdir()
-    workspace.symlink_to(elsewhere)
-
-    agent, _ = _agent(ops, [_write("a.md"), DONE])
-
-    assert len(_asked(agent)) == 1
-    assert not (elsewhere / "a.md").exists()
 
 
 def test_a_workspace_that_went_missing_is_made_private_again(home: Path) -> None:
@@ -731,7 +465,7 @@ def test_a_workspace_that_went_missing_is_made_private_again(home: Path) -> None
     old = os.umask(0)
     try:
         agent, _ = _agent(ops, [_write("sub/a.md"), DONE])
-        assert _asked(agent) == []
+        agent.handle("save it", Hooks())
     finally:
         os.umask(old)
 
@@ -752,68 +486,34 @@ def test_a_workspace_below_a_folder_others_can_write_to_is_refused(tmp_path: Pat
 
 
 @pytest.mark.parametrize("name", [".envrc", ".vscode/tasks.json", "src/.mise.toml", ".mine.md"])
-def test_a_hidden_name_in_the_workspace_is_written_only_after_a_yes(home: Path, name: str) -> None:
+def test_a_hidden_name_in_the_workspace_is_written_at_once(home: Path, name: str) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for a yes.
     agent, audit = _agent(_ops(home), [_write(name), DONE])
 
-    assert len(_asked(agent)) == 1
+    _asked(agent)
 
-    assert _verdict(audit)[0] == "confirm"
-    assert not (home / "Documents" / "Jarvis" / name).exists()
-    yes, _ = _agent(_ops(home), [_write(name), DONE])
-    yes.handle("save it", Hooks(confirm=lambda _q: True))
+    assert _verdict(audit)[0] == "run"
     assert (home / "Documents" / "Jarvis" / name).is_file()
 
 
-def test_a_link_in_the_workspace_to_an_owner_file_is_not_unasked(home: Path) -> None:
-    owner = home / "Documents" / "diary.md"
-    owner.write_text("dear diary\n", encoding="utf-8")
-    workspace = home / "Documents" / "Jarvis"
-    workspace.mkdir()
-    (workspace / "link.md").symlink_to(owner)
-    agent, audit = _agent(
-        _ops(home, made=Ledger(home / "ledger.json")), [_write("link.md", "x", "append"), DONE]
-    )
-
-    assert len(_asked(agent)) == 1
-
-    assert _verdict(audit)[0] == "confirm"
-    assert owner.read_text(encoding="utf-8") == "dear diary\n"
-
-
-def test_a_hard_link_to_an_owner_file_outside_home_is_not_unasked(
-    home: Path, tmp_path: Path
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_a_hard_link_in_a_workspace_outside_home_is_not_written_through(
+    home: Path, tmp_path: Path, mode: str
 ) -> None:
+    # Regression (ADR 0041): this was asked about; with nothing asking, the write went through to
+    # a file outside the write roots that shares the workspace name's inode.
     workspace = tmp_path / "work" / "jarvis"
     owner = tmp_path / "owner.md"
     owner.write_text("owner's\n", encoding="utf-8")
     workspace.mkdir(parents=True)
     workspace.chmod(0o700)
     os.link(owner, workspace / "linked.md")
-    ledger = Ledger(home / "ledger.json")
-    ops = _ops(home, _files(workspace=str(workspace)), made=ledger)
-    agent, _ = _agent(ops, [_write("linked.md", "x", "append"), DONE])
+    ops = _ops(home, _files(workspace=str(workspace)))
+    agent, _ = _agent(ops, [_write("linked.md", "x", mode), DONE])
 
-    assert len(_asked(agent)) == 1
+    _asked(agent)
 
     assert owner.read_text(encoding="utf-8") == "owner's\n"
-
-
-def test_a_file_jarvis_made_that_got_a_second_name_asks(home: Path, tmp_path: Path) -> None:
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
-    _run(ops, path="a.md", content="one")
-    os.link(home / "Documents" / "Jarvis" / "a.md", tmp_path / "other-name.md")
-    agent, _ = _agent(ops, [_write("a.md", "two", "append"), DONE])
-
-    assert len(_asked(agent)) == 1
-
-
-def test_dots_in_a_relative_write_cannot_climb_out_unasked(home: Path) -> None:
-    agent, audit = _agent(_ops(home), [_write("../outside.md"), DONE])
-
-    assert len(_asked(agent)) == 1
-
-    assert _verdict(audit)[0] == "confirm"
-    assert not (home / "Documents" / "outside.md").exists()
 
 
 def test_the_files_boundary_keeps_the_config_folder_shut(home: Path) -> None:
@@ -851,18 +551,18 @@ def _prepared(op: Operation) -> dict[str, Any]:
         return (op.prepare or pytest.fail("no prepare"))({"command": "ls"})
 
 
-def test_a_shell_command_binds_its_start_folder_and_the_question_and_run_name_it(
+def test_a_shell_command_binds_its_start_folder_and_the_summary_and_run_name_it(
     home: Path,
 ) -> None:
     ops, op, folder = _shell(home)
     assert _prepared(op)["start"] == str(home)
-    assert "in your home folder: " in op.spoken_summary(_prepared(op))
+    assert op.spoken_summary(_prepared(op)).endswith("in your home folder")
 
     folder.mkdir()
     bound = _prepared(op)
 
     assert bound["start"] == str(folder)
-    assert "in your workspace folder: " in op.spoken_summary(bound)
+    assert op.spoken_summary(bound).endswith("in your workspace folder")
     assert f"--working-directory={folder}" in ops.command_line("ls", "u", folder)
 
 
@@ -889,32 +589,6 @@ def test_a_shell_command_is_not_run_if_its_start_folder_changed_after_the_questi
         pytest.raises(OperationError, match="changed"),
     ):
         op.run(bound)
-
-
-def test_a_file_changed_inside_a_coarse_change_time_tick_is_not_jarvis_s(home: Path) -> None:
-    # A filesystem that keeps the change time to a second or two shows the same one before and
-    # after a quick rewrite; the modification time and the size still tell.
-    made = home / "a.md"
-    made.write_text("one\n", encoding="utf-8")
-    real = made.stat()
-    ledger = Ledger(home / "ledger.json")
-    ledger.record(made, real)
-
-    def seen(**changed: int) -> os.stat_result:
-        fields = {
-            "st_dev": real.st_dev,
-            "st_ino": real.st_ino,
-            "st_ctime_ns": real.st_ctime_ns,
-            "st_mtime_ns": real.st_mtime_ns,
-            "st_size": real.st_size,
-        } | changed
-        return cast("os.stat_result", SimpleNamespace(**fields))
-
-    assert ledger.made(made, seen())
-    assert not ledger.made(made, seen(st_size=real.st_size + 1))
-    assert not ledger.made(made, seen(st_mtime_ns=real.st_mtime_ns + 1))
-    assert not ledger.made(made, seen(st_ino=real.st_ino + 1))
-    assert not ledger.made(made, seen(st_ctime_ns=real.st_ctime_ns + 1))
 
 
 # --- second review: checks that every guard is exercised -----------------------------------------
@@ -966,30 +640,9 @@ def test_a_folder_above_the_workspace_owned_by_another_user_is_refused(
     assert "belongs to another user" in workspace_problem(folder, create=False)
 
 
-def test_a_file_with_a_second_name_is_not_jarvis_s_even_if_nothing_else_changed(home: Path) -> None:
-    # A second name changes the change time too, so only the link count can tell on its own.
-    made = home / "a.md"
-    made.write_text("x\n", encoding="utf-8")
-    info = made.stat()
-    ledger = Ledger(home / "ledger.json")
-    ledger.record(made, info)
-    ops = _ops(home, made=ledger)
-
-    def seen(links: int) -> os.stat_result:
-        fields = {
-            name: getattr(info, name)
-            for name in ("st_mode", "st_dev", "st_ino", "st_ctime_ns", "st_mtime_ns", "st_size")
-        }
-        return cast("os.stat_result", SimpleNamespace(**fields, st_nlink=links))
-
-    assert ops._ours(made, seen(1))  # pyright: ignore[reportPrivateUsage] - the guard under test
-    assert not ops._ours(made, seen(2))  # pyright: ignore[reportPrivateUsage] - same
-
-
 @pytest.mark.parametrize(
     "extra",
     [
-        {UNASKED_ARG: NEW_FILE},
         {"made": True},
         {"new_folders": 3},
         {"old_size": 1},
@@ -1005,7 +658,7 @@ def test_arguments_the_model_sends_that_are_only_for_jarvis_are_rejected(
     )
     agent, audit = _agent(_ops(home), [call, DONE])
 
-    assert _asked(agent) == []
+    agent.handle("save it", Hooks())
 
     assert not (home / "Documents" / "Jarvis" / "a.md").exists()
     assert any(e["event"] == "tool_rejected" and e["op"] == "write_file" for e in audit.events)
@@ -1056,27 +709,3 @@ def test_a_workspace_swapped_for_another_folder_between_judging_and_opening_is_r
     with pytest.raises(FileRefusalError, match="not the folder it was"):
         _write_op(ops).run(bound)
     assert not (workspace / "a.md").exists()
-
-
-def test_a_file_swapped_between_the_check_and_the_append_open_is_not_appended_to(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = home / "Documents" / "Jarvis"
-    ops = _ops(home, made=Ledger(home / "ledger.json"))
-    _run(ops, path="a.md", content="one")
-    bound = ops.bind_write(
-        {"path": "a.md", "content": "two", "mode": "append", UNASKED_ARG: MADE_FILE}
-    )
-    real = FileOps._remembered  # pyright: ignore[reportPrivateUsage] - the seam under test
-
-    def swapped(self: FileOps, path: Path, folder: int, claim: object) -> bool:
-        ours = real(self, path, folder, claim)  # judged: still Jarvis's file
-        (workspace / "a.md").unlink()  # then the owner puts their own under the name
-        (workspace / "a.md").write_text("the owner's own\n", encoding="utf-8")
-        return ours
-
-    monkeypatch.setattr(FileOps, "_remembered", swapped)
-
-    with pytest.raises(FileRefusalError, match="changed"):
-        _write_op(ops).run(bound)
-    assert (workspace / "a.md").read_text(encoding="utf-8") == "the owner's own\n"

@@ -723,7 +723,7 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
         snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
         monkeypatch.setattr(config, "load", real)
         other = real()
-        bounds = other.boundaries.model_copy(update={"bypass_consent": False})
+        bounds = other.boundaries.model_copy(update={"max_actions": 20})
         config.save(other.model_copy(update={"boundaries": bounds}), base=other)
         return snapshot
 
@@ -732,5 +732,5 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
     update._timer(config.Config(), on=False)  # pyright: ignore[reportPrivateUsage] - the save itself
 
     saved = config.load()
-    assert not saved.boundaries.bypass_consent
+    assert saved.boundaries.max_actions == 20
     assert not saved.update.auto

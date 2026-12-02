@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 from scripted_model import Clock, ScriptedModel, call, say
 
-from jarvis.agent import Agent, Declined, Hooks, Limits
+from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import channel_limits, channel_registry, offered_registry
 from jarvis.askowner import (
     MAX_HEADER,
@@ -33,7 +33,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -221,8 +221,6 @@ def test_it_is_offered_in_the_chat_window_only() -> None:
 
 def test_it_is_a_safe_audited_operation_without_a_shortcut() -> None:
     op = operation(Questions())
-
-    assert op.default_class is OpClass.SAFE
     assert op.shortcuts == ()
     assert "never for permission" in op.description.lower()
 
@@ -424,51 +422,6 @@ def test_the_owner_can_still_answer_after_a_timeout_as_a_normal_message() -> Non
     assert [n.kind for n in view.notices] == ["timed_out"]
 
 
-def test_the_clock_waits_while_an_action_is_asked_about() -> None:
-    questions, view, clock = _setup(100.0)
-    question = _ask(questions)
-    clock.now += 40
-
-    with questions.holding():
-        clock.now += 1000  # the owner is busy with a yes or no
-        assert not questions.expire()
-        assert questions.remaining(question) == pytest.approx(60.0)  # standing still
-    assert questions.remaining(question) == pytest.approx(60.0)
-
-    clock.now += 59
-    assert not questions.expire()
-    clock.now += 2
-    assert questions.expire()
-    assert view.notices[0].kind == "timed_out"
-
-
-def test_asking_about_two_actions_at_once_holds_the_clock_until_both_are_done() -> None:
-    questions, _, clock = _setup(100.0)
-    question = _ask(questions)
-
-    with questions.holding():
-        clock.now += 30
-        with questions.holding():
-            clock.now += 30
-        clock.now += 30
-        assert questions.remaining(question) == pytest.approx(100.0)
-
-    assert questions.remaining(question) == pytest.approx(100.0)
-
-
-def test_a_hold_begun_before_the_question_extends_it_only_by_the_time_since_it_opened() -> None:
-    # TL-7: the hold began 50 s before the question opened; only its last 10 s were held.
-    questions, _, clock = _setup(100.0)
-
-    with questions.holding():
-        clock.now += 50
-        question = _ask(questions)
-        assert questions.remaining(question) == pytest.approx(100.0)
-        clock.now += 10
-
-    assert questions.remaining(question) == pytest.approx(100.0)
-
-
 # A question that waits
 
 
@@ -559,12 +512,12 @@ class Window:
     questions: Questions
     pending: list[Notice] = field(default_factory=list[Notice])
 
-    def hooks(self, confirm: Callable[[str], bool | Declined] = lambda _q: False) -> Hooks:
+    def hooks(self) -> Hooks:
         def take() -> list[Notice]:
             taken, self.pending = self.pending, []
             return taken
 
-        return Hooks(confirm=confirm, notices=take)
+        return Hooks(notices=take)
 
 
 class _View(FakeView):
@@ -604,7 +557,7 @@ def _agent(
     )
 
 
-def _probe(seen: dict[str, Any], *, cls: OpClass = OpClass.SAFE, name: str = "probe") -> Operation:
+def _probe(seen: dict[str, Any], *, name: str = "probe") -> Operation:
     def run(_args: dict[str, Any]) -> Result:
         request = current_request()
         seen["words"] = None if request is None else request.words
@@ -616,7 +569,6 @@ def _probe(seen: dict[str, Any], *, cls: OpClass = OpClass.SAFE, name: str = "pr
         name,
         {"type": "object", "properties": {}},
         run,
-        default_class=cls,
         spoken_summary=lambda _args: "do the thing",
     )
 
@@ -687,7 +639,7 @@ def test_a_request_begun_by_a_note_counts_none_of_it_as_the_owners_words() -> No
 
     agent.handle(
         'Your question "Pick": the owner picked: https://example.com/a.',
-        Hooks(confirm=lambda _q: False),
+        Hooks(),
         noted="answer",
     )
 
@@ -695,73 +647,6 @@ def test_a_request_begun_by_a_note_counts_none_of_it_as_the_owners_words() -> No
     assert not seen["words"]
     request = next(e for e in audit.events if e["event"] == "request")
     assert request["source"] == "note"
-
-
-@pytest.mark.parametrize("how", ["picked", "timed_out"])
-def test_an_answer_or_a_timeout_never_stands_in_for_the_yes_an_action_needs(how: str) -> None:
-    clock = Clock()
-    questions = Questions(60.0, clock)
-    window = Window(questions)
-    view = _View(window)
-    questions.attach(view)
-    seen: dict[str, Any] = {}
-    sensitive = _probe(seen, cls=OpClass.CONFIRM, name="delete_it")
-    model = ScriptedModel(
-        [
-            call(
-                "ask_owner",
-                _args(
-                    options=[
-                        {"label": "Yes, delete it", "description": "go ahead"},
-                        {"label": "No", "description": "leave it"},
-                    ],
-                    recommended=0,
-                ),
-            ),
-            call("delete_it", {}, "c2"),
-            say("I did not delete it."),
-        ]
-    )
-    agent, audit = _agent(model, questions, [sensitive])
-    asked: list[str] = []
-
-    def confirm(question: str) -> bool | Declined:
-        asked.append(question)
-        return False
-
-    def owner(question: Question) -> None:
-        if how == "picked":
-            questions.answer(question, [0])
-        else:
-            clock.now += 61
-            questions.expire()
-
-    view.on_open = owner
-    reply = agent.handle("tidy up", window.hooks(confirm))
-
-    assert reply == "I did not delete it."
-    assert asked == ["Should I do the thing?"]  # the action asked for its own, exact yes
-    assert seen.get("ran") is None  # and without it nothing ran
-    confirmed = [e for e in audit.events if e["event"] == "confirmation"]
-    assert [(e["op"], e["approved"]) for e in confirmed] == [("delete_it", False)]
-    notice = next(e for e in audit.events if e["event"] == "notice")
-    assert notice["origin"] == Origin.TOOL_STATUS.value
-
-
-def test_the_pick_is_not_the_confirmation_even_when_a_yes_is_in_its_words() -> None:
-    questions = Questions(60.0, Clock())
-    window = Window(questions)
-    questions.attach(_View(window))
-    window.pending.append(Notice('The owner picked "yes".', "answer"))
-    seen: dict[str, Any] = {}
-    model = ScriptedModel([call("delete_it"), say("Not done.")])
-    agent, _ = _agent(model, questions, [_probe(seen, cls=OpClass.CONFIRM, name="delete_it")])
-    asked: list[str] = []
-
-    agent.handle("tidy up", window.hooks(lambda q: asked.append(q) or False))
-
-    assert asked == ["Should I do the thing?"]
-    assert seen.get("ran") is None
 
 
 def _waits_for_the_owner(clock: Clock, questions: Questions, *, after: float) -> None:
@@ -782,7 +667,7 @@ def test_a_waiting_question_pauses_the_request_without_using_its_time_or_steps()
     model = ScriptedModel([call("ask_owner", _args(wait=True)), say("Went with Alpha.")])
     agent, audit = _agent(model, questions, clock=clock, limits=Limits(max_seconds=90, max_steps=2))
 
-    reply = agent.handle("sort it out", Hooks(confirm=lambda _q: False))
+    reply = agent.handle("sort it out", Hooks())
 
     assert reply == "Went with Alpha."  # not "that took too long", and not out of steps
     result = next(m for m in model.seen[1] if m["role"] == "tool")
@@ -805,7 +690,7 @@ def test_time_spent_on_a_tool_that_is_not_the_owners_still_counts() -> None:
     model = ScriptedModel([call("slow"), say("Done.")])
     agent, _ = _agent(model, questions, [sleeper], clock=clock, limits=Limits(max_seconds=90))
 
-    reply = agent.handle("sort it out", Hooks(confirm=lambda _q: False))
+    reply = agent.handle("sort it out", Hooks())
 
     assert "ran out of time" in reply
 
@@ -845,7 +730,7 @@ def test_a_request_begun_by_a_note_is_the_owners_own_only_when_they_picked(
     model = ScriptedModel([call("probe"), say("Done.")])
     agent, _ = _agent(model, Questions(300.0, Clock()), [probe])
 
-    agent.handle("the note", Hooks(confirm=lambda _q: False), noted=noted)
+    agent.handle("the note", Hooks(), noted=noted)
 
     assert seen["asked"] is owner_asked
 
@@ -902,9 +787,7 @@ def test_a_request_begun_by_a_typed_answer_counts_that_text_as_the_owners_own() 
     model = ScriptedModel([call("probe"), say("Done.")])
     agent, _ = _agent(model, questions, [_probe(seen)])
 
-    agent.handle(
-        "note", Hooks(confirm=lambda _q: False), noted="answer", typed="https://example.com/x"
-    )
+    agent.handle("note", Hooks(), noted="answer", typed="https://example.com/x")
 
     assert seen["words"] == "https://example.com/x"
 

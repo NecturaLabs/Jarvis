@@ -2,7 +2,7 @@
 # Copy it to ~/.config/jarvis/config.toml and change what you need; a key you leave out keeps its
 # default. docs/configuration.md explains each one. Keep your own copy out of the repository.
 
-schema_version = 2
+schema_version = 3
 # data_dir: default $XDG_DATA_HOME/jarvis (~/.local/share/jarvis); give an absolute path to change it.
 
 # How Jarvis talks to its model, the local Strata server. Empty base_url: Strata's own port.
@@ -198,8 +198,6 @@ vad_neg_threshold = 0.0
 no_speech_timeout_s = 4.0
 end_silence_s = 0.7
 max_utterance_s = 20.0
-confirm_window_s = 8.0
-confirm_key_s = 30.0
 barge_in = true
 # "wake" or "speech": speech also holds Jarvis while it speaks, wake word or not (for headphones).
 barge_in_mode = "wake"
@@ -227,8 +225,6 @@ vocabulary_hint = true
 hint_names = 40
 listen_to_pc = false
 pc_audio_apps = ["discord"]
-pc_audio_grant_s = 600.0
-confirm_blocks_on_pc_speech = true
 
 # A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
 [audio.wake_thresholds]
@@ -291,10 +287,9 @@ idle_close_s = 60.0
 # The folders Jarvis may read and write; ~ is your home. Keys, tokens, browser profiles and
 # Jarvis's own state are never read or written; deny adds more (patterns such as "diary*").
 # Hidden files and folders under home are read only where hidden_allow opens them (by default
-# the desktop's own settings). Writing a file asks you first (unless bypass_consent is on) and
-# never touches a hidden file or folder. The workspace is Jarvis's own folder: always readable and
-# writable, where a file saved with a bare name goes, and where a new file needs no yes. It is
-# made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
+# the desktop's own settings). A write outside the workspace never touches a hidden file or
+# folder. The workspace is Jarvis's own folder: always readable and writable, and where a file
+# saved with a bare name goes. It is made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
 # Jarvis's state or config folder. /usr/share/omarchy (Omarchy's own skills and docs) is read
 # by default and never written; a read_roots you set replaces the list.
 [files]
@@ -321,17 +316,12 @@ t3_provider = ""
 keep_days = 30
 audit_text = "full"
 
+# Nothing asks before an action: a tool that is on runs, one set to "deny" is never offered.
 [boundaries]
-# false: ask for a yes first; true: never ask, serious actions and the confirm key included (deny still
-# refuses). `jarvis consent ask|bypass`.
-# A config from before schema 2 that left this out keeps true, the default it was written with.
-bypass_consent = false
-# No longer read (2026-12-02): with bypass_consent on nothing is asked. Kept so old files still load.
-bypass_floor = "trifecta"
 # The most side-effecting actions in any actions_window_s seconds, voice and chat together, in both modes.
 max_actions = 30
 actions_window_s = 600.0
 
-# Per-operation classes: "safe", "confirm", "strong" or "deny". For example:
+# Per-operation classes: "safe" (on, as every tool ships) or "deny" (off). For example:
 # reddit_search = "deny"
 [boundaries.classes]

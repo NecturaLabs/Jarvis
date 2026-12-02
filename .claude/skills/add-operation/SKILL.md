@@ -1,12 +1,13 @@
 ---
 name: add-operation
-description: End-to-end recipe for adding or changing something Jarvis can do (a typed operation such as a new Spotify action or a PC operation), from the Operation and its argument schema through the policy class, confirmation wording, audit, tests and docs. Use whenever an issue or request adds a tool the model can call or changes what an existing one does.
+description: End-to-end recipe for adding or changing something Jarvis can do (a typed operation such as a new Spotify action or a PC operation), from the Operation and its argument schema through the policy check, the serious and owner-only refusals, audit, tests and docs. Use whenever an issue or request adds a tool the model can call or changes what an existing one does.
 ---
 
 # Add an operation
 
 Every action is a typed operation checked in code before it runs ([ADR 0002](../../../docs/adr/0002-typed-operation-policy.md)).
-Work through the steps in order; each has a done condition. The policy engine, the confirmation flow and any PC
+Nothing asks the owner before an action ([ADR 0041](../../../docs/adr/0041-nothing-asks-before-an-action.md)): a
+call runs or is refused. Work through the steps in order; each has a done condition. The policy engine and any PC
 operation are security-sensitive (`AGENTS.md`, Boundaries): they get a security pass and the `jarvis-reviewer`
 agent before merging.
 
@@ -22,26 +23,28 @@ agent before merging.
     (a `pattern` for a closed form: it must match the whole value, as `re.fullmatch` checks it), bounds for
     every number (`integer` or `number`), and a list as an array of flat objects whose keys are named;
     `validate_args` enforces it before the policy sees the call;
+  - no class: every operation ships `safe` and the owner can only set it to `deny` (`boundaries.classes`,
+    `src/jarvis/policy.py`), so whatever the tool can do, it does when called. Build its limits into `run`
+    and the schema;
+  - `side_effect=False` only for a pure read (a request heard in PC audio without the owner's grant may still
+    run it; a side effect is refused there);
   - `clamped`: the amounts (a volume, a count, a timer's minutes) that run at the nearest end of their range
     instead of being refused (owner, 2026-12-02), each with both a `minimum` and a `maximum`; never a number
     that picks something (an id, a PID, a listed number); add it to the pinned set in
     `tests/test_prompt_size.py`;
-  - `default_class`: `SAFE`, `CONFIRM`, `STRONG` or `DENY` (`src/jarvis/policy.py`); anything irreversible or that
-    spends money is at least `CONFIRM`;
-  - `side_effect=False` only for a pure read (it is then not raised to confirm by outside text);
   - `concurrent=True` on a pure read that waits on the network, when its `run` is safe in several threads at
     once (shared state behind a lock): calls of one model message to such reads then run side by side;
-  - `outbound=True` when it sends words the model wrote to a service off this PC (a search, a place name), with
-    `outbound_args` naming the arguments that carry them: while file text is in the conversation such a call needs
-    a yes;
   - `hashed` for arguments the audit log must keep only as a SHA-256 and a length, and `audit_text=False` when a
     result can hold anything the owner can read (a shell command's output);
-  - `lowest_class` when the owner's `boundaries.classes` must not set it below a floor, `asks` when only some
-    calls need the owner's yes whatever class is set (a fixed reason; it raises that call to `confirm`), and
-    `preview` when a confirmed call writes text the question should show the start of;
-  - `spoken_summary`: the words of the confirmation question, naming the exact target;
+  - `serious` when some calls are serious (power off, a command that deletes or publishes): it returns why, or "".
+    A serious call is refused when heard in PC audio, made just after PC audio played, or made by a scheduled job
+    (ADR 0033, ADR 0041), and is marked in the audit log;
+  - an owner-only tool (one only the owner's own words, with no outside text, may use) calls
+    `refuse_unless_owner` (`src/jarvis/pc/ownerrequest.py`) in its `run`;
+  - `spoken_summary`: the action in a few words, naming the exact target; the model hears it when the outcome is
+    uncertain;
   - `prepare` when the call acts on "whatever is current" (the current song, the active device): it binds the exact
-    target before the question, so the yes is for that target and not for what is current later.
+    target, so the audit log records the target the call ran on.
 - `run` returns a `Result`; text from outside (Spotify names, web text) keeps its `origin` so it stays data. Raise
   `UncertainOutcomeError` when the call may or may not have happened: it is not retried.
 - No shortcuts: a new operation gets no `shortcuts=` phrasing, keyword list or pattern over the owner's words
@@ -77,16 +80,16 @@ Mirror the existing tests of the module (`tests/test_spotify_ops.py`, `tests/tes
 
 - argument validation: a missing, extra and out-of-range argument are refused before `run`, except a
   `clamped` amount, which runs at the end of its range;
-- a refused case (the `deny` class or an owner override) runs nothing and is audited;
-- an unconfirmed case (no answer, or anything but a clear yes) runs nothing;
-- for `prepare`: the confirmed call runs on the bound target even if the current one changed;
+- a refused case (an owner `deny` override, a side effect heard in ungranted PC audio, a serious call from PC
+  audio or a scheduled job) runs nothing and is audited;
+- for `prepare`: the call runs on the bound target;
 - the happy path, with fakes for the outside service (no network, no audio; `tests/conftest.py` refuses both).
 
 Each new test is seen failing first (break the operation, watch it fail, restore).
 
 ## 3. Docs
 
-- `docs/configuration.md` `[boundaries.classes]` when the class matters to the owner; `README.md` "What it does today";
+- `docs/configuration.md` `[boundaries.classes]` when switching it off matters to the owner; `README.md` "What it does today";
   `docs/plan.md` build status; `CHANGELOG.md` (Unreleased); a new ADR only for a consequential decision.
 
 Done when: the affected tests (`uv run python tools/affected_tests.py <changed paths>`, then `uv run pytest -q -m "not local" <those files>`) and `uv run .lint/check.sh` pass (agents never run the full suite: CI runs `tools/check.sh`), `uv run python tools/check_docs.py` passes, and the `jarvis-reviewer` agent has no blocking finding.

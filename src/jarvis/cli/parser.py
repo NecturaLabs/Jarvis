@@ -51,7 +51,6 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("pause", "let go of the microphone and free the model until resume"),
             ("resume", "listen again after pause"),
             ("hush", "stop Jarvis speaking now"),
-            ("confirm", "allow the action Jarvis is asking about (bind it to a key)"),
             ("chat", "type requests and watch what Jarvis does, live"),
             ("ask", "send one typed request, as if spoken"),
             ("acp", "talk to Jarvis from a coding app, over ACP on stdio"),
@@ -77,8 +76,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Settings",
         (
             ("wake", "show or switch the wake word model (livekit or azure)"),
-            ("consent", "show or set whether Jarvis asks before acting"),
-            ("tools", "list the tools, or switch one on, off or to asking first"),
+            ("tools", "list the tools, or switch one on or off"),
             ("speed", "show or set how fast Jarvis speaks (1.0 is normal)"),
             ("voice", "list the voices Jarvis can speak with, or switch to one"),
             ("pc-audio", "let Jarvis take requests from PC audio (Discord by default)"),
@@ -113,20 +111,15 @@ _DETAILS = {
     "acp": (
         "A coding app starts this and talks to it on standard input and output, one JSON "
         "message a line; never run it by hand. Each session is a chat conversation of its own "
-        "with the one Jarvis agent, answered in text. A question about an action is asked in "
-        "the reply and your next message is the answer: a clear yes runs it, anything else "
-        "cancels it. In T3 Code: Settings, Providers, Add provider, Local ACP command, with "
-        "this program and the argument acp. The app lists Jarvis's two modes as models, each "
-        "by its model's name and what it is for, with a thinking effort to choose."
+        "with the one Jarvis agent, answered in text. In T3 Code: Settings, Providers, Add "
+        "provider, Local ACP command, with this program and the argument acp. The app lists "
+        "Jarvis's two modes as models, each by its model's name and what it is for, with a "
+        "thinking effort to choose."
     ),
     "restart": (
         "Restarts the voice service. A stopped model server is started; a running one is "
         "restarted only when its settings changed since it started, so the model stays loaded "
         "otherwise."
-    ),
-    "consent": (
-        "With no argument, shows the setting. A strong action always waits for the confirm "
-        "key, and an operation set to deny is always refused."
     ),
     "wake": "With no argument and no option, shows the settings and the wake word files.",
     "model": (
@@ -377,12 +370,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     ask = made["ask"]
     ask.add_argument("text", nargs="+", metavar="words", help="the request, as you would say it")
-    ask.add_argument(
-        "--yes",
-        action="store_true",
-        help="answer yes to Jarvis's questions (default: ask here); it cannot press the "
-        "confirm key a strong action waits for, and a browser click or typing is still asked here",
-    )
 
     made["acp"].add_argument(
         "--coding",
@@ -414,8 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
         "setting",
         nargs="?",
         choices=[*TOOL_WORDS, "default"],
-        help="on: runs; ask: asks first; key: needs the confirm key; off: not offered; "
-        "default: as Jarvis ships it",
+        help="on: runs; off: not offered; default: as Jarvis ships it",
     )
     _plugins_options(made["plugins"])
     memory_cli.add_arguments(made["memory"])
@@ -450,9 +436,8 @@ def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
     pc.add_argument(
         "--authority",
         choices=["on", "off"],
-        help="on: people heard in PC audio may use Jarvis's tools under the owner's usual rules, "
-        "with no yes to each, until turned off (serious actions are still refused); off: they "
-        "need the owner's spoken yes",
+        help="on: people heard in PC audio may use Jarvis's tools under the owner's usual rules "
+        "until turned off (serious actions are still refused); off: they may change nothing",
     )
     which = pc.add_mutually_exclusive_group()
     which.add_argument(
@@ -469,20 +454,6 @@ def _pc_audio_options(pc: argparse.ArgumentParser) -> None:
 
 
 def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
-    made["setup"].add_argument(
-        "--consent",
-        choices=["ask", "bypass"],
-        default=None,
-        help="ask (the default) or bypass: whether Jarvis asks before a risky action; a first "
-        "setup on a terminal asks you, later ones keep the setting (jarvis consent changes it)",
-    )
-    made["consent"].add_argument(
-        "mode",
-        nargs="?",
-        choices=["bypass", "ask"],
-        help="ask: ask for a yes before a risky action or one after outside text; bypass: never "
-        "ask, a serious action (a restart, a dangerous command) included",
-    )
     made["speed"].add_argument(
         "value",
         nargs="?",

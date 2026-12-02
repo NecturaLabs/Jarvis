@@ -89,7 +89,6 @@ def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_det
         str(paths.config_file()),
         str(paths.state_dir()),
         "GPL-3.0-or-later",
-        "bypass_consent",
         "push_to_t3",
         "af_heart",
         "kokoro:",
@@ -104,7 +103,6 @@ def test_the_facts_are_plain_words_and_keep_paths_ports_and_settings_for_the_det
         "weights.gguf",
         str(paths.config_file()),
         "GPL-3.0-or-later",
-        "bypass_consent",
         "push_to_t3",
         "read_jarvis_file",
     ):
@@ -125,17 +123,13 @@ def test_with_no_usable_run_config_it_says_there_is_no_model() -> None:
     assert "strata launch" in details
 
 
-@pytest.mark.parametrize(
-    ("bypass", "said"), [(True, "Asking before acting: off"), (False, "Asking before acting: on")]
-)
-def test_it_says_whether_it_asks_before_acting(*, bypass: bool, said: str) -> None:
-    config = Config(
-        boundaries=BoundariesConfig(bypass_consent=bypass, classes={"write_file": "deny"})
-    )
+def test_it_says_it_never_asks_before_acting() -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it said whether it asked.
+    config = Config(boundaries=BoundariesConfig(classes={"write_file": "deny"}))
 
     text = facts(config, "chat", LIMITS)
 
-    assert said in text
+    assert "never asks before acting" in text
     assert "write_file deny" in text
 
 
@@ -145,7 +139,7 @@ def test_a_config_file_is_read_as_file_text(tmp_path: Path) -> None:
 
     read = _ops(Config(), {"config": config_file}).read({"file": "config"})
 
-    assert read.origin is Origin.FILE  # outside text: an action after it needs a yes
+    assert read.origin is Origin.FILE  # outside text, kept as data
     assert 'voice = "kokoro:bm_george"' in read.text
     assert str(config_file) in read.text
 

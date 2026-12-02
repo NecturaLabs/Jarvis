@@ -31,7 +31,7 @@ from jarvis.pc.coding_shell import (
 )
 from jarvis.pc.files import Boundary
 from jarvis.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,7 +175,14 @@ def test_a_request_heard_in_pc_audio_or_scheduled_runs_nothing(home: Path) -> No
     args = {"command": "ls", "folder": str(home / "Projects" / "game")}
 
     assert op.prepare is not None
-    for scope in (request_scope(foreign=True), request_scope(foreign=False, scheduled=True)):
+    for scope in (
+        request_scope(foreign=True),
+        request_scope(foreign=True, delegated=True),
+        request_scope(foreign=False, scheduled=True),
+        # Regression (ADR 0041 review): a request PC audio played over may be the speakers'
+        # words; only a serious command was refused, and a quiet upload is not serious.
+        request_scope(foreign=False, pc_overlap=True),
+    ):
         with scope, pytest.raises(OperationError):
             op.prepare(args)
 
@@ -186,8 +193,6 @@ def test_it_is_confirm_with_a_serious_check_and_off_without_bwrap(home: Path) ->
     runner = FakeRunner()
     shell = _shell(home, runner)
     op = shell.operations()[0]
-
-    assert op.default_class is OpClass.CONFIRM
     assert op.serious is not None
     assert op.serious({"command": "git push"})
     assert not op.serious({"command": "git commit -m x"})
@@ -395,7 +400,6 @@ def test_the_owners_own_text_does_not_make_a_command_serious(home: Path, origins
     "origin",
     [
         Origin.WEB.value,
-        Origin.PASTE.value,
         Origin.PICTURE.value,
         Origin.SPOTIFY.value,
         Origin.TRANSCRIPT.value,

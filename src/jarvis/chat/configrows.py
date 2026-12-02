@@ -16,7 +16,6 @@ class _Setting:
     zero: str = ""  # what 0 is called, where 0 means something
 
 
-BYPASS_CONSENT = "boundaries.bypass_consent"  # the shared setting the chat's own agent takes too
 SHARED_ROW = "jarvis:"  # the start of a row's id for one of Jarvis's own settings
 SETTINGS = (
     _Setting(
@@ -62,8 +61,7 @@ SETTINGS = (
         "Question timeout",
         (60, 300, 900, 1800, 0),
         live=True,
-        about="How long a question waits for your answer before Jarvis goes on with its own "
-        "pick, or a yes or no about an action before it counts as no.",
+        about="How long a question waits for your answer before Jarvis goes on with its own pick.",
         unit="seconds",
         zero="never",
     ),
@@ -111,5 +109,4 @@ SECTIONS = (
     "Voice",
     "Listening",
     "Persona",
-    "Safety",
 )  # the shared settings' headings, in order

@@ -1428,8 +1428,34 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   announcements and attached pictures likewise name `jarvis.chat.status` and `jarvis.chat.prompt` instead of
   `jarvis.chat.app`: `ChatApp` now stands on a chain of layer classes, one module each (#95).
 
+### Removed
+
+- Nothing asks before an action any more ([ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md),
+  owner): the spoken yes, the confirm key (`jarvis confirm`), `jarvis consent`, the chat's question panel
+  and the ACP permission request are gone, and so are the `confirm` and `strong` classes. A tool is on
+  (`safe`, as every tool ships) or off (`deny`). The config migration (schema 3) drops
+  `boundaries.bypass_consent`, `boundaries.bypass_floor`, `audio.confirm_window_s`, `audio.confirm_key_s`,
+  `audio.pc_audio_grant_s` and `audio.confirm_blocks_on_pc_speech`, and a class set to `confirm` or `strong`,
+  each with a note. Still refused: a switched-off tool, a side effect heard in PC audio without your grant,
+  a serious call heard in PC audio, made just after it played or made by a scheduled job, a shell command or a
+  stopped program after outside text came in, and every file, web and boundary check. Outside text stays
+  data, so an instruction in a page or file can now steer an action within those limits; the owner accepted
+  that. A paste is your own words at any length.
+
 ### Fixed
 
+- A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`), and neither
+  shell (`pc_shell`, `run_command`) runs for a microphone request PC audio played over (#86): the confirm
+  key was the only thing in their way, so with ADR 0041 any command that is not serious, copying your
+  files off the PC included, would have run.
+- Adding a scheduled request tells the model that a serious action (turning the PC off, a command that
+  deletes or publishes) is refused when it runs, and Jarvis says "Scheduled for …" rather than promising
+  to do it.
+- A config class written as something other than a word (`x = ["confirm"]`) no longer crashes the schema 3
+  migration; the loader reports it.
+- A file in the workspace with a second name on disk (a hard link) is refused for reading and adding to,
+  as under home. With a workspace outside home, adding to such a file changed the file behind its other
+  name, which can be outside the write roots; the question that used to stop it went with ADR 0041.
 - A reply to a caller heard in PC audio that a new request cut short is remembered in the call as far as it
   was heard. A question the cut left unheard ("Want me to play that one instead?") was taken as answered by
   the caller's next words, and the song played.

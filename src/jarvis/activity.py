@@ -161,12 +161,7 @@ def _value(value: object) -> str:
 
 
 # A tool's class as `jarvis tools` and the chat's /config name it.
-_TOOL_LABELS = {
-    "safe": "on",
-    "confirm": "asks first",
-    "strong": "needs the confirm key",
-    "deny": "off",
-}
+_TOOL_LABELS = {"safe": "on", "deny": "off"}
 
 
 def _tool_label(value: object) -> str:
@@ -281,61 +276,9 @@ def _arguments(value: object) -> str:
 def _tool_call(entry: dict[str, object]) -> _Line:
     action = _action(entry.get("op", ""))
     gist = _arguments(entry.get("args"))
-    verdict = entry.get("verdict")
-    if verdict == "confirm":
-        return "ask", action, False, f"{gist} · needs your yes" if gist else "needs your yes"
-    if verdict == "strong":
-        if "refused" in entry:
-            return (
-                "warn",
-                f"{action} refused: it needs the confirm key, which only spoken requests have",
-                False,
-                "",
-            )
-        return (
-            "ask",
-            action,
-            False,
-            f"{gist} · needs your confirm key" if gist else "needs your confirm key",
-        )
-    if verdict == "deny":
+    if entry.get("verdict") == "deny":
         return "warn", f"{action} refused: {_plain(entry.get('reason', ''))}", False, ""
     return "step", action, False, gist
-
-
-def _confirmation(entry: dict[str, object]) -> _Line:
-    if entry.get("method") == "key":
-        if entry.get("approved") is True:
-            return "result", "you pressed the confirm key", True, ""
-        if entry.get("asked") is False:
-            return "warn", "no: not asked again after an earlier no", True, ""
-        why = NO_REASON_WORDS.get(str(entry.get("reason", "")), "")
-        return "warn", f"no key press{why}, so nothing was done", True, ""
-    if entry.get("approved") is True:
-        return "result", "you said yes", True, ""
-    if entry.get("asked") is False:
-        return "warn", "no: not asked again after an earlier no", True, ""
-    why = NO_REASON_WORDS.get(str(entry.get("reason", "")), "")
-    return "warn", f"no yes{why}, so nothing was done", True, ""
-
-
-NO_REASON_WORDS = {  # the confirmation's `reason`, as the window says it after "no yes"
-    "said_no": ": you answered, not with a yes",
-    "not_heard": ": the question was not heard out",
-    "key_held_off": ": the confirm key would not arm",
-    "no_answer": ": no answer in time",
-    "too_short": ": too little speech for a yes",
-    "untranscribed": ": the answer could not be transcribed",
-    "pc_speech": ": PC audio spoke while you answered",
-    "spoken_over": ": you spoke over the question",
-    "slept": ": the PC slept with the question open",
-    "mic_lost": ": the microphone stopped",
-    "closed": ": the window closed",
-    "timed_out": ": nobody answered in time",
-    "stopped": ": the request was stopped",
-    "cleared": ": the conversation was cleared",
-    "failed": ": asking failed",
-}
 
 
 def _tool_result(entry: dict[str, object]) -> _Line:
@@ -451,35 +394,8 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             False,
             "",
         ),
-        "control_refused": (
-            "warn",
-            _REFUSED_FROM_JARVIS.get(
-                str(entry.get("command")), "refused a control command from a program Jarvis started"
-            )
-            if entry.get("reason") == "started by Jarvis"
-            else "refused a control command from another user",
-            False,
-            "",
-        ),
-        "confirm_key": _KEY_LINES.get(
-            str(entry.get("outcome")),
-            ("warn", f"confirm key: {_plain(entry.get('outcome', ''))}", True, ""),
-        ),
-        "consent_changed": (
-            "note",
-            "Questions turned off: Jarvis acts without asking"
-            if entry.get("bypass_consent") is True
-            else "Questions turned on: Jarvis asks before acting",
-            False,
-            "",
-        ),
-        "service_started": (
-            "note",
-            "The voice service started"
-            + (", acting without asking" if entry.get("bypass_consent") is True else ""),
-            False,
-            "",
-        ),
+        "control_refused": ("warn", "refused a control command from another user", False, ""),
+        "service_started": ("note", "The voice service started", False, ""),
         "setting_changed": (
             "note",
             (
@@ -498,25 +414,9 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             False,
             "",
         ),
-        "pc_audio_permission": (
-            "result",
-            f"PC audio may ask again for {_seconds(entry)}",
-            True,
-            "",
-        ),
     }
     return lines.get(str(entry.get("event")))
 
-
-_KEY_LINES: dict[str, _Line] = {
-    "pressed": ("detail", "the confirm key was pressed", True, ""),
-    "nothing waiting": ("warn", "the confirm key was pressed when nothing was waiting", False, ""),
-    "too soon": ("warn", "the confirm key came too soon to answer the question", True, ""),
-    "held off": ("warn", "held off: a stray confirm key press came less than 30 s ago", True, ""),
-    "busy": ("warn", "another action was already waiting for the confirm key", True, ""),
-    "cancelled": ("detail", "the wait for the confirm key was cancelled", True, ""),
-    "ended": ("detail", "stopped waiting for the confirm key", True, ""),
-}
 
 _CONTROL_LINES = {
     "pause": "Paused: the microphone is let go (jarvis pause)",
@@ -524,33 +424,16 @@ _CONTROL_LINES = {
     "hush": "Hushed (jarvis hush)",
 }
 
-_REFUSED_FROM_JARVIS = {
-    "confirm": "refused the confirm key from a program Jarvis started",
-    "apply": "refused a changed setting from a program Jarvis started",
-}
-
 
 def _control_line(entry: dict[str, object]) -> _Line:
     """Return the line for a `control` event: a command the service carried out."""
     command = str(entry.get("command"))
-    if command != "apply":
-        return "note", _CONTROL_LINES.get(command, f"jarvis {_plain(command)}"), False, ""
-    if entry.get("applied") is True:
-        return "note", "A changed setting was applied without a restart", False, ""
-    if "error" in entry:
-        return (
-            "warn",
-            "Applying a changed setting failed; the service restarts to take it",
-            False,
-            "",
-        )
-    return "note", "A changed setting is taken at start; the service restarts to take it", False, ""
+    return "note", _CONTROL_LINES.get(command, f"jarvis {_plain(command)}"), False, ""
 
 
 _EVENTS = {
     "request": _request,
     "tool_call": _tool_call,
-    "confirmation": _confirmation,
     "tool_result": _tool_result,
     "reply": _reply,
 }
@@ -697,7 +580,7 @@ def working_label(entry: dict[str, object]) -> str | None:
         if op.startswith("spotify_"):
             return "Talking to Spotify"
         return _LABELS.get(op, f"Running {_action(op)}")
-    if event in {"tool_result", "tool_failed", "confirmation", "model_call"}:
+    if event in {"tool_result", "tool_failed", "model_call"}:
         return "Thinking"
     if event == "memory_summarized":
         return "Compacting the conversation"

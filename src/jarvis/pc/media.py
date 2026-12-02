@@ -79,10 +79,9 @@ class MediaOps:
         return targets if action == "pause" and everything else targets[:1]
 
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind a command to the players it is for, before any question.
+        """Bind a command to the players it is for, before it runs.
 
-        A yes is then for those players, named in the question, not for whatever plays when it
-        runs.
+        It is then for those players, not for whatever plays when it runs.
         """
         if args["action"] == "status":
             return args

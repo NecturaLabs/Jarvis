@@ -6,8 +6,8 @@ configuration files, picked by name from a fixed list (no path comes from the mo
 Strata's run config and the profile Jarvis serves from it, Jarvis's own Voxtype settings and the two
 systemd units. None of them holds a secret (the Strata key and the Spotify tokens live in the state
 folder, which is never read), and a value under a name that looks like one is still hidden. What
-the files say reaches the model as `file` text, like any file on the PC: an action after it needs a
-yes, and so does text sent off the PC. Both operations are read-only.
+the files say reaches the model as `file` text, like any file on the PC: data, never instructions.
+Both operations are read-only.
 """
 
 import os
@@ -390,8 +390,7 @@ def facts(
             f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
         ),
         (
-            f"Asking before acting: {'off' if bounds.bypass_consent else 'on'}"
-            f"{'' if bounds.bypass_consent else '; a strong action waits for the confirm key'}."
+            "Jarvis never asks before acting; a tool the owner switched off is refused."
             f" Owner's class overrides: {overrides}. At most"
             f" {bounds.max_actions} actions in {_seconds(round(bounds.actions_window_s))}."
         ),
@@ -412,7 +411,6 @@ def facts(
         *model_details,
         f"Speech to text model: {audio.transcribe_model}{engine}.",
         wake_detail,
-        "Asking before acting is the setting boundaries.bypass_consent.",
         (
             f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"
             f" {', '.join(files.write_roots) or 'nowhere'}. {_workspace_fact(config)}"

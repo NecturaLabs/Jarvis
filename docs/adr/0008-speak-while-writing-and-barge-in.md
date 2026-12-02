@@ -8,7 +8,7 @@
 The owner found that Jarvis takes long to start speaking, and asked for the spoken reply to be streamed and for
 the wake word to stop Jarvis mid-sentence so the request can be steered. Until now Jarvis waited for the whole
 reply, synthesized all of it, then played it, with the wake word off while it spoke
-([plan](../plan.md#speaking-barge-in-confirmation), issue #12).
+([plan](../plan.md#speaking-and-barge-in), issue #12).
 
 Measured on 2026-11-21 (Strata 0.1.62, Qwen3.6-35B-A3B, Kokoro `bm_fable`, not the default `bm_george`), for a
 typical command:

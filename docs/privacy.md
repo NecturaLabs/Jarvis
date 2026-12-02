@@ -60,8 +60,8 @@ Wake clips are the exception you choose: `audio.keep_wake_clips` is off by defau
 microphone heard in about the 3 s before and the second after each wake. That includes whatever your speakers
 played then and the microphone picked up, other people's voices in a call among it, also with `listen_to_pc`
 on: turn it on only if you accept that. No clip takes audio from the PC-audio stream, and Jarvis drops a wake
-its PC wake word heard too, one whose request your speakers played (#86), one in the follow-up window or at
-the confirm key while PC audio held speech, and one that dictation takes. A wake not yet 2 s past its end when
+its PC wake word heard too, one whose request your speakers played (#86), one in the follow-up window while PC
+audio held speech, and one that dictation takes. A wake not yet 2 s past its end when
 Jarvis stops is not written.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
@@ -83,10 +83,10 @@ or read by your own requests, never written to the session transcripts, and it i
 you ask Jarvis to forget the conversation, and when Jarvis stops ([ADR 0003](adr/0003-pc-audio-is-not-the-owner.md)).
 
 Under your grant ([ADR 0031](adr/0031-pc-audio-authority.md)), what people heard in PC audio ask for runs as
-your own request would, with three exceptions that are refused for them in code: changing the volume (the
-PC's or Spotify's; asking what it is still works), a serious action such as shutting down the PC, and
-closing a window or stopping a program that a request heard in PC audio did not open (it may also focus, move,
-float or fullscreen only a window it opened).
+your own request would, with four exceptions that are refused for them in code: changing the volume (the
+PC's or Spotify's; asking what it is still works), a serious action such as shutting down the PC, running a
+shell command (`pc_shell`), and closing a window or stopping a program that a request heard in PC audio did
+not open (it may also focus, move, float or fullscreen only a window it opened).
 `JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there
 (mode 0600) for debugging. Output recordings are independent of this setting.
 
@@ -173,17 +173,17 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   `~/.local/state/jarvis/chat-pictures/`; delete the folder to remove them.
 - **The headless browser** (when agent-browser is installed; [ADR 0016](adr/0016-headless-browser.md)): it
   opens the same pages `web_read` may, and the links they show. Each site sees what any visit by Chrome shows
-  it (your public IP address, the browser and what the page itself loads), and gets words only when you said
-  yes to typing them there. An interactive terminal is required to confirm browser actions under
-  `jarvis ask --yes`. It carries none of your browsers' cookies or logins, uses a home folder of its
+  it (your public IP address, the browser and what the page itself loads), and gets words only when Jarvis
+  types them there, which it does without asking first. It carries none of your browsers' cookies or logins, uses a home folder of its
   own (never your Downloads), its own profile is deleted once it has ended, and it reaches nothing on this PC
   or your network.
 - **Reddit**: thread searches go through SearXNG the same way, with `site:reddit.com` added; the
   `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads.
 
-Files Jarvis reads stay on the PC. Their text can go to the configured model. While a file's text, or a shell
-command's output, is in the conversation, a search or a place lookup that could carry it out needs your yes
-first.
+Files Jarvis reads stay on the PC. Their text can go to the configured model. Nothing asks before an action
+([ADR 0041](adr/0041-nothing-asks-before-an-action.md)), so while a file's text, or a shell command's output,
+is in the conversation, a search or a place lookup the model makes could carry some of it to the search
+engine or the weather service.
 
 Pictures you attach in the chat, and picture files Jarvis reads with `read_file`, go to the configured model, shrunk; the conversation keeps only their names,
 and, unless `privacy.transcripts` is off, the session transcript keeps each picture once, in its `pictures/` folder, for as long as it keeps the

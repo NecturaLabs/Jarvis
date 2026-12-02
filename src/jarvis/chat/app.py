@@ -8,8 +8,7 @@ How much of the work in between shows is the verbosity: by default only requests
 with a working line that says what Jarvis is doing; `steps` adds each tool call and its result,
 `everything` the model calls and other details.
 
-A question the agent asks opens a yes-or-no choice above the input; anything but a chosen yes is a
-no, as by voice. A picture is attached as Claude Code does it: Ctrl+V pastes a copied picture (or
+A picture is attached as Claude Code does it: Ctrl+V pastes a copied picture (or
 text), a file dropped on the terminal or `/image` attaches that file, and each shows as an
 `[Image #N]` tag in the input; deleting the tag leaves the picture out. The layout follows Claude
 Code's terminal interface, and the colours are the terminal's own, so the window takes the Omarchy
@@ -32,7 +31,7 @@ from jarvis.chat.requests import NO_REPLY
 from jarvis.chat.services import Services, SharedSetting
 from jarvis.chat.settings import SettingsPanel
 from jarvis.chat.slash import SHORTCUTS, ChatSlash
-from jarvis.chat.widgets import CHEVRON, AskList, ChoiceList, PointerList, PromptArea, TodoPanel
+from jarvis.chat.widgets import CHEVRON, AskList, PointerList, PromptArea, TodoPanel
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -121,7 +120,7 @@ class ChatApp(ChatSlash):
         height: auto; max-height: 2; margin: 1 1 0 1; color: ansi_cyan;
         text-wrap: nowrap; text-overflow: ellipsis;
     }
-    #question, #settings, #ask {
+    #settings, #ask {
         height: auto; margin: 1 1 0 1; padding: 0 1;
         border: round ansi_yellow; border-title-color: ansi_yellow;
     }
@@ -141,8 +140,8 @@ class ChatApp(ChatSlash):
     }
     #settings-edit:focus { border: none; background: ansi_default; }
     #settings-footer { height: auto; min-height: 4; max-height: 8; margin: 1 0 0 0; }
-    #question-text, #ask-text { height: auto; margin: 0 0 1 0; }
-    #choices, #ask-choices { height: auto; border: none; padding: 0; background: ansi_default; }
+    #ask-text { height: auto; margin: 0 0 1 0; }
+    #ask-choices { height: auto; border: none; padding: 0; background: ansi_default; }
     #ask-other {
         height: 1; border: none; padding: 0; background: ansi_default; color: ansi_default;
     }
@@ -201,10 +200,6 @@ class ChatApp(ChatSlash):
             yield AskList(id="ask-choices")
             yield Input(placeholder="Type your answer, enter sends, esc goes back", id="ask-other")
             yield Static("", id="ask-hint", classes="panel-hint", markup=False)
-        with Vertical(id="question"):
-            yield Static("", id="question-text", markup=False)
-            yield ChoiceList(id="choices")
-            yield Static("1: yes · 2, n, esc or enter: no", classes="panel-hint")
         yield SettingsPanel(id="settings")
         with Horizontal(id="prompt"):
             yield Static(CHEVRON, id="caret")
@@ -230,14 +225,12 @@ class ChatApp(ChatSlash):
             "#working",
             "#todos",
             "#ask",
-            "#question",
             "#settings",
             "#menu",
             "#pictures",
         ):
             self.query_one(widget).display = False
         self.query_one("#ask-other").display = False
-        self.query_one("#question").border_title = f"{self._name} asks"
         self.query_one("#ask-choices", AskList).on_number = self._ask_number
         self.query_one("#ask-choices", AskList).on_space = self._ask_space
         if self._services.todos is not None:
@@ -282,12 +275,9 @@ class ChatApp(ChatSlash):
             feed.close()
         with self._lock:
             self._closing = True
-            question, self._question = self._question, None
             work = self._work
             # A worker that never started will not archive: the window does, as with no request.
             running = work is not None and work.running and work.began
-        if question is not None:
-            question.answered.set()
         if work is not None:
             work.stop.set()
         if not running:
@@ -300,10 +290,7 @@ class ChatApp(ChatSlash):
     # Typing
 
     def action_escape(self) -> None:
-        """Esc: answer a question no, else close a panel or menu, else stop the request."""
-        if self._question is not None:
-            self._answer(yes=False)
-            return
+        """Esc: close a panel or menu, else stop the request."""
         if self._ask_visible():
             self._ask_escape()
             return
@@ -423,8 +410,6 @@ class ChatApp(ChatSlash):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         """Enter on a choice, a command in the menu, or a setting."""
         match event.option_list.id:
-            case "choices":
-                self._answer(yes=event.option.id == "yes")
             case "ask-choices":
                 self._ask_select(event.option.id)
             case "menu":

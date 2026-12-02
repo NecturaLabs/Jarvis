@@ -1,11 +1,10 @@
-"""`pc_power`: suspend, restart or shut down the PC, or log out, with the owner's yes.
+"""`pc_power`: suspend, restart or shut down the PC, or log out, when the owner asks.
 
-Every call is serious (ADR 0033): it is asked about unless consent is bypassed, refused for a
-request heard in PC audio or a scheduled one, and no answer is a no. The change runs ten seconds
-after the yes, from a user timer (`systemd-run --user --on-active --collect`, so a change the
+Every change is serious (ADR 0033): it is refused for a request heard in PC audio, one PC audio
+played over, or a scheduled one; nothing asks first (ADR 0041). The change runs ten seconds
+after the call, from a user timer (`systemd-run --user --on-active --collect`, so a change the
 system refused leaves no failed unit behind), so Jarvis can answer first and the owner can still
-call it off (`cancel`), which is never asked about: it only makes things safer, and a question
-could outlast the ten seconds. Restart and shut down are `systemctl reboot` and
+call it off (`cancel`). Restart and shut down are `systemctl reboot` and
 `systemctl poweroff`, suspend `systemctl suspend`, and log out `uwsm stop`, the way Omarchy's
 own menu does them; logind decides whether the owner's session may.
 """
@@ -24,7 +23,6 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.pc.ownerrequest import refuse_unless_owner
-from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -104,7 +102,7 @@ class PowerOps:
 
     @staticmethod
     def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
-        """Refuse before any question unless the owner asked directly, now.
+        """Refuse unless the owner asked directly, now.
 
         Raises:
             OperationError: this PC cannot log out.
@@ -179,19 +177,13 @@ class PowerOps:
     def _serious(args: dict[str, Any]) -> str:
         return "" if args.get("action") == "cancel" else "it changes the PC's power"
 
-    @staticmethod
-    def _unasked(args: dict[str, Any]) -> str:
-        """A cancel needs no question: it only calls a change off (`_set` does nothing else)."""
-        return "it only calls off a waiting power change" if args.get("action") == "cancel" else ""
-
     def operations(self) -> list[Operation]:
         """Return `pc_power`."""
         return [
             Operation(
                 "pc_power",
                 "Suspend, restart or shut down the PC, or log the owner out, only when the "
-                "owner asks; or cancel one that is waiting. The owner is asked first unless "
-                "questions are off; cancelling one runs without a question. "
+                "owner asks; or cancel one that is waiting. "
                 f"A change happens {_SPOKEN_DELAY} later.",
                 {
                     "type": "object",
@@ -200,13 +192,8 @@ class PowerOps:
                     "additionalProperties": False,
                 },
                 self._set,
-                default_class=OpClass.CONFIRM,
-                # Safe only so a cancel can run unasked (`unasked`): every change is serious,
-                # so it is asked about whatever class the owner gives the operation.
-                lowest_class=OpClass.SAFE,
                 spoken_summary=lambda a: _WORDS.get(str(a.get("action")), "change the power"),
                 prepare=self._owner_only,
                 serious=self._serious,
-                unasked=self._unasked,
             ),
         ]

@@ -47,7 +47,7 @@ from jarvis.operations import (
     inert_chars,
     one_line,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.redact import redact_value
 from jarvis.wording import HEARD, SCHEDULED, owner_only
 
@@ -772,7 +772,6 @@ class TranscriptSearch:
                 "additionalProperties": False,
             },
             lambda args: self._run(args, room),
-            default_class=OpClass.SAFE,
             side_effect=False,
             spoken_summary=_summary,
         )

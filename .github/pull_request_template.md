@@ -42,7 +42,7 @@ form, `type(scope): summary` (CONTRIBUTING.md, Commit messages). Edit this body 
 ## Checks
 
 - [ ] `tools/check.sh` passes (lint, types, tests, REUSE, licences, docs, advisories)
-- [ ] Tool operations are tested, including a refused and an unconfirmed case
+- [ ] Tool operations are tested, including a refused case
 - [ ] Docs updated where affected: `README.md`, `docs/configuration.md`, `docs/models.md`, `docs/plan.md`,
       an ADR if a decision changed, and `CHANGELOG.md` (Unreleased)
 - [ ] New dependency, model or voice: licence checked and compatible with GPL-3.0-or-later

@@ -1,6 +1,6 @@
 # ADR: Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own
 
-**Status:** accepted (2026-11-26)
+**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -181,3 +181,7 @@ written, and files written while the deletion ran are taken back. A session open
 the time is never touched, so no conversation the owner did not forget is lost. The time is a file because
 `jarvis acp` and the chat window are separate processes; clearing the agent's memory at once would need
 a channel to every running `jarvis acp`, and the check at the start of a request needs none.
+
+## Amendment (2026-12-02): nothing asks before an action
+
+ACP no longer sends `session/request_permission` and takes no yes in a reply: nothing asks before an action (ADR 0041).

@@ -5,8 +5,7 @@ said them then), once or again and again: every day, on weekdays, at weekends, e
 every so many minutes. The jobs live in one private file in the state folder (mode 0600), so the
 chat window and `jarvis ask` can set them; only the voice service (`jarvis run`) says them, between
 requests, since Jarvis replies by voice only. A scheduled request goes through the agent like any
-other: policy, confirmation (asked aloud, a no when nobody answers), the cap on actions and the
-audit.
+other: policy, the refusal of a serious call (ADR 0033), the cap on actions and the audit.
 
 A job whose time passed while the voice service was not running, the PC slept or Jarvis was
 paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, and says when it
@@ -15,7 +14,8 @@ moves on to its next time. A request is never run hours late: "pause the music a
 wrong at breakfast.
 
 The file also keeps how each job's latest run went (`Ran`): due, missed, started, completed,
-stopped, declined, failed or cancelled, and when, so `schedule_list` can say whether it happened.
+stopped, failed or cancelled (declined, for a run from before ADR 0041), and when, so
+`schedule_list` can say whether it happened.
 "due" is written when a job is taken, before the voice serves it (it may hold it while the owner
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
 (`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
@@ -73,7 +73,7 @@ OUTCOMES: tuple[Outcome, ...] = (
     "started",
     "completed",
     "stopped",
-    "declined",
+    "declined",  # kept for a run from before ADR 0041, when the owner could say no
     "failed",
     "cancelled",
 )
@@ -695,8 +695,8 @@ def _serious_add(args: dict[str, Any]) -> str:
     """Say why adding this job is serious: a request to run later, asked for beside outside text.
 
     Words from a page, a file or PC audio could set a request that acts again and again on its
-    own, so it is asked about once, as it is added, unless consent is bypassed (ADR 0033); a
-    reminder only says words. Outside a request nothing says whose words they are, so it is asked.
+    own (ADR 0033); a reminder only says words. Outside a request nothing says whose words they
+    are, so it is serious too.
     """
     if args.get("action") != "do":
         return ""
@@ -716,17 +716,9 @@ class ScheduleOps:
         twelve_hour: bool = True,
         clock: Callable[[], float] = time.time,
         voice_running: Callable[[], bool] = lambda: True,
-        bypass_consent: Callable[[], bool] = lambda: False,
     ) -> None:
-        """Keep jobs in `store`; `voice_running` says whether a voice service will say them.
-
-        `bypass_consent` says whether the owner's setting turns questions off now: a scheduled
-        request that outside text could steer then runs without one, so it is not said to be
-        checked. It is asked at each use, as `jarvis consent` can change the setting while the
-        service runs.
-        """
+        """Keep jobs in `store`; `voice_running` says whether a voice service will say them."""
         super().__init__()
-        self._bypass_consent = bypass_consent
         self._store = store
         self._twelve_hour = twelve_hour
         self._clock = clock
@@ -751,15 +743,20 @@ class ScheduleOps:
             )
         except ArgumentError as exc:
             raise OperationError(f"{exc}. Call it again with that corrected.") from exc
-        what = "remind you" if job.action == "remind" else "do that"
-        sentence = f"I'll {what} {self._when(job)}."
-        if job.action == "do" and (job.foreign or job.outside) and not self._bypass_consent():
-            # It runs as it was asked for: with questions on, its actions will need a yes
-            # (ADR 0011); with them off (`bypass_consent`) it runs unasked, so nothing is promised.
-            sentence += " I'll check with you before it acts."
+        sentence = (
+            f"I'll remind you {self._when(job)}."
+            if job.action == "remind"
+            else f"Scheduled for {self._when(job)}."
+        )
         if not self._voice_running():
             sentence += " The voice service isn't running, so it won't be said until it is started."
         text = f'Added {_kind(job)} {job.id}: "{job.text}", {self._when(job)}.'
+        if job.action != "remind":
+            text += (
+                " It runs as a scheduled request: anything serious (turning the PC off, a"
+                " command that deletes or publishes) is refused then, so tell the owner if they"
+                " asked for one."
+            )
         return Result(text, Origin.TOOL_STATUS, spoken=sentence)
 
     def _last_run(self, ran: Ran) -> str:
@@ -825,7 +822,7 @@ class ScheduleOps:
         return Result(sentence, origin, spoken=sentence)
 
     def add_summary(self, args: dict[str, Any]) -> str:
-        """The words of a question about adding a job: what is set, and when."""
+        """What adding a job does, in words: what is set, and when."""
         try:
             when = f" {self._when(plan(args, self._clock(), 0))}"
         except ArgumentError, KeyError:
@@ -837,7 +834,7 @@ class ScheduleOps:
         return f'run {whose} request "{text}"{when}'
 
     def cancel_summary(self, args: dict[str, Any]) -> str:
-        """The words of a question about cancelling: which job, by what it says."""
+        """What cancelling does, in words: which job, by what it says."""
         which = str(args.get("id", "")).strip().lower()
         if which == "all":
             return "cancel every reminder and scheduled request"

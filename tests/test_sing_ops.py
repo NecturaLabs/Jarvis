@@ -22,7 +22,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.sing import engines, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
@@ -272,8 +272,6 @@ def test_a_failing_singer_is_an_error_not_a_crash() -> None:
 
 def test_singing_is_safe_and_counts_as_an_action() -> None:
     op = _op(Singer())
-
-    assert op.default_class is OpClass.SAFE
     assert op.side_effect
 
 

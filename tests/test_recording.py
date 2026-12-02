@@ -16,7 +16,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import OpClass
 from jarvis.recording import OutputRecorder
 
 if TYPE_CHECKING:
@@ -205,6 +204,4 @@ def test_starting_a_recording_stays_a_confirm_action(tmp_path: Path) -> None:
     # It records only the PCM Jarvis sends to its player and writes nothing until a stop, so it
     # is not a serious action (ADR 0033): with consent bypassed it runs unasked, by design.
     op = OutputRecorder(tmp_path / "recordings").operation()
-
-    assert op.default_class is OpClass.CONFIRM
     assert op.serious is None

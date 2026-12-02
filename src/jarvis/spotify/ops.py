@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis import espeak, wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import Operation, OperationError, Result, UncertainOutcomeError
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, pick_device
 from jarvis.spotify.errors import (
@@ -811,10 +811,10 @@ class SpotifyOps:
         return query
 
     def prepare_play(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Find what a play request names, before it is decided on or confirmed.
+        """Find what a play request names, before it is decided on.
 
         The item is bound into the arguments (`found` is its kind, or "" for nothing found, with
-        its `uri` and `name`), so a yes plays exactly what the owner was asked about. Liked songs
+        its `uri` and `name`), so the call plays exactly what was found and audited. Liked songs
         need no search. A request that names nothing fails with an `OperationError`.
         """
         query, kind = self._play_query(args), args["kind"]
@@ -1210,7 +1210,7 @@ class SpotifyOps:
         return self._command("PUT", "/me/player/seek", done, position_ms=position)
 
     def _prepare_resume(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind a named device to the one Spotify lists, so the yes is for that device.
+        """Bind a named device to the one Spotify lists, so the call is for that device.
 
         Raises:
             OperationError: no listed device is called anything like that (with the names there
@@ -1825,7 +1825,6 @@ class SpotifyOps:
                 "spotify_library",
                 *self._library_tool(),
                 self._change_library,
-                default_class=OpClass.CONFIRM,
                 spoken_summary=_library_question,
                 prepare=self._prepare_library,
             ),

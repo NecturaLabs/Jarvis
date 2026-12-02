@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -57,3 +57,7 @@ Accepted on 2026-11-21: lookups stay free of a yes, and SearXNG keeps running.
 
 - [ADR 0007](0007-outside-services-for-answers.md), [ADR 0002](0002-typed-operation-policy.md)
 - `deploy/searxng/`, [privacy.md](../privacy.md)
+
+## Amendment (2026-12-02): nothing asks before an action
+
+Nothing asks before any call now, side effect or not (ADR 0041): the yes this record kept for side effects after web text is gone with the rest.

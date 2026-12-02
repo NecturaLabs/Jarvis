@@ -1,6 +1,7 @@
-"""Which shell commands are serious: they need the owner's yes while consent is asked (ADR 0033).
+"""Which shell commands are serious: refused unless the owner asked for them (ADR 0033).
 
-With consent bypassed, `run_command` and `pc_shell` run unasked, serious or not (2026-12-02). A
+Nothing asks before a command (ADR 0041): a serious one runs for the owner's own request and is
+refused for a caller heard in PC audio, a request PC audio played over, or a scheduled one. A
 command that could do harm the owner would want to stop first is serious: it raises rights, powers
 off or restarts the PC, ends a login session, deletes or overwrites widely, publishes or pushes off
 the PC, ends other programs, changes git's own configuration or hooks, runs code it was handed, runs
@@ -603,7 +604,7 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     """Return why a run of Jarvis's own command is serious: it does more than report.
 
     `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
-    request of the owner's own, and a setting (`consent`, `tools`) decides what is asked about.
+    request of the owner's own, and a setting (`tools`) decides what Jarvis may do.
     Only the commands that report are let through, and `jarvis` with no command. The command is
     the head word under that name, wherever its file is, or a word after a program that starts
     it (`uv run jarvis`, `python .venv/bin/jarvis`). There, and where the head is only `guessed`

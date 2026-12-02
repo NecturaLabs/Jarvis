@@ -19,7 +19,7 @@ from jarvis.operations import ArgumentError, Operation, OperationError, Registry
 from jarvis.pc import files as files_module
 from jarvis.pc import regexwork
 from jarvis.pc.files import Boundary, FileOps, FileRefusalError
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 
 
 @pytest.fixture
@@ -77,15 +77,10 @@ def test_reading_is_safe_and_writing_always_asks(home: Path) -> None:
     ops = {op.name: op for op in _ops(home).operations()}
 
     assert set(ops) == {"list_dir", "read_file", "write_file", "search_files"}
-    assert ops["list_dir"].default_class is OpClass.SAFE
-    assert ops["read_file"].default_class is OpClass.SAFE
-    assert ops["search_files"].default_class is OpClass.SAFE
     assert not ops["search_files"].side_effect
     assert not ops["read_file"].side_effect
     assert not ops["list_dir"].side_effect
-    assert ops["write_file"].default_class is OpClass.CONFIRM
     assert ops["write_file"].side_effect
-    assert not any(op.outbound for op in ops.values())
 
 
 def test_a_file_is_read_as_outside_data(home: Path) -> None:
@@ -1008,18 +1003,6 @@ def test_a_replace_of_a_file_that_changed_size_since_the_question_is_refused(hom
         op.run(bound)
 
     assert "a lot more" in (home / "Documents" / "todo.md").read_text(encoding="utf-8")
-
-
-def test_the_preview_shows_the_first_three_lines_of_what_is_written(home: Path) -> None:
-    op = _op(_ops(home), "write_file")
-    content = "first\nsecond\x1b[31m red\nthird\nfourth\nfifth"
-    args = validate_args(op, {"path": "~/Documents/todo.md", "content": content, "mode": "replace"})
-    assert op.prepare is not None
-    assert op.preview is not None
-
-    preview = op.preview(op.prepare(args))
-
-    assert preview.splitlines() == ["first", "second�[31m red", "third", "(and 2 more lines)"]
 
 
 def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(

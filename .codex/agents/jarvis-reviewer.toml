@@ -14,8 +14,8 @@ Check, with file:line evidence for every finding:
    driven only through the commands AGENTS.md lists and its config untouched; Strata health checks never
    generate, and nothing uses CPU or GPU while Jarvis is idle.
 2. **Policy** — every new action is a typed operation with validated arguments and a class; unknown operations
-   are refused; provenance is carried and cannot raise a class; confirmation is bound to the exact operation and
-   arguments, starts after speech ends, and `strong` actions are never voice-confirmed; every decision is audited.
+   are refused; provenance is carried and cannot raise a class or pass a refusal; nothing asks before an action
+   (ADR 0041), so no question, yes or confirm key comes back; every decision is audited.
 3. **Agent loop** — tool calls are validated before the policy sees them; step, time and output caps hold;
    non-idempotent actions with uncertain outcomes are not retried; replies report results, not intentions.
 4. **Audio and lifecycle** — state machine timeouts and cancel paths, no self-triggering, devices released on

@@ -167,5 +167,8 @@ def persona_file() -> Path:
 
 
 def workspace_ledger_file() -> Path:
-    """Return the file that lists the files Jarvis made in its workspace (ADR 0025)."""
+    """Return the file where an older Jarvis listed the files it made in its workspace.
+
+    Nothing writes it since 2026-12-02 (ADR 0041); it is named so a wipe still removes an old one.
+    """
     return state_dir() / "workspace-files.json"

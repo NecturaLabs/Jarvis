@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.toolgroups import CORE_NAME, GROUPS, ToolGroup, group_name
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+    from collections.abc import Callable, Collection, Generator, Iterable
     from fractions import Fraction
 
     from jarvis.pictures import Picture
@@ -107,8 +107,6 @@ class OperationNudgeError(OperationRefusedError):
     """
 
 
-UNASKED_ARG = "unasked"  # the argument that hands an operation its own `unasked` reason back
-
 REMEMBERED = "memory"  # the origin of outside text a request remembers from earlier turns
 REMEMBERED_LISTING = "memory-process"  # ... when all of it was process listings
 REMEMBERED_PRIVATE = "memory-private"  # ... when some of it came from the owner's files or calls
@@ -128,7 +126,7 @@ class Request:
     heard in PC audio, not from the owner. `outside` holds the origins of the outside text that
     came into the request so far (`"memory"` for outside text it remembers). `words` are the
     owner's own words of the request: none for one heard in PC audio or handed over with outside
-    text behind it, and without the pastes that count as outside data; with the words the owner
+    text behind it, a paste included (ADR 0041); with the words the owner
     typed into it while it ran (`steered`). `time_left` says how many seconds the request has left
     before its time limit (`agent.max_seconds`), for an operation that waits as long as it is asked
     (`pc_audio_listen`). `cancelled` turns true when the request is cut short (the owner spoke over
@@ -411,43 +409,27 @@ class Result:
 class Operation:
     """One thing Jarvis can do. `parameters` is a JSON schema object with only flat properties.
 
-    `prepare` runs on the validated arguments once the policy has not refused the call, before
-    any confirmation question. It returns the arguments the call will run with, so an operation
-    that acts on "whatever is current" can bind the exact target the owner is asked about.
+    `prepare` runs on the validated arguments once the policy has not refused the call. It
+    returns the arguments the call will run with, so an operation that acts on "whatever is
+    current" binds the exact target the audit log records.
     `shortcuts` are the phrasings that mean this operation without the model's help.
-    `outbound` marks an operation that sends words the model wrote (a search, a place) to a
-    service off this PC; while file text is in the conversation it needs a yes. With
-    `outbound_args`, only a call that gives one of those arguments sends any (`sends_words`).
-    `preview` returns the start of the text a confirmed call would write, which a window shows
-    under the question (speech says only how much). `hashed` names the arguments the audit log
-    keeps only as a SHA-256 and a length, never as text. `verbatim` names the string arguments
-    kept exactly as written, not trimmed: file text, whose leading spaces and line breaks matter.
+    `hashed` names the arguments the audit log keeps only as a SHA-256 and a length, never as
+    text. `verbatim` names the string arguments kept exactly as written, not trimmed: file text,
+    whose leading spaces and line breaks matter. With `audit_text=False` the audit log keeps a
+    result's text only as a SHA-256 and a length (a shell command's output can hold anything the
+    owner's user can read).
     `clamped` names the number arguments that are amounts: a value past either end of its range
     is brought to that end instead of refused (a volume of 200 is the most, 100). Never a number
     that picks something (an id, a PID, a listed number): the nearest one is another thing.
-    `lowest_class` is as low as the owner's `boundaries.classes` may set it. With
-    `audit_text=False` the audit log keeps a result's text only as a SHA-256 and a length (a
-    shell command's output can hold anything the owner's user can read).
     `concurrent` lets the agent run the call beside the other `concurrent` calls of the same
     model message; only a read-only operation whose `run` is safe in several threads at once
     may set it. `serious` says, for one call's validated arguments, why that call is serious
-    (power off the PC, a command that deletes or publishes), or "" when it is not: a serious call
-    is asked about unless the owner has consent bypassed (`boundaries.bypass_consent`, which asks
-    nothing since 2026-12-02), is refused for a request heard in PC audio, and is never lowered by
-    `unasked` (ADR 0033).
+    (power off the PC, a command that deletes or publishes), or "" when it is not: nothing asks
+    about it (ADR 0041), but it is refused for a request heard in PC audio, made at the microphone
+    just after PC audio played (ADR 0033), or made by a scheduled job.
     `offered` says whether the model is offered the operation now; without it the operation is
     always offered. A tool list that changes between requests makes the server read the whole
     prompt again, so use it only for what changes rarely.
-    `unasked` says, for one call's validated arguments, why that call needs no question although
-    the operation is `confirm` ("a new file in the workspace"), or "" to ask as usual. The owner's
-    own class for the operation, and outside text in the conversation, still win over it.
-    A call that runs on that reason gets it back in its arguments (`UNASKED_ARG`) for `prepare`
-    and `run`, which must then do only what the reason said (a "new file" fails if one appeared).
-    `asks` says, for one call's validated arguments, why that call needs the owner's yes although
-    the operation's class is lower ("it replaces a kept memory"), or "": the call is then
-    `confirm` whatever the owner set below it, as if that were the call's own `lowest_class`.
-    The reason is a fixed phrase, never text from the arguments: the audit log keeps it. It only
-    raises, so with consent bypassed the call runs unasked like any `confirm`.
     `first_note` is Jarvis's own word on how to use the tool (the two lines of its skill that decide
     a call): the agent adds it after the data wrapper of the tool's first successful result in a
     conversation, once, and again after the conversation is forgotten.
@@ -467,15 +449,10 @@ class Operation:
     description: str
     parameters: dict[str, Any]
     run: Callable[[dict[str, Any]], Result]
-    default_class: OpClass = OpClass.SAFE
-    lowest_class: OpClass = OpClass.SAFE
     side_effect: bool = True
-    outbound: bool = False
-    outbound_args: frozenset[str] = frozenset()
     spoken_summary: Callable[[dict[str, Any]], str] = field(default=lambda _args: "do that")
     prepare: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     shortcuts: tuple[Shortcut, ...] = ()
-    preview: Callable[[dict[str, Any]], str] | None = None
     hashed: frozenset[str] = frozenset()
     verbatim: frozenset[str] = frozenset()
     clamped: frozenset[str] = frozenset()
@@ -483,8 +460,6 @@ class Operation:
     concurrent: bool = False
     serious: Callable[[dict[str, Any]], str] | None = None
     offered: Callable[[], bool] | None = None
-    unasked: Callable[[dict[str, Any]], str] | None = None
-    asks: Callable[[dict[str, Any]], str] | None = None
     first_note: str = ""
     slow: bool = False
     in_parts: str = ""
@@ -509,18 +484,6 @@ class Operation:
             ):
                 msg = f"{self.name}: clamped {key!r} is not a number with a range"
                 raise ValueError(msg)
-
-    def sends_words(self, args: Mapping[str, Any]) -> bool:
-        """Whether this call sends words the model wrote off the PC.
-
-        An `outbound` operation with `outbound_args` sends them only in those arguments (a place
-        for the weather): a call without any of them sends nothing the model wrote.
-        """
-        if not self.outbound:
-            return False
-        return not self.outbound_args or any(
-            str(args.get(name) or "").strip() for name in self.outbound_args
-        )
 
     def tool_schema(self) -> dict[str, Any]:
         """Return the OpenAI tool definition."""

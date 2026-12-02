@@ -32,7 +32,6 @@ from jarvis.cli.units import (
     restart_if_running,
     systemctl,
 )
-from jarvis.confirmkey import ConfirmKey
 from jarvis.files import write_atomic
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.pc.hearing import Listening, PcHearing
@@ -50,7 +49,6 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.agent import Agent
     from jarvis.audio import AppAudio, FallbackWake, PinOnThread, Speaker, VoxtypeWatch, WakeWord
     from jarvis.model import StrataModel
     from jarvis.rvc import RvcSpeech
@@ -179,7 +177,7 @@ def _pc_listening(
 def transcribers(
     cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
 ) -> tuple[Transcriber, Transcriber]:
-    """Return the request transcriber (with the vocabulary hint) and the yes/no one (without).
+    """Return the request transcriber (with the vocabulary hint) and the plain one (without).
 
     Both run Voxtype with Jarvis's own settings, written here to `settings_file` in Jarvis's
     config folder; the owner's Voxtype config is never touched. Voxtype rereads the file for
@@ -346,7 +344,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
 
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
-    controls = control.ControlServer(handler, audit=audit, apply=handler.apply)
+    controls = control.ControlServer(handler, audit=audit)
     try:
         controls.start()
     except OSError as exc:
@@ -478,23 +476,6 @@ class _StartClock:
         }
 
 
-def _live_settings(agent: Agent) -> dict[str, Callable[[], dict[str, object]]]:
-    """Return what the running voice service does to take each setting a command saves.
-
-    A command names the setting (`control.apply`); each entry reads the saved config itself, so
-    nothing but the name travels over the socket, and each returns the value it took for the audit
-    log. A setting not listed here needs a restart, and
-    to take one more live, add its entry here and have its command use `_apply_or_restart`.
-    """
-
-    def consent() -> dict[str, object]:
-        bypass = config.load().boundaries.bypass_consent
-        agent.set_bypass_consent(on=bypass)
-        return {"bypass_consent": bypass}
-
-    return {"boundaries.bypass_consent": consent}
-
-
 def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statements] - the voice service's parts, wired together here
     start = _StartClock()
     from jarvis.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
@@ -581,8 +562,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         speech_model.start()  # read from the disk while the request is still being said
         handler.prewarm()  # made below, as above
 
-    keys = ConfirmKey(audit=jarvis.audit)  # pressed through the socket, waited on by the loop
-
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
@@ -604,9 +583,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
             Vad(cfg.data_dir / VAD_MODEL),
             None if listening is None else listening.hearing,
         ),
-        transcribe_answer=answer,
-        names=(cfg.persona.name,),
-        language=PersonaStore(paths.persona_file()).language,
         dictating=voxtype.dictating,
         meeting=voxtype.meeting,
         media_playing=audio_playing_elsewhere,
@@ -616,7 +592,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         reopen=mic.recover,
         locked=_never if cfg.audio.listen_when_locked else screen_locked,
         after_sleep=after_sleep,
-        keys=keys,
         due=jobs.take_due,
         ran=jobs.note,
         begin=jobs.begin,
@@ -631,8 +606,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         mic,
         jarvis.model,
         jarvis.audit,
-        keys=keys,
-        live=_live_settings(jarvis.agent),
         prime=jarvis.agent.prime,
         prime_if_changed=jarvis.agent.prime_if_changed,
         remote_status=_remote_status(cfg, jarvis.model),
@@ -646,7 +619,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         local=cfg.strata.mode == "local",
     )
     speech_model.start()
-    jarvis.audit.record("service_started", bypass_consent=cfg.boundaries.bypass_consent)
+    jarvis.audit.record("service_started")
 
     def ready() -> None:
         start.phase("listening")

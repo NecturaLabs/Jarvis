@@ -5,12 +5,11 @@ from typing import TYPE_CHECKING
 from textual import on
 
 from jarvis.chat import commands
-from jarvis.chat.configrows import BYPASS_CONSENT, SECTIONS, SETTINGS, SHARED_ROW
+from jarvis.chat.configrows import SECTIONS, SETTINGS, SHARED_ROW
 from jarvis.chat.settings import (
     NEXT_CHAT,
     NEXT_CHAT_AND_ON_CLOSE,
     NOW,
-    NOW_AND_ON_CLOSE,
     ON_CLOSE,
     TOOL_ROW,
     TOOLS,
@@ -122,11 +121,7 @@ class ChatConfigure(ChatStatus):
                     item.about,
                     item.values,
                     item.value,
-                    NOW_AND_ON_CLOSE
-                    if item.key == BYPASS_CONSENT
-                    else NEXT_CHAT_AND_ON_CLOSE
-                    if item.text
-                    else ON_CLOSE,
+                    NEXT_CHAT_AND_ON_CLOSE if item.text else ON_CLOSE,
                     risky=item.risky,
                     unit=item.unit,
                     zero=item.zero,
@@ -261,8 +256,6 @@ class ChatConfigure(ChatStatus):
         except Exception as exc:  # ruff: ignore[blind-except] - the setting stays as it was
             return str(exc) or type(exc).__name__
         self._changed_jarvis = True
-        if key == BYPASS_CONSENT and self._session is not None:
-            self._session.set_bypass_consent(on=value is True)  # this chat's agent, at once
         return ""
 
     def _change_setting(self, key: str, value: object) -> None:

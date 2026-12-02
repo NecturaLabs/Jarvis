@@ -1,7 +1,6 @@
-"""The chat window's questions: the yes-or-no about an action and the model's own questions."""
+"""The chat window's questions: the model's own questions to the owner (`ask_owner`)."""
 
 import contextlib
-from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from rich.text import Text
@@ -9,10 +8,8 @@ from textual import on
 from textual.css.query import NoMatches
 from textual.widgets import Input, Static
 
-from jarvis.agent import Declined, NoReason
-from jarvis.chat.base import ActionQuestion
 from jarvis.chat.configure import ChatConfigure
-from jarvis.chat.widgets import AskList, ChoiceList
+from jarvis.chat.widgets import AskList
 
 if TYPE_CHECKING:
     from jarvis.askowner import Question
@@ -21,84 +18,7 @@ ARM_S = 0.4  # a choice made sooner than this after a question appears was meant
 
 
 class ChatAsking(ChatConfigure):
-    """Asks the owner: a yes or no before an action, and the picker for the model's questions."""
-
-    def _confirm(self, text: str) -> bool | Declined:
-        """Ask the owner in the window and wait for the choice.
-
-        It is a no when the window closes, or when nobody answers within `chat.ask_timeout_s`
-        (0 waits for ever): the model then goes on without the action, the safest course.
-        """
-        question = ActionQuestion(text)
-        with self._lock:
-            if self._closing:
-                return Declined(NoReason.CLOSED)
-            self._question = question
-        self._from_worker(self._open_question, question)
-        asks = self._services.questions
-        wait_s = self._settings.ask_timeout_s or None
-        with asks.holding() if asks is not None else nullcontext():  # a question's clock waits
-            if question.answered.wait(wait_s):
-                return question.answer
-            with self._lock:
-                unanswered = self._question is question
-                if unanswered:
-                    self._question = None
-            if not unanswered:  # answered or closed just as the time ran out
-                question.answered.wait()
-                return question.answer
-        question.answer = Declined(NoReason.TIMED_OUT)
-        self._from_worker(self._close_question)
-        return question.answer
-
-    def _open_question(self, question: ActionQuestion) -> None:
-        question.shown_at = self._clock()
-        head, _, preview = question.text.partition("\n")
-        words = Text(head, style="bold")
-        if preview:
-            words.append(f"\n{preview}", style="bright_black")
-        self.query_one("#question-text", Static).update(words)
-        choices = self.query_one("#choices", ChoiceList)
-        choices.show([("1. Yes",), ("2. No",)], ("",), ["yes", "no"], highlighted=1)
-        choices.on_typed = self._typing_over_question
-        self.query_one("#question").display = True
-        self._sync_panels()
-        choices.focus()
-        self._tick()
-
-    def _typing_over_question(self) -> None:
-        """The owner is typing words while a question is open: a yes waits `ARM_S` from now."""
-        with self._lock:
-            if self._question is not None:
-                self._question.shown_at = self._clock()
-
-    def action_yes(self) -> None:
-        """1: answer the open question yes."""
-        self._answer(yes=True)
-
-    def action_no(self) -> None:
-        """2 or n: answer the open question no."""
-        self._answer(yes=False)
-
-    def _answer(self, *, yes: bool) -> None:
-        with self._lock:
-            question = self._question
-            if question is None:
-                return
-            if yes and self._clock() - question.shown_at < ARM_S:
-                return  # a key meant for the input, pressed as the question opened
-            self._question = None
-        question.answer = yes
-        self._close_question()
-        question.answered.set()
-
-    def _close_question(self) -> None:
-        """Hide the yes or no once it is answered, or once nobody answered in time."""
-        self.query_one("#question").display = False
-        self._ask_shown = self._clock()  # the picker, if one waits, shows again: arm it
-        self._sync_panels()
-        self._focus_main()
-        self._tick()
+    """Asks the owner the model's questions, in the picker."""
 
     def _open_ask(self, question: Question) -> None:
         """Show a question: its words as plain text, the recommended option first.

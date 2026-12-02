@@ -65,12 +65,10 @@ def test_the_environment_asks_for_the_agent_format_once_for_every_command(
 ) -> None:
     monkeypatch.setenv(cliout.AGENT_ENV, "1")
 
-    assert main(["consent"]) == 0
+    assert main(["speed"]) == 0
 
     answer = _answer(capsys)
-    assert answer["command"] == "consent"
-    assert answer["consent"] in {"bypassed", "asks"}
-    assert answer["said"]
+    assert answer == {"command": "speed", "ok": True, "exit": 0, "speech_speed": 1.0}
 
 
 def test_people_get_text_without_the_flag(capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,6 +1,6 @@
 ---
 name: audit-log-review
-description: How an agent reads Jarvis's audit log (`~/.local/state/jarvis/audit.jsonl`) for evidence - request latency, cold prompt reads, tool failures, consent and memory events - as counts and timings only, never quoting what the owner said or what came back. Use when a bug report, a latency complaint or a design question needs numbers from real use, and before claiming how Jarvis behaves in practice.
+description: How an agent reads Jarvis's audit log (`~/.local/state/jarvis/audit.jsonl`) for evidence - request latency, cold prompt reads, tool failures, refusals and memory events - as counts and timings only, never quoting what the owner said or what came back. Use when a bug report, a latency complaint or a design question needs numbers from real use, and before claiming how Jarvis behaves in practice.
 ---
 
 # Review the audit log
@@ -35,8 +35,10 @@ holds transcripts too: the same rule applies.
 - **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
   `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
 - **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).
-- **Consent and safety:** `confirmation` events and `tool_call` reasons; `service_started` carries
-  `bypass_consent`.
+- **Refusals and safety:** `tool_denied` and `tool_rejected` with their `reason` (a switched-off tool, PC audio
+  without the grant, a serious call heard in PC audio, just after it or from a scheduled job), and the `serious`
+  mark on `tool_call`. Nothing asks before an action (ADR 0041), so there are no `confirmation` events after
+  2026-12-02; older ones in the log are from before.
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
   `conversation_merged`, `request_too_long`.
 

@@ -1,4 +1,4 @@
-"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> CONFIRM? -> SPEAK -> IDLE.
+"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE.
 
 One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
 speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
@@ -31,7 +31,7 @@ import numpy as np
 
 from jarvis import announce, modes
 from jarvis.activity import research_topic, spoken_working, working_label
-from jarvis.agent import Declined, Hooks, NoReason
+from jarvis.agent import Hooks
 from jarvis.audio import (
     FRAME,
     RATE,
@@ -44,10 +44,10 @@ from jarvis.audio import (
     keyword_tail,
     write_wav,
 )
-from jarvis.confirmkey import boot_clock
+from jarvis.clock import boot_clock
 from jarvis.echo import OVERLAP_S, PcEcho, echo_of
 from jarvis.levels import levels
-from jarvis.policy import Origin, is_yes
+from jarvis.policy import Origin
 from jarvis.schedule import missed_words, reminder_words, scheduled_request
 from jarvis.sentences import MAX_SPOKEN_CHARS, split_sentences
 from jarvis.shortcuts import Reach
@@ -58,7 +58,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.config import AudioConfig
-    from jarvis.confirmkey import ConfirmKey, Waiting
     from jarvis.operations import Sound
     from jarvis.schedule import Due, Job, Outcome
     from jarvis.wakeclips import WakeClips, WakeEnd
@@ -266,22 +265,11 @@ def speakable(text: str) -> str:
     return f"{joined} {lines[-1]}".strip() if lines else ""
 
 
-def spoken_question(text: str) -> str:
-    """Return a confirmation question as words, keeping every word of it.
-
-    Unlike a reply, nothing is dropped: a markdown link's target is spoken too, so a name that
-    hides other words behind link syntax cannot hide them from the owner being asked.
-    """
-    text = _QUESTION_MARKS.sub(" ", text[:MAX_SPOKEN_CHARS])
-    return " ".join(_NOT_SPOKEN.sub("", text).split())
-
-
 FRAME_S = FRAME / RATE
-MIN_ANSWER_SPEECH_S = 0.15  # two 80 ms frames; a click or knock is usually one
-# The same minimum for a request after the wake word: saying it already shows the intent, so only
-# what Whisper turns into words from a click or a knock (one frame) is dropped, and a short command
-# such as "stop" is not.
-MIN_REQUEST_SPEECH_S = MIN_ANSWER_SPEECH_S
+# The least speech in a request after the wake word, two 80 ms frames: saying the wake word already
+# shows the intent, so only what Whisper turns into words from a click or a knock (one frame) is
+# dropped, and a short command such as "stop" is not.
+MIN_REQUEST_SPEECH_S = 0.15
 # A request heard without the wake word must hold more speech than a cough, a click or a word
 # from the room: four 80 ms frames.
 MIN_FOLLOW_UP_SPEECH_S = 0.3
@@ -316,19 +304,8 @@ STILL_WAITING = "Still loading the model."
 # while still nothing was said: lines at 3, 23 and 63 s by default, three at most in a request
 # (the owner, 2026-12-02: closer lines said nothing new).
 PROGRESS_AGAIN_S = (20.0, 40.0)
-# The answers to a question that are lost, not a no: the question is asked once more, after
-# these words ({source} is the PC audio source).
-ASKED_AGAIN: dict[NoReason, str] = {
-    NoReason.NO_ANSWER: "I didn't hear an answer.",
-    NoReason.TOO_SHORT: "I didn't catch that.",
-    NoReason.UNTRANSCRIBED: "I couldn't make that out.",
-    NoReason.PC_SPEECH: "I heard speech from {source} over your answer.",
-}
 # Said instead when the work has not changed since the last line.
 STILL_LINES = ("Still working on it.", "This one is taking a while.")
-PRESS_KEY = "Only the confirm key allows it, not a spoken yes."
-# The key takes no wait while another question waits for it or a stray press held it off.
-KEY_HELD_OFF = "The confirm key isn't ready, so nothing was done. Ask again in half a minute."
 
 
 class State(StrEnum):
@@ -338,7 +315,6 @@ class State(StrEnum):
     CAPTURE = "capture"
     TRANSCRIBE = "transcribe"
     THINK = "think"
-    CONFIRM = "confirm"
     SPEAK = "speak"
     FOLLOW_UP = "follow-up"  # listening for a request without the wake word after a reply
     NO_MIC = "no-mic"  # the microphone's capture ended on its own; waiting to reopen it
@@ -786,7 +762,6 @@ def keep_for_debugging(samples: NDArray[np.int16]) -> Path | None:
 class VoiceLoop:
     """Runs the listen-think-speak cycle until stopped."""
 
-    _asking_confirmation = False
     _work_wake_at = 0.0
     _greeted = ""  # the last greeting a bare wake word got
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
@@ -808,9 +783,6 @@ class VoiceLoop:
         prewarm: Callable[[], object] = lambda: None,
         pc: PcListener | None = None,
         *,
-        transcribe_answer: Callable[[NDArray[np.int16]], str] | None = None,
-        names: Sequence[str] = (),
-        language: Callable[[], str] = lambda: "",
         clock: Callable[[], float] = boot_clock,
         pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
@@ -823,7 +795,6 @@ class VoiceLoop:
         locked: Callable[[], bool] = lambda: False,
         asleep_s: Callable[[], float] = time_asleep,
         after_sleep: Callable[[], None] = lambda: None,
-        keys: ConfirmKey | None = None,
         due: Callable[[], Sequence[Due]] = tuple,
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
         begin: Callable[[Job], bool] = lambda _job: True,
@@ -834,10 +805,8 @@ class VoiceLoop:
     ) -> None:
         """Wire the loop to its parts.
 
-        `pc` also takes requests heard in PC audio. `transcribe_answer` hears a yes or no to a
-        confirmation (by default `transcribe`; give one without a vocabulary hint, so the
-        hint cannot turn noise into words). `names` are the assistant's names, allowed beside
-        a yes. `clock` times wake words for telling one request heard twice from two.
+        `pc` also takes requests heard in PC audio. `clock` times wake words for telling one
+        request heard twice from two.
         `dictating` says whether the owner's own dictation is recording or transcribing, and None
         when that is not known: a wake word heard meanwhile is ignored (and said to `audit`), and
         no follow-up is taken (also while the answer is unknown). `meeting` says whether a Voxtype
@@ -851,8 +820,7 @@ class VoiceLoop:
         restarted, the microphone unplugged) and answers False once Jarvis is stopping; without
         it, that end ends the loop. While `locked` is true, a wake word or a PC request is
         ignored (it is asked only then). `asleep_s` is how long the PC has slept since boot: when
-        it grows, the loop listens afresh and calls `after_sleep`. `keys` is the confirm key a
-        `strong` action waits for (`jarvis confirm`); without it such an action is refused.
+        it grows, the loop listens afresh and calls `after_sleep`.
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
         owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`); one
@@ -875,12 +843,9 @@ class VoiceLoop:
         self._speaker = speaker
         self._cfg = cfg
         self._transcribe = transcribe
-        self._transcribe_answer = transcribe_answer or transcribe
         self._early = EarlyTranscript(transcribe)
         self._prewarm = prewarm
         self._pc = pc
-        self._names = tuple(names)
-        self._language = language  # the language replies are in: its yes words count too
         self._clock = clock
         self._pc_retry_s = pc_retry_s
         self._dictating = dictating
@@ -891,7 +856,6 @@ class VoiceLoop:
         self._until_resumed = until_resumed
         self._reopen = reopen
         self._locked = locked
-        self._keys = keys
         self._due, self._ran, self._begin = due, ran, begin
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
@@ -915,7 +879,7 @@ class VoiceLoop:
         # The PC audio kept to compare microphone requests with (#86).
         self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: _MicWake | None = None
-        self._pc_speech = 0  # PC speech frames heard while waiting for an answer
+        self._pc_speech = 0  # PC speech frames heard while waiting for a follow-up
         self._chiming: threading.Thread | None = None
         self._cue_at: float | None = None  # when the wake chime's player started (`clock`)
         # Listens while Jarvis works or speaks, with the event that ends it (one per watcher).
@@ -931,8 +895,8 @@ class VoiceLoop:
         self._words_lock = threading.Lock()
         self._work_label: str | None = None  # what the request is doing, from its audit events
         self._work_topic = ""  # what the request's first search looked for, said while researching
-        # A line about waiting was said, or a question asked: Jarvis has spoken, so the working
-        # line is not.
+        # A line about waiting was said, or the owner asked for quiet: the working line is not
+        # said.
         self._told = False
         self._progress: list[str] = []  # the working lines said in this request
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
@@ -949,7 +913,7 @@ class VoiceLoop:
         """Move the loop to `state`, and audit the move (`voice_state`), never any words.
 
         The chat follows the whole spoken process from these: the wake word heard, the words
-        being made out, the answer, a question, speech, the follow-up window, and back to idle,
+        being made out, the answer, speech, the follow-up window, and back to idle,
         which ends it however the request ended.
         """
         if state is self._state:
@@ -1005,7 +969,7 @@ class VoiceLoop:
 
     def _watch_work(self) -> None:
         if not self._cancelled():
-            # Let a reply or a confirmation that is ready immediately take the microphone first.
+            # Let a reply that is ready immediately take the microphone first.
             # Frames stay queued so a wake heard during that first frame is still available.
             self._work_wake_at = time.monotonic() + FRAME_S
             self.state = State.THINK
@@ -1028,8 +992,7 @@ class VoiceLoop:
     def _watch_speech(self, done: threading.Event) -> None:
         """Listen for the wake word while Jarvis works or speaks; on it, hear what follows.
 
-        The loop joins the watcher before taking the microphone for an answer to a question,
-        or for the next request.
+        The loop joins the watcher before taking the microphone for the next request.
         """
         try:
             self._listen_while_working(done)
@@ -1044,11 +1007,7 @@ class VoiceLoop:
         frames = self._mic.frames()
         while not done.is_set():
             speaking = self._speaker.busy
-            thinking = (
-                bool(self._work_wake_at)
-                and not self._asking_confirmation
-                and time.monotonic() >= self._work_wake_at
-            )
+            thinking = bool(self._work_wake_at) and time.monotonic() >= self._work_wake_at
             if not (speaking or thinking or self._making):
                 done.wait(0.02)
                 continue
@@ -1058,8 +1017,6 @@ class VoiceLoop:
             if not self._speaker.interruptible:
                 continue
             speaking = self._speaker.busy
-            if not speaking and self._asking_confirmation:
-                continue
             if self._held_on_speech(run, frame, frames, speaking=speaking):
                 return
             woke = self._heard_over_speech(frame) if speaking else self._wake.heard(frame)
@@ -1072,17 +1029,12 @@ class VoiceLoop:
         if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
             return False
         self._keep_clip(wake_at)
-        if not self._asking_confirmation:
-            # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it
-            # answers that; without, it goes on.
-            if self._hold_for_request(frames, wake_at, speaking=speaking):
-                return True
-            self._wake.reset()
-            return False
-        self._barged_at = wake_at
-        log.info("wake word while %s: stopping to listen", "speaking" if speaking else "working")
-        self._speaker.hush()
-        return True
+        # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it answers
+        # that; without, it goes on.
+        if self._hold_for_request(frames, wake_at, speaking=speaking):
+            return True
+        self._wake.reset()
+        return False
 
     def _speech_run(self) -> _SpeechRun | None:
         """Return the watch for speech over Jarvis's voice, with `barge_in_mode = "speech"`."""
@@ -1104,13 +1056,12 @@ class VoiceLoop:
 
         `audio.barge_in_mode = "speech"`: what was said is the start of the request, heard as one
         said after the wake word over the speech (`_hold_for_request`), and the model reads it as
-        said over the reply. A question being asked is answered as before, not held, and nothing is
-        held while another program plays audio, whose voices reach the microphone too. With no
-        request after the run, the reply goes on.
+        said over the reply. Nothing is held while another program plays audio, whose voices
+        reach the microphone too. With no request after the run, the reply goes on.
         """
         if run is None:
             return False
-        if not speaking or self._asking_confirmation:
+        if not speaking:
             run.clear()
             return False
         if not run.heard(frame):
@@ -1306,7 +1257,7 @@ class VoiceLoop:
                 self._first_words = time.perf_counter()
 
     def _note_told(self) -> None:
-        """Note that Jarvis said a line or asked a question, so the working line is not said."""
+        """Note that Jarvis said a line or was asked for quiet, so the working line is not said."""
         with self._words_lock:
             self._told = True
 
@@ -1348,11 +1299,10 @@ class VoiceLoop:
                 self._speaker.hush()
 
     def _still_quiet(self) -> bool:
-        """Whether nothing was said or asked in this request and it still accepts speech."""
+        """Whether nothing was said in this request and it still accepts speech."""
         return (
             self._first_words is None
             and not self._told
-            and not self._asking_confirmation
             and not self._silent()
             and not self._speaker.busy
         )
@@ -1470,205 +1420,6 @@ class VoiceLoop:
         self._try_say(text)
         if self.state is State.SPEAK:
             self._watch_work()
-
-    def _confirm(self, question: str) -> bool | Declined:
-        """Ask the owner; anything but a clear spoken yes, a failure included, is no."""
-        self._note_told()
-        try:
-            return self._ask(question)
-        except AudioError as exc:
-            log.warning(
-                "the microphone failed while the answer was awaited (%s); counting it as no", exc
-            )
-            return Declined(NoReason.MIC_LOST)
-        except Exception:
-            log.exception("the confirmation failed; counting it as no")
-            return Declined(NoReason.FAILED)
-        finally:
-            self._watch_work()
-
-    def _ask(self, question: str) -> bool | Declined:
-        """Ask, and once more when the answer was lost; the second answer stands.
-
-        An answer that never came, was too short, could not be made out or had PC audio speaking
-        over it is not the owner's no. The whole question is said again, and its answer is heard
-        under the same rules as the first.
-        """
-        answer = self._ask_once(spoken_question(question), last=False)
-        if isinstance(answer, Declined) and answer.reason in ASKED_AGAIN:
-            log.info("the answer was lost (%s); asking once more", answer.reason.value)
-            if self._audit is not None:  # the `confirmation` event carries the second answer
-                self._audit.record("confirmation_asked_again", reason=answer.reason.value)
-            again = ASKED_AGAIN[answer.reason].format(source=self._cfg.pc_audio_source)
-            answer = self._ask_once(f"{again} {spoken_question(question)}", last=True)
-        return answer
-
-    def _ask_once(self, words: str, *, last: bool) -> bool | Declined:
-        heard_out = self._said_in_full(words)
-        if self._barged_at is not None:
-            log.info("the owner spoke over the question; counting it as no")
-            return Declined(NoReason.SPOKEN_OVER)
-        if not heard_out:
-            log.info(
-                "the question was not heard out (hushed, paused or not played); counting it as no"
-            )
-            return Declined(NoReason.NOT_HEARD)
-        return self._hear_answer(last=last)
-
-    def _said_in_full(self, words: str) -> bool:
-        """Speak a question; True only if it played to its end, unhushed and unpaused."""
-        self._asking_confirmation = True
-        try:
-            self._speak(words)
-        except AudioError:
-            log.warning("the question could not be played; counting it as no", exc_info=True)
-            return False
-        finally:
-            self._asking_confirmation = False
-        return not self._silent()
-
-    def _capture_answer(self, cfg: AudioConfig) -> Utterance | None:
-        """Listen for the answer to a question; None when the PC slept meanwhile (a no)."""
-        slept = [False]
-
-        def awake() -> Iterator[NDArray[np.int16]]:
-            for frame in self._mic.frames():
-                if self._slept():
-                    slept[0] = True
-                    return
-                yield frame
-
-        heard = capture_utterance(awake(), self._vad, cfg)
-        if slept[0]:
-            log.info("the PC slept while the answer was awaited; counting it as no")
-            return None
-        return heard
-
-    def _hear_answer(self, *, last: bool) -> bool | Declined:
-        """Hear the answer; `last` says a lost one is not asked for again, so it is said why."""
-        pc_speech = self._pc_speech
-        self.state = State.CONFIRM
-        heard = self._answer_text()
-        if isinstance(heard, Declined):
-            return heard
-        answer, samples = heard
-        log.info("confirmation answer: %r", answer)
-        blocks = self._pc is not None and self._cfg.confirm_blocks_on_pc_speech
-        # Checked before the words: an answer that is PC audio through the speakers may hold a
-        # yes. The owner's own voice counts whatever PC audio did meanwhile (owner, 2026-12-02).
-        if blocks and self._pc_speech != pc_speech and not self._own_voice(samples):
-            log.info("PC audio held speech while waiting for the answer; not counting it")
-            if last:
-                self._try_say(
-                    f"I heard speech from {self._cfg.pc_audio_source} over your answer,"
-                    " so nothing was done."
-                )
-            return Declined(NoReason.PC_SPEECH)
-        if not is_yes(answer, self._names, self._language()):
-            return Declined(NoReason.SAID_NO)
-        return True
-
-    def _own_voice(self, samples: NDArray[np.int16]) -> bool:
-        """Whether an answer heard while PC audio spoke is not that audio played back (`echo_of`).
-
-        A check that cannot run cannot clear the answer.
-        """
-        echo = self._pc_echo
-        if echo is None:
-            return False
-        try:
-            found = echo_of(samples, echo.snapshot())
-        except Exception:
-            log.exception("the echo check of the answer failed; it does not count")
-            return False
-        log.info("answer echo check: %s", "echo" if found.echo else "none")
-        return not found.echo
-
-    def _answer_text(self) -> tuple[str, NDArray[np.int16]] | Declined:
-        """Hear the answer and transcribe it, or say why there is nothing that could be a yes."""
-        cfg = self._cfg.model_copy(update={"no_speech_timeout_s": self._cfg.confirm_window_s})
-        heard = self._capture_answer(cfg)
-        if heard is None:
-            return Declined(NoReason.SLEPT)
-        if heard.samples is None:
-            # Only a timeout ends a capture with nothing heard; otherwise the mic stream ended.
-            gone = heard.reason != NO_SPEECH
-            return Declined(NoReason.MIC_LOST if gone else NoReason.NO_ANSWER)
-        if heard.speech_s < MIN_ANSWER_SPEECH_S:
-            # Whisper turns a short noise into "Okay." or "Yes."; a spoken yes is longer.
-            log.info("the answer held %.2f s of speech; too little for a yes", heard.speech_s)
-            return Declined(NoReason.TOO_SHORT)
-        try:
-            self._early.wait_out()  # one speech-to-text run at a time
-            words = self._transcribe_answer(heard.samples)
-        except AudioError:
-            return Declined(NoReason.UNTRANSCRIBED)
-        return (words, heard.samples) if words.strip() else Declined(NoReason.UNTRANSCRIBED)
-
-    def _confirm_key(self, question: str, action: str) -> bool | Declined:
-        """Ask about one exact action and wait for the confirm key; anything else is no."""
-        self._note_told()
-        try:
-            return self._await_key(question, action)
-        except AudioError as exc:
-            log.warning("the microphone failed while waiting for the confirm key (%s); no", exc)
-            return Declined(NoReason.MIC_LOST)
-        except Exception:
-            log.exception("waiting for the confirm key failed; counting it as no")
-            return Declined(NoReason.FAILED)
-        finally:
-            self._watch_work()
-
-    def _await_key(self, question: str, action: str) -> bool | Declined:
-        """Speak the question, then wait for the key while still listening for the wake word.
-
-        Whatever ends the wait first decides: a press the key took before it (so what `jarvis
-        confirm` printed holds), else no. The wait's own time runs on the key's clock.
-        """
-        keys = self._keys
-        if keys is None:
-            return Declined(NoReason.NO_KEY)
-        heard_out = self._said_in_full(f"{spoken_question(question)} {PRESS_KEY}")
-        if self._barged_at is not None:
-            log.info("the owner spoke over the confirm key question; counting it as no")
-            return Declined(NoReason.SPOKEN_OVER)
-        if not heard_out:
-            log.info("the confirm key question was not heard out; counting it as no")
-            return Declined(NoReason.NOT_HEARD)
-        waiting = keys.arm(action, question, self._cfg.confirm_key_s)
-        if waiting is None:
-            self._try_say(KEY_HELD_OFF)
-            return Declined(NoReason.KEY_HELD_OFF)
-        self.state = State.CONFIRM
-        why = "failed"
-        try:
-            why = self._wait_for_key(keys, waiting)
-        finally:
-            approved = keys.disarm(waiting, why)
-        self._wake.reset()
-        return approved
-
-    def _wait_for_key(self, keys: ConfirmKey, waiting: Waiting) -> str:
-        """Read the mic until the key is pressed or the wait ends; return what ended it."""
-        self._wake.reset()
-        pc_speech = self._pc_speech
-        for frame in self._mic.frames():
-            if waiting.pressed.is_set():
-                return "pressed"
-            if self._silent():
-                return "hushed, paused or spoken over"
-            if not keys.open(waiting):
-                return "no longer waiting (timed out, pressed too soon or cancelled)"
-            if self._wake.heard(frame):
-                wake_at = self._clock()
-                if self._direct_pc_wake(wake_at):
-                    continue
-                log.info("the wake word while waiting for the confirm key; counting it as no")
-                self._barged_at = wake_at  # what follows it is the next request
-                if self._pc_speech == pc_speech:  # else PC audio may be what said it
-                    self._keep_clip(wake_at)
-                return "the wake word"
-        return "the microphone ended"
 
     def _serve(self, request: Callable[[], None] | None) -> None:
         """Run one request, then each one the owner starts by speaking over Jarvis or follows on.
@@ -2327,8 +2078,6 @@ class VoiceLoop:
                 text,
                 Hooks(
                     recorded=self._work_event,
-                    confirm=self._confirm,
-                    confirm_key=None if self._keys is None else self._confirm_key,
                     waking=lambda: self._cue(WAKING),
                     still_waiting=lambda: self._cue(STILL_WAITING),
                     cancelled=self._cancelled_once_heard,
@@ -2577,7 +2326,7 @@ class VoiceLoop:
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
         heard there, with the outside text its request had seen counted as in the
-        conversation, so what needed a yes then needs one now. One that came too late is not
+        conversation. One that came too late is not
         done but audited as missed, and a request so missed is said, so the owner knows it did
         not run: how late is counted now, as jobs served before it took time since it was taken
         at `taken_at`.
@@ -2650,11 +2399,6 @@ class VoiceLoop:
                 session = next(sessions, None)
                 if session is None:
                     return
-                if self.state is State.CONFIRM:
-                    # A stream that starts now (a call) may be what answers: its first frames are
-                    # held back while its recorder is checked, so its start counts as PC speech.
-                    log.info("a PC audio stream started while waiting for an answer")
-                    self._pc_speech += 1
                 # Both closed as the stream ends, so what `_heard` holds goes then, not later.
                 with (
                     contextlib.closing(session),
@@ -2759,20 +2503,15 @@ class VoiceLoop:
             and self._speaker.interruptible
             and self.state is State.SPEAK
             and self._reply_origin is not Origin.OWNER_SPEECH
-            and not self._asking_confirmation
         )
 
     def _pc_capture_blocked(self, state: State) -> bool:
-        """Keep confirmation separate and exclude Jarvis's own playback in all-output mode."""
-        return (
-            self._asking_confirmation
-            or state is State.CONFIRM
-            or (not self._cfg.pc_audio_apps and state is not State.IDLE)
-        )
+        """Exclude Jarvis's own playback in all-output mode."""
+        return not self._cfg.pc_audio_apps and state is not State.IDLE
 
     def _pc_answer_window(self, pc: PcListener, frame: NDArray[np.int16], state: State) -> bool:
-        """Count PC speech that could be mistaken for the owner's answer or follow-up."""
-        if state not in {State.CONFIRM, State.FOLLOW_UP}:
+        """Count PC speech that could be mistaken for the owner's follow-up."""
+        if state is not State.FOLLOW_UP:
             return False
         if pc.vad.speech_probability(frame) >= self._cfg.vad_threshold:
             self._pc_speech += 1
@@ -2926,7 +2665,7 @@ class VoiceLoop:
         if not self._queue_pc(_PcRequest(None, wake_at, generation, answered=answered)):
             return
         # Keep monitoring the stream while the greeting waits its turn, in case the owner
-        # starts a request that needs confirmation before the loop can greet the caller.
+        # starts a request before the loop can greet the caller.
         until = time.monotonic() + PC_PROMPT_WAIT_S
         early: deque[NDArray[np.int16]] = deque(maxlen=math.ceil(PC_PROMPT_WAIT_S / FRAME_S))
         while not answered.is_set():

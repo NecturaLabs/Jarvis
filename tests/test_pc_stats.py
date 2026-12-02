@@ -10,7 +10,7 @@ from jarvis.operations import Registry, validate_args
 from jarvis.pc import stats
 from jarvis.pc.processes import Usage
 from jarvis.pc.stats import Disk, StatsOps
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.sysinfo import Sampler, Specs, in_unit
 
 GIB = 1024**3
@@ -63,9 +63,7 @@ def test_pc_stats_is_a_safe_read(tmp_path: Path) -> None:
     (op,) = _stats(tmp_path)[0].operations()
 
     assert op.name == "pc_stats"
-    assert op.default_class is OpClass.SAFE
     assert not op.side_effect
-    assert not op.outbound
 
 
 def test_pc_stats_reports_the_load_with_a_real_cpu_share(tmp_path: Path) -> None:

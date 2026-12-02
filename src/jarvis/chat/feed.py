@@ -31,7 +31,6 @@ VOICE_STATES = {
     "capture": "Heard the wake word, listening",
     "transcribe": "Making out what was said",
     "think": "Thinking",
-    "confirm": "Waiting for your answer",
     "speak": "Speaking",
     "follow-up": "Listening for a follow-up, no wake word needed",
 }
@@ -181,8 +180,8 @@ class ChatFeed(ChatBase):
     def _chained(self, entry: dict[str, object], shown: Shown) -> bool:
         """Fold a call into the chain of calls of its tool, or start one; True when it is shown.
 
-        Calls of one tool in a row, and their results, show as one step that counts them. A call
-        that asks first, a result that is not a success and anything else that is shown end the
+        Calls of one tool in a row, and their results, show as one step that counts them. A result
+        that is not a success and anything else that is shown end the
         chain and keep their own rows; a detail (shown only with every detail) leaves it open.
         """
         chain = self._chain

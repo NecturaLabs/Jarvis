@@ -7,10 +7,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import config, paths, services
-from jarvis.agent import Declined, NoReason
 from jarvis.app import strata_model
 from jarvis.model import ModelStatus
-from jarvis.policy import is_yes
 
 if TYPE_CHECKING:
     from jarvis.model import StrataModel
@@ -72,16 +70,6 @@ def load_config() -> config.Config:
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-
-
-def terminal_confirm(question: str) -> bool | Declined:
-    """Ask on the terminal; a typed `y` is a yes, as are the spoken ones (`is_yes`)."""
-    try:
-        answer = input(f"{question} [y/n] ")
-    except EOFError:
-        return Declined(NoReason.NO_ANSWER)  # no terminal to answer on
-
-    return answer.strip().casefold() == "y" or is_yes(answer)
 
 
 def pinned_bytes(audio: config.AudioConfig) -> int:

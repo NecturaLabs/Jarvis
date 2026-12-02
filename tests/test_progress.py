@@ -67,7 +67,7 @@ def test_the_window_hears_the_thinking_and_the_reply_as_they_are_written() -> No
 
     agent.handle(
         "fix the board",
-        Hooks(confirm=lambda _q: False, draft=lambda _t: None, progress=heard.append),
+        Hooks(draft=lambda _t: None, progress=heard.append),
     )
 
     assert heard[0].doing == "thinking"
@@ -94,7 +94,7 @@ def test_progress_says_which_step_the_request_is_on_and_its_last_action() -> Non
     )
     heard: list[Progress] = []
 
-    agent.handle("go", Hooks(confirm=lambda _q: False, progress=heard.append))
+    agent.handle("go", Hooks(progress=heard.append))
 
     steps = {p.step: p.last for p in heard}
     assert steps == {1: "", 2: "Created a file.", 3: "Created a file."}
@@ -109,7 +109,7 @@ def test_progress_comes_without_a_reply_stream_too() -> None:
     )
     heard: list[Progress] = []
 
-    agent.handle("go", Hooks(confirm=lambda _q: False, progress=heard.append))
+    agent.handle("go", Hooks(progress=heard.append))
 
     assert heard
     assert heard[0].doing == "thinking"
@@ -126,7 +126,7 @@ def test_a_failing_listener_never_breaks_the_answer() -> None:
     def broken(_progress: Progress) -> None:
         raise RuntimeError
 
-    hooks = Hooks(confirm=lambda _q: False, draft=lambda _t: None, progress=broken)
+    hooks = Hooks(draft=lambda _t: None, progress=broken)
 
     assert agent.handle("go", hooks) == "The board looks fine to me."
 
@@ -193,7 +193,7 @@ def test_the_window_hears_at_most_twice_a_second() -> None:
     )
     heard: list[Progress] = []
 
-    agent.handle("go", Hooks(confirm=lambda _q: False, progress=heard.append))
+    agent.handle("go", Hooks(progress=heard.append))
 
     thinking = [p for p in heard if p.doing == "thinking"]
     assert 2 <= len(thinking) <= 7  # 30 pieces over 3 s, at most one each 0.5 s

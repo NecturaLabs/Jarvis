@@ -16,8 +16,7 @@ the numbers and what was heard go in the "Result" column, with the date (UTC).
 | 1 | [Voice latency](#1-voice-latency) | #12, [README.md](README.md#owner-run-for-speaking-while-writing-12) | not run |
 | 2 | [Wake feedback](#2-wake-feedback) | [configuration.md](../configuration.md#audio-microphone-wake-word-speech-and-voice) | not run |
 | 3 | [Interruption](#3-interruption-and-hold-to-listen) | [ADR 0008](../adr/0008-speak-while-writing-and-barge-in.md), #13 | not run |
-| 4 | [Confirmation](#4-confirmation) | [ADR 0002](../adr/0002-typed-operation-policy.md) | not run |
-| 5 | [The confirm key](confirm-key.md) | [ADR 0033](../adr/0033-serious-actions-and-coding-commands.md) | not run |
+| 4 | [No questions](#4-no-questions) | [ADR 0041](../adr/0041-nothing-asks-before-an-action.md) | not run |
 | 6 | [Wake word misses and false wakes](#6-wake-word-misses-and-false-wakes) | #3, [wake-training.md](wake-training.md) | not run |
 | 7 | [Model service under desktop load](#7-model-service-under-desktop-load) | #2, [README.md](README.md#owner-runs-for-the-service-units-33) | not run |
 | 8 | [Clean install and update](#8-clean-install-and-update) | #16, #21 | not run |
@@ -65,15 +64,13 @@ Record what each sound was, the delay of the heard cue, and the misses out of te
 
 Record which of these held, and the wake word's reliability over speech on your setup (headphones or speakers).
 
-## 4. Confirmation
+## 4. No questions
 
-1. `jarvis consent ask`, then ask for something that changes things (pause the music, write a file in your
-   workspace folder). Expect a question that names exactly what will happen.
-2. Answer yes: it runs. Ask again and answer no, or say nothing: it does not run.
-3. Ask again and answer with a different request instead of yes: it does not run.
-4. Put your usual setting back (`jarvis consent bypass`, if that is what you use).
+1. Ask for something that changes things (pause the music, write a file in your workspace folder). It runs
+   with no question.
+2. Switch a tool off (`jarvis tools`), ask for it: it is refused, and nothing asks. Switch it back on.
 
-Record the question's wording as heard, and whether a yes ever ran something other than what was asked.
+Record anything Jarvis asked before acting: since ADR 0041 it should ask nothing.
 
 ## 6. Wake word misses and false wakes
 

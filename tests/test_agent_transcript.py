@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-NO = Hooks(confirm=lambda _q: False)
+NO = Hooks()
 
 
 def _replies(kept: Transcript) -> list[tuple[str, str]]:
@@ -462,7 +462,7 @@ def test_a_reply_cut_off_keeps_what_was_heard_of_it() -> None:
         transcript=kept,
     )
 
-    agent.handle("tell me", Hooks(confirm=lambda _q: False, heard_reply=lambda: "First part."))
+    agent.handle("tell me", Hooks(heard_reply=lambda: "First part."))
 
     (cut,) = [r for r in kept.records if r.get("subtype") == "reply_cut"]
     assert cut["content"] == "First part."

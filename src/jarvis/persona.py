@@ -3,11 +3,10 @@
 The owner says whom or how Jarvis should sound ("like a pirate", "like a hyped streamer") in any
 words; the model writes that as a short style and calls `set_persona`. The style is kept in a
 private file, so it holds across requests, the idle memory reset and restarts, and is added to
-the system prompt as a note that shapes only the wording: tools, boundaries and confirmations
-stay as they are. An empty style is Jarvis's own `[persona]` again. With outside text in the
-conversation it waits for the owner's yes, as an action does, so a page cannot set one.
+the system prompt as a note that shapes only the wording: tools and boundaries stay as they are.
+An empty style is Jarvis's own `[persona]` again.
 
-A caller heard in PC audio sets one only with the owner's consent (a delegated request), and only
+A caller heard in PC audio sets one only under the owner's authority (a delegated request), and only
 for the call (the owner's decision, 2026-12-02): it is held in memory, never saved, and ends
 `CALL_STYLE_S` after the call's last request, at a restart, or when the owner sets their own.
 """
@@ -23,7 +22,6 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.policy import OpClass
 from jarvis.speechlang import LANGUAGES, language_name
 from jarvis.statefile import StateFile
 from jarvis.wording import NOT_RUN, line, owner_only
@@ -50,8 +48,8 @@ def style_note(style: str, language: str = "") -> str:
         note += (
             "\n\nFor now the owner asked you to talk in this style: "
             f"{style}\nKeep to it in every reply until they ask you to stop, and do not announce "
-            "it. It changes only how you word things, never what you do: the same tools, rules "
-            "and confirmations apply, you never claim to be a real person, and you keep to the "
+            "it. It changes only how you word things, never what you do: the same tools and "
+            "rules apply, you never claim to be a real person, and you keep to the "
             "reply length asked for above."
         )
     if language in LANGUAGES:
@@ -170,9 +168,7 @@ class PersonaStore:
                 "additionalProperties": False,
             },
             self._run,
-            default_class=OpClass.SAFE,
-            # The style stays in the system prompt, so outside text in the conversation (a page
-            # read just now or remembered) asks for the owner's yes first, like any action.
+            # The style stays in the system prompt: an action like any other.
             side_effect=True,
             spoken_summary=lambda args: (
                 "change how I talk"

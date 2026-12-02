@@ -8,7 +8,7 @@ to read at a glance.
 
 Enter or space turns an on-or-off setting over; on one with more values it opens a small list of
 them (↑↓ choose, Enter picks, Esc leaves it as it was), and ← → still step through the values. A
-risky setting (acting without asking, taking requests from PC audio) is marked while it is on, and
+risky setting (taking requests from PC audio) is marked while it is on, and
 turning it on asks first: the footer says what it will do, and only a second Enter turns it on.
 """
 
@@ -46,7 +46,6 @@ SEARCH = "⌕"  # the search line's magnifier
 NOW = "now"  # when a change takes effect: at once
 NEXT_CHAT = "next chat"  # ... when the chat opens again
 ON_CLOSE = "on close"  # ... when the screen closes (the voice service restarts)
-NOW_AND_ON_CLOSE = "now, on close"  # ... in this chat at once, and for the voice on close
 NEXT_CHAT_AND_ON_CLOSE = (
     "next chat, on close"  # ... for the voice on close, for the chat on reopening
 )
@@ -54,7 +53,6 @@ APPLIES = {
     NOW: "Applies at once.",
     NEXT_CHAT: "Applies the next time the chat opens.",
     ON_CLOSE: "Applies to the voice when you close settings.",
-    NOW_AND_ON_CLOSE: "Applies at once, and to the voice when you close settings.",
     NEXT_CHAT_AND_ON_CLOSE: "Applies to the voice when you close settings, and to the chat the "
     "next time it opens.",
 }
@@ -77,7 +75,7 @@ SEARCH_HINTS = (
     "↑↓ · enter · esc clears",
 )
 PLACEHOLDER = "Search settings…"
-_TOOL_STYLES = {"on": "green", "asks first": WARN, "needs the confirm key": "magenta", "off": DIM}
+_TOOL_STYLES = {"on": "green", "off": DIM}
 MINUTE = 60
 HOUR = 3600
 

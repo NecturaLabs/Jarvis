@@ -16,7 +16,7 @@ consequential ones are recorded as ADRs in [docs/adr/](docs/adr/).
 
 Every pull request into `dev` or `main` is reviewed by the maintainer, and its checks must pass before it
 merges. Changes to the security-sensitive areas in [AGENTS.md](AGENTS.md) (the policy engine, the
-confirmation flow, the Spotify login, the PC-operation tools and the web tools) also get a security review.
+refusals, the Spotify login, the PC-operation tools and the web tools) also get a security review.
 While there is one maintainer, the maintainer's own pull requests are reviewed by someone who did not write
 the change, and the findings are answered in the pull request. The practice is review by an agent that did not
 write the change (`jarvis-reviewer`, and `jarvis-security-reviewer` for the security-sensitive areas). OpenSSF

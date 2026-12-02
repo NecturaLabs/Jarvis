@@ -72,13 +72,14 @@ SUBPROCESS_FILES = {
     "pc/regexwork.py": "this interpreter with `-I -S` and a fixed standard-library script that "
     "matches `search_files`' regular expression over lines it is sent, killed at the search's "
     "deadline (Python's `re` cannot be stopped in-process)",
-    "pc/shell.py": "`pc_shell`, the opt-in `strong` shell ADR 0002 allows (#19): "
+    "pc/shell.py": "`pc_shell`, the opt-in shell ADR 0002 allows (#19): "
     "`systemd-run --user --scope` with fixed limits and `setpriv --no-new-privs`, and "
     "`systemctl --user stop` of that scope; `run_command` (`pc/coding_shell.py`) runs through "
     "it too, inside `bwrap` (ADR 0033)",
     "pc/power.py": "`systemd-run --user --on-active` of `systemctl suspend|reboot|poweroff` or "
     "`uwsm stop`, and `systemctl --user stop` of that timer, fixed argument lists, for "
-    "`pc_power`, which always asks the owner (ADR 0033, the owner's request, 2026-11-29)",
+    "`pc_power`, serious, refused unless the owner asked (ADR 0033, ADR 0041, the owner's request, "
+    "2026-11-29)",
     "t3push.py": "T3 Code's own `t3 thread list` and `t3 thread send`, with fixed argument lists "
     "and the words on standard input, to show an announcement in the thread that runs `jarvis "
     "acp` (ADR 0023, the owner's request, 2026-11-26)",

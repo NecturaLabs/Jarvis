@@ -1,14 +1,10 @@
 """The browser operations: open and read pages that need a real browser, and act on them.
 
-Opening, following a link and reading are reads, like `web_read`, and need no yes: an address is
-opened only when a search in the conversation returned it or the owner wrote it (`WebOps.admit`),
-and a link only when the page shows it. Everything a page shows is someone else's words
-(`Origin.WEB`). A click and typing can act (send a form, post, buy, log in), and typing sends the
-owner's words to whoever runs the page, so `browser_act` is `confirm` and cannot be set lower: the
-owner hears the exact element, the page and the words before anything is done, unless the owner
-bypassed consent (`boundaries.bypass_consent`), which since ADR 0033 covers it like any other
-action. Typing is `outbound` as well. The fences around the browser
-itself are in `jarvis.web.browser`.
+Opening, following a link and reading are reads, like `web_read`: an address is opened only when
+a search in the conversation returned it or the owner wrote it (`WebOps.admit`), and a link only
+when the page shows it. Everything a page shows is someone else's words (`Origin.WEB`). A click
+and typing can act (send a form, post, buy, log in); like every action they run unasked (ADR
+0041). The fences around the browser itself are in `jarvis.web.browser`.
 """
 
 import unicodedata
@@ -24,7 +20,7 @@ from jarvis.operations import (
     cut_inert,
 )
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
-from jarvis.policy import OpClass, Origin
+from jarvis.policy import Origin
 from jarvis.web.browser import (
     MAX_PARTS,
     TYPABLE,
@@ -148,9 +144,9 @@ def _goes_to(args: dict[str, Any]) -> str:
 
 
 def act_summary(args: dict[str, Any]) -> str:
-    """The words of the question about a bound `browser_act`: the element, its site, the words.
+    """The words for a bound `browser_act`: the element, its site, the words.
 
-    A link's question says where it goes as well: its name alone can say anything.
+    A link's words say where it goes as well: its name alone can say anything.
     """
     words = " ".join(str(args.get("text", "")).split())
     if not words:
@@ -327,13 +323,13 @@ class BrowserOps:
     # --- acting -----------------------------------------------------------------------------
 
     def bind(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind a click or typing to the element the page shows now, before the owner is asked.
+        """Bind a click or typing to the element the page shows now, before it runs.
 
-        The question names it and its page, and the call acts only if both are still there.
+        The call acts only if the element and its page are still there.
 
         Raises:
             OperationRefusedError: text is to be typed into a password, hidden or file field
-                (refused before the question).
+                (refused before anything is done).
             OperationError: no page is open, the page shows no such element, or text is to be
                 typed into an element that takes none.
         """
@@ -344,7 +340,7 @@ class BrowserOps:
             msg = "the page shows no such element now. Open the page again."
             raise OperationError(msg)
         if len(view.host) > _SAID_ADDRESS:
-            msg = "the page's host is too long to name in the question to the owner"
+            msg = "the page's host is too long to name"
             raise OperationError(msg)
         typing = bool(str(args.get("text", "")).strip())
         if typing and element.role not in TYPABLE:
@@ -372,13 +368,13 @@ class BrowserOps:
             except BrowserError as exc:
                 raise OperationError(f"the link could not be read: {exc}") from exc
             if len(urlsplit(destination).hostname or "") > _SAID_ADDRESS:
-                msg = "the link's destination host is too long to name in the question to the owner"
+                msg = "the link's destination host is too long to name"
                 raise OperationError(msg)
             bound["goes_to"] = destination
         return bound
 
     def act(self, args: dict[str, Any]) -> Result:
-        """Click the element the owner agreed to, or type the words they agreed to into it.
+        """Click the bound element, or type the bound words into it.
 
         Raises:
             UncertainOutcomeError: the click or the words were sent, and may have gone through:
@@ -473,10 +469,6 @@ class BrowserOps:
                     "additionalProperties": False,
                 },
                 self.act,
-                default_class=OpClass.CONFIRM,
-                lowest_class=OpClass.CONFIRM,
-                outbound=True,
-                outbound_args=frozenset({"text"}),
                 spoken_summary=act_summary,
                 prepare=self.bind,
                 slow=True,

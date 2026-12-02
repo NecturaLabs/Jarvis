@@ -17,7 +17,6 @@
 /src/jarvis/echo.py              @Nectura
 /src/jarvis/operations.py        @Nectura
 /src/jarvis/agent.py             @Nectura
-/src/jarvis/confirmkey.py        @Nectura
 /src/jarvis/control.py           @Nectura
 /src/jarvis/handoff.py           @Nectura
 /src/jarvis/askowner.py          @Nectura
