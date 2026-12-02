@@ -97,12 +97,15 @@ class Clips(WakeClips):
 
     def __init__(self) -> None:
         self.settled = threading.Event()
-        super().__init__(paths.wake_clips_dir(), settle_s=60.0, wait=self._until_settled)
+        super().__init__(paths.wake_clips_dir(), settle_s=60.0, wait=self.until_settled)
 
-    def _until_settled(self, closing: threading.Event, _seconds: float) -> bool:
+    def until_settled(self, closing: threading.Event, _seconds: float) -> bool:
+        """Wait until `settled`; True when `closing` came first (the clip is then not written)."""
         while not self.settled.wait(0.002):
             if closing.is_set():
-                return True
+                # `finish` settles before it closes, so a wait that timed out just before both
+                # were set still saw the clip settled first.
+                return not self.settled.is_set()
         return False
 
     def finish(self) -> None:
@@ -844,6 +847,25 @@ def test_a_wake_settled_when_jarvis_stops_is_written() -> None:
     clips.close()
 
     assert _outcomes() == ["answered"]
+
+
+def test_the_clips_of_a_test_settled_just_before_it_closes_are_written(clips: Clips) -> None:
+    closing = threading.Event()
+
+    class SettlesAsTheWaitRunsOut(threading.Event):
+        """An event whose wait times out, with the settling and the closing both done by then."""
+
+        @override
+        def wait(self, timeout: float | None = None) -> bool:
+            if not self.is_set():
+                self.set()
+                closing.set()
+                return False
+            return True
+
+    clips.settled = SettlesAsTheWaitRunsOut()
+
+    assert not clips.until_settled(closing, 60.0)  # settled first, so not "closed first"
 
 
 def test_a_closed_store_takes_nothing_more(clips: Clips) -> None:
