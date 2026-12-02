@@ -21,16 +21,13 @@ from jarvis.cli.entry import KEY_INPUT_LIMIT as KEY_INPUT_LIMIT
 from jarvis.cli.entry import LISTEN_WAIT_S as LISTEN_WAIT_S
 from jarvis.cli.entry import MODE_CHECK_S as MODE_CHECK_S
 from jarvis.cli.entry import PENDING_CHECK_S as PENDING_CHECK_S
-from jarvis.cli.entry import PERSONA as PERSONA
 from jarvis.cli.entry import RENEW_WARNING_DAYS as RENEW_WARNING_DAYS
 from jarvis.cli.entry import RESTART_WAIT_S as RESTART_WAIT_S
 from jarvis.cli.entry import SETUP_CONSENT_QUESTION as SETUP_CONSENT_QUESTION
-from jarvis.cli.entry import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.entry import SPEEDS as SPEEDS
 from jarvis.cli.entry import START_PHASES as START_PHASES
 from jarvis.cli.entry import START_POLL_S as START_POLL_S
 from jarvis.cli.entry import START_WAIT_S as START_WAIT_S
-from jarvis.cli.entry import TRAIT_SEPARATOR as TRAIT_SEPARATOR
 from jarvis.cli.entry import WAKE_NAME as WAKE_NAME
 from jarvis.cli.entry import DoctorReport as DoctorReport
 from jarvis.cli.entry import answer_agent as answer_agent
@@ -81,6 +78,9 @@ from jarvis.cli.entry import strata_status as strata_status
 from jarvis.cli.entry import switch_model as switch_model
 from jarvis.cli.entry import voice_service_lock as voice_service_lock
 from jarvis.cli.entry import wake_word as wake_word
+from jarvis.cli.shared import PERSONA as PERSONA
+from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
+from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
 from jarvis.cli.units import RESTART_FAILED as RESTART_FAILED
 from jarvis.cli.units import SYSTEMCTL_QUERY_S as SYSTEMCTL_QUERY_S
 from jarvis.cli.units import SYSTEMCTL_S as SYSTEMCTL_S

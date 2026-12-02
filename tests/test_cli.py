@@ -52,6 +52,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import shared as cli_shared
 from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
 from jarvis.confirmkey import ConfirmKey
@@ -3699,14 +3700,14 @@ def test_the_chat_sets_the_persona_as_text_and_audits_it(monkeypatch: pytest.Mon
     config.save(config.Config())
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
-    cli_entry.set_shared("persona.name", "  Friday ")
-    cli_entry.set_shared("persona.traits", "calm; precise ;; warm, but brief")
-    cli_entry.set_shared("persona.address", "")
+    cli_shared.set_shared("persona.name", "  Friday ")
+    cli_shared.set_shared("persona.traits", "calm; precise ;; warm, but brief")
+    cli_shared.set_shared("persona.address", "")
 
     persona = config.load().persona
     assert persona.name == "Friday"
     assert persona.traits == ("calm", "precise", "warm, but brief")
-    shown = {s.key: s for s in cli_entry.shared_settings()}
+    shown = {s.key: s for s in cli_shared.shared_settings()}
     assert shown["persona.name"].value == "Friday"
     assert shown["persona.traits"].value == "calm; precise; warm, but brief"
     assert shown["persona.name"].text
@@ -3725,9 +3726,9 @@ def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row(
 ) -> None:
     config.save(config.Config())
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
-    shown = {s.key: s for s in cli_entry.shared_settings()}
+    shown = {s.key: s for s in cli_shared.shared_settings()}
 
-    cli_entry.set_shared("persona.traits", str(shown["persona.traits"].value))
+    cli_shared.set_shared("persona.traits", str(shown["persona.traits"].value))
 
     assert config.load().persona.traits == config.PERSONA_TRAITS
 
@@ -3750,7 +3751,7 @@ def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
     before = paths.config_file().read_text(encoding="utf-8")
 
     with pytest.raises(config.ConfigError, match=f"^{said}"):
-        cli_entry.set_shared(key, value)
+        cli_shared.set_shared(key, value)
 
     assert paths.config_file().read_text(encoding="utf-8") == before
     assert not paths.audit_file().exists()
@@ -4511,8 +4512,8 @@ def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.Monke
     config.save(config.Config())
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
-    cli_entry.set_shared("audio.speech_speed", 1.5)
-    cli_entry.set_shared("boundaries.bypass_consent", False)
+    cli_shared.set_shared("audio.speech_speed", 1.5)
+    cli_shared.set_shared("boundaries.bypass_consent", False)
 
     loaded = config.load()
     assert loaded.audio.speech_speed == pytest.approx(1.5)
@@ -4523,7 +4524,7 @@ def test_the_chat_sets_jarvis_settings_and_audits_them(monkeypatch: pytest.Monke
         ("consent_changed", None, "chat"),  # as `jarvis consent` records it
     ]
     assert events[1]["bypass_consent"] is False
-    shown = {s.key: s.value for s in cli_entry.shared_settings()}
+    shown = {s.key: s.value for s in cli_shared.shared_settings()}
     assert shown["audio.speech_speed"] == pytest.approx(1.5)
 
 
@@ -4533,8 +4534,8 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
     config.save(config.Config())
     monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
-    cli_entry.set_shared("agent.browser", True)
-    cli_entry.set_shared("browser.idle_close_s", 300.0)
+    cli_shared.set_shared("agent.browser", True)
+    cli_shared.set_shared("browser.idle_close_s", 300.0)
 
     loaded = config.load()
     assert loaded.agent.browser is True
@@ -4544,7 +4545,7 @@ def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes(
         ("setting_changed", "agent.browser", "chat"),
         ("setting_changed", "browser.idle_close_s", "chat"),
     ]
-    shown = {s.key: s for s in cli_entry.shared_settings()}
+    shown = {s.key: s for s in cli_shared.shared_settings()}
     assert shown["agent.browser"].value is True
     assert shown["agent.browser"].section == "Voice"
     assert shown["browser.idle_close_s"].value == pytest.approx(300.0)
@@ -4567,7 +4568,7 @@ def test_the_chat_cannot_set_what_it_does_not_offer(key: str, value: object) -> 
     config.save(config.Config())
 
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_entry.set_shared(key, value)
+        cli_shared.set_shared(key, value)
 
 
 def test_a_restart_that_fails_says_the_old_settings_still_hold(
@@ -4595,7 +4596,7 @@ def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(config, "save", broken)
     with pytest.raises(OSError, match="disk full"):
-        cli_entry.set_shared("audio.speech_speed", 1.5)
+        cli_shared.set_shared("audio.speech_speed", 1.5)
     with pytest.raises(OSError, match="disk full"):
         cli_entry.next_tool_setting("write_file")
 
@@ -4611,7 +4612,7 @@ def test_a_setting_saved_from_the_chat_is_not_said_to_have_failed_when_its_audit
         raise OSError("disk full")
 
     monkeypatch.setattr(AuditLog, "_append", broken)
-    cli_entry.set_shared("boundaries.bypass_consent", False)
+    cli_shared.set_shared("boundaries.bypass_consent", False)
 
     assert config.load().boundaries.bypass_consent is False
 

@@ -27,6 +27,7 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import shared as cli_shared
 from jarvis.cli import units as cli_units
 from jarvis.config import Config
 from jarvis.model import TODAY
@@ -790,9 +791,9 @@ def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
 def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> None:
     config.save(Config.model_validate({"coding": {"context": 32768, "chat": {"max_steps": 9}}}))
 
-    cli_entry.set_shared("coding.voice.auto", True)
-    cli_entry.set_shared("coding.chat.auto", False)
-    cli_entry.set_shared("coding.back_after_s", 600.0)
+    cli_shared.set_shared("coding.voice.auto", True)
+    cli_shared.set_shared("coding.chat.auto", False)
+    cli_shared.set_shared("coding.back_after_s", 600.0)
 
     coding = config.load().coding
     assert (coding.voice.auto, coding.chat.auto, coding.back_after_s) == (True, False, 600.0)
@@ -803,7 +804,7 @@ def test_the_chats_config_sets_the_coding_settings_in_their_own_sections() -> No
         ("coding.chat.auto", True, False, "chat"),
         ("coding.back_after_s", 1800.0, 600.0, "chat"),
     ]
-    shown = {s.key: s for s in cli_entry.shared_settings()}
+    shown = {s.key: s for s in cli_shared.shared_settings()}
     assert shown["coding.voice.auto"].value is True
     assert shown["coding.voice.auto"].risky  # asked about before it is turned on
     assert {shown[key].section for key in shown if key.startswith("coding.")} == {"Mode"}
@@ -813,9 +814,9 @@ def test_a_coding_setting_takes_only_the_values_the_chat_offers() -> None:
     config.save(Config())
 
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_entry.set_shared("coding.back_after_s", 5.0)
+        cli_shared.set_shared("coding.back_after_s", 5.0)
     with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_entry.set_shared("coding.context", 1024)
+        cli_shared.set_shared("coding.context", 1024)
 
 
 def _followed(made: list[str]) -> AgentModes:

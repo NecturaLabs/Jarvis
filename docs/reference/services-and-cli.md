@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/entry.py`
 
-**Owns.** The `jarvis` command: setup, download, update, run, ask, chat, acp, doctor, status, pause, resume, hush, confirm, start, stop, restart, logs, unload, pc-audio, consent, tools, spotify-login. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s. `SHARED_SETTINGS` lists Jarvis's own settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
+**Owns.** The `jarvis` command: setup, download, update, run, ask, chat, acp, doctor, status, pause, resume, hush, confirm, start, stop, restart, logs, unload, pc-audio, consent, tools, spotify-login. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s.
 
 **Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
 
@@ -27,6 +27,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs.
 
 **Must not.** Decide when a unit starts or stops; the commands do.
+
+### `cli/shared.py`
+
+**Owns.** `SHARED_SETTINGS`: the settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
+
+**Must not.** Restart the voice service; its caller does.
 
 ### `cliout.py`
 
