@@ -64,6 +64,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Read the clipboard without a key press.
 
+### `chat/slash.py`
+
+**Owns.** `ChatSlash`: running the slash commands that `chat/commands.py` names, from `/help` to `/export`; `/config` opens the panel of the configure layer and `/image` attaches through the prompt layer.
+
+**Must not.** Delete anything but what `/forget` names.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
