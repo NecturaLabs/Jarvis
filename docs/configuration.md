@@ -1163,8 +1163,12 @@ than `idle_close_s`) does nothing; ask again and Jarvis opens the page anew.
 
 Your own browser is separate. Ask Jarvis to open a page there and `open_url` hands the address to your default
 browser (`xdg-open`): a result of a search Jarvis ran, or an address you wrote, http or https only. It asks
-first every time, runs only in your own request (never one heard in PC audio or run by a reminder), and
-opens nothing while a fullscreen window is on screen. It is offered whether or not `[browser]` is on, and
+first (a window shows the whole address under the question) and cannot be set to `safe`; consent bypass
+answers it like any other question. It runs only in your own request (never one heard in PC audio or run by a
+reminder) and opens nothing while a fullscreen window is on screen. Jarvis does not know your own window
+rules: one that sends the browser to another workspace is not checked. An address with a `$`, a sign-in or a
+site name that is not plain letters, digits, dots and hyphens is refused. Unlike `web_read`, an address you
+wrote may be on this PC or your network: it is your browser that opens it. It is offered whether or not `[browser]` is on, and
 Jarvis neither reads nor drives your browser.
 [ADR 0016](adr/0016-headless-browser.md) has the details.
 

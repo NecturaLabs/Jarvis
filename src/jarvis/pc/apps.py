@@ -57,6 +57,7 @@ MAX_CLASS = 40
 MAX_URL = 2000
 MAX_HOST = 80  # characters of a site's name, which the question to the owner says
 PAGE_LAUNCHER = ("uwsm-app", "--", "xdg-open")
+_SITE = re.compile(r"[a-z0-9.-]+")  # a site's name as the question can say it, letter for letter
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,9 +421,13 @@ class AppOps:
 def _web_address(url: str) -> str:
     """Return the site of `url` when it is a plain http or https address, for the question.
 
+    The site's name is plain letters, digits, dots and hyphens only: any other character a
+    browser may read as a different site than the question says. A `$` is refused because the
+    launcher (systemd, behind `uwsm-app`) would put an environment variable's value in its place.
+
     Raises:
-        OperationRefusedError: it is no web address, holds a space or a control character,
-            carries a sign-in, or its site is too long to name.
+        OperationRefusedError: it is no web address, holds a space, a control character or a
+            `$`, carries a sign-in, or its site cannot be named as written or is too long.
     """
     try:
         parts = urlsplit(url)
@@ -433,6 +438,15 @@ def _web_address(url: str) -> str:
     plain = url.isprintable() and not any(ch.isspace() for ch in url)
     if parts is None or parts.scheme not in {"http", "https"} or not host or not plain:
         msg = "only an http or https web address can be opened in the browser."
+        raise OperationRefusedError(msg)
+    if "$" in url:
+        msg = "an address with a $ in it is not opened in the browser."
+        raise OperationRefusedError(msg)
+    if not _SITE.fullmatch(host):
+        msg = (
+            "the address's site has characters the question to the owner could not name "
+            "exactly, so it is not opened in the browser."
+        )
         raise OperationRefusedError(msg)
     if signed_in:
         msg = "an address that carries a sign-in is not opened in the browser."
@@ -484,8 +498,11 @@ class PageOps:
         url = self._address(args)
         _web_address(url)
         windows = self._compositor.windows()
+        showing = self._compositor.showing()
+        if not showing:
+            raise OperationError(UNREADABLE.replace("nothing", "the page"))
         # The browser picks where its window opens: often where the owner is looking.
-        for shown in sorted(self._compositor.showing()):
+        for shown in sorted(showing):
             _spare_fullscreen(windows, shown, "the page was not opened, as it could open there")
         launch = hyprland.lua_string(shlex.join([*PAGE_LAUNCHER, url]))
         if not self._compositor.run(f"hl.exec_cmd({launch})"):
@@ -514,14 +531,17 @@ class PageOps:
                 lowest_class=OpClass.CONFIRM,
                 prepare=self.bind,
                 spoken_summary=_page_summary,
+                preview=lambda a: str(a.get("url", "")),
             ),
         ]
 
 
 def _page_summary(args: dict[str, Any]) -> str:
-    """Return the question's words for a page: its site, as the call was bound to it."""
+    """Return the question's words for a page: its site (and port), as the call was bound."""
     try:
-        host = urlsplit(str(args.get("url", ""))).hostname
+        parts = urlsplit(str(args.get("url", "")))
+        host, port = parts.hostname, parts.port
     except ValueError:
-        host = None
-    return f"open {host or 'a page'} in your browser"
+        host, port = None, None
+    site = f"{host} port {port}" if host and port else host
+    return f"open {site or 'a page'} in your browser"

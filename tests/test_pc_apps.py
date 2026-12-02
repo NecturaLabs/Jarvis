@@ -698,7 +698,7 @@ def test_a_page_opens_in_the_default_browser_through_the_launcher_as_one_argv() 
 
 def test_a_page_address_cannot_add_a_command_to_the_launch() -> None:
     fake = FakeHyprland(opens_on=None)
-    nasty = "https://kettles.example/a';touch${IFS}x;'$(id)`id`\"]]"
+    nasty = "https://kettles.example/a';touch;'`id`\\\"]]&&x|y>z"
 
     with request_scope(foreign=False):
         _open_page(fake, url=nasty)
@@ -719,6 +719,11 @@ def test_open_url_asks_first_and_the_question_names_the_site() -> None:
     assert op.lowest_class is OpClass.CONFIRM
     assert op.spoken_summary is not None
     assert op.spoken_summary({"url": PAGE}) == "open kettles.example in your browser"
+    assert op.spoken_summary({"url": "https://kettles.example:8443/a"}) == (
+        "open kettles.example port 8443 in your browser"
+    )
+    assert op.preview is not None
+    assert op.preview({"url": PAGE}) == PAGE  # a window shows the whole address under it
 
 
 def test_a_search_result_is_bound_to_its_address_before_the_owner_is_asked() -> None:
@@ -786,6 +791,11 @@ def test_only_the_owners_own_request_opens_a_page(
         "https://kettles.example/a b",
         "https://kettles.example/a\nb",
         "https://user:secret@kettles.example/",
+        "https://kettles.example/?q=${HOME}",
+        "https://kettles.example/$USER",
+        "https://\U0001f4e6kettles.example/a",
+        "https://kettl\u0435s.example/a",
+        "https://[::1]/a",
         "https://" + "a" * 90 + ".example/",
     ],
 )
@@ -816,6 +826,14 @@ def test_a_fullscreen_window_out_of_sight_does_not_stop_a_page() -> None:
 
     with request_scope(foreign=False):
         assert _open_page(fake, url=PAGE).ok
+
+
+def test_no_page_opens_when_no_workspace_is_known_to_be_shown() -> None:
+    fake = FakeHyprland(opens_on=None, shown=set())
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="window list"):
+        _open_page(fake, url=PAGE)
+    assert fake.ran == []
 
 
 def test_no_page_opens_when_the_windows_cannot_be_read() -> None:

@@ -9,7 +9,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - `open_url`: ask Jarvis to open a web page in your own browser. It opens a result of a search it ran or an
-  address you wrote, in your default browser, and asks first every time. It works only in your own request
+  address you wrote, in your default browser, and asks first; it cannot be set to `safe`. It works only in your own request
   (never one heard in PC audio or run by a reminder), takes only http and https addresses, and opens nothing
   while a fullscreen window is on screen (#90).
 - In coding mode `run_command` can keep a command running in the background, such as a dev server started
