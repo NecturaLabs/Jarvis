@@ -7844,3 +7844,58 @@ def test_a_scheduled_request_has_no_owner_words_to_vouch_for_numbers() -> None:
     agent.handle("what is 365 times 24", NO_CONFIRM, scheduled=True)
 
     assert _was_refused(model.seen[1][-1])
+
+
+def _verse(number: int) -> list[dict[str, Any]]:
+    steps = ["C4", "D4", "E4", "F4", "G4", "A4"]
+    return rows(", ".join(f"la {steps[(number + n) % 6]} 1" for n in range(4)))
+
+
+def _sings_verses(count: int, *, takes_s: float) -> tuple[str | None, list[Sound], AuditLog]:
+    """Sing `count` verses, one call a step, each written and made in `takes_s` seconds."""
+    clock = Clock()
+
+    class Slow(_Renders):
+        @override
+        def render(self, score: Score, budget: Budget, /) -> tuple[np.ndarray, int]:
+            clock.now += takes_s
+            return super().render(score, budget)
+
+    (sing,) = SingOps(Slow).operations()
+    calls = [_call("sing", {"notes": _verse(n)}, call_id=f"c{n}") for n in range(count)]
+    model = ScriptedModel([*calls, _say("That was the song.")])
+    agent, audit = _agent(model, [sing], clock=clock, overrides={"sing": "safe"})
+    played: list[Sound] = []
+
+    reply = agent.handle("sing the whole song", Hooks(confirm=lambda _q: True, play=played.append))
+
+    return reply, played, audit
+
+
+def test_a_whole_song_is_sung_past_the_steps_calls_and_time_of_one_request() -> None:
+    # Fourteen verses at 25 s each: more steps (8), calls (12) and time (90 s) than a request has.
+    reply, played, _ = _sings_verses(14, takes_s=25.0)
+
+    assert len(played) == 14
+    assert reply == "That was the song."
+
+
+def test_the_room_a_song_earns_has_an_end() -> None:
+    most = agent_module.MAX_SOUND_PARTS + agent_module.MAX_STEPS
+
+    reply, played, _ = _sings_verses(most + 4, takes_s=1.0)
+
+    assert len(played) < most + 4
+    assert reply is not None
+    assert agent_module.TOO_MANY_STEPS in reply
+
+
+def test_a_sound_earns_no_more_time_than_one_part_takes() -> None:
+    # A verse that takes far longer than a part's time still runs the request out of time.
+    slow = agent_module.MAX_SECONDS + agent_module.PART_SECONDS + 1
+
+    reply, played, _ = _sings_verses(3, takes_s=slow)
+
+    assert len(played) == 1
+    assert reply is not None
+    assert "ran out of time" in reply

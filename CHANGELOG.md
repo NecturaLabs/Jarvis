@@ -839,6 +839,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
+  ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
+  consonants on the beat, so the words trailed the rhythm.
+- Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to
+  16 verses, about five minutes), where a request used to end after one to five verses, and the model is told
+  to go on to the next verse until the song ends and to sing the song's own words and notes from the page it
+  looked up.
+- Songs that were refused and written again are now sung: one a little over 30 seconds is sung up to its
+  last whole word that fits and the rest follows as the next part, a `~` after a rest or at the start is sung
+  on "la", and a song written above or below the singing range is moved into it by whole octaves.
+- A tool's list argument sent as the JSON text of a list is read as the list and checked like any other.
 - A confirmation answer that is lost is asked for once more before it counts as no: nothing heard, too
   little speech, an answer that could not be made out, or PC audio speaking while it was awaited. A plain no
   is not asked about again, unless PC audio spoke over it.
@@ -1360,6 +1371,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `12 345`, `12'345`, `1.2345e4`); if none is, the call is refused once with a note, and the same call made
   again in a later message runs, so numbers you said in words, or showed in a picture, still work. A number the
   model wrote itself, in a call, an error or the answer line of an earlier sum, is never a source.
+- Forgetting the conversation in the chat or by voice now also drops what the other one's tools kept from
+  it: the addresses and result numbers its searches returned can no longer be read afterwards. The same
+  holds when one of them resumes an older conversation (#104).
 - A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
   the result says not to try it again in this request, gives what the search said of that page and up to
   three results of the same search not read yet, by number, so the model can answer from a snippet or read

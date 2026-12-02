@@ -11,7 +11,9 @@ writes its conversation back (`push`). Each turn says how it was asked and answe
 Each save carries a new revision. When the other side wrote between this side's read and its
 write (both answering at once), the write keeps the other's conversation and adds this side's new
 turns after it, so no turn is lost; what this side condensed meanwhile is condensed again later.
-Forgetting replaces the file (`replace`). A request heard in PC audio keeps its own conversation
+Forgetting replaces the file (`replace`) and gives it a new `era`, by which the other side
+knows the conversation was replaced and makes its operations forget what they kept from it.
+A request heard in PC audio keeps its own conversation
 in memory only (`Agent`), as before: it is never written here.
 
 A write that fails keeps the revision this side last read, so the turns it could not write are
@@ -145,8 +147,13 @@ class Session:
             return True
 
     def replace(self, mine: Conversation) -> None:
-        """Write `mine` over whatever the file holds (forgetting, a conversation resumed)."""
+        """Write `mine` over whatever the file holds (forgetting, a conversation resumed).
+
+        It becomes another conversation (`Conversation.era`): the other side, reading it, drops
+        what its operations kept from the one before.
+        """
         with self._locked():
+            mine.era = secrets.token_hex(8)
             self._write(mine)
 
     def expire(self, cutoff: float) -> bool:
