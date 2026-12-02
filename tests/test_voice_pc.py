@@ -174,10 +174,10 @@ def test_wake_word_in_pc_audio_hands_the_request_over_as_pc_audio() -> None:
 
     assert agent.calls == [("skip this song", Origin.PC_AUDIO)]
     assert agent.captured_at == pytest.approx(100.0)
-    # The owner's choice (2026-11-28): a wake word with its request is simply answered, with
-    # no chime and no canned acknowledgement.
+    # A wake word with its request is answered with no canned acknowledgement (owner,
+    # 2026-11-28), and the wake chime plays as at the microphone (owner, 2026-12-02).
     assert speaker.said == ["Skipped it."]
-    assert speaker.chimes == 0
+    assert speaker.chimes == 1
 
 
 def test_a_bare_wake_word_in_pc_audio_is_answered_aloud_and_the_request_after_it_is_taken() -> None:

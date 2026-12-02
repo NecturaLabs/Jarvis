@@ -345,9 +345,9 @@ class State(StrEnum):
 
 
 # A wake word alone is greeted aloud, never the same way twice running, and the request after it
-# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a wake
-# word plays no chime; at the microphone the chime plays at once and the greeting follows when
-# nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
+# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a bare
+# wake word is greeted at once; at the microphone the chime plays at once and the greeting follows
+# when nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
 # when Jarvis heard its name, so an owner who waited after it thought it had not heard).
 GREETINGS = (
     "Yes?",
@@ -2139,14 +2139,16 @@ class VoiceLoop:
         commands: Reach = Reach.NONE,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
-        echoed = (beside is not None and beside.played) or (
-            wake_at is not None and self._heard_on_pc(wake_at)
-        )
-        if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
+        if (
+            self._cfg.heard_cue
+            and not follow_up
+            and origin in {Origin.OWNER_SPEECH, Origin.PC_AUDIO}
+        ):
             # Taken: a soft falling chime while the request is made out and answered, so the
             # owner is not left wondering whether it was heard. Speech waits for it to end. Not
             # in the follow-up window, where speech that cannot be made out is dropped without
-            # a sound, nor for a wake word PC audio said too.
+            # a sound. A request heard in PC audio gets it too, and so does one the microphone
+            # heard from PC audio's wake word (owner, 2026-12-02; before, neither did).
             self._chiming = threading.Thread(
                 target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
             )
@@ -2791,13 +2793,43 @@ class VoiceLoop:
         that nothing runs if no request came of it. The loop's own state is left alone: only its
         thread moves it.
         """
+        chimes = not prompted and self._pc_wake_chimes(wake_at)
         shown = self._note_pc(State.CAPTURE)
+        if chimes:  # its own thread, so no frame of the request is missed
+            threading.Thread(target=self._chime, name="jarvis-chime", daemon=True).start()
         handed = False
         try:
             handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
         finally:
             if shown and not handed:
                 self._note_pc(State.IDLE)
+
+    def _pc_wake_chimes(self, wake_at: float) -> bool:
+        """Whether PC audio's wake word gets the wake chime, as at the microphone (2026-12-02).
+
+        Never for a wake word the microphone is serving already, which chimed; otherwise as
+        `_pc_may_chime` says.
+        """
+        mic = self._mic_wake
+        if mic is not None and _same_wake(mic.at, wake_at):
+            return False
+        return self._pc_may_chime()
+
+    def _pc_may_chime(self) -> bool:
+        """Whether a cue for PC audio may play now, checked as the microphone's wake word is.
+
+        Only while the loop is idle (a busy one plays the heard cue once it takes the request),
+        Jarvis is not paused, the screen lets requests in, the owner is not dictating and no
+        update holds requests out; and not while every PC output is listened to, where the cue
+        itself would be captured as PC audio. A cue would otherwise tell whoever is talking
+        through the PC that Jarvis heard its name where it takes nothing.
+        """
+        if self.state is not State.IDLE or not self._cfg.pc_audio_apps or self._paused():
+            return False
+        if self._locked() or self._dictating() is True:
+            return False
+        with modes.voice_request() as admitted:
+            return admitted
 
     def _note_pc(self, state: State) -> bool:
         """Audit a move of PC audio's own capture while the loop is idle; whether it was."""
@@ -2845,6 +2877,11 @@ class VoiceLoop:
             return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", _no_request(heard))
+            if self._cfg.heard_cue and self._pc_may_chime():
+                # As at the microphone: nothing was taken. Its own thread, so the watcher reads on.
+                threading.Thread(
+                    target=self._chime, args=("dropped",), name="jarvis-chime", daemon=True
+                ).start()
             return False
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")

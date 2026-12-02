@@ -868,6 +868,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A request heard in PC audio plays the cues one at the microphone plays: the wake chime when its wake word
+  is heard while Jarvis is idle (not where the microphone's wake word would be ignored: paused, dictating,
+  at the lock screen or during an update; nor while every PC output is listened to, where it would be captured),
+  the soft falling chime once the request is taken (one the microphone heard from PC audio's wake word too), and the low note when the
+  wake word takes nothing (`audio.heard_cue` turns the last two off). Before, PC audio played none.
 - With `audio.transcribe_pin` on, `jarvis setup` writes the voice service with the locked-memory limit the pin
   needs and room for the speech model in its memory cap, so the pin takes effect instead of only logging a warning.
 - A shell command that runs Jarvis's own command (`pc_shell`, `run_command`) is serious unless it only reports
