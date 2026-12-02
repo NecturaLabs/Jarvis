@@ -10,6 +10,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run an operation that policy refused, or more side effects than `boundaries.max_actions` allows. Talk to the owner except through `Hooks`. Give a request that is not the owner's own anything from long-term memory (`Agent._recall`), or keep what it recalled in the conversation.
 
+### `agent/constants.py`
+
+**Owns.** The agent's numeric limits (steps, seconds, tokens, characters) and the fixed lines it says to the owner or tells the model: refusals, reminders, the words for a stopped, failed or cut-short request.
+
+**Must not.** Hold logic, or a line that changes with the request.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
