@@ -1486,6 +1486,12 @@ def test_a_browser_override_is_known_even_without_agent_browser(
     assert unknown_overrides(config, []) == []
 
 
+def test_opening_a_page_in_the_owners_browser_cannot_be_set_below_asking() -> None:
+    config = Config(boundaries=BoundariesConfig(classes={"open_url": "safe"}))
+
+    assert overrides_below_floor(config, []) == {"open_url": ["confirm", "strong", "deny"]}
+
+
 def test_acting_in_the_browser_cannot_be_set_below_asking(monkeypatch: pytest.MonkeyPatch) -> None:
     _browser_installed(monkeypatch, installed=True)
     config = Config(boundaries=BoundariesConfig(classes={"browser_act": "safe"}))
@@ -1654,13 +1660,13 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
 ) -> None:
     # Every request reads all of it (G6): growth here costs each request's time to first word.
     # The schemas' room grew from 26,000 for long-term memory's three tools (ADR 0040): 1,755
-    # characters, measured 27,155 on the voice.
+    # characters, measured 27,556 on the voice with `open_url` beside them.
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
 
     assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
-    assert len(json.dumps(schemas)) <= 27_300
+    assert len(json.dumps(schemas)) <= 27_700
 
 
 def test_starting_deletes_what_is_older_than_the_days_kept() -> None:

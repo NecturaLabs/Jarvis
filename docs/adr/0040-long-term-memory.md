@@ -126,9 +126,9 @@ load a second model or run a service for memory; send a memory anywhere.
   nothing. "What do I do for a living" does not find "works as a structural engineer" unless a topic says so.
   The index splits words at spaces and punctuation: Chinese and Japanese are not searchable, and Hindi poorly.
   The grammar-word lists cover English and, with the reply language, Spanish, French, Italian and Portuguese.
-- **Bad:** the model must choose between `remember` and `memory_save`, and three tools join every request: 618
-  estimated tokens on the voice's first call (16,657 to 17,275; the ceiling in `tests/test_prompt_size.py` was
-  raised to 17,300). What that does to tool choice is not measured: the tool benchmark has to be run on the
+- **Bad:** the model must choose between `remember` and `memory_save`, and three tools join every request: 585
+  estimated tokens on the voice's first call (16,823 to 17,408; the ceiling in `tests/test_prompt_size.py` was
+  raised to 17,450). What that does to tool choice is not measured: the tool benchmark has to be run on the
   owner's model (`eval-gate`) and its baseline recorded, since the request set changed (13 requests added, three
   changed: a fact the owner asks to keep now goes to `memory_save`).
 - **Bad:** what was recalled is not kept in the conversation. A follow-up that names nothing ("and when is

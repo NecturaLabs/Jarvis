@@ -165,10 +165,19 @@ GROUPS = (
     ToolGroup(
         "web",
         "The web",
-        ("web_search", "web_read", "reddit_search", "reddit_read", "image_search", "show_image"),
+        (
+            "web_search",
+            "web_read",
+            "open_url",
+            "reddit_search",
+            "reddit_read",
+            "image_search",
+            "show_image",
+        ),
         (
             ("search it", ("web_search",)),
             ("read pages", ("web_read",)),
+            ("open a page in the owner's own browser", ("open_url",)),
             ("search Reddit and read its threads", ("reddit_search", "reddit_read")),
             ("find pictures", ("image_search",)),
             ("show pictures", ("show_image",)),

@@ -20,14 +20,16 @@ if TYPE_CHECKING:
 # web tools' argument descriptions grew it by 129 while the core prompt shrank by 87. Raised again
 # to 16,500 for `search_transcripts` (ADR 0036), a core tool the owner asked for: 106 tokens; and
 # to 16,700 for `set_owner_details` (ADR 0039), another core tool the owner asked for: 160 tokens,
-# measured 16,657 on 2026-12-02; and to 17,300 the same day for long-term memory (ADR 0040), which
-# the owner asked for: `memory_save`, `memory_search` and `memory_forget` are core tools, 618
-# tokens together after their descriptions were cut, measured 17,275. Every
+# measured 16,657 on 2026-12-02; to 16,850 for `open_url` (#90), the tool that opens a page in
+# the owner's own browser: 166 tokens, measured 16,823 on 2026-12-02; and to 17,450 the same day
+# for long-term memory (ADR 0040), which the owner asked for: `memory_save`, `memory_search`
+# and `memory_forget` are core tools, 585 tokens together after their descriptions were cut,
+# measured 17,408. Every
 # request reads this whole text again whenever the model server's cache misses (5 to 8 s,
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded
 # up) here, and say in the commit why the prompt must grow.
-VOICE_FIRST_CALL_CEILING = 17_300
+VOICE_FIRST_CALL_CEILING = 17_450
 
 
 @pytest.fixture(scope="module")

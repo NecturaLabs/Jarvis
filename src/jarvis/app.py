@@ -45,7 +45,7 @@ from jarvis.operations import (
 from jarvis.owner import OwnerDetails
 from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
-from jarvis.pc.apps import AppOps
+from jarvis.pc.apps import AppOps, PageOps
 from jarvis.pc.coding_shell import CodingShell
 from jarvis.pc.desktopapps import application_dirs, installed_apps
 from jarvis.pc.files import MAX_CONTENT, Boundary, FileOps
@@ -861,12 +861,14 @@ def _playerctl(args: Sequence[str]) -> str:
         raise OperationError(str(exc)) from exc
 
 
-def pc_operations(
+def pc_operations(  # ruff: ignore[too-many-arguments] - what each channel shares with them
     config: Config,
     limits: Limits,
     home: Path | None = None,
     shown: PictureCache | None = None,
     watching: ScreenWatch | None = None,
+    *,
+    address: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[Operation]:
     """Return the PC operations, from stats and the volume to windows, screenshots and the shell.
 
@@ -904,6 +906,7 @@ def pc_operations(
             if config.apps.installed
             else None,
         ).operations(),
+        *([] if address is None else PageOps(address).operations()),
         *PowerOps().operations(),
         *ShellOps(
             config.shell,
@@ -1100,7 +1103,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
         *spotify,
         *online.operations(),
         *(browsing.operations() if browsing is not None else []),
-        *pc_operations(config, limits, shown=shown, watching=watching),
+        *pc_operations(config, limits, shown=shown, watching=watching, address=online.address),
         *calc.operations(channel_format(config, channel)),
         *AboutOps(
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),

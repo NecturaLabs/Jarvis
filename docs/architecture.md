@@ -204,7 +204,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/workspace.py` | Jarvis's own folder and the record of files it made (ADR 0025). | Take a file it did not make. |
 | `pc/files.py` | `Boundary` and the file operations. | Go outside the roots or follow a link. |
 | `pc/hyprland.py` | Hyprland's socket: clients, monitors, dispatch. | Start a program; wait without a timeout. |
-| `pc/apps.py` | `open_app`: one program from `[apps]` or installed. | Start an unlisted program; pick a workspace. |
+| `pc/apps.py` | `open_app`: one program from `[apps]` or installed. `open_url`: one web address in the owner's default browser. | Start an unlisted program; pick a workspace; open an address `WebOps.admit` refuses. |
 | `pc/desktopapps.py` | The installed programs from desktop entries. | Run an entry's `Exec` line. |
 | `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
 | `pc/windows.py` | `pc_windows` and the window actions. | Act on an unlisted window or a fullscreen game. |
