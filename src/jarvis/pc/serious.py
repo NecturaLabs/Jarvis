@@ -107,7 +107,7 @@ _GIT_BY_ARGUMENTS = frozenset({
 # for the owner, starts a request of the owner's own, or changes a setting.
 _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
-_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx"})  # `uv run jarvis …`
+_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -405,7 +405,12 @@ def _serious_words(words: list[_Word]) -> str:
         return _shell(texts)
     if name == "eval":
         return serious_command(" ".join(texts))
-    return _code(name, texts) or (name == "find" and _find(rest)) or _by_name(name, rest)
+    return (
+        _code(name, texts)
+        or (name == "find" and _find(rest))
+        or _by_name(name, rest)
+        or _jarvis(head.text, texts)
+    )
 
 
 def _unreadable(head: _Word, name: str, rest: list[_Word]) -> bool:
@@ -513,27 +518,24 @@ def _find(rest: list[_Word]) -> str:
 def _by_name(name: str, rest: list[_Word]) -> str:
     """Return why the program `name` with arguments `rest` is serious, or ""."""
     texts = [word.text for word in rest]
-    return (
-        _system(name, texts)
-        or _files(name, rest)
-        or _off_the_pc(name, texts)
-        or _jarvis(name, texts)
-    )
+    return _system(name, texts) or _files(name, rest) or _off_the_pc(name, texts)
 
 
-def _jarvis(name: str, rest: list[str]) -> str:
+def _jarvis(head: str, rest: list[str]) -> str:
     """Return why a run of Jarvis's own command is serious: it does more than report.
 
     `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
     request of the owner's own, and a setting (`consent`, `tools`) decides what is asked about.
-    Only the commands that report are let through, and `jarvis` with no command.
+    Only the commands that report are let through, and `jarvis` with no command. The command is
+    the head word, or a word after a program that starts it (`uv run jarvis`, `python
+    .venv/bin/jarvis`).
     """
-    if name in _JARVIS_STARTERS:
+    if re.sub(r"[\d.]+$", "", _name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word)), None)
         if at is None:
             return ""
         rest = rest[at + 1 :]
-    elif name != _JARVIS:
+    elif not _runs_jarvis(head):
         return ""
     verb = next((word for word in rest if not word.startswith("-")), "")
     if not verb or verb in _JARVIS_REPORTS:
@@ -542,8 +544,12 @@ def _jarvis(name: str, rest: list[str]) -> str:
 
 
 def _runs_jarvis(word: str) -> bool:
-    """Whether a word after `uv run` is Jarvis's command: its name, or its file in a `bin`."""
-    return word == _JARVIS or word.endswith(f"/bin/{_JARVIS}")
+    """Whether a word is Jarvis's command: its name, or its file in a `bin` or this folder.
+
+    A folder of its name (`src/jarvis`) is not: a command that only reads the source is no run.
+    """
+    path = PurePosixPath(word)
+    return path.name == _JARVIS and (len(path.parts) == 1 or path.parent.name in {"bin", ""})
 
 
 def _system(name: str, rest: list[str]) -> str:

@@ -246,6 +246,9 @@ def command(args: argparse.Namespace) -> int:
     if run is _list and args.action == "list" and args.values:
         _fail("list takes no words", "jarvis memory search WORDS")
         return 2
+    if args.topics is not None and run is not _correct:
+        _fail("--topics goes with correct", 'jarvis memory correct 12 "..." --topics "a, b"')
+        return 2
     try:
         return run(store, args)
     except StoreError as exc:

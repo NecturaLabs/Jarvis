@@ -315,6 +315,20 @@ def test_topics_alone_do_not_take_the_outside_mark_off() -> None:
     assert kept.outside is True  # the words are still the ones saved beside outside text
 
 
+@pytest.mark.parametrize(
+    "call", [["memory", "--topics", "x"], ["memory", "forget", "1", "--topics", "x"]]
+)
+def test_topics_go_with_a_correction_only(
+    call: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store().save(DENTIST)
+
+    assert main(call) == 2
+
+    assert "--topics" in capsys.readouterr().err
+    assert _texts() == [DENTIST]
+
+
 def test_correct_never_keeps_a_secret(capsys: pytest.CaptureFixture[str]) -> None:
     _store().save(DENTIST)
 

@@ -160,10 +160,10 @@ searched memory is part of the request the model reads, so it goes where the mod
   call, so it is in that day's transcript. A forgotten memory's words stay in the transcript and audit log of
   the day they were said, for `privacy.keep_days`.
 - **Risk, not new here:** whether the model saves only what the owner asked to keep is the model's judgement.
-  Text the owner pastes counts as their own words while consent is bypassed, and a short paste always does, so
-  a fact a pasted passage steers the model to save is kept unmarked and unasked; the same holds for an answer
-  the owner picks from options the model wrote after reading outside text (`ask_owner`). Both are how the
-  agent reads a request, before memory.
+  Text the owner pastes counts as their own words while consent is bypassed, and a short paste always does
+  (`MAX_TRUSTED_PASTE`), so a fact a pasted passage steers the model to save is kept unmarked and unasked.
+  That is how the agent reads a request, before memory: memory takes for the owner's own whatever the agent
+  does.
 - **Risk, inherent:** a fact the model repeats in its answer is part of the conversation from then on, like
   anything it said: in the transcript, in the audit log where that keeps replies, and in what a later request
   reads, a scheduled one included, though that request looks nothing up itself.
