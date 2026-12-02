@@ -94,6 +94,7 @@ class FakeSpotify:
     )  # the state each skip leads to; Spotify shows it a moment later
     lag_reads: int = 0  # state reads after a skip that still show the state from before it
     ignored_plays: int = 0  # plays Spotify answers but does not start (it happens)
+    hidden_context: bool = False  # a started context Spotify's player does not name
     _arriving: list[dict[str, Any] | None] = field(
         default_factory=list[dict[str, Any] | None], repr=False
     )
@@ -170,7 +171,7 @@ class FakeSpotify:
             self.state = {
                 "is_playing": True,
                 "item": first,
-                "context": {"uri": body["context_uri"]},
+                "context": None if self.hidden_context else {"uri": body["context_uri"]},
             }
 
     def _search(self, request: httpx.Request) -> httpx.Response:
@@ -573,6 +574,32 @@ def test_a_context_that_started_is_known_by_its_uri(tmp_path: Path) -> None:
     assert len(fake.played) == 1
 
 
+def test_a_context_the_player_does_not_name_still_counts_as_started(tmp_path: Path) -> None:
+    fake = FakeSpotify(search={"artist": [GLASS_HARBOR]}, hidden_context=True)
+
+    result = build_ops(fake, tmp_path).play({"query": "Glass Harbor", "kind": "artist"})
+
+    assert result.ok
+    assert len(fake.played) == 1
+
+
+def test_a_different_context_playing_means_the_play_did_not_start(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"artist": [GLASS_HARBOR]},
+        ignored_plays=2,
+        state={
+            "is_playing": True,
+            "item": _track("Emily", "Someone Else", "spotify:track:emily"),
+            "context": {"uri": "spotify:playlist:other"},
+        },
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Glass Harbor", "kind": "artist"})
+
+    assert not result.ok
+    assert len(fake.played) == 2
+
+
 def test_an_artist_asked_with_its_own_name_as_the_artist_plays(tmp_path: Path) -> None:
     fake = FakeSpotify(search={"artist": [GLASS_HARBOR]})
 
@@ -617,6 +644,20 @@ def test_songs_of_an_artist_spotify_does_not_know_are_not_queued(tmp_path: Path)
     )
 
     result = build_ops(fake, tmp_path).queue({"query": "x", "count": 3, "artist": "Night Circuit"})
+
+    assert not result.ok
+    assert fake.queued == []
+
+
+def test_songs_of_an_unknown_artist_named_only_as_the_query_are_not_queued(
+    tmp_path: Path,
+) -> None:
+    bar = {"type": "artist", "name": "Bar Tzabary", "uri": "spotify:artist:bt"}
+    fake = FakeSpotify(
+        search={"artist": [bar], "track": [_track("Song", "Whoever", "spotify:track:w")]}
+    )
+
+    result = build_ops(fake, tmp_path).queue({"query": "Tabu Tabu Lrasa", "count": 3})
 
     assert not result.ok
     assert fake.queued == []

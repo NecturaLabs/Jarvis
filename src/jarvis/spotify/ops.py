@@ -908,8 +908,9 @@ class SpotifyOps:
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Collect up to `wanted` different new songs, paging through the search results.
 
-        A song counts once whatever its version; one in `taken` is skipped and returned. With
-        `by_artist` (an artist URI) only that artist's tracks are kept. Paging by the number of
+        A song counts once whatever its version; one in `taken` is skipped and returned. Only
+        tracks like the request are kept (`_by`): the artist's by its URI, or, for a name Spotify
+        knew no artist by, those whose artist or title is like it. Paging by the number of
         entries Spotify returned, and stops at the deadline.
         """
         picked: list[dict[str, Any]] = []
@@ -925,10 +926,7 @@ class SpotifyOps:
                 break
             for item in page.items:
                 uri, key = _identities(item)
-                by = objs(item.get("artists"))
-                if not item.get("uri") or key in seen:
-                    continue
-                if by_artist and not any(a.get("uri") == by_artist for a in by):
+                if not item.get("uri") or key in seen or not self._by(by_artist, item):
                     continue
                 seen.add(key)
                 if taken.holds(uri) or taken.holds(key):
@@ -938,6 +936,20 @@ class SpotifyOps:
             if len(picked) >= wanted:
                 break
         return picked, skipped
+
+    def _by(self, wanted: str, item: dict[str, Any]) -> bool:
+        """Whether a track is what a request for several songs named.
+
+        By its artist's URI (`spotify:artist:...`); else, for a name Spotify knew no artist by,
+        an artist or a title like that name ("Stay" by anyone), never a song unlike it.
+        """
+        by = objs(item.get("artists"))
+        if wanted.startswith("spotify:artist:"):
+            return any(a.get("uri") == wanted for a in by)
+        loose = self._settings.loose_match
+        title = _base_title(str(item.get("name", "")))
+        names = [str(a.get("name", "")) for a in by]
+        return any(likeness(wanted, name) >= loose for name in [title, *names])
 
     def _single_song(
         self, query: str, artist: str, taken: _Taken
@@ -994,11 +1006,10 @@ class SpotifyOps:
         if count == 1 and not shuffled:
             pool, skipped = self._single_song(query, artist, taken)
         else:
-            search, by_artist = self._artist_search(artist or query)
-            if artist and not by_artist:  # not this artist's songs: none rather than others'
-                return [], [], count
+            named = artist or query  # several songs are an artist's
+            search, by_artist = self._artist_search(named)
             wanted = self._settings.queue_max * 2 if shuffled else count
-            pool, skipped = self._collect(search, wanted, taken, deadline, by_artist)
+            pool, skipped = self._collect(search, wanted, taken, deadline, by_artist or named)
         chosen = self._rng.sample(pool, min(count, len(pool))) if shuffled else pool[:count]
         return chosen, skipped, count
 
@@ -1384,8 +1395,9 @@ class SpotifyOps:
         """Whether the player shows the `kind` at `uri` started, read up to `SKIP_POLLS` times.
 
         A track counts by its URI or the one it was relinked from; a playlist, album or artist
-        by the context playing. A player that cannot be read at all is taken as started: only
-        a state that shows something else says it did not.
+        by the context playing, or by none named (Spotify leaves some contexts out). A player
+        that cannot be read at all is taken as started: only a state that shows something else
+        says it did not.
         """
         read = False
         for _ in range(SKIP_POLLS):
@@ -1398,9 +1410,8 @@ class SpotifyOps:
                 item = obj(state.get("item"))
                 linked = obj(item.get("linked_from")).get("uri")
                 shown: set[object] = {item.get("uri"), linked} if kind == "track" else set()
-                if uri in shown or (
-                    kind != "track" and obj(state.get("context")).get("uri") == uri
-                ):
+                context = obj(state.get("context")).get("uri")
+                if uri in shown or (kind != "track" and context in {uri, None}):
                     return True
             self._sleep(SKIP_SETTLE_S)
         return not read
