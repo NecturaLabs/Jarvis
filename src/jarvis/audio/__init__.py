@@ -5,6 +5,18 @@ through Voxtype's documented `voxtype transcribe FILE` contract (path B in docs/
 Jarvis never touches Voxtype's daemon, config or the owner's recordings.
 """
 
+from jarvis.audio.base import FRAME as FRAME
+from jarvis.audio.base import RATE as RATE
+from jarvis.audio.base import RESAMPLE_BETA as RESAMPLE_BETA
+from jarvis.audio.base import RESAMPLE_BLOCK as RESAMPLE_BLOCK
+from jarvis.audio.base import RESAMPLE_ZERO_CROSSINGS as RESAMPLE_ZERO_CROSSINGS
+from jarvis.audio.base import STOP_WAIT_S as STOP_WAIT_S
+from jarvis.audio.base import AudioError as AudioError
+from jarvis.audio.base import AudioProgramStoppedError as AudioProgramStoppedError
+from jarvis.audio.base import ControlTimeoutError as ControlTimeoutError
+from jarvis.audio.base import quiet_session_options as quiet_session_options
+from jarvis.audio.base import resample_pcm as resample_pcm
+from jarvis.audio.base import to_16k as to_16k
 from jarvis.audio.speaker import AUDIO_PROGRAM_END_S as AUDIO_PROGRAM_END_S
 from jarvis.audio.speaker import AUDIO_PROGRAM_POLL_S as AUDIO_PROGRAM_POLL_S
 from jarvis.audio.speaker import AUDIO_PROGRAM_STDERR_BYTES as AUDIO_PROGRAM_STDERR_BYTES
@@ -20,7 +32,6 @@ from jarvis.audio.speaker import CUE_RATE as CUE_RATE
 from jarvis.audio.speaker import CUES as CUES
 from jarvis.audio.speaker import DEFAULT_CUE_LEVEL as DEFAULT_CUE_LEVEL
 from jarvis.audio.speaker import FILE_ENGINES as FILE_ENGINES
-from jarvis.audio.speaker import FRAME as FRAME
 from jarvis.audio.speaker import GRAPH_IDLE_S as GRAPH_IDLE_S
 from jarvis.audio.speaker import GRAPH_RETRY_S as GRAPH_RETRY_S
 from jarvis.audio.speaker import GUARD_TAIL_S as GUARD_TAIL_S
@@ -38,17 +49,12 @@ from jarvis.audio.speaker import PINNED_PROPERTIES as PINNED_PROPERTIES
 from jarvis.audio.speaker import PLAY_GRACE_S as PLAY_GRACE_S
 from jarvis.audio.speaker import PW_DUMP_MONITOR as PW_DUMP_MONITOR
 from jarvis.audio.speaker import QUIET as QUIET
-from jarvis.audio.speaker import RATE as RATE
 from jarvis.audio.speaker import READER_JOIN_S as READER_JOIN_S
 from jarvis.audio.speaker import REOPEN_FIRST_S as REOPEN_FIRST_S
 from jarvis.audio.speaker import REOPEN_MAX_S as REOPEN_MAX_S
-from jarvis.audio.speaker import RESAMPLE_BETA as RESAMPLE_BETA
-from jarvis.audio.speaker import RESAMPLE_BLOCK as RESAMPLE_BLOCK
-from jarvis.audio.speaker import RESAMPLE_ZERO_CROSSINGS as RESAMPLE_ZERO_CROSSINGS
 from jarvis.audio.speaker import RWF_NOWAIT as RWF_NOWAIT
 from jarvis.audio.speaker import SONG_CHUNK_S as SONG_CHUNK_S
 from jarvis.audio.speaker import SONG_OVERLAP_S as SONG_OVERLAP_S
-from jarvis.audio.speaker import STOP_WAIT_S as STOP_WAIT_S
 from jarvis.audio.speaker import TAIL_KEEP_S as TAIL_KEEP_S
 from jarvis.audio.speaker import VAD_CHUNK as VAD_CHUNK
 from jarvis.audio.speaker import VAD_CONTEXT as VAD_CONTEXT
@@ -60,11 +66,8 @@ from jarvis.audio.speaker import VOXTYPE_STOP_S as VOXTYPE_STOP_S
 from jarvis.audio.speaker import WARM_COOL_S as WARM_COOL_S
 from jarvis.audio.speaker import WRITE_STEP as WRITE_STEP
 from jarvis.audio.speaker import AppAudio as AppAudio
-from jarvis.audio.speaker import AudioError as AudioError
-from jarvis.audio.speaker import AudioProgramStoppedError as AudioProgramStoppedError
 from jarvis.audio.speaker import AudioWorker as AudioWorker
 from jarvis.audio.speaker import AzureWake as AzureWake
-from jarvis.audio.speaker import ControlTimeoutError as ControlTimeoutError
 from jarvis.audio.speaker import Converter as Converter
 from jarvis.audio.speaker import Cue as Cue
 from jarvis.audio.speaker import Detection as Detection
@@ -111,16 +114,13 @@ from jarvis.audio.speaker import push_frame as push_frame
 from jarvis.audio.speaker import pw_dump as pw_dump
 from jarvis.audio.speaker import pw_play_command as pw_play_command
 from jarvis.audio.speaker import pw_record_command as pw_record_command
-from jarvis.audio.speaker import quiet_session_options as quiet_session_options
 from jarvis.audio.speaker import read_into_memory as read_into_memory
 from jarvis.audio.speaker import render_cue as render_cue
-from jarvis.audio.speaker import resample_pcm as resample_pcm
 from jarvis.audio.speaker import run_audio_program as run_audio_program
 from jarvis.audio.speaker import screen_locked as screen_locked
 from jarvis.audio.speaker import source_found as source_found
 from jarvis.audio.speaker import start_audio_worker as start_audio_worker
 from jarvis.audio.speaker import stop_audio_worker as stop_audio_worker
-from jarvis.audio.speaker import to_16k as to_16k
 from jarvis.audio.speaker import transcribe as transcribe
 from jarvis.audio.speaker import trim_silence as trim_silence
 from jarvis.audio.speaker import voice_files as voice_files

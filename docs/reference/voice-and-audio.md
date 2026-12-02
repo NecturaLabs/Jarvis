@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled). Start the Azure helper any way but `azure_wake_command` (no network). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
+### `audio/base.py`
+
+**Owns.** What the audio modules share: `RATE` (16 kHz) and `FRAME` (80 ms), `AudioError` and the errors under it, resampling (`to_16k`, `resample_pcm`) and ONNX Runtime's options for a small streaming model (`quiet_session_options`).
+
+**Must not.** Start a program or open a device.
+
 ### `azure_wake_helper.py`
 
 **Owns.** MIT. A separate program, run with its own Python, that feeds audio from standard input to an Azure custom keyword model and prints `wake`, with 1.5 s of silence put into the engine's stream first and after each keyword ([ADR 0010](../adr/0010-azure-keyword-wake-word.md)).
