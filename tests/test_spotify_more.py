@@ -363,15 +363,21 @@ _SOMEONE_ELSE: dict[str, dict[str, Any]] = {
     "pc_audio_granted": {"foreign": True, "delegated": True},
     "scheduled": {"foreign": False, "scheduled": True},
     "unanswered_note": {"foreign": False, "noted": "timed_out"},
+    "closed_note": {"foreign": False, "noted": "closed"},
+    "near_pc_audio": {"foreign": False, "pc_overlap": True},
 }
 
 
-@pytest.mark.parametrize("words", ["add this to road trip", ""])
-def test_the_owners_own_request_changes_a_playlist(tmp_path: Path, words: str) -> None:
+@pytest.mark.parametrize(
+    ("words", "noted"),
+    [("add this to road trip", ""), ("", ""), ("", "answer")],
+    ids=["spoken", "typed", "picked_answer"],
+)
+def test_the_owners_own_request_changes_a_playlist(tmp_path: Path, words: str, noted: str) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
-    with request_scope(foreign=False, words=words):  # the microphone, or the chat
+    with request_scope(foreign=False, words=words, noted=noted):  # microphone, chat, picked answer
         result, _prepared = _run(library, _ROAD_TRIP)
 
     assert fake.calls("POST", "/playlists/p1/items")

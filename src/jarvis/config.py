@@ -445,8 +445,9 @@ class SpotifyConfig(_Section):
     # Off: Jarvis never changes a playlist (no tool offers it, the login does not ask for it).
     playlist_changes: bool = False
     # With `playlist_changes` on, let a request that is not the owner's own change a playlist too:
-    # one heard in PC audio (granted or not), a scheduled one. Off: only the owner's own request.
-    # It is its own switch: the PC-audio grant neither turns it on nor follows it.
+    # a scheduled one, one PC audio played over, one heard in PC audio under the grant (without
+    # the grant it changes nothing anyway). Off: only the owner's own request. It is its own
+    # switch: the PC-audio grant neither turns it on nor follows it.
     playlist_changes_by_others: bool = False
 
     @model_validator(mode="after")

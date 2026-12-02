@@ -83,8 +83,11 @@ The grant no longer waits for the confirm key, and its time limit (`audio.pc_aud
 The owner decided (#99) that a playlist is changed for the owner's own request, and for anyone else
 only with a separate switch that is off by default and has no link to this grant. With
 `spotify.playlist_changes` on, `spotify_library`'s `add_to_playlist` refuses in code, before Spotify is
-asked anything, any request that is not the owner's own and present: one heard in PC audio with or
-without the grant, a scheduled one, and one begun by the note that a question went unanswered.
-`spotify.playlist_changes_by_others` lifts that refusal. Granting or revoking PC-audio authority
+asked anything, any request that is not the owner's own and present: one heard in PC audio under
+the grant, a microphone request PC audio played over (`Request.pc_overlap`, as the shells refuse
+it), a scheduled one, and one begun by the note that a question went unanswered.
+`spotify.playlist_changes_by_others` lifts that refusal; a request heard in PC audio without the
+grant still changes nothing, as before. A request that read outside text still counts as the
+owner's own, as for the other lasting changes ADR 0041 lists. Granting or revoking PC-audio authority
 never changes it, and it never widens the grant. It is a config key rather than a spoken grant, so
 no voice in the room can turn it on; each start of the voice service records it while it is on.

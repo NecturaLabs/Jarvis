@@ -16,11 +16,11 @@ from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
     Operation,
     OperationError,
-    OperationRefusedError,
     Result,
     UncertainOutcomeError,
     current_request,
 )
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, pick_device
@@ -1296,27 +1296,19 @@ class SpotifyOps:
         """Refuse to change a playlist while `spotify.playlist_changes` is off, or for someone else.
 
         Only the owner's own request, made now, changes a playlist: not one heard in PC audio
-        (with the grant too), a scheduled one, or one begun by a note that a question went
-        unanswered, unless `spotify.playlist_changes_by_others` lets them. A change outside any
-        request is refused.
+        (with the grant too), one PC audio played over, a scheduled one, or one begun by a note
+        that a question went unanswered, unless `spotify.playlist_changes_by_others` lets them. A
+        change outside any request is refused.
 
         Raises:
-            OperationError: playlist changes are switched off.
-            OperationRefusedError: the request is not the owner's own and others may not.
+            OperationError: playlist changes are switched off, or the request is not the owner's
+                own and others may not (an `OperationRefusedError`).
         """
         if not self._settings.playlist_changes:
             raise OperationError(PLAYLIST_CHANGES_OFF)
-        if self._settings.playlist_changes_by_others:
-            return
-        request = current_request()
-        if request is not None and request.owner_asked and not request.scheduled:
-            return
-        because = ""
-        if request is not None and request.foreign:
-            because = wording.HEARD
-        elif request is not None and request.scheduled:
-            because = wording.SCHEDULED
-        raise OperationRefusedError(wording.owner_only("change a playlist", because))
+        if not self._settings.playlist_changes_by_others:
+            # A microphone request PC audio played over may be the speakers' words (#86).
+            refuse_unless_owner(current_request(), "change a playlist", allow_overlap=False)
 
     def _change_library(self, args: dict[str, Any]) -> Result:
         """Make the library change `_prepare_library` bound."""
