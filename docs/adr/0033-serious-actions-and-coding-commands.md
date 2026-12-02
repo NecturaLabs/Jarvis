@@ -222,7 +222,7 @@ command line has no provenance, so the tools' own rule (only the owner's own req
 `--version`, `--help`, `status`, `doctor` and `help`. That covers `memory`, `forget`, `ask`, `acp` and the
 settings (`consent`, `tools`, `pc-audio`), by its name wherever its file is, after a wrapper, in a command
 string and after `uv run` or `python` (there a word may be an argument, so a path counts only in a `bin`
-folder); an argument the shell would expand makes it unreadable, so serious. A serious command is
+folder; the amendment of 2026-12-03 below widens this); an argument the shell would expand makes it unreadable, so serious. A serious command is
 refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
 a script that imports Jarvis, or a copy of the command under another name, is not read.
 
@@ -244,6 +244,22 @@ reading from the earlier one found. A word the shell changes (`$v`, `r?n`) befor
 `pipx`, or anywhere in a `uv` or `pipx` command without one, could be `run`, so the command is not read for
 certain and is serious: `uv pip install $PKG`, `uv add $pkg` and `pipx install *.whl` are asked about,
 the price of not telling such a word from a hidden `run`.
+
+## Amendment (2026-12-03): a Jarvis file outside a `bin` folder is read when one of its commands follows
+
+After a wrapper, or after `uv run` or `python`, a word may be an argument, so the first amendment read a path
+of Jarvis's name only in a `bin` folder: `env tools/jarvis forget --everything` was not serious, to keep
+`timeout 60 ruff check src/jarvis tests` and `ls src/jarvis` (a folder of that name) from being so. Now such a
+path also counts when what follows it is one of Jarvis's own commands (`JARVIS_COMMANDS`, held equal to the
+command line's list by a test), past its own `--agent` flag (and an abbreviation of it) and a `--`. Jarvis's
+command line takes no other option before its command and refuses an unknown command, so a path followed by
+a dash word (`pytest src/jarvis -k memory`), by another program's words (`ruff check src/jarvis tests`) or by
+nothing is no run. The price: a folder of that name followed by a word that is also one of Jarvis's commands
+(`timeout 5 rsync -a src/jarvis setup`) is serious, and so is a lint or test run over a `jarvis` folder
+followed by a folder named like one of Jarvis's commands (`timeout 60 ruff check src/jarvis tools`). That
+costs little since ADR 0041: a serious command is refused only for a request heard in PC audio, one PC audio
+played over and a scheduled one; the owner's own request runs it. A new command of Jarvis's must be added to
+`JARVIS_COMMANDS`; the test fails until it is.
 
 ## Amendment (2026-12-02): with consent bypassed, nothing is asked
 

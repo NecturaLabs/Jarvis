@@ -1447,6 +1447,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
+  correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
+  baseline needs a new run to record that.
+- A shell command that runs a Jarvis file outside a `bin` folder after a wrapper, `uv run` or `python`
+  (`env tools/jarvis forget --everything`) is serious like any run of Jarvis's own command; `timeout 60 ruff
+  check src/jarvis tests` and `ls src/jarvis` are not ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
 - A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`), and neither
   shell (`pc_shell`, `run_command`) runs for a microphone request PC audio played over (#86): the confirm
   key was the only thing in their way, so with ADR 0041 any command that is not serious, copying your

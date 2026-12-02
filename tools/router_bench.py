@@ -58,10 +58,11 @@ from unittest import mock
 
 from first_audio import percentile
 
-from jarvis import app, config, replyguard
+from jarvis import app, config, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.osskills import OsSkill
@@ -993,12 +994,38 @@ def stubbed(
             ran.append(Call(name, dict(args)))
             return run(args)
 
-        # Shell preparation checks provenance and binds a directory. Its runner is stubbed.
-        # Every other preparation is left out with the tool's own state: a case's home holds
-        # no memory to bind a correction to (the agent's own tests pin that binding).
-        prepare = op.prepare if name == "pc_shell" else None
+        # Preparation checks provenance and binds what a call names: the shell's directory, and
+        # the long-term memory a correction or a deletion takes away (`KEPT`, planted in each
+        # case's home). Only the runner is stubbed. Every other preparation is left out with
+        # the tool's own state.
+        prepare = op.prepare if name in {"pc_shell", "memory_save", "memory_forget"} else None
         ops.append(replace(op, run=recorded, prepare=prepare, shortcuts=()))
     return Registry(ops)
+
+
+# Invented long-term memories every case's store holds, so a correction or a deletion of [3] (the
+# one the `memory_search` stub lists) is bound to its text as in Jarvis, and a number it does not
+# hold is refused. Each by its text and topics, kept in this order: the numbers are 1, 2, 3.
+KEPT = (
+    ("The owner's sister Ann lives in Leeds.", ("family",)),
+    ("The owner's gym locker is number twelve.", ("gym",)),
+    ("The owner's bike lock code is kept in the hallway drawer.", ("bike", "lock")),
+)
+
+
+def plant_memories(root: Path) -> None:
+    """Keep `KEPT` in the long-term memory of the home in use, which `isolated(root)` set.
+
+    Raises:
+        RuntimeError: the memory file is not in `root`, so it could be the owner's own.
+    """
+    target = paths.memory_file()
+    if not target.resolve().is_relative_to(root.resolve()):
+        msg = f"refusing to plant invented memories outside the case's folder: {target}"
+        raise RuntimeError(msg)
+    store = MemoryStore(target)
+    for text, topics in KEPT:
+        store.save(text, topics=topics)
 
 
 # Invented earlier sessions every case's index lists (ADR 0037): each by its first request's typed
@@ -1046,6 +1073,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
     channel = variant.channel
     cfg = settings_for(base, variant)
     limits = app.channel_limits(cfg, channel)
+    plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
     windows = WindowOps()
     watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
