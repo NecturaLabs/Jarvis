@@ -6,7 +6,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `chat/app.py`
 
-**Owns.** The Textual window for `jarvis chat`, laid out like Claude Code's: typed requests to the window's own agent, its replies rendered as Markdown while they are written (`Hooks.draft`), steps shown by verbosity, a yes-or-no choice for questions about an action (with the first lines of what a write puts in under it, `Hooks.preview`), the todo panel (`TodoPanel`, Ctrl+T) and the picker for the model's own questions (`AskList`, `_AskView`: it waits behind a yes or no, its answers go to `Questions` and on to the request as `Hooks.notices`, or start one), the text pasted into the input passed on with the request so a long paste can be marked as outside data, Esc to stop a request, a dim row under the transcript that counts the entries that came while the owner read further up (End at the end of a line goes down), words typed meanwhile shown grey until the request takes them, slash commands, the `/config` panel, the toolbar, and pictures attached as `[Image #N]` tags (Ctrl+V, a dropped file, `/image`). Words the voice service hands over (`take_handoff`, from `handoff.py`) join the running request or start one like typed words, marked "spoken"; audit events with `via` `voice` (the voice service's own work) show only with `[channels] shared` on (`Services.show_voice`, ADR 0030), a request heard in PC audio among them, the request marked "PC audio" (in `/export` too).
+**Owns.** `ChatApp`, which stands on a chain of layer classes, each in a module of its own and described below from `chat/base.py` up; `ChatApp` itself keeps the layout, the key bindings, mounting and sending what is typed. Together they are the Textual window for `jarvis chat`, laid out like Claude Code's: typed requests to the window's own agent, its replies rendered as Markdown while they are written (`Hooks.draft`), steps shown by verbosity, a yes-or-no choice for questions about an action (with the first lines of what a write puts in under it, `Hooks.preview`), the todo panel (`TodoPanel`, Ctrl+T) and the picker for the model's own questions (`AskList`, `_AskView`: it waits behind a yes or no, its answers go to `Questions` and on to the request as `Hooks.notices`, or start one), the text pasted into the input passed on with the request so a long paste can be marked as outside data, Esc to stop a request, a dim row under the transcript that counts the entries that came while the owner read further up (End at the end of a line goes down), words typed meanwhile shown grey until the request takes them, slash commands, the `/config` panel, the toolbar, and pictures attached as `[Image #N]` tags (Ctrl+V, a dropped file, `/image`). Words the voice service hands over (`take_handoff`, from `handoff.py`) join the running request or start one like typed words, marked "spoken"; audit events with `via` `voice` (the voice service's own work) show only with `[channels] shared` on (`Services.show_voice`, ADR 0030), a request heard in PC audio among them, the request marked "PC audio" (in `/export` too).
 
 **Must not.** Trust log text; it shows it as plain characters (a reply's Markdown draws nothing on the terminal).
 
@@ -21,6 +21,54 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** The chat's own `/config` rows, `SETTINGS` (key, label, values, whether a change takes effect now, what it does), `SECTIONS` (the headings Jarvis's shared settings go under), and the two keys the window treats apart: `BYPASS_CONSENT`, the shared setting the chat's own agent takes too, and `SHARED_ROW`, the start of a shared setting's row id.
 
 **Must not.** Save or apply anything; `ChatApp` does.
+
+### `chat/base.py`
+
+**Owns.** `ChatBase`, the bottom of `ChatApp`'s chain of layers (each in its own module, each subclassing the one below: base, feed, status, configure, asking, requests, prompt, slash): the window's state, set in `__init__`, and what every layer draws with: the transcript (`Transcript`, entries kept to `MAX_ENTRIES`, following the end, the row that counts entries below), notes, the footer, the toolbar and working line, and handing work to and from worker threads.
+
+**Must not.** Call into a layer above it; a layer calls only itself and those below.
+
+### `chat/feed.py`
+
+**Owns.** `ChatFeed`: the audit log read every `POLL_S` (events of other Jarvis processes, chained steps, pictures Jarvis showed) and the remembered turns the window opens on, with the owner's words and Jarvis's notes told apart.
+
+**Must not.** Show the voice service's own work unless `Services.show_voice` is on.
+
+### `chat/status.py`
+
+**Owns.** `ChatStatus`: what the footer and toolbar read off the window's thread (the voice service's and model's state, the mode, the model, its effort, coding mode's project, the PC's load), and the voice service's announcements shown as dim lines.
+
+**Must not.** Read anything on the window's thread.
+
+### `chat/configure.py`
+
+**Owns.** `ChatConfigure`: opening, filling and closing `/config` (the chat's own settings, Jarvis's shared ones and the tools), stepping and editing a setting, and saving the chat's settings; Jarvis's changed settings are applied once, when the panel closes.
+
+**Must not.** Save Jarvis's own settings itself; `Services.set_shared` does.
+
+### `chat/asking.py`
+
+**Owns.** `ChatAsking`: the yes-or-no before an action (`ActionQuestion`) and the picker for the model's own questions (`AskList`, answers to `Questions`); a yes or a pick sooner than `ARM_S` after the question appears was meant for something else and is not taken.
+
+**Must not.** Count anything but a chosen yes as a yes.
+
+### `chat/requests.py`
+
+**Owns.** `ChatRequests`: one request at a time on a worker (`Work`), its draft and steps as they come, the reply and its timing, words typed or spoken meanwhile (steering or the queue, `chat.while_working`), words handed over by the voice service (`take_handoff`) and notes that start a request.
+
+**Must not.** Run two requests at once.
+
+### `chat/prompt.py`
+
+**Owns.** `ChatPrompt`: what is typed before it is sent: pictures attached by Ctrl+V, a dropped file or `/image` (`[Image #N]` tags), pasted text, the command menu while a `/` command is typed, and the input history on ↑ and ↓.
+
+**Must not.** Read the clipboard without a key press.
+
+### `chat/slash.py`
+
+**Owns.** `ChatSlash`: running the slash commands that `chat/commands.py` names, from `/help` to `/export`; `/config` opens the panel of the configure layer and `/image` attaches through the prompt layer.
+
+**Must not.** Delete anything but what `/forget` names.
 
 ### `chat/commands.py`
 

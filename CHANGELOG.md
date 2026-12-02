@@ -1395,7 +1395,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A log line from the command line's or the audio code names the module that wrote it (`jarvis.cli.run`,
   `jarvis.audio.wake` and so on, shown by `jarvis logs` as `[cli.run]`, `[audio.wake]`) instead of
   `jarvis.cli` or `jarvis.audio`: each is now a package of small modules (#95). `jarvis.cli` and
-  `jarvis.audio` stay the import paths.
+  `jarvis.audio` stay the import paths. The chat window's log lines about the footer's readings, the
+  announcements and attached pictures likewise name `jarvis.chat.status` and `jarvis.chat.prompt` instead of
+  `jarvis.chat.app`: `ChatApp` now stands on a chain of layer classes, one module each (#95).
 
 ### Fixed
 
