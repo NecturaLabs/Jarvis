@@ -60,3 +60,63 @@ jobs:
               || { echo "::endgroup::"; echo "Round ${round} failed; seed ${seed}"; exit 1; }
             echo "::endgroup::"
           done
+
+  # Tests that once failed in CI with no related change (#101). Each runs 200 times in its own pytest
+  # process, and every run is kept: the step fails at the end with the count, never at the first failure.
+  flaky:
+    name: Once-flaky tests, 200 runs each
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      UV_PYTHON_PREFERENCE: managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          tools=$RUNNER_TEMP/ci-tools
+          mkdir -p "$tools/bin"
+          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
+          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/"
+          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Sync the locked environment
+        run: uv sync --locked
+
+      - name: Run each test 200 times
+        run: |
+          set -uo pipefail
+          tests=(
+            "tests/test_chat.py::test_the_transcript_stays_at_its_newest_line_when_the_menu_opens"
+            "tests/test_wake_clips.py::test_follow_up_window_audio_is_not_kept_with_a_later_wake"
+            "tests/test_wake_clips.py::test_a_request_that_failed_is_cut_off"
+          )
+          failed=0
+          for test in "${tests[@]}"; do
+            fails=0
+            for run in $(seq 200); do
+              if ! out=$(uv run --no-sync pytest -q -m "not local" -p no:cacheprovider "$test" 2>&1); then
+                fails=$((fails + 1))
+                echo "::group::${test} failed on run ${run}"
+                echo "$out" | tail -40
+                echo "::endgroup::"
+              elif ! grep -q " passed" <<< "$out"; then
+                fails=$((fails + 1))
+                echo "${test}: run ${run} collected no test"
+              fi
+            done
+            echo "${test}: ${fails} of 200 failed"
+            failed=$((failed + fails))
+          done
+          [ "$failed" -eq 0 ]
+
