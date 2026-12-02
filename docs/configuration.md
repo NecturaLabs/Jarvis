@@ -736,7 +736,12 @@ of your home; the network on, but TCP connects only to ports 53, 80 and 443, so 
 TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging port, the
 model server) or to other ports on your network (UDP is not fenced); an environment of its own with `CI=1`, so tools run headless and ask
 nothing; commits made in the persona's name. When it ends or runs out of time, everything it
-started is killed, so a server it starts does not stay up (`browser_preview` shows a page).
+started is killed. With `background` a command keeps running instead, for a dev server you try while Jarvis
+works: it gets a free port in `$PORT` (and `127.0.0.1` in `$HOST`), and Jarvis gives you its link. It must listen
+on this PC only: a watcher checks its listening sockets every 2 seconds and ends it at once if one listens on any
+other address. Jarvis records each one by its systemd scope and process id, and ends exactly that scope when it is
+stopped (`stop_command`), when it runs past `background_max_s`, when the conversation is cleared or forgotten,
+when Jarvis leaves coding mode, and with the chat window.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
@@ -745,6 +750,8 @@ started is killed, so a server it starts does not stay up (`browser_preview` sho
 | `memory_max_mib` | `4096` | 256 to 65536 | Memory one command may use, with no swap. |
 | `cpu_percent` | `400` | 10 to 6400 | CPU one command may use, in percent of one core. |
 | `tasks_max` | `1024` | 16 to 8192 | Processes and threads one command may have. |
+| `background_max_s` | `14400` | 60 to 86400 | Seconds a command kept running in the background (a dev server) may run before it is ended. |
+| `max_background` | `3` | 0 to 10 | Commands that may run in the background at once; `0` offers no background commands and no `stop_command`. |
 | `tool_paths` | `~/.bun/bin` and mise's bun and node installs | up to 16 folders | Tool folders bound read-only and put on `PATH`; one that does not exist is left out. |
 
 **Coding mode with the whole PC.** Coding mode is meant for when nothing else needs the PC: no game, no other

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`run_command`: a sandboxed shell in one project folder, for coding work (ADR 0033)."""
 
+import io
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ from jarvis.operations import (
     Result,
     request_scope,
 )
+from jarvis.pc.background import Background, Process
 from jarvis.pc.coding_shell import (
     FENCE,
     FENCED,
@@ -275,7 +277,7 @@ def test_real_the_sandbox_writes_only_the_project_and_sees_no_home(tmp_path: Pat
 
 
 def test_the_description_names_no_package_manager(home: Path) -> None:
-    (op,) = _shell(home, FakeRunner()).operations()
+    op = _shell(home, FakeRunner()).operations()[0]
 
     assert "bun" not in op.description
     assert "npm" not in op.description
@@ -284,7 +286,7 @@ def test_the_description_names_no_package_manager(home: Path) -> None:
 def test_the_question_shows_the_command_as_written_and_names_the_folder(home: Path) -> None:
     # The owner (2026-12-02): the chat showed "sed space dash i ...". run_command is offered only
     # where questions are read (the chat, a coding app), so the command is shown as written.
-    (op,) = _shell(home, FakeRunner()).operations()
+    op = _shell(home, FakeRunner()).operations()[0]
     command = "sed -i 's/^export //' js/game.js && grep -n '^const' js/game.js"
 
     said = op.spoken_summary({"command": command, "folder": str(home / "Projects" / "game")})
@@ -295,7 +297,7 @@ def test_the_question_shows_the_command_as_written_and_names_the_folder(home: Pa
 def test_a_command_for_a_request_that_is_not_the_owners_is_refused_in_the_one_shape(
     home: Path,
 ) -> None:
-    (op,) = _shell(home, FakeRunner()).operations()
+    op = _shell(home, FakeRunner()).operations()[0]
     assert op.prepare is not None
 
     with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="heard in PC"):
@@ -305,7 +307,7 @@ def test_a_command_for_a_request_that_is_not_the_owners_is_refused_in_the_one_sh
 def test_a_folder_that_is_not_allowed_keeps_the_file_data_origin_of_its_words(
     home: Path,
 ) -> None:
-    (op,) = _shell(home, FakeRunner()).operations()
+    op = _shell(home, FakeRunner()).operations()[0]
     assert op.prepare is not None
 
     with request_scope(foreign=False), pytest.raises(OperationError) as caught:
@@ -411,3 +413,158 @@ def test_text_from_off_the_pc_makes_a_command_serious_beside_the_owners_own(
         request.saw(Origin.FILE.value)
         request.saw(origin)
         assert op.serious({"command": "bun test"}) == OUTSIDE_TEXT
+
+
+class FakeProcess:
+    """A started background command: it runs until killed, printing one line."""
+
+    pid = 4242
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.returncode: int | None = None
+        self.stdout = io.BytesIO(b"listening\n")
+        self.killed = False
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self) -> int:
+        return self.returncode or 0
+
+
+@dataclass
+class FakeScopes:
+    """The user manager as the background commands see it."""
+
+    listening: set[tuple[str, int]] = field(default_factory=lambda: {("127.0.0.1", 5173)})
+    ended: list[str] = field(default_factory=list[str])
+
+    def end(self, unit: str) -> bool:
+        self.ended.append(unit)
+        return True
+
+    def listeners(self, _unit: str) -> set[tuple[str, int]]:
+        return set(self.listening)
+
+
+def _background_shell(
+    home: Path, scopes: FakeScopes, **config: object
+) -> tuple[CodingShell, list[list[str]]]:
+    files = FilesConfig(read_roots=[str(home)], write_roots=[str(home / "Projects")])
+    settings = CodingShellConfig.model_validate(
+        {"tool_paths": [str(home / "tools" / "bun")]} | config
+    )
+    bwrap = home / "bwrap"
+    bwrap.write_text("", encoding="utf-8")
+    started: list[list[str]] = []
+
+    def start(argv: list[str]) -> Process:
+        started.append(argv)
+        return FakeProcess()
+
+    shell = CodingShell(
+        settings,
+        Boundary.of(files, home, workspace=False),
+        max_chars=4000,
+        bwrap=str(bwrap),
+        background=Background(scopes.end, scopes.listeners),
+        starter=start,
+    )
+    return shell, started
+
+
+def _start_background(shell: CodingShell, home: Path) -> Result:
+    op = shell.operations()[0]
+    with request_scope(foreign=False, words="serve it"):
+        assert op.prepare is not None
+        bound = op.prepare(
+            {
+                "command": "bun run dev",
+                "folder": str(home / "Projects" / "game"),
+                "background": True,
+            }
+        )
+        return op.run(bound)
+
+
+def test_a_background_command_keeps_running_and_gives_the_owner_its_link(home: Path) -> None:
+    # The owner (2026-12-02): Jarvis runs its own dev server while it works and links it.
+    scopes = FakeScopes()
+    shell, started = _background_shell(home, scopes)
+
+    result = _start_background(shell, home)
+
+    assert result.ok
+    assert "http://127.0.0.1:5173/" in result.text
+    (job,) = shell.background.running()
+    assert job.id in result.text
+    assert job.unit in result.text
+    assert str(job.pid) in result.text
+    (argv,) = started
+    assert f"PORT={job.port}" not in argv  # given by --setenv, never through the shell
+    assert argv[argv.index("PORT") + 1] == str(job.port)
+    assert argv[argv.index("HOST") + 1] == "127.0.0.1"
+    assert "RuntimeMaxSec=14400" in argv
+    assert scopes.ended == []
+
+
+def test_a_background_command_listening_beyond_the_pc_is_ended_by_its_scope(home: Path) -> None:
+    wide = ("0.0.0.0", 5173)  # ruff: ignore[hardcoded-bind-all-interfaces] - what a server must not do
+    scopes = FakeScopes(listening={wide})
+    shell, _ = _background_shell(home, scopes)
+
+    result = _start_background(shell, home)
+
+    assert not result.ok
+    assert "listened beyond this PC" in result.text
+    assert len(scopes.ended) == 1
+    assert scopes.ended[0].startswith("jarvis-coding-")
+    assert shell.background.running() == []
+
+
+def test_stop_command_ends_a_background_command_by_its_id_and_nothing_else(home: Path) -> None:
+    scopes = FakeScopes()
+    shell, _ = _background_shell(home, scopes)
+    _start_background(shell, home)
+    (job,) = shell.background.running()
+    stop = shell.operations()[1]
+    assert stop.name == "stop_command"
+
+    assert not stop.run({"id": "nope"}).ok
+    assert scopes.ended == []
+    assert stop.run({"id": job.id}).ok
+
+    assert scopes.ended == [job.unit]
+    assert shell.background.running() == []
+
+
+def test_clearing_the_conversation_or_leaving_coding_mode_ends_background_commands(
+    home: Path,
+) -> None:
+    scopes = FakeScopes()
+    shell, _ = _background_shell(home, scopes)
+    _start_background(shell, home)
+    _start_background(shell, home)
+    assert len(shell.background.running()) == 2
+
+    shell.reset()
+
+    assert len(scopes.ended) == 2
+    assert shell.background.running() == []
+
+
+def test_no_more_background_commands_start_than_the_setting_allows(home: Path) -> None:
+    scopes = FakeScopes()
+    shell, started = _background_shell(home, scopes, max_background=1)
+    _start_background(shell, home)
+
+    refused = _start_background(shell, home)
+
+    assert not refused.ok
+    assert "stop_command" in refused.text
+    assert len(started) == 1

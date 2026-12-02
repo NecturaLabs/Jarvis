@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In coding mode `run_command` can keep a command running in the background, such as a dev server started
+  with bun: it gets a free port, Jarvis gives you its link while it works, and it is ended by its own systemd
+  scope when stopped (`stop_command`), after `[coding.shell] background_max_s`, when the conversation is cleared
+  or coding mode ends. One that listens beyond this PC is ended at once.
 - Your own details are settings: `[owner]` holds your name, pronouns, birthday and a line about you, empty
   by default and kept only in your config file. Tell Jarvis in any words and `set_owner_details` saves them
   there; the ones set are read into every request. Only your own request can change them, and after outside

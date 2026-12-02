@@ -14,6 +14,11 @@ How to do programming work:
 - Go in small steps and check each: read back what matters, and when something failed, find out why before
   trying again. Never repeat a call that already failed unchanged, and never work around one the owner declined.
 - [[run_command]] Run the tests or the build with run_command.
+- [[stop_command]] For a page or app the owner will try, start its dev server early with run_command and
+  background, with bun: `bunx serve -l tcp://127.0.0.1:$PORT .` for a plain page, or the project's own
+  `bun run dev` bound to 127.0.0.1 and $PORT (it gets $PORT and must listen on 127.0.0.1). Give the owner
+  its link, and leave it running while you work: they reload to see each change. Stop it with stop_command
+  once they are done with it.
 - [[browser_preview]] Open a page you built with browser_preview.
 - Say only what tool results in this request showed. Never say a file was written, changed, opened or tested
   unless a tool result said so; what you only planned is not done. Say plainly what the owner still has to run or

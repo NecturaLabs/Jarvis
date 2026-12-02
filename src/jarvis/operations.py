@@ -584,12 +584,20 @@ class Registry:
     """The operations offered to the model; anything else is refused."""
 
     def __init__(
-        self, ops: Iterable[Operation], *, resets: Iterable[Callable[[], None]] = ()
+        self,
+        ops: Iterable[Operation],
+        *,
+        resets: Iterable[Callable[[], None]] = (),
+        leaves: Iterable[Callable[[], None]] = (),
     ) -> None:
-        """Index the operations by name; `resets` clear what they remember of a conversation."""
+        """Index the operations by name; `resets` clear what they remember of a conversation.
+
+        `leaves` end what they keep running once Jarvis leaves the mode they belong to.
+        """
         super().__init__()
         self._ops = {op.name: op for op in ops}
         self._resets = tuple(resets)
+        self._leaves = tuple(leaves)
         self._by_group: dict[str, list[Operation]] = {}
         for op in self._ops.values():
             if (group := group_name(op.name)) is not None:
@@ -600,6 +608,11 @@ class Registry:
         for reset in self._resets:
             reset()
 
+    def leave(self) -> None:
+        """End what the operations keep running: Jarvis left their mode (a dev server)."""
+        for leave in self._leaves:
+            leave()
+
     def get(self, name: str) -> Operation | None:
         """Return the operation or None."""
         return self._ops.get(name)
@@ -608,7 +621,7 @@ class Registry:
         """Return the same registry without the named operations, which are then not offered."""
         dropped = set(names)
         kept = [op for name, op in self._ops.items() if name not in dropped]
-        return Registry(kept, resets=self._resets)
+        return Registry(kept, resets=self._resets, leaves=self._leaves)
 
     def tool_schemas(
         self, loaded: Collection[str] | None = None, *, every: bool = False

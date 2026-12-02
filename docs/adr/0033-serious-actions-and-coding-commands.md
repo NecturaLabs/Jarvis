@@ -200,3 +200,14 @@ that read the PC's own text and then text from off it is remembered by the secon
 of a file or a program's output written to steer the model (a cloned repository's README, a dependency's
 install output), which may now get a command run unasked; the serious list still asks for the commands that
 do the most harm.
+
+## Amendment (2026-12-02): commands kept running in the background
+
+The owner asked, on 2026-12-02, for Jarvis to run a project's own dev server for the whole of the work and link
+it, and to stop exactly what it started when done. `run_command` takes `background`: the command runs in the same
+sandbox and limits, for up to `background_max_s`, with a free port in `$PORT`. It is recorded by its systemd scope
+and process id and ended only by that scope (`stop_command`, a cleared conversation, leaving coding mode, or the
+chat window closing, as its sandbox dies with its parent). Binding was never fenced; a watcher now ends a
+background command whose scope listens on any address but 127.0.0.1 or ::1, so a server is not reachable from the
+network. A background command is weighed like any other: `confirm`, and serious by the same rules.
+

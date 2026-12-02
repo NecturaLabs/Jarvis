@@ -210,6 +210,7 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/shell.py` | `pc_shell`, `strong`, in a limited user scope. | Run a serious command without the key. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
+| `pc/background.py` | Commands `run_command` keeps running (a dev server): each recorded by its scope and process id, ended by that scope, and ended at once if it listens beyond this PC. | Stop anything but its own scope; leave a server reachable from the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or without a yes. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |

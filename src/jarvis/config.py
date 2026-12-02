@@ -1155,6 +1155,10 @@ class CodingShellConfig(_Section):
     memory_max_mib: int = Field(default=4096, ge=256, le=65536)
     cpu_percent: int = Field(default=400, ge=10, le=6400)
     tasks_max: int = Field(default=1024, ge=16, le=8192)
+    # A command kept running in the background (a dev server) runs at most this long, and at most
+    # `max_background` of them at once.
+    background_max_s: float = Field(default=14400.0, ge=60, le=86400)
+    max_background: int = Field(default=3, ge=0, le=10)
     tool_paths: Annotated[
         list[Annotated[str, StringConstraints(max_length=400)]], Field(max_length=16)
     ] = Field(

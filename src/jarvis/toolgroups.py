@@ -136,12 +136,15 @@ GROUPS = (
     ToolGroup(
         "system",
         "The PC itself",
-        ("pc_stats", "pc_shell", "pc_power", "run_command"),
+        ("pc_stats", "pc_shell", "pc_power", "run_command", "stop_command"),
         (
             ("its load, temperatures, memory, disks and specs", ("pc_stats",)),
             ("power (suspend, restart, shut down, log out)", ("pc_power",)),
             ("a shell command where the owner allows it", ("pc_shell",)),
-            ("commands in a project folder (git, tests, builds)", ("run_command",)),
+            (
+                "commands in a project folder (git, tests, builds, a dev server kept running)",
+                ("run_command", "stop_command"),
+            ),
         ),
     ),
     ToolGroup(

@@ -38,6 +38,8 @@ from jarvis.pc.serious import serious_command
 from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
+    import subprocess
+
     from jarvis.config import ShellConfig
 
 log = logging.getLogger(__name__)
@@ -148,6 +150,53 @@ def _drain(stream: IO[bytes] | None, kept: bytearray, keep: int) -> None:
         room = keep - len(kept)
         if room > 0:
             kept.extend(chunk[:room])
+
+
+def start_in_scope(argv: list[str]) -> subprocess.Popen[bytes]:
+    """Start a background command's scope, its output and errors together on one pipe.
+
+    The caller keeps it and ends its scope (`end_scope`); nothing here waits for it.
+    """
+    import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
+
+    return subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=launcher_environment(),
+        bufsize=0,
+    )
+
+
+def scope_pids(unit: str) -> list[str]:
+    """Return the process ids in the user scope `unit`, from its control group; [] if none."""
+    import subprocess  # ruff: ignore[import-outside-top-level] - only a background command needs it
+
+    try:
+        shown = subprocess.run(
+            [SYSTEMCTL, "--user", "show", "--property=ControlGroup", "--value", f"{unit}.scope"],
+            capture_output=True,
+            text=True,
+            timeout=STOP_WAIT_S,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            env=launcher_environment(),
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return []
+    group = shown.stdout.strip()
+    if not group:
+        return []
+    try:
+        return Path(f"/sys/fs/cgroup{group}/cgroup.procs").read_text(encoding="ascii").split()
+    except OSError:
+        return []
+
+
+def end_scope(unit: str) -> bool:
+    """Kill scope `unit` and wait until it is gone (`_end_scope`); True once it is."""
+    return _end_scope(unit)
 
 
 def _end_scope(unit: str) -> bool:

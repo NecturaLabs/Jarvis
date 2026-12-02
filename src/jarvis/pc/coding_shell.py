@@ -50,6 +50,7 @@ from jarvis.operations import (
     current_request,
     cut_inert,
 )
+from jarvis.pc.background import Background, Process, free_port
 from jarvis.pc.files import FileRefusalError
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.pc.serious import serious_command
@@ -60,11 +61,15 @@ from jarvis.pc.shell import (
     SETPRIV,
     SYSTEMD_RUN,
     Runner,
+    end_scope,
     run_in_scope,
+    start_in_scope,
 )
 from jarvis.policy import ON_THE_PC, OpClass, Origin
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.config import CodingShellConfig
     from jarvis.pc.files import Boundary
 
@@ -132,6 +137,8 @@ class CodingShell:
         author: str = "Jarvis",
         runner: Runner = run_in_scope,
         bwrap: str = BWRAP,
+        background: Background | None = None,
+        starter: Callable[[list[str]], Process] | None = None,
     ) -> None:
         """Run commands as `config` limits them, within `boundary`, keeping `max_chars` of output.
 
@@ -144,6 +151,8 @@ class CodingShell:
         self._author = author
         self._runner = runner
         self._bwrap = bwrap
+        self.background = background or Background(end_scope)
+        self._starter = starter or start_in_scope
 
     def tools(self) -> list[Path]:
         """Return the tool folders that exist, as named, for the sandbox's `PATH`."""
@@ -187,15 +196,23 @@ class CodingShell:
             return False
         return path in self._boundary.write_roots
 
-    def command_line(self, command: str, folder: Path, unit: str) -> list[str]:
-        """Return the argument list that runs `command` in `folder`'s sandbox, in scope `unit`."""
+    def command_line(
+        self, command: str, folder: Path, unit: str, *, port: int | None = None
+    ) -> list[str]:
+        """Return the argument list that runs `command` in `folder`'s sandbox, in scope `unit`.
+
+        With `port` it is a background command: it may run `background_max_s`, and `$PORT` and
+        `$HOST` tell it where to listen.
+        """
         cfg = self._config
         limits = {
             "MemoryMax": f"{cfg.memory_max_mib}M",
             "MemorySwapMax": "0",
             "CPUQuota": f"{cfg.cpu_percent}%",
             "TasksMax": str(cfg.tasks_max),
-            "RuntimeMaxSec": str(math.ceil(cfg.timeout_s)),
+            "RuntimeMaxSec": str(
+                math.ceil(cfg.timeout_s if port is None else cfg.background_max_s)
+            ),
         }
         tools = self.tools()
         mounts = [
@@ -226,6 +243,7 @@ class CodingShell:
             "GIT_AUTHOR_EMAIL": GIT_EMAIL,
             "GIT_COMMITTER_NAME": self._author,
             "GIT_COMMITTER_EMAIL": GIT_EMAIL,
+            **({"PORT": str(port), "HOST": "127.0.0.1"} if port is not None else {}),
         }
         return [
             SYSTEMD_RUN,
@@ -307,6 +325,8 @@ class CodingShell:
             raise OperationError(msg)
         command = str(args["command"])
         unit = f"jarvis-coding-{secrets.token_hex(6)}"
+        if args.get("background"):
+            return self._start_background(command, folder, unit)
         try:
             argv = self.command_line(command, folder, unit)
             ran = self._runner(argv, unit, self._config.timeout_s, self._max_chars * 4)
@@ -352,19 +372,89 @@ class CodingShell:
         head = wording.line(wording.FAILED, why)
         return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
 
+    def _start_background(self, command: str, folder: Path, unit: str) -> Result:
+        """Start `command` to keep running (a dev server); say where it listens and its id.
+
+        Raises:
+            OperationError: the command could not be started.
+        """
+        running = self.background.running()
+        if len(running) >= self._config.max_background:
+            listed = ", ".join(f"{job.id} ({job.command[:40]})" for job in running)
+            return Result(
+                wording.line(
+                    wording.NOT_RUN,
+                    f"{len(running)} background commands already run: {listed}",
+                    "Stop one with stop_command first.",
+                ),
+                ok=False,
+            )
+        port = free_port()
+        try:
+            process = self._starter(self.command_line(command, folder, unit, port=port))
+        except OSError as exc:
+            log.warning("the background command could not be started: %s", exc)
+            msg = "the command could not be started."
+            raise OperationError(msg) from exc
+        job = self.background.start(process, unit, command, folder, port)
+        self.background.settle(job)
+        output = cut_inert(self.background.output(job), self._max_chars // 2)
+        if job.ended:
+            head = wording.line(wording.FAILED, f"the background command stopped: {job.ended}")
+            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
+        ports = self.background.ports(job)
+        where = (
+            ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
+            if ports
+            else f"nothing yet (it was given port {job.port} in $PORT)"
+        )
+        return Result(
+            f"Started in the background as {job.id} (scope {job.unit}, process {job.pid}); it "
+            f"listens on {where}. It keeps running while you work, at most "
+            f"{self._config.background_max_s / 3600:g} hours, until stop_command {job.id}, the "
+            "conversation is cleared or coding mode ends. Give the owner the link to try it.\n"
+            f"{output}",
+            Origin.SHELL,
+            acted=True,
+        )
+
+    def stop(self, args: dict[str, Any]) -> Result:
+        """Stop one background command by its id."""
+        job = self.background.stop(str(args["id"]), "the owner's work no longer needs it")
+        if job is None:
+            running = ", ".join(job.id for job in self.background.running()) or "none"
+            return Result(
+                wording.line(
+                    wording.NOT_RUN, f"no background command {args['id']} runs (running: {running})"
+                ),
+                ok=False,
+            )
+        return Result(f"Stopped background command {job.id} ({job.command[:60]}).", acted=True)
+
+    def reset(self) -> None:
+        """End every background command: the conversation they served is gone."""
+        self.background.stop_all("the conversation was cleared")
+
     def operations(self) -> list[Operation]:
         """Return `run_command` when `[coding.shell] enabled` is set and bwrap is there."""
         if not self._config.enabled or not Path(self._bwrap).is_file():
             return []
+        keeps = self._config.max_background > 0
         return [
             Operation(
                 "run_command",
                 "Run a shell command in a project folder, as a developer would at a terminal: "
                 "git, tests, linters, a build. It runs headless in a sandbox that can write "
                 "only that folder and reaches the network; everything it starts is stopped when "
-                f"it ends, after at most {self._config.timeout_s:g} seconds, so never start a "
-                "server to keep (use browser_preview to see a page). Serious commands (deleting "
-                "folders, git push, sudo) wait for the owner's yes.",
+                f"it ends, after at most {self._config.timeout_s:g} seconds."
+                + (
+                    " With background, it keeps running instead (a dev server for the owner to "
+                    "try): it gets a free port in $PORT, must listen on 127.0.0.1, and its id "
+                    "stops it (stop_command)."
+                    if keeps
+                    else ""
+                )
+                + " Serious commands (deleting folders, git push, sudo) wait for the owner's yes.",
                 {
                     "type": "object",
                     "properties": {
@@ -375,6 +465,16 @@ class CodingShell:
                             "maxLength": 4096,
                             "description": "The project folder to run it in.",
                         },
+                        **(
+                            {
+                                "background": {
+                                    "type": "boolean",
+                                    "description": "Keep it running (a dev server).",
+                                }
+                            }
+                            if keeps
+                            else {}
+                        ),
                     },
                     "required": ["command", "folder"],
                     "additionalProperties": False,
@@ -386,6 +486,29 @@ class CodingShell:
                 prepare=self._prepare,
                 serious=self.serious,
                 audit_text=False,
+            ),
+            *(
+                [
+                    Operation(
+                        "stop_command",
+                        "Stop a command run_command keeps running in the background, by its id, "
+                        "once the owner no longer needs it.",
+                        {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1, "maxLength": 20}
+                            },
+                            "required": ["id"],
+                            "additionalProperties": False,
+                        },
+                        self.stop,
+                        default_class=OpClass.SAFE,
+                        side_effect=True,
+                        spoken_summary=lambda a: f"stop background command {a.get('id', '')}",
+                    )
+                ]
+                if keeps
+                else []
             ),
         ]
 

@@ -1020,7 +1020,7 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
-def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offers; `coding` and `listening` are keyword-only
+def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
     limits: Limits,
@@ -1081,6 +1081,16 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
     if channel != "voice":
         voice_control = None
     speech_voice = None if voice_control is None else voice_control.setting
+    shell = (
+        CodingShell(
+            config.coding.shell,
+            files_boundary(config),
+            max_chars=limits.tool_text_chars,
+            author=config.persona.name,
+        )
+        if coding and channel == "chat"
+        else None
+    )
     ops = [
         *spotify,
         *online.operations(),
@@ -1151,16 +1161,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             if channel == "voice"
             else []
         ),
-        *(
-            CodingShell(
-                config.coding.shell,
-                files_boundary(config),
-                max_chars=limits.tool_text_chars,
-                author=config.persona.name,
-            ).operations()
-            if coding and channel == "chat"
-            else []
-        ),
+        *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
         *([switch_operation(config, coding=coding)] if switches_itself(config, channel) else []),
         no_action_operation(
@@ -1183,7 +1184,9 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             *((browsing.reset,) if browsing is not None else ()),
             *((todos.clear,) if todos is not None else ()),
             *((questions.reset,) if questions is not None else ()),
+            *((shell.reset,) if shell is not None else ()),
         ),
+        leaves=(shell.reset,) if shell is not None else (),
     )
 
 
@@ -1212,7 +1215,7 @@ SETTING_ONLY = frozenset(
     }
 )
 # ... and only in coding mode (`run_command`, which also needs `bwrap`).
-CODING_ONLY = frozenset({"run_command"})
+CODING_ONLY = frozenset({"run_command", "stop_command"})
 # Each way a channel's tools are offered: the voice, the chat, and the chat in coding mode.
 CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
     ("voice", False),

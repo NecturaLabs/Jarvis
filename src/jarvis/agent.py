@@ -1919,6 +1919,7 @@ class Agent:
             return
         setup = self._modes.setup(mode)
         self._mode = mode
+        self._registry.leave()  # what the mode left kept running (a dev server) ends with it
         self._registry = setup.registry
         self._system = setup.system_prompt
         self._limits = setup.limits
