@@ -28,6 +28,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Call into a layer above it; a layer calls only itself and those below.
 
+### `chat/feed.py`
+
+**Owns.** `ChatFeed`: the audit log read every `POLL_S` (events of other Jarvis processes, chained steps, pictures Jarvis showed) and the remembered turns the window opens on, with the owner's words and Jarvis's notes told apart.
+
+**Must not.** Show the voice service's own work unless `Services.show_voice` is on.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
