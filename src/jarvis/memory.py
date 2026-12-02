@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 _ORIGIN_NAME = re.compile(r"[a-z_]{1,32}")  # what Origin values look like
+ERA = re.compile(r"[0-9a-f]{16}")  # what `Conversation.era` looks like in a saved file
 
 CHARS_PER_TOKEN = 3.0  # Qwen's tokenizer averages about 3.5 to 4 characters of English a token
 MESSAGE_OVERHEAD = 8  # the chat template's role markers around each message
@@ -231,6 +232,9 @@ class Conversation:
     views: dict[str, View] = field(default_factory=dict[str, View])  # each channel's own summary
     budgets: dict[str, int] = field(default_factory=dict[str, int])  # each channel's own budget
     session: str = ""  # the session's transcript id (ADR 0036); a new one after it is forgotten
+    # Which conversation the shared file holds: new each time one side forgets it or resumes an
+    # older one (`Session.replace`), so the other side knows its own was replaced, not added to.
+    era: str = ""
 
     def expire(self, now: float) -> bool:
         """Forget everything after a long silence; return whether something was forgotten."""
@@ -256,7 +260,7 @@ class Conversation:
         self.last, self.saved_at = other.last, other.saved_at
         self.revision, self.reader = other.revision, other.reader
         self.views, self.budgets = dict(other.views), dict(other.budgets)
-        self.session = other.session
+        self.session, self.era = other.session, other.era
 
     def add(self, turn: Turn) -> None:
         """Remember one finished turn."""
@@ -418,6 +422,7 @@ class Conversation:
             "views": {name: asdict(view) for name, view in self.views.items()},
             "budgets": self.budgets,
             "session": self.session,
+            "era": self.era,
         }
         conversation_file(path).write(data, ensure_ascii=False)
 
@@ -456,7 +461,7 @@ class Conversation:
         self.summary_outside, self.summary_private = summary_outside, summary_private
         self.saved_at, self.last, self.revision = saved_at, 0.0, revision
         self.views, self.budgets = saved.views, saved.budgets
-        self.session = saved.session
+        self.session, self.era = saved.session, saved.era
         return bool(turns or summary)
 
 
@@ -559,6 +564,7 @@ class _Saved:
     views: dict[str, View]
     budgets: dict[str, int]
     session: str = ""
+    era: str = ""
 
 
 def _read(path: Path) -> _Saved | None:
@@ -619,12 +625,13 @@ def _read(path: Path) -> _Saved | None:
         and not isinstance(value, bool)
         and 0 < value <= MAX_SAVED_BUDGET
     }
-    session = data.get("session")
+    session, era = data.get("session"), data.get("era")
     return _Saved(
         (turns, str(data.get("summary", "")), marks, saved_at, revision),
         views,
         budgets,
         session if isinstance(session, str) and SESSION_ID.fullmatch(session) else "",
+        era if isinstance(era, str) and ERA.fullmatch(era) else "",
     )
 
 

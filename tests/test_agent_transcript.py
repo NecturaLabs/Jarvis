@@ -90,6 +90,48 @@ def test_a_request_after_the_other_channel_forgot_starts_a_session_and_keeps_its
     assert _replies(said) == [(first, "V1."), (second, "V2.")]
 
 
+def _counting(path: Path, channel: str, replies: int, resets: list[str]) -> Agent:
+    """An agent on the shared conversation whose operations note each time they are reset."""
+    model = ScriptedModel([say(f"{channel} {n}.") for n in range(replies)])
+    registry = Registry([], resets=[lambda: resets.append(channel)])
+    session = Session(path, "voice" if channel == "voice" else "chat")
+    return Agent(model, registry, "system", AuditLog(None), {}, shared=session)
+
+
+def test_a_conversation_the_other_channel_forgot_resets_this_channels_operations(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "conversation.json"
+    resets: list[str] = []
+    voice = _counting(path, "voice", 2, resets)
+    chat = _counting(path, "chat", 1, resets)
+    voice.handle("search for kettles", NO)
+    chat.handle("and descaling", NO)
+    assert resets == []  # a turn the other side only added resets nothing
+
+    chat.forget()
+    assert resets == ["chat"]
+    voice.handle("read the first result", NO)
+
+    assert resets == ["chat", "voice"]  # what voice's searches found went with the conversation
+
+
+def test_turns_the_other_channel_added_leave_this_channels_operations_alone(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "conversation.json"
+    resets: list[str] = []
+    voice = _counting(path, "voice", 2, resets)
+    chat = _counting(path, "chat", 2, resets)
+
+    voice.handle("search for kettles", NO)
+    chat.handle("and descaling", NO)
+    voice.handle("read the first result", NO)
+    chat.handle("thanks", NO)
+
+    assert resets == []
+
+
 def test_a_picture_the_model_cannot_see_keeps_the_request_and_the_reply() -> None:
     kept = Transcript(None, "chat")
     agent = Agent(ScriptedModel([]), Registry([]), "system", AuditLog(None), {}, transcript=kept)
