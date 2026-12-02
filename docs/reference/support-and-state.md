@@ -108,7 +108,7 @@ own names.
 Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` (find app streams: one long-lived `pw-dump --monitor` while PC audio is listened to),
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
 song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` and
-`journalctl --user` (the lifecycle commands in `cli.py`), `xdg-open` (the login link, unless
+`journalctl --user` (the lifecycle commands in `cli/`), `xdg-open` (the login link, unless
 `--no-browser`), `wl-paste` (the chat's Ctrl+V, `chat/clipboard.py`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
 `systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`). A program the owner asks
 to open (`open_app`, `pc/apps.py`) is started by Hyprland, not by Jarvis: Jarvis sends the command
@@ -163,7 +163,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
 | `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
-| `_CodingFirst._lock` (`cli.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
+| `_CodingFirst._lock` (`cli/`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |

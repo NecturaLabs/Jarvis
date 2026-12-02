@@ -50,7 +50,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** `jarvis speech-test`: the cards, recording a private set (WAVs and `set.jsonl`, 0700/0600) through a capture the CLI passes in, scoring it with a transcriber (word errors, names heard, time), and comparing two scores pair by pair (exact sign and McNemar tests).
 
-**Must not.** Open the microphone or run Voxtype itself: `cli.py` passes both in. Send anything anywhere.
+**Must not.** Open the microphone or run Voxtype itself: `cli/` passes both in. Send anything anywhere.
 
 ### `levels.py`
 

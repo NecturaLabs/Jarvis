@@ -138,7 +138,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli.py` | The `jarvis` command and the voice service's wiring. | Hold logic tests need elsewhere. |
+| `cli/entry.py` | The `jarvis` command and the voice service's wiring; `jarvis.cli` re-exports it. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |

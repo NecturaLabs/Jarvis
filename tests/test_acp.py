@@ -20,6 +20,7 @@ from jarvis import acp, acpstore, cli, t3push
 from jarvis.acp import AcpServer, StartError
 from jarvis.agent import Declined, Hooks, Progress
 from jarvis.announce import Announcement
+from jarvis.cli import entry as cli_entry
 from jarvis.jsonutil import obj
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import ensure_api_key
@@ -1777,8 +1778,8 @@ def test_the_command_builds_the_real_pusher_even_with_the_push_off(
         captured.update(kwargs)
         return 0
 
-    monkeypatch.setattr(cli.acp, "serve", serve)
-    monkeypatch.setattr(cli, "_claim_stdio", lambda: (io.StringIO(), io.StringIO()))
+    monkeypatch.setattr(cli_entry.acp, "serve", serve)
+    monkeypatch.setattr(cli_entry, "_claim_stdio", lambda: (io.StringIO(), io.StringIO()))
 
     assert cli.main(["acp"]) == 0
     pusher = captured["pusher"]

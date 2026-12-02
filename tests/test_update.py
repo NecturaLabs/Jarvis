@@ -9,6 +9,7 @@ import pytest
 from strata_fixture import engine_run_config
 
 from jarvis import cli, config, modes, paths, ramguard, services, update
+from jarvis.cli import entry as cli_entry
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -268,8 +269,8 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     def no_units(*_args: object) -> None:
         return None
 
-    monkeypatch.setattr(cli, "essential_checks", no_checks)
-    monkeypatch.setattr(cli, "write_mode_profiles", no_profiles)
+    monkeypatch.setattr(cli_entry, "essential_checks", no_checks)
+    monkeypatch.setattr(cli_entry, "write_mode_profiles", no_profiles)
     monkeypatch.setattr(services, "write_units", no_units)
 
     assert cli.finish_update() == 0
@@ -478,7 +479,7 @@ def _strata_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tupl
         answer = answers.get(" ".join(args[1:3]), {"ok": True})
         return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
 
-    monkeypatch.setattr(cli, "launch_for_update", launch)
+    monkeypatch.setattr(cli_entry, "launch_for_update", launch)
     return strata_calls
 
 

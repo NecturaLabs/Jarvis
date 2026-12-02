@@ -25,6 +25,7 @@ from jarvis.audio import (
     azure_wake_command,
     keyword_tail,
 )
+from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 
 if TYPE_CHECKING:
@@ -596,7 +597,7 @@ def test_the_wake_command_switches_the_engine_and_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
     table = tmp_path / "hey.table"
     table.write_bytes(b"model")
 
@@ -614,7 +615,7 @@ def test_the_wake_command_switches_the_engine_and_back(
 def test_switching_to_azure_without_a_model_says_livekit_stays(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
     assert main(["wake", "azure"]) == 0
 
@@ -624,7 +625,7 @@ def test_switching_to_azure_without_a_model_says_livekit_stays(
 def test_switching_with_no_arguments_only_shows_the_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["wake"]) == 0
 
@@ -656,8 +657,8 @@ def test_the_doctor_tries_the_azure_model_in_its_helper(
         ran.append(cmd)
         return SimpleNamespace(returncode=1, stderr="the keyword model cannot be used: 0xc\n")
 
-    monkeypatch.setattr(cli.subprocess, "run", run)
-    checks = cli._azure_checks(_azure_cfg(tmp_path))  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
+    monkeypatch.setattr(cli_entry.subprocess, "run", run)
+    checks = cli_entry._azure_checks(_azure_cfg(tmp_path))  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
 
     assert [ok for ok, _, _ in checks] == [True, True, False]
     assert "0xc" in checks[-1][1]
@@ -666,7 +667,7 @@ def test_the_doctor_tries_the_azure_model_in_its_helper(
 
 
 def test_the_doctor_checks_nothing_azure_with_livekit() -> None:
-    assert cli._azure_checks(config.Config()) == []  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
+    assert cli_entry._azure_checks(config.Config()) == []  # pyright: ignore[reportPrivateUsage] - the helper that builds the Azure checks
 
 
 @pytest.mark.local

@@ -22,6 +22,7 @@ from jarvis import cli, control, services, voice
 from jarvis.agent import MODEL_DOWN, MODEL_MISSING, Agent, Hooks
 from jarvis.app import no_action_operation, strata_model
 from jarvis.audit import AuditLog
+from jarvis.cli import entry as cli_entry
 from jarvis.config import Config, ModelConfig, StrataConfig
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
@@ -319,7 +320,7 @@ def _unload_run(
     def strata(_cfg: object) -> Model:
         return model
 
-    monkeypatch.setattr(cli, "strata_client", strata)
+    monkeypatch.setattr(cli_entry, "strata_client", strata)
     code = cli.main(["unload"])
     return code, capsys.readouterr().out
 
@@ -352,12 +353,12 @@ def _systemctl_calls(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[tup
         calls.append(args)
         return code
 
-    monkeypatch.setattr(cli, "systemctl", systemctl)
+    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
 
     def inactive(_unit: str) -> str:
         return "inactive"
 
-    monkeypatch.setattr(cli, "unit_state", inactive)
+    monkeypatch.setattr(cli_entry, "unit_state", inactive)
     return calls
 
 
@@ -406,8 +407,8 @@ class _EndingLoop:
 def _run_ending(loop: _EndingLoop) -> tuple[int, _Voxtype]:
     handler = control.Controls(Loop(), Mic(), Model(), background=Later())
     voxtype = _Voxtype()
-    controls = cli._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper, tested through its use
-    code = cli._run_until_stopped(  # pyright: ignore[reportPrivateUsage] - what `jarvis run` ends with
+    controls = cli_entry._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper, tested through its use
+    code = cli_entry._run_until_stopped(  # pyright: ignore[reportPrivateUsage] - what `jarvis run` ends with
         cast("VoiceLoop", loop),
         threading.Event(),
         controls,
@@ -460,7 +461,7 @@ def test_the_socket_a_run_serves_takes_an_apply_for_a_live_setting(
     handler = control.Controls(
         Loop(), Mic(), Model(), live={"boundaries.bypass_consent": consent}, background=Later()
     )
-    served = cli._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
+    served = cli_entry._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
     try:
         reply = control.apply("boundaries.bypass_consent")
         other = control.apply("audio.speech_speed")
@@ -482,7 +483,7 @@ def test_a_run_that_cannot_serve_the_control_socket_still_listens(
         handler = control.Controls(Loop(), Mic(), Model(), background=Later())
 
         with caplog.at_level(logging.WARNING, logger="jarvis.cli"):
-            newer = cli._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
+            newer = cli_entry._serve_controls(handler, AuditLog(None))  # pyright: ignore[reportPrivateUsage] - the run's own helper
 
         assert [m for m in caplog.messages if m.startswith("no control socket")]
         assert control.send("status") == {

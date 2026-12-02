@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from jarvis import cli, config, voices
+from jarvis import config, voices
+from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 from jarvis.operations import ArgumentError, OperationError, request_scope, validate_args
 from jarvis.policy import Verdict, decide
@@ -108,7 +109,7 @@ def test_voice_switches_and_restarts_the_voice_service(
 ) -> None:
     config.save(config.Config())
     restarts: list[bool] = []
-    monkeypatch.setattr(cli, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
 
     assert main(["voice", "af_heart"]) == 0
 
@@ -121,7 +122,7 @@ def test_voice_refuses_a_name_it_does_not_list(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "restart_if_running", pytest.fail)
+    monkeypatch.setattr(cli_entry, "restart_if_running", pytest.fail)
 
     assert main(["voice", "nobody"]) == 2
 
@@ -158,7 +159,7 @@ def test_voice_switches_to_the_male_default_and_marks_the_defaults(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(cli, "restart_if_running", lambda: True)
+    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: True)
 
     assert main(["voice"]) == 0
     listing = capsys.readouterr().out
