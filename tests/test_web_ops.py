@@ -2268,6 +2268,27 @@ def test_a_redirect_into_a_site_known_to_refuse_is_not_followed() -> None:
     assert wording.NO_RETRY in failed.note
 
 
+@pytest.mark.parametrize(
+    "spelled", ["https://blocked.example./landing", "https://BLOCKED.example/x"]
+)
+def test_a_redirect_into_a_refusing_site_spelled_another_way_is_not_followed(spelled: str) -> None:
+    net = Net()
+    net.results = _listing(
+        "https://short.example/a", "https://blocked.example/c", "https://ok.example/d"
+    )
+    net.statuses["blocked.example"] = 403
+    net.moved["short.example"] = spelled
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=2)
+    asked = [h.rstrip(".").lower() for h in net.hosts()].count("blocked.example")
+
+    failed = _unreadable(ops, result=1)
+
+    assert [h.rstrip(".").lower() for h in net.hosts()].count("blocked.example") == asked
+    assert "refused to be read earlier" in str(failed)
+
+
 def test_two_searches_returning_one_address_each_offer_their_own_other_results() -> None:
     net = Net()
     net.results = _snippets("blocked.example", "a1.example", "a2.example")
