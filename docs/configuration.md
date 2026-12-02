@@ -1160,6 +1160,16 @@ refuse connections when they cannot check this PC's own networks. Downloads, upl
 Jarvis, cookies and other tabs are refused. It closes after `idle_close_s`, and when the conversation is
 forgotten, so it uses nothing between requests. A yes given after it closed (a question left open longer
 than `idle_close_s`) does nothing; ask again and Jarvis opens the page anew.
+
+Your own browser is separate. Ask Jarvis to open a page there and `open_url` hands the address to your default
+browser (`xdg-open`): a result of a search Jarvis ran, or an address you wrote, http or https only. It asks
+first (a window shows the whole address under the question) and cannot be set to `safe`; consent bypass
+answers it like any other question. It runs only in your own request (never one heard in PC audio or run by a
+reminder) and opens nothing while a fullscreen window is on screen. Jarvis does not know your own window
+rules: one that sends the browser to another workspace is not checked. An address with a `$`, a sign-in or a
+site name that is not plain letters, digits, dots and hyphens is refused. Unlike `web_read`, an address you
+wrote may be on this PC or your network: it is your browser that opens it. It is offered whether or not `[browser]` is on, and
+Jarvis neither reads nor drives your browser.
 [ADR 0016](adr/0016-headless-browser.md) has the details.
 
 ## `[files]`: the folders Jarvis may read and write
@@ -1262,14 +1272,14 @@ A table from operation name to a class: `safe` (runs), `confirm` (needs your spo
 `pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
-its shipped class, which is `safe` for every operation but `write_file`, `browser_act` and `pc_window_close` (`confirm`) and `stop_process`
+its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close` and `open_url` (`confirm`) and `stop_process`
 (`strong`): `spotify_*`, `time_now`, `weather`, `web_search`, `web_read`, `reddit_search`, `reddit_read`,
 `pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `search_files`, `find_processes`, `open_app`,
 `sing`, `browser_open`, `browser_screenshot`; set one to `deny` to switch it off: it is then
 not offered to the model at all. `no_action`, `think_harder` and `stay_quiet` are how Jarvis answers, not tools, and
 cannot be switched off. `stop_process`
 may be set only to `strong` or `deny`: a program is stopped by your command and your key alone, so any
-other class stops `jarvis run`, `ask` and `chat` with an error. `browser_act` may not be set to `safe`. Whatever the class, side effects are raised to `confirm` while text from outside
+other class stops `jarvis run`, `ask` and `chat` with an error. `browser_act` and `open_url` may not be set to `safe`. Whatever the class, side effects are raised to `confirm` while text from outside
 your own speech is in the request, and so are the operations that send words off the PC while a file's text or a shell command's output is. Example:
 
 ```toml

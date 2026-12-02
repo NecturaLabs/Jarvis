@@ -555,7 +555,8 @@ class WebOps:
                 self._found.read.move_to_end(url)
                 return kept[1]
             if host in self._found.blocked:
-                msg = f"{host} refused to be read earlier in this conversation"
+                # Not the site's name: that is outside text, and this message is Jarvis's own.
+                msg = "that site refused to be read earlier in this conversation"
                 raise PageError(msg, status=HTTPStatus.FORBIDDEN)
             conversation = self._found.conversation
         try:
@@ -572,9 +573,13 @@ class WebOps:
         return page
 
     def _note_unreadable(self, url: str, host: str, exc: PageError, conversation: int) -> None:
-        """Remember a site that refused to be read (403), and a page that had no text or a 403."""
+        """Remember a site that refused to be read (403), and a page that had no text or a 403.
+
+        The site is the one that answered 403, which after a redirect is not the one asked.
+        """
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return
+        host = _hostname(exc.url) or host
         with self._found.lock:
             if conversation != self._found.conversation:
                 return  # the conversation was forgotten while the page was read
@@ -808,15 +813,20 @@ class WebOps:
         Raises:
             OperationRefusedError: the address came from no search and not from the owner.
         """
+        with self._found.lock:
+            exact = url in self._found.urls
+        if exact:
+            return url
+        if url in _written(current_request()):
+            # Known from now on, like a search result, so a follow-up may read it again. As
+            # written: another spelling of a search result may be another page to its site.
+            self._remember(self._found.urls, url)
+            return url
         known = self._remembered(url)
-        if known is not None:
-            return known
-        if url not in _written(current_request()):
+        if known is None:
             message, fields = self._refusal(url)
             raise OperationRefusedError(message, **fields)
-        # Known from now on, like a search result, so a follow-up may read it again.
-        self._remember(self._found.urls, url)
-        return url
+        return known
 
     def _thread_known(self, post_id: str) -> bool:
         """Return whether a search returned the Reddit thread `post_id`, as a thread or an address.
@@ -845,9 +855,10 @@ class WebOps:
     def _refusal(self, url: str) -> tuple[str, dict[str, Any]]:
         """Return the message and `OperationError` fields refusing an address no search returned.
 
-        Up to `MAX_SAME_HOST` of the newest addresses remembered on the same site are listed:
-        the model built the address from what it knew of the site. They came from outside, so
-        the list is outside text and Jarvis's own words come beside it.
+        Up to `MAX_SAME_HOST` of the newest addresses searches listed on the same site are
+        given: the model built the address from what it knew of the site. Never one the owner
+        wrote (it may hold a key, and a later request may be one heard in PC audio). They came
+        from outside, so the list is outside text and Jarvis's own words come beside it.
         """
         msg = (
             "that address came from neither a search in this conversation nor the owner, so "
@@ -855,13 +866,22 @@ class WebOps:
         )
         host = _hostname(url)
         with self._found.lock:
-            same = [seen for seen in self._found.urls if host and _hostname(seen) == host]
+            same = [seen for seen in self._found.listings if host and _hostname(seen) == host]
         if not same:
             return msg, {}
         listed = "\n".join(f"- {seen}" for seen in same[-MAX_SAME_HOST:])
         note = "Read one of the addresses listed, exactly as written, or by its result number."
         text = f"{msg}\nAddresses a search returned on {host}:\n{listed}"
         return text, {"origin": Origin.WEB, "note": note}
+
+    def address(self, args: dict[str, Any]) -> str:
+        """Return the address a call names by `result` or `url`, once `admit` allows it.
+
+        For a tool that opens a page elsewhere (the owner's own browser) under the same rule
+        as a read: a call that gives both or neither, a result no search listed and an address
+        that came from no search and not from the owner are refused (`_named`, `admit`).
+        """
+        return self.admit(self._named(args, "url", self._found.listed, "web_search"))
 
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a page a recent search returned, or one the owner wrote, and give its main text.

@@ -60,13 +60,15 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 class PageError(Exception):
     """The page could not be read; the message says why in plain words.
 
-    `status` is the HTTP status the site answered with, or 0 when it gave none.
+    `status` is the HTTP status the site answered with, or 0 when it gave none, and `url` the
+    address that answered with it (after any redirect), or "".
     """
 
-    def __init__(self, message: str, *, status: int = 0) -> None:
-        """Keep the message and the status the site answered with."""
+    def __init__(self, message: str, *, status: int = 0, url: str = "") -> None:
+        """Keep the message, the status and the address that answered with it."""
         super().__init__(message)
         self.status = status
+        self.url = url
 
 
 class NoTextError(PageError):
@@ -520,7 +522,7 @@ class PageReader:
                 continue
             if status != HTTPStatus.OK:
                 msg = f"the page answered {status}"
-                raise PageError(msg, status=status)
+                raise PageError(msg, status=status, url=current)
             return _Body(current, body.data, body.kind, body.encoding)
         msg = "the page redirected too many times"
         raise PageError(msg)

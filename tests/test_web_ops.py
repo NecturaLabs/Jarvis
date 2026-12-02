@@ -173,6 +173,7 @@ class Net:
         self.results: object = SEARCH  # what SearXNG answers a web search with
         self.statuses: dict[str, int] = {}  # page hosts that answer with an error status
         self.bodies: dict[str, bytes] = {}  # page hosts that answer with a page of their own
+        self.moved: dict[str, str] = {}  # page hosts that redirect, and the address they give
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
         # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
@@ -203,6 +204,12 @@ class Net:
             return httpx.Response(200, json=FORECAST)
         if (archived := self._archive(request)) is not None:
             return archived
+        return self._page_of(host)
+
+    def _page_of(self, host: str) -> httpx.Response:
+        """Return a page host's answer: a redirect, an error status, or its page."""
+        if host in self.moved:
+            return httpx.Response(302, headers={"location": self.moved[host]})
         if host in self.statuses:
             return httpx.Response(
                 self.statuses[host],
@@ -1004,6 +1011,37 @@ def test_a_refused_address_lists_up_to_three_the_searches_returned_on_the_same_h
     assert net.hosts() == ["127.0.0.1"]
 
 
+def test_a_refusal_never_lists_an_address_the_owner_wrote() -> None:
+    net = Net()
+    net.results = _listing("https://wiki.example/a")
+    ops = _ops(net)
+    _run(ops, "web_search", query="wiki")
+    signed = "https://wiki.example/private?key=s3cret"
+    with request_scope(foreign=False, words=f"read {signed}"):
+        _run(ops, "web_read", url=signed)
+
+    # A later request (one heard in PC audio, say) guesses at the same site.
+    with request_scope(foreign=True), pytest.raises(OperationError) as refused:
+        _run(ops, "web_read", url="https://wiki.example/guessed")
+
+    text = f"{refused.value} {refused.value.note}"
+    assert "https://wiki.example/a" in text  # what a search returned is offered
+    assert "s3cret" not in text  # the owner's own address is not
+    assert "private" not in text
+
+
+def test_the_address_the_owner_wrote_is_read_as_written_beside_a_search_result() -> None:
+    net = Net()
+    net.results = _listing("https://wiki.example/page")
+    ops = _ops(net)
+    _run(ops, "web_search", query="wiki")
+
+    with request_scope(foreign=False, words="read https://wiki.example/page/ for me"):
+        _run(ops, "web_read", url="https://wiki.example/page/")
+
+    assert str(net.seen[-1].url) == "https://wiki.example/page/"  # not the search's spelling
+
+
 def test_a_refusal_for_a_host_no_search_returned_lists_nothing() -> None:
     net = Net()
     ops = _ops(net)
@@ -1209,6 +1247,24 @@ def test_a_page_with_no_text_says_not_to_retry_and_offers_the_rest_of_the_search
     assert re.findall(r"^(\d+)\. Title of", str(failed), re.MULTILINE) == ["2", "3"]
 
 
+def test_the_site_that_refused_is_the_one_blocked_not_the_one_that_redirected_to_it() -> None:
+    net = Net()
+    net.results = _listing(
+        "https://short.example/a", "https://short.example/b", "https://blocked.example/c"
+    )
+    net.moved["short.example"] = "https://blocked.example/landing"
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=1)
+    del net.moved["short.example"]
+    asked = net.hosts().count("blocked.example")
+
+    assert "citric acid" in _run(ops, "web_read", result=2).text  # the redirecting site is fine
+    _unreadable(ops, result=3)
+    assert net.hosts().count("blocked.example") == asked  # the refusing site is not asked again
+
+
 def test_a_blocked_site_is_not_asked_again_for_the_conversation() -> None:
     net = Net()
     net.results = _listing(
@@ -1223,7 +1279,7 @@ def test_a_blocked_site_is_not_asked_again_for_the_conversation() -> None:
     again = _unreadable(ops, result=2)
 
     assert net.hosts().count("blocked.example") == asked  # nothing was sent
-    assert "blocked.example" in str(again)
+    assert "refused to be read earlier" in str(again)
     assert wording.NO_RETRY in again.note
     assert "citric acid" in _run(ops, "web_read", result=3).text  # other sites are unaffected
     ops.reset()
@@ -2111,3 +2167,39 @@ def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
     week = web_ops._weather_result(forecast, "week", "Berlin")  # pyright: ignore[reportPrivateUsage]
 
     assert "little rain" not in week.text
+
+
+def test_open_url_is_wired_to_the_addresses_a_read_would_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = _wired(monkeypatch, Net())
+    op = registry.get("open_url")
+    assert op is not None
+    assert op.prepare is not None
+
+    with (
+        request_scope(foreign=False, words="open the kettle page"),
+        pytest.raises(OperationError, match="Search for"),
+    ):
+        op.prepare(validate_args(op, {"url": "https://kettles.example/descale"}))
+
+    _web_run(registry, "web_search", query="kettle")
+    with request_scope(foreign=False):
+        bound = op.prepare(validate_args(op, {"result": 2}))
+        written = op.prepare(validate_args(op, {"url": SEARCH["results"][0]["url"]}))
+    assert bound == {"url": SEARCH["results"][1]["url"]}
+    assert written == {"url": SEARCH["results"][0]["url"]}
+
+
+def test_an_address_the_owner_wrote_can_be_opened_in_their_browser() -> None:
+    ops = _ops(Net())
+
+    with request_scope(foreign=False, words="open https://kettles.example/descale in my browser"):
+        assert ops.address({"url": "https://kettles.example/descale"}) == (
+            "https://kettles.example/descale"
+        )
+    with (
+        request_scope(foreign=False, words="open kettles.example/descale"),
+        pytest.raises(OperationError, match="Search for"),
+    ):
+        ops.address({"url": "https://kettles.example/other"})
