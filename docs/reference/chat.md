@@ -40,6 +40,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Read anything on the window's thread.
 
+### `chat/configure.py`
+
+**Owns.** `ChatConfigure`: opening, filling and closing `/config` (the chat's own settings, Jarvis's shared ones and the tools), stepping and editing a setting, and saving the chat's settings; Jarvis's changed settings are applied once, when the panel closes.
+
+**Must not.** Save Jarvis's own settings itself; `Services.set_shared` does.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
