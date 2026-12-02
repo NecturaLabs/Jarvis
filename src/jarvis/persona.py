@@ -6,9 +6,14 @@ private file, so it holds across requests, the idle memory reset and restarts, a
 the system prompt as a note that shapes only the wording: tools, boundaries and confirmations
 stay as they are. An empty style is Jarvis's own `[persona]` again. With outside text in the
 conversation it waits for the owner's yes, as an action does, so a page cannot set one.
+
+A caller heard in PC audio sets one only with the owner's consent (a delegated request), and only
+for the call (the owner's decision, 2026-12-02): it is held in memory, never saved, and ends
+`CALL_STYLE_S` after the call's last request, at a restart, or when the owner sets their own.
 """
 
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from jarvis.operations import (
@@ -24,11 +29,13 @@ from jarvis.statefile import StateFile
 from jarvis.wording import NOT_RUN, line, owner_only
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 NAME = "set_persona"
 FILE_VERSION = 1  # the style file: {"version", "style", "language"}; none before it
 MAX_STYLE = 300
+CALL_STYLE_S = 300.0  # a caller's style ends this long after the call's last request (CALL_IDLE_S)
 log = logging.getLogger(__name__)
 
 
@@ -60,13 +67,22 @@ def style_note(style: str, language: str = "") -> str:
 class PersonaStore:
     """The owner's current style, in a private file (`style` reads it, `save` writes it)."""
 
-    def __init__(self, path: Path) -> None:
-        """Keep the style in `path` (mode 0600)."""
+    def __init__(self, path: Path, clock: Callable[[], float] = time.monotonic) -> None:
+        """Keep the style in `path` (mode 0600); a caller's lives in memory, timed by `clock`."""
         super().__init__()
         self._file = StateFile(path, FILE_VERSION, "the saved style")
+        self._clock = clock
+        self._call: dict[str, object] | None = None  # a caller's style, never saved
+        self._call_until = 0.0
+
+    def _in_call(self) -> dict[str, object] | None:
+        if self._call is not None and self._clock() >= self._call_until:
+            self._call = None
+        return self._call
 
     def _kept(self) -> dict[str, object]:
-        return self._file.read() or {}
+        call = self._in_call()
+        return call if call is not None else (self._file.read() or {})
 
     def style(self) -> str:
         """Return the style kept now, "" when none is or the file cannot be read."""
@@ -79,7 +95,13 @@ class PersonaStore:
         return language if isinstance(language, str) and language in LANGUAGES else ""
 
     def note(self) -> str:
-        """Return the system prompt's note for the style and language kept now (`style_note`)."""
+        """Return the system prompt's note for the style and language kept now (`style_note`).
+
+        Read for each request: one heard in PC audio keeps a caller's style going.
+        """
+        request = current_request()
+        if request is not None and request.foreign and self._in_call() is not None:
+            self._call_until = self._clock() + CALL_STYLE_S
         return style_note(self.style(), self.language())
 
     def save(self, style: str, language: str = "") -> None:
@@ -102,6 +124,11 @@ class PersonaStore:
         # Left out, the style and the language each stay as they are; "" ends them.
         style = str(args["style"]).strip() if "style" in args else self.style()
         language = str(args["language"]) if "language" in args else self.language()
+        if request.foreign:  # delegated: for the call only, never saved
+            self._call = {"style": style, "language": language if language in LANGUAGES else ""}
+            self._call_until = self._clock() + CALL_STYLE_S
+            return _changed(args, style, language, for_call=True)
+        self._call = None  # the owner's own style ends a caller's
         try:
             self.save(style, language)
         except OSError as exc:
@@ -155,7 +182,7 @@ class PersonaStore:
         )
 
 
-def _changed(args: dict[str, Any], style: str, language: str) -> Result:
+def _changed(args: dict[str, Any], style: str, language: str, *, for_call: bool = False) -> Result:
     """Return what the model is told after `set_persona`: what changed, and nothing else."""
     parts: list[str] = []
     if "style" in args:
@@ -177,4 +204,10 @@ def _changed(args: dict[str, Any], style: str, language: str) -> Result:
     # A style can name someone with a voice of their own: say what this call never changes, so
     # a voice asked for in the same breath still needs its own tool.
     scope = "This changes only your words, not the voice you speak in."
+    if for_call:
+        # Jarvis's own words beside the result: the owner's saved style comes back after the call.
+        return Result(
+            f"For this call {' and '.join(parts)}. {scope} {step}",
+            note="This lasts for this call only; the owner's own style comes back after it.",
+        )
     return Result(f"From now on {' and '.join(parts)}. {scope} {step}")

@@ -9,7 +9,7 @@ from scripted_model import ScriptedModel, say
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Registry, request_scope, validate_args
-from jarvis.persona import MAX_STYLE, PersonaStore, style_note
+from jarvis.persona import CALL_STYLE_S, MAX_STYLE, PersonaStore, style_note
 from jarvis.policy import Verdict, decide
 
 if TYPE_CHECKING:
@@ -43,6 +43,43 @@ def test_only_the_owner_present_can_change_the_style(tmp_path: Path, source: str
         pytest.raises(OperationError, match="owner"),
     ):
         op.run(validate_args(op, {"style": "rude"}))
+    assert not store.style()
+
+
+def test_a_callers_style_lasts_only_for_the_call_and_is_never_saved(tmp_path: Path) -> None:
+    """The owner's decision (2026-12-02): with consent on, a caller's style holds for the call."""
+    now = [100.0]
+    path = tmp_path / "persona.json"
+    store = PersonaStore(path, clock=lambda: now[0])
+    op = store.operation()
+
+    with request_scope(foreign=True, delegated=True):
+        result = op.run(validate_args(op, {"style": "a pirate"}))
+
+    assert result.ok
+    assert "this call" in (result.note or "")
+    assert store.style() == "a pirate"
+    assert not path.exists()  # never written: a restart forgets it
+    assert not PersonaStore(path).style()
+
+    now[0] += CALL_STYLE_S - 1
+    with request_scope(foreign=True, delegated=True):
+        assert store.note()  # the call goes on, and so does its style
+    now[0] += CALL_STYLE_S - 1
+    assert store.style() == "a pirate"
+    now[0] += 2
+    assert not store.style()  # the call went quiet: the owner's own style again
+
+
+def test_the_owners_own_style_ends_a_callers(tmp_path: Path) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+    with request_scope(foreign=True, delegated=True):
+        op.run(validate_args(op, {"style": "a pirate"}))
+
+    with request_scope(foreign=False, words="be yourself"):
+        op.run(validate_args(op, {"style": ""}))
+
     assert not store.style()
 
 

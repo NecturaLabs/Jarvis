@@ -192,7 +192,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `persona.py`
 
-**Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. An owner-authorized request may change it, except when scheduled; with outside text in the conversation it is an action, so it waits for the owner's yes.
+**Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. An owner-authorized request may change it, except when scheduled; with outside text in the conversation it is an action, so it waits for the owner's yes. A caller heard in PC audio changes it only with the owner's consent (a delegated request), and only for the call: that style is held in memory, never saved, and ends 5 minutes after the call's last request, at a restart, or when the owner sets their own.
 
 **Must not.** Change a tool, a rule, a class or a confirmation; claim to be a real person.
 
