@@ -46,6 +46,7 @@
 /src/jarvis/chat/status.py       @Nectura
 /src/jarvis/chat/configure.py    @Nectura
 /src/jarvis/chat/asking.py       @Nectura
+/src/jarvis/chat/requests.py     @Nectura
 /src/jarvis/chat/archive.py      @Nectura
 /src/jarvis/chat/settings.py     @Nectura
 /src/jarvis/memory.py            @Nectura

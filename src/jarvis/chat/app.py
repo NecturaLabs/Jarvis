@@ -19,8 +19,7 @@ working line on the first, and the words, the caret and the footer two cells in.
 
 import logging
 import threading
-from datetime import UTC, datetime
-from functools import partial
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, override
 
@@ -29,38 +28,30 @@ from rich.table import Table
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList, Static
 
 from jarvis.acpstore import ForgetError, forget_kept
-from jarvis.activity import full_text, progress_parts, when_said
-from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF, Hooks, Progress
+from jarvis.agent import MAX_TRUSTED_PASTE, PICTURES_OFF
 from jarvis.chat import commands
-from jarvis.chat.asking import ChatAsking
-from jarvis.chat.base import TICK_S, Transcript, Work
+from jarvis.chat.base import Transcript
 from jarvis.chat.clipboard import ClipboardError
 from jarvis.chat.commands import FORMATS, VERBOSITY
 from jarvis.chat.configrows import SETTINGS
 from jarvis.chat.configure import VERBOSITY_ABOUT
-from jarvis.chat.feed import joined
+from jarvis.chat.requests import NO_REPLY, ChatRequests
 from jarvis.chat.services import Services, SharedSetting
 from jarvis.chat.settings import SettingsPanel
 from jarvis.chat.widgets import (
     CHEVRON,
-    STAR,
     AskList,
     ChoiceList,
     PointerList,
     PromptArea,
-    Reply,
-    Request,
     TodoPanel,
     meter,
     tokens_short,
-    worked_line,
 )
 from jarvis.config import ConfigError
-from jarvis.handoff import HandoffError, State
 from jarvis.paths import (
     acp_sessions_dir,
     chat_conversation_file,
@@ -73,7 +64,7 @@ from jarvis.statefile import set_aside_copies
 from jarvis.transcript import forget_all as forget_transcripts
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from rich.console import RenderableType
     from textual.app import ComposeResult
@@ -92,9 +83,6 @@ log = logging.getLogger(__name__)
 
 
 ASK_TICK_S = 0.5  # how often a question's countdown is looked at and drawn
-NOTES = frozenset({"answer", "timed_out", "closed"})  # the sources of a request begun by a note
-STILL_WORKING = "I'm still working on the last request; esc stops it."
-NO_REPLY = "The request ended without a reply."
 MAX_RESUME_LISTED = 15
 RESUME_HINT = "/resume NUMBER continues one; /rename names this one; /forget all deletes them."
 QUIT_WINDOW_S = 2.0  # a second Ctrl+C this soon after the first leaves
@@ -117,17 +105,12 @@ SHORTCUTS = (
 )
 
 
-def _how(source: str) -> str:
-    """Return how words came, "" for typed, which is the way they usually do."""
-    return "" if source == "typed" else source
-
-
 def _count(number: int, noun: str) -> str:
     """Return `3 sessions`, `1 session`."""
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
-class ChatApp(ChatAsking):
+class ChatApp(ChatRequests):
     """Shows Jarvis's conversation and work, and takes typed requests, one at a time."""
 
     TITLE = "Jarvis"
@@ -565,86 +548,6 @@ class ChatApp(ChatAsking):
         if self._history is not None:
             self._history.add(text, pasted)
         self._join_or_queue(text, "typed", pictures, pasted)
-
-    def _join_or_queue(
-        self, text: str, source: str, pictures: Sequence[Picture] = (), pasted: Sequence[str] = ()
-    ) -> bool:
-        """Join the running request with `text` or queue it, and show it; return True on joining.
-
-        `source` is how the words came ("typed", "spoken"), shown under them.
-        """
-        now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
-        row = Request(text, "")
-        row.add_class("pending")  # grey until the request takes the words
-        with self._lock:
-            work = self._work
-            steer = (
-                self._settings.while_working == "steer"
-                and work is not None
-                and work.taking
-                and not pictures
-                and not pasted
-            )
-            if steer and work is not None:
-                work.steering.append((text, source, row))
-            else:
-                self._queued.append((text, list(pictures), list(pasted), source, "", row))
-        row.set_note(joined(_how(source), now, "steering" if steer else "queued"))
-        self._mount(row)
-        self._exchanges.append(("you", text))
-        return steer
-
-    def take_handoff(self, text: str) -> State:
-        """Take the owner's spoken words the voice service handed over; return what was done.
-
-        Called from the hand-off socket's thread. The words are the owner's own: they join the
-        running request or start a new one, marked as spoken, like typed ones; typing and speaking
-        never pause the work in progress.
-
-        Raises:
-            HandoffError: the chat cannot take requests, or the window is closing.
-        """
-        try:
-            return self.call_from_thread(self._handed_over, text)
-        except RuntimeError as exc:  # the window is not running (any more)
-            msg = "the chat window is closing"
-            raise HandoffError(msg) from exc
-
-    def _handed_over(self, text: str) -> State:
-        if self._session is None:
-            msg = f"the chat cannot take requests: {self._unavailable}"
-            raise HandoffError(msg)
-        if self._busy():
-            return State.STEERED if self._join_or_queue(text, "spoken") else State.QUEUED
-        self._request(text, source="spoken")
-        return State.STARTED
-
-    def _take_steering(self, work: Work) -> list[str]:
-        with self._lock:
-            taken, work.steering = work.steering, []
-        for _text, _source, row in taken:
-            self._on_window(row.remove_class, "pending")
-        return [text for text, _source, _row in taken]
-
-    def _take_notices(self, work: Work) -> list[Notice]:
-        with self._lock:
-            taken, work.notices = work.notices, []
-        return taken
-
-    def _next_queued(self) -> None:
-        """Start the next queued request, if any, once the window is idle."""
-        with self._lock:
-            if self._work is not None or not self._queued:
-                return
-            item = self._queued.pop(0)
-        text, pictures, pasted, source, typed, row = item
-        if not self._request(
-            text, pictures, pasted, shown=True, source=source, warn=False, typed=typed
-        ):
-            with self._lock:  # another request took the window first: this one waits its turn
-                self._queued.insert(0, item)
-        elif row is not None:
-            self._on_window(row.remove_class, "pending")
 
     def _sent_pastes(self, text: str) -> list[str]:
         """Return what was pasted into `text`, once per paste, and forget it.
@@ -1199,182 +1102,6 @@ class ChatApp(ChatAsking):
 
     # A request
 
-    def _start(self, label: str, *, warn: bool = True) -> bool:
-        with self._lock:
-            if self._work is not None:
-                busy = True
-            else:
-                busy = False
-                self._work = Work(self._clock(), label)
-        if busy:
-            if warn:
-                self._note(STILL_WORKING, "warn")
-            return False
-        self._ticker = self.set_interval(TICK_S, self._tick)
-        self._tick()
-        return True
-
-    def _finish(self, work: Work | None) -> None:
-        with self._lock:
-            if work is not None:
-                work.taking = False
-                # Words the request ended before taking run next, ahead of the queue.
-                self._queued[:0] = [
-                    (text, [], [], source, "", row) for text, source, row in work.steering
-                ] + [
-                    (notice.text, [], [], notice.kind, notice.words, None)
-                    for notice in work.notices
-                ]
-                work.steering = []
-                work.notices = []
-            if self._work is work:
-                self._work = None
-        self._from_worker(self._idle)
-        self._from_worker(self._next_queued)
-
-    def _request(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
-        self,
-        text: str,
-        pictures: Sequence[Picture] = (),
-        pasted: Sequence[str] = (),
-        *,
-        shown: bool = False,
-        source: str = "typed",
-        warn: bool = True,
-        typed: str = "",
-    ) -> bool:
-        """Start a request; return False when another one holds the window (nothing was started)."""
-        if self._session is None:
-            self._note(f"Typed requests are off: {self._unavailable}", "warn")
-            return True
-        if not self._start("Thinking", warn=warn):
-            return False
-        work = self._work
-        if work is None:
-            return True
-        if not shown:  # a queued request was shown when it was typed
-            now = when_said(datetime.now(UTC), twelve_hour=self._services.twelve_hour)
-            count = len(pictures)
-            shared = "" if not count else "a picture" if count == 1 else f"{count} pictures"
-            self._mount(Request(text, joined(_how(source), now, shared)))
-            self._exchanges.append(("you", text))
-        self.run_worker(
-            lambda: self._handle(
-                text,
-                work,
-                pictures,
-                pasted,
-                spoken=source == "spoken",
-                noted=source if source in NOTES else "",
-                typed=typed,
-            ),
-            thread=True,
-            group="request",
-        )
-        return True
-
-    def _handle(  # ruff: ignore[too-many-arguments] - a request's words and where they came from
-        self,
-        text: str,
-        work: Work,
-        pictures: Sequence[Picture] = (),
-        pasted: Sequence[str] = (),
-        *,
-        spoken: bool = False,
-        noted: str = "",
-        typed: str = "",
-    ) -> None:
-        session = self._session
-        work.began = True
-        hooks = Hooks(
-            confirm=self._confirm,
-            waking=lambda: self._relabel(work, "Waking the model; the first answer takes longer"),
-            still_waiting=lambda: self._relabel(work, "Still loading the model"),
-            cancelled=lambda: self._closing or work.stop.is_set(),
-            draft=lambda text: self._from_worker(self._show_draft, work, text),
-            hush=lambda: self._from_worker(self._drop_draft, work),
-            preview=True,
-            steer=lambda: self._take_steering(work),
-            notices=lambda: self._take_notices(work),
-            condensed=lambda note: self._from_worker(self._note, note),
-            progress=lambda p: self._progress(work, p),
-        )
-        reply = ""
-        rate: float | None = None
-        try:
-            if session is not None:
-                reply = session.handle(
-                    text,
-                    hooks,
-                    pictures=pictures,
-                    pasted=pasted,
-                    spoken=spoken,
-                    noted=noted,
-                    typed=typed,
-                )
-                rate = session.last_rate()
-        except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
-            self._from_worker(self._note, f"Something went wrong: {type(exc).__name__}", "error")
-        finally:
-            self._ran(work, changed=True)
-            seconds = self._clock() - work.started
-            stopped = work.stop.is_set() and not self._closing
-            self._from_worker(
-                partial(self._settle, stopped=stopped, rate=rate), work, full_text(reply), seconds
-            )
-            self._finish(work)
-
-    def _show_draft(self, work: Work, text: str) -> None:
-        work.draft = full_text(text)
-        try:
-            draft = self.query_one(".reply.draft", Reply)
-        except NoMatches:
-            self._mount(Reply(work.draft, draft=True))
-            return
-        draft.write(work.draft)
-
-    def _drop_draft(self, work: Work) -> None:
-        work.draft = ""
-        for draft in self.query(".reply.draft"):
-            draft.remove()
-
-    async def _settle(
-        self, work: Work, reply: str, seconds: float, *, stopped: bool, rate: float | None = None
-    ) -> None:
-        # The draft is gone before the whole reply is mounted, so the two never show together.
-        work.draft = ""
-        await self.query(".reply.draft").remove()
-        done = datetime.now().astimezone()
-        line = worked_line(
-            seconds, done, rate, twelve_hour=self._services.twelve_hour, stopped=stopped
-        )
-        note = f"{STAR} {line}"
-        if reply:
-            self._mount(Reply(reply, note))
-            self._exchanges.append(("jarvis", reply))
-        elif stopped:
-            self._note("Stopped.")
-        else:
-            self._note(NO_REPLY)  # a request never ends with nothing on the screen
-        self._archive_now()
-        self._draw_toolbar()
-
-    def _idle(self) -> None:
-        if self._ticker is not None:
-            self._ticker.stop()
-            self._ticker = None
-        self._tick()
-
-    @staticmethod
-    def _relabel(work: Work, label: str) -> None:
-        work.relabel(label)
-
-    @staticmethod
-    def _progress(work: Work, progress: Progress) -> None:
-        doing = progress_parts(progress.doing, progress.tokens, progress.rate)
-        work.label, work.tokens, work.rate = doing.verb, doing.tokens, doing.rate
-        work.step, work.last = progress.step, progress.last
-
     # A question
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -1391,17 +1118,6 @@ class ChatApp(ChatAsking):
                 pass
 
     # A question of the model's: a picker, with its answer sent to the model and nowhere else
-
-    def _deliver_notice(self, notice: Notice) -> None:
-        """Hand the model what became of its question: join the request that runs, or start one."""
-        with self._lock:
-            work = self._work
-            if work is not None and work.taking:
-                work.notices.append(notice)
-                return
-            # Idle or ending: it runs next, ahead of the queue, and is never dropped.
-            self._queued.insert(0, (notice.text, [], [], notice.kind, notice.words, None))
-        self._next_queued()
 
 
 class _AskView:

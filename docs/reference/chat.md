@@ -52,6 +52,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Count anything but a chosen yes as a yes.
 
+### `chat/requests.py`
+
+**Owns.** `ChatRequests`: one request at a time on a worker (`Work`), its draft and steps as they come, the reply and its timing, words typed or spoken meanwhile (steering or the queue, `chat.while_working`), words handed over by the voice service (`take_handoff`) and notes that start a request.
+
+**Must not.** Run two requests at once.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
