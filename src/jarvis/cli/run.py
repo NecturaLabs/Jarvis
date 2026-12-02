@@ -185,36 +185,57 @@ def transcribers(
     config folder; the owner's Voxtype config is never touched. Voxtype rereads the file for
     each run, so a command trying another engine beside a running Jarvis writes its own.
     """
-    from jarvis.audio import transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio import foreign_script, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
     settings = paths.config_dir() / settings_file
     private_folder(settings.parent)
-    write_atomic(
-        settings,
-        voxtype_settings(
+    languages = audio.transcribe_languages
+
+    def written(path: Path, spoken: list[str]) -> Path:
+        text = voxtype_settings(
             audio.transcribe_threads,
             short_window=audio.transcribe_short_window,
             engine=engine,
             model=model,
             backend=audio.transcribe_backend,
-        ),
-        0o600,
+            languages=spoken,
+        )
+        write_atomic(path, text, 0o600)
+        return path
+
+    written(settings, languages)
+    # With several languages the GGUF engine detects; one it gets wrong is heard again pinned.
+    several = len(languages) > 1
+    first = (
+        written(settings.with_name(f"{settings.stem}-first.toml"), languages[:1])
+        if several
+        else settings
     )
+
+    def heard(samples: NDArray[np.int16], primed: str) -> str:
+        text = transcribe(samples, engine, model, primed, settings=settings)
+        if several and foreign_script(text, languages):
+            text = transcribe(samples, engine, model, primed, settings=first)
+        if foreign_script(text, languages):
+            log.info("ignored a transcript in a language not configured")
+            return ""
+        return text
+
     # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
     hinted = audio.vocabulary_hint and engine in {"", "whisper"}
 
     def request(samples: NDArray[np.int16]) -> str:
         primed = hint() if hinted else ""
-        text = transcribe(samples, engine, model, primed, settings=settings)
+        text = heard(samples, primed)
         if primed and echoes_hint(text, primed):
             log.info("ignored a transcript that only repeats the vocabulary hint: %r", text)
             return ""
         return text
 
     def answer(samples: NDArray[np.int16]) -> str:
-        return transcribe(samples, engine, model, "", settings=settings)
+        return heard(samples, "")
 
     return request, answer
 

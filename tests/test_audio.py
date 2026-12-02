@@ -41,6 +41,7 @@ from jarvis.audio import (
     app_record_command,
     app_stream_serials,
     capture_sources,
+    foreign_script,
     gguf_architecture,
     installed_models,
     is_phantom,
@@ -916,6 +917,47 @@ def test_voxtype_command_reads_jarvis_settings_first() -> None:
 def test_voxtype_settings_hold_the_speed_options(threads: int, short: bool) -> None:
     settings = tomllib.loads(voxtype_settings(threads, short_window=short))
     assert settings["whisper"] == {"threads": threads, "context_window_optimization": short}
+
+
+def test_one_language_is_pinned_for_whisper_and_the_gguf_engine(tmp_path: Path) -> None:
+    model = _gguf(tmp_path / "q.gguf", "qwen3_asr")
+    settings = tomllib.loads(
+        voxtype_settings(8, short_window=True, engine="gguf", model=str(model), languages=["en"])
+    )
+    assert settings["whisper"]["language"] == "en"
+    assert settings["gguf"]["language"] == "en"
+
+
+def test_several_languages_are_whispers_allowlist_and_leave_the_gguf_engine_detecting(
+    tmp_path: Path,
+) -> None:
+    # Voxtype's gguf section takes one language only: a list there loses the whole section.
+    model = _gguf(tmp_path / "q.gguf", "qwen3_asr")
+    settings = tomllib.loads(
+        voxtype_settings(
+            8, short_window=True, engine="gguf", model=str(model), languages=["en", "he"]
+        )
+    )
+    assert settings["whisper"]["language"] == ["en", "he"]
+    assert "language" not in settings["gguf"]
+
+
+@pytest.mark.parametrize(
+    ("text", "languages", "foreign"),
+    [
+        ("play the next song", ["en"], False),
+        ("\u4f60\u597d", ["en"], True),  # Han, for English only
+        ("\u4f60\u597d", ["en", "zh"], False),
+        ("\u043f\u0440\u0438\u0432\u0435\u0442", ["en"], True),  # Cyrillic
+        ("\u043f\u0440\u0438\u0432\u0435\u0442", ["en", "ru"], False),
+        ("\u3053\u3093\u306b\u3061\u306f", ["en", "ja"], False),  # kana
+        ("caf\u00e9 d\u00e9j\u00e0 vu", ["en"], False),  # Latin letters are any Latin language's
+    ],
+)
+def test_a_transcript_in_a_script_none_of_the_languages_use_is_foreign(
+    text: str, languages: list[str], *, foreign: bool
+) -> None:
+    assert foreign_script(text, languages) is foreign
 
 
 def _gguf(path: Path, architecture: str, *, before: int = 0) -> Path:
