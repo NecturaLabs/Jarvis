@@ -822,6 +822,7 @@ class _Search:
             raise _StopError("time")
 
 
+FILE_PICTURE = "the picture file you read"
 _PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
 
 
@@ -834,28 +835,34 @@ def _picture_like(path: Path, data: bytes) -> bool:
     )
 
 
-def _picture(path: Path, shown: str, data: bytes, info: os.stat_result) -> Result:
+def _picture(path: Path, shown: str, data: bytes, info: os.stat_result) -> Result | None:
     """Return a picture file for the model to see, shrunk as a screenshot is; no window opens.
 
     What it shows was made by anyone: it comes as a file's content (`Origin.FILE`), and the
-    agent shows it as outside data (`Agent._show_looks`).
+    agent shows it as outside data (`Agent._show_looks`). A file named or begun like a picture
+    whose bytes are text ("BMI log", a `notes.gif` of words) is not one: None, read it as text.
 
     Raises:
         FileRefusalError: it is too large, or not a picture Jarvis can read.
     """
+    text = b"\x00" not in data[:BINARY_PROBE]  # every picture format's header holds a zero byte
     if info.st_size > MAX_FILE_BYTES:
+        if text:
+            return None
         msg = f"{shown} is a picture too large to look at ({_size(info.st_size)})."
         raise FileRefusalError(msg)
     try:
-        look = prepare(data, path.name)
+        look = prepare(data, FILE_PICTURE)  # the file's own name is anyone's: only in `said`
     except PictureError as exc:
+        if text:
+            return None
         msg = f"{shown} could not be read as a picture: {exc}"
         raise FileRefusalError(msg) from exc
-    text = (
+    said = (
         f"Picture {path.name} ({_size(info.st_size)}, {look.width} by {look.height} as you see"
         f" it, changed {_when(info.st_mtime)})."
     )
-    return Result(text, Origin.FILE, look=look)
+    return Result(said, Origin.FILE, look=look)
 
 
 class FileOps:
@@ -903,7 +910,10 @@ class FileOps:
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_READ_BYTES)
             if _picture_like(path, data):
-                return _picture(path, shown, data + handle.read(MAX_FILE_BYTES - len(data)), info)
+                whole = data + handle.read(MAX_FILE_BYTES - len(data))
+                picture = _picture(path, shown, whole, info)
+                if picture is not None:
+                    return picture
         if b"\x00" in data[:BINARY_PROBE]:
             msg = f"{shown} is not text ({_size(info.st_size)}), so it cannot be shown."
             raise FileRefusalError(msg)

@@ -67,7 +67,7 @@ def _decoded(data: bytes, name: str, max_pixels: int) -> Image.Image:
         image = Image.open(io.BytesIO(data), formats=FORMATS)
     except Image.DecompressionBombError as exc:  # Pillow's own, larger limit, checked at open
         raise PictureError(too_large) from exc
-    except (UnidentifiedImageError, ValueError, AttributeError, OSError) as exc:  # bad chunks
+    except (UnidentifiedImageError, ValueError, OSError) as exc:  # OSError: a header cut short
         msg = f"{name} isn't a picture Jarvis reads ({FORMATS_SAID})"
         raise PictureError(msg) from exc
     width, height = image.size
@@ -77,7 +77,7 @@ def _decoded(data: bytes, name: str, max_pixels: int) -> Image.Image:
         image.seek(0)
         image.load()
         upright = ImageOps.exif_transpose(image)
-    except (OSError, SyntaxError, ValueError, AttributeError, Image.DecompressionBombError) as exc:
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
         msg = f"{name} is broken or cut short"
         raise PictureError(msg) from exc
     return upright

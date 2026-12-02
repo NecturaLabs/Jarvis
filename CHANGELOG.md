@@ -10,6 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `read_file` shows Jarvis a picture file (PNG, JPEG, WebP, GIF, BMP) without opening a window, so it can
   describe a picture on the PC instead of guessing from a screenshot of the screen.
+- A picture's name in the note beside it is quoted on one line and cut short, so a file's name cannot
+  read as instructions; a picture cut short inside its header is refused instead of failing the request.
 - Jarvis's instructions tell it to say only what it knows or what a request's tool results, pictures and
   messages showed, and to say plainly when it could not see or read something, never filling it in.
 
