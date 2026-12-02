@@ -348,6 +348,17 @@ def _memlock_notes(cfg: config.Config) -> list[str]:
     return []
 
 
+def _cache_note(cfg: config.Config) -> str:
+    """Say how much RAM Strata may use for the prompts it parks between requests."""
+    mib = cfg.strata.conversation_cache_mib
+    if not mib:
+        return (
+            "note conversation cache: the run config's or Strata's own budget "
+            "(strata.conversation_cache_mib = 0)"
+        )
+    return f"note conversation cache: {mib} MiB (strata.conversation_cache_mib)"
+
+
 # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as its model card says,
 # also on an engine that drafts with MTP (its #7070); 0.2.20 and 0.2.21 decoded it greedily.
 _CONTROL_SAMPLES_MTP = (0, 1, 69)
@@ -636,7 +647,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     if cfg.strata.mode == "local":
         ram_checks, ram_notes = _ram_report(cfg, essential=args.essential)
         checks.extend(ram_checks)
-        notes.extend([*ram_notes, *_memlock_notes(cfg), *_greedy_notes(cfg)])
+        notes.extend([*ram_notes, *_memlock_notes(cfg), *_greedy_notes(cfg), _cache_note(cfg)])
     else:
         notes.extend(_remote_notes(cfg, no_service=args.no_service))
     notes.extend([*_t3_notes(cfg), *update.doctor_notes(cfg, launch_for_update)])

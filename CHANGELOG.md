@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
+  requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
+  `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
 - `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
   English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
   transcript in a script none of them uses is heard again in the first, and dropped if it still is.
@@ -1444,6 +1447,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
+  correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
+  baseline needs a new run to record that.
+- A shell command that runs a Jarvis file outside a `bin` folder after a wrapper, `uv run` or `python`
+  (`env tools/jarvis forget --everything`) is serious like any run of Jarvis's own command; `timeout 60 ruff
+  check src/jarvis tests` and `ls src/jarvis` are not ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
 - A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`), and neither
   shell (`pc_shell`, `run_command`) runs for a microphone request PC audio played over (#86): the confirm
   key was the only thing in their way, so with ADR 0041 any command that is not serious, copying your
