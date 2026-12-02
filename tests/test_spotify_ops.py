@@ -93,6 +93,7 @@ class FakeSpotify:
         default_factory=list[dict[str, Any] | None]
     )  # the state each skip leads to; Spotify shows it a moment later
     lag_reads: int = 0  # state reads after a skip that still show the state from before it
+    ignored_plays: int = 0  # plays Spotify answers but does not start (it happens)
     _arriving: list[dict[str, Any] | None] = field(
         default_factory=list[dict[str, Any] | None], repr=False
     )
@@ -142,6 +143,8 @@ class FakeSpotify:
             wanted = json.loads(request.content)["device_ids"]
             for device in self.devices:
                 device["is_active"] = device["id"] in wanted
+        if (method, path) == ("PUT", "/me/player/play") and request.content:
+            self._started(json.loads(request.content))
         skipping = method == "POST" and path in {"/me/player/next", "/me/player/previous"}
         if skipping and self.after_skip:
             self._arriving = [self.after_skip.pop(0)]
@@ -149,6 +152,26 @@ class FakeSpotify:
         if method in {"PUT", "POST", "DELETE"}:
             return httpx.Response(204)
         return self._read(path, request)
+
+    def _started(self, body: dict[str, Any]) -> None:
+        """Show what a play started, as Spotify's player does, unless the play is ignored."""
+        if self.ignored_plays:
+            self.ignored_plays -= 1
+            return
+        if body.get("uris"):
+            uri = str(body["uris"][0])
+            item = next(
+                (t for ts in self.search.values() for t in ts if t.get("uri") == uri),
+                {"type": "track", "uri": uri, "name": uri},
+            )
+            self.state = {"is_playing": True, "item": item, "context": None}
+        elif body.get("context_uri"):
+            first = {"type": "track", "uri": "spotify:track:first", "name": "First"}
+            self.state = {
+                "is_playing": True,
+                "item": first,
+                "context": {"uri": body["context_uri"]},
+            }
 
     def _search(self, request: httpx.Request) -> httpx.Response:
         kind = request.url.params["type"]
@@ -505,9 +528,115 @@ def test_a_title_found_only_by_another_artist_is_not_played_and_is_named(tmp_pat
 
     assert not result.ok
     assert fake.played == []
-    assert "Low Tide by Cover Band" in result.text
-    assert result.origin is Origin.SPOTIFY  # the closest hit's name is Spotify's text
+    assert result.text == "Low Tide by Cover Band"  # only Spotify's name is its text
+    assert result.origin is Origin.SPOTIFY
+    assert "not played" in (result.note or "")
     assert len(fake.searches) > 1  # it looked wider before giving up
+
+
+def test_a_play_spotify_did_not_start_is_sent_once_more(tmp_path: Path) -> None:
+    """Spotify answered a play and kept playing what it was on; the owner was told it played."""
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]},
+        ignored_plays=1,
+        state={"is_playing": True, "item": _track("Emily", "Else", "spotify:track:emily")},
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert result.ok
+    assert fake.played == [{"uris": ["spotify:track:night"]}] * 2
+
+
+def test_a_play_spotify_never_starts_says_what_plays_instead(tmp_path: Path) -> None:
+    other = _track("Emily", "Someone Else", "spotify:track:emily")
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]},
+        ignored_plays=2,
+        state={"is_playing": True, "item": other, "context": None},
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert not result.ok
+    assert "Emily by Someone Else" in result.text
+    assert result.origin is Origin.SPOTIFY
+    assert "did not start" in (result.note or "")
+
+
+def test_a_context_that_started_is_known_by_its_uri(tmp_path: Path) -> None:
+    fake = FakeSpotify(search={"artist": [GLASS_HARBOR]})
+
+    result = build_ops(fake, tmp_path).play({"query": "Glass Harbor", "kind": "artist"})
+
+    assert result.ok
+    assert len(fake.played) == 1
+
+
+def test_an_artist_asked_with_its_own_name_as_the_artist_plays(tmp_path: Path) -> None:
+    fake = FakeSpotify(search={"artist": [GLASS_HARBOR]})
+
+    result = build_ops(fake, tmp_path).play(
+        {"query": "Glass Harbor", "kind": "artist", "artist": "Glass Harbor"}
+    )
+
+    assert result.ok
+
+
+def test_an_artist_named_unlike_the_artist_argument_is_not_played(tmp_path: Path) -> None:
+    # The model asked for the artist "Tabula Rasa" while naming the artist "Wind Walkers": the
+    # song's title, not the artist. An artist called "Tabula Rasa" is not what was asked.
+    title_band = {"type": "artist", "name": "Tabula Rasa", "uri": "spotify:artist:tr"}
+    fake = FakeSpotify(search={"artist": [title_band]})
+
+    result = build_ops(fake, tmp_path).play(
+        {"query": "Tabula Rasa", "kind": "artist", "artist": "Wind Walkers"}
+    )
+
+    assert not result.ok
+    assert fake.played == []
+
+
+def test_a_library_song_by_another_artist_is_not_played(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": []},
+        top_tracks=[_track("Tabula Rasa", "Mandragora Titania", "spotify:track:mine")],
+    )
+
+    result = build_ops(fake, tmp_path).play(
+        {"query": "Tabula Rasa", "kind": "track", "artist": "Wind Walkers"}
+    )
+
+    assert not result.ok
+    assert fake.played == []
+
+
+def test_songs_of_an_artist_spotify_does_not_know_are_not_queued(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"artist": [], "track": [_track("x", "Cover Band", "spotify:track:cover")]}
+    )
+
+    result = build_ops(fake, tmp_path).queue({"query": "x", "count": 3, "artist": "Night Circuit"})
+
+    assert not result.ok
+    assert fake.queued == []
+
+
+def test_a_song_containing_the_words_asked_is_not_played_for_them(tmp_path: Path) -> None:
+    fake = FakeSpotify(search={"track": [_track("Brain Damage", "Someone", "spotify:track:b")]})
+
+    result = build_ops(fake, tmp_path).play({"query": "rain", "kind": "track"})
+
+    assert not result.ok
+
+
+def test_a_public_playlist_unlike_its_name_is_not_played_but_a_genre_is(tmp_path: Path) -> None:
+    odd = {"type": "playlist", "name": "Completely Other", "uri": "spotify:playlist:o"}
+    fake = FakeSpotify(search={"playlist": [odd]})
+    ops = build_ops(fake, tmp_path)
+
+    assert not ops.play({"query": "Night Drive", "kind": "playlist"}).ok
+    assert ops.play({"query": "Night Drive", "kind": "genre"}).ok
 
 
 def test_a_slightly_misheard_artist_still_plays_the_title(tmp_path: Path) -> None:

@@ -209,6 +209,7 @@ _NAME_LIKENESS = 0.7  # how alike a said device or playlist name must be to a re
 # Searches more when the first page holds nothing close: nothing is played that is unlike the
 # request, so a wider look comes first (owner, 2026-12-02).
 WIDER_SEARCHES = 3
+WIDEN_BUDGET_S = 8.0  # the most the wider searches may add to a request
 MIN_CONTAINED = 4  # letters a request needs before its being inside a name counts as alike
 _NAME_TIE = 0.05  # names this near the best one are as good a match as it
 _EXACT = 0.999  # a name said in full is never a tie
@@ -613,9 +614,15 @@ class SpotifyOps:
         else:
             score = likeness(query, name)
             exact = _letters(query) == _letters(name)
-        by_artist = not artist or any(
-            likeness(artist, str(a.get("name", ""))) >= self._settings.loose_match
-            for a in objs(item.get("artists"))
+        if kind == "artist":  # the artist named is the hit itself
+            return not artist or likeness(artist, name) >= self._settings.loose_match, exact, score
+        by_artist = (
+            not artist
+            or kind not in {"track", "album"}
+            or any(
+                likeness(artist, str(a.get("name", ""))) >= self._settings.loose_match
+                for a in objs(item.get("artists"))
+            )
         )
         return by_artist, exact, score
 
@@ -648,8 +655,8 @@ class SpotifyOps:
         """Whether a hit is what was asked: by the artist named, and its name like the request.
 
         Like by spelling or sound at `loose_match`: its name; its name with its artists, for a
-        request that says both ("low tide night circuit"); or a request of `MIN_CONTAINED` letters
-        or more found whole inside its name ("workout" in "Workout Hits").
+        request that says both ("low tide night circuit"); or, for a playlist, a request of
+        `MIN_CONTAINED` letters or more found whole inside its name ("workout" in "Workout Hits").
         """
         by_artist, exact, score = self._score(hit.item, query, hit.kind, artist)
         loose = self._settings.loose_match
@@ -660,8 +667,8 @@ class SpotifyOps:
         name = str(hit.item.get("name", ""))
         title = _base_title(name) if hit.kind in {"track", "album"} else name
         said = _letters(query)
-        if len(said) >= MIN_CONTAINED and said in _letters(title):
-            return True
+        if hit.kind == "playlist" and len(said) >= MIN_CONTAINED and said in _letters(title):
+            return True  # "workout" for "Workout Hits"; a song or artist must be like its name
         who = " ".join(str(a.get("name", "")) for a in objs(hit.item.get("artists")))
         return bool(who) and (
             max(likeness(query, f"{title} {who}"), likeness(query, f"{who} {title}")) >= loose
@@ -676,23 +683,29 @@ class SpotifyOps:
         )
 
     def _widened(
-        self, hits: list[dict[str, Any]], query: str, kind: str, artist: str
+        self,
+        hits: list[dict[str, Any]],
+        query: str,
+        kind: str,
+        artist: str,
+        deadline: float | None = None,
     ) -> _Hit | None:
         """Search wider for what the first page did not hold, and return the best of everything.
 
         With an artist named, the title alone (the artist's own name may be spelt otherwise on
-        Spotify) and the next page of title and artist; without, the next pages. It stops at the
-        first close hit, or after `WIDER_SEARCHES`.
+        Spotify) and title and artist as plain words; without, the next pages. It stops at the
+        first close hit, after `WIDER_SEARCHES`, or at `deadline` (`WIDEN_BUDGET_S` from now).
         """
+        deadline = self._clock() + WIDEN_BUDGET_S if deadline is None else deadline
         if artist and kind in {"track", "album"}:
-            plan = [(query, 0), (query, SEARCH_LIMIT), (f"{query} {artist}", SEARCH_LIMIT)]
+            plan = [(f"{query} {artist}", 0), (query, 0), (query, SEARCH_LIMIT)]
         else:
             plan = [(query, SEARCH_LIMIT * n) for n in range(1, WIDER_SEARCHES + 1)]
         found = list(hits)
         best = self._best_hit(found, query, kind, artist)
         ended: set[str] = set()
         for search, offset in plan[:WIDER_SEARCHES]:
-            if search in ended:
+            if search in ended or self._clock() >= deadline:
                 continue
             page = self._api.search(search, kind, offset=offset)
             if not page:
@@ -727,7 +740,8 @@ class SpotifyOps:
         if self._close(best, query, artist):
             return best, best
         good = best is not None and self._alike(best, query, artist)
-        if mine is not None and (not good or best is None or mine.score > best.score):
+        mine_by = mine is not None and self._score(mine.item, query, mine.kind, artist)[0]
+        if mine is not None and mine_by and (not good or best is None or mine.score > best.score):
             return mine, mine
         return (best if good else None), best
 
@@ -817,7 +831,7 @@ class SpotifyOps:
                 if near.kind in {"track", "album"}
                 else str(near.item.get("name", ""))
             )
-            return {**args, "found": "", "uri": "", "name": "", "near": closest}
+            return {**args, "found": "", "uri": "", "name": "", "near": _spoken(closest)}
         item = found.item
         label = _names(item) if found.kind in {"track", "album"} else str(item.get("name", query))
         return {**args, "found": found.kind, "uri": str(item["uri"]), "name": label}
@@ -837,23 +851,39 @@ class SpotifyOps:
                 reason = f'the owner has no playlist called "{query}"'
                 return Result(wording.line(wording.FAILED, reason), ok=False)
             by = f" by {bound['artist']}" if bound.get("artist") else ""
-            reason = f'nothing on Spotify matched "{query}"{by} as a {kind}, after a wider search'
+            a = "an" if kind[:1] in "aeiou" else "a"
+            reason = f'nothing on Spotify matched "{query}"{by} as {a} {kind}, after a wider search'
             near = str(bound.get("near") or "")
             if not near:
                 return Result(wording.line(wording.FAILED, reason, wording.TELL_OWNER), ok=False)
-            # The closest hit's name is Spotify's text; nothing was played.
+            # Only the closest hit's name is Spotify's text; what Jarvis says of it is the note.
             return Result(
-                wording.line(
-                    wording.FAILED,
-                    f"{reason}; the closest was {near}, not played",
-                    wording.TELL_OWNER,
-                ),
+                near,
                 Origin.SPOTIFY,
                 ok=False,
+                note=wording.line(
+                    wording.FAILED,
+                    f"{reason}. The name above is the closest hit, which was not played",
+                    wording.TELL_OWNER,
+                ),
             )
         kind, uri = bound["found"], bound["uri"]
         body: dict[str, Any] = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
         self._start(body)
+        if not self._took(kind, uri):
+            self._start(body)  # Spotify answers a play now and then without starting it
+            if not self._took(kind, uri):
+                now = self._read_current()
+                playing = _names(now.item) if now is not None and now.item else "nothing"
+                return Result(
+                    _spoken(playing),
+                    Origin.SPOTIFY,
+                    ok=False,
+                    note=(
+                        f"Spotify took the play twice but did not start the {kind}; the name above "
+                        "is what plays instead. Tell the owner, and do not say it plays."
+                    ),
+                )
         # Only the name is Spotify's text; the note beside it is Jarvis's own.
         return Result(f"{bound['name']}", Origin.SPOTIFY, note=f"The {kind} above is playing now.")
 
@@ -864,7 +894,8 @@ class SpotifyOps:
         searched as plain text, with no URI to filter by.
         """
         artists = self._api.search(name, "artist")
-        named = best_match(name, artists[:1], threshold=self._settings.close_match)
+        close = self._settings.close_match
+        named = best_match(name, artists[:1], close) or best_match(name, artists, close)
         if named is None:
             mine = self._library_match(name)
             named = mine.item if mine is not None and mine.kind == "artist" else None
@@ -964,6 +995,8 @@ class SpotifyOps:
             pool, skipped = self._single_song(query, artist, taken)
         else:
             search, by_artist = self._artist_search(artist or query)
+            if artist and not by_artist:  # not this artist's songs: none rather than others'
+                return [], [], count
             wanted = self._settings.queue_max * 2 if shuffled else count
             pool, skipped = self._collect(search, wanted, taken, deadline, by_artist)
         chosen = self._rng.sample(pool, min(count, len(pool))) if shuffled else pool[:count]
@@ -1346,6 +1379,31 @@ class SpotifyOps:
             return _current(self._api.player())
         except SpotifyError, UncertainOutcomeError:
             return None
+
+    def _took(self, kind: str, uri: str) -> bool:
+        """Whether the player shows the `kind` at `uri` started, read up to `SKIP_POLLS` times.
+
+        A track counts by its URI or the one it was relinked from; a playlist, album or artist
+        by the context playing. A player that cannot be read at all is taken as started: only
+        a state that shows something else says it did not.
+        """
+        read = False
+        for _ in range(SKIP_POLLS):
+            try:
+                state = self._api.player()
+            except SpotifyError, UncertainOutcomeError:
+                state = None
+            if state:
+                read = True
+                item = obj(state.get("item"))
+                linked = obj(item.get("linked_from")).get("uri")
+                shown: set[object] = {item.get("uri"), linked} if kind == "track" else set()
+                if uri in shown or (
+                    kind != "track" and obj(state.get("context")).get("uri") == uri
+                ):
+                    return True
+            self._sleep(SKIP_SETTLE_S)
+        return not read
 
     def _settled(self, before_uri: str) -> _Current | None:
         """Return what the player shows once a skip has shown, waiting a moment for Spotify.

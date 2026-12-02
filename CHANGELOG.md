@@ -1410,7 +1410,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Spotify no longer plays or queues something unlike the request (another artist's song of the same title, an
   unrelated artist): with nothing close on the first page it searches wider, and if that finds nothing either it
-  plays nothing and names the closest hit, so Jarvis can ask.
+  plays nothing and names the closest hit, so Jarvis can ask. After a play it reads the player back, sends the
+  play once more when Spotify did not start it, and says what plays instead rather than claiming it played.
 - A command started with `uv run`, `uvx`, `uv tool run` or `pipx run` is judged as the command itself, so
   `uv run rm -rf build` is serious like `rm -rf build`
   ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md)).
