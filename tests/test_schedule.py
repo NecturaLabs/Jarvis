@@ -388,6 +388,9 @@ def test_adding_a_request_tells_the_model_a_serious_action_will_be_refused(tmp_p
     assert "serious" in done.text
     assert "refused" in done.text
     assert "serious" not in reminder.text
+    # The spoken fallback promises nothing the run may refuse.
+    assert done.spoken.startswith("Scheduled for ")
+    assert reminder.spoken.startswith("I'll remind you ")
 
 
 def test_adding_one_says_so_when_no_voice_service_will_say_it(tmp_path: Path) -> None:

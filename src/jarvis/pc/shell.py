@@ -346,6 +346,7 @@ class ShellOps:
             current_request(),
             "run a shell command",
             allowed_outside=frozenset(),
+            allow_overlap=False,
         )
         return args
 
@@ -360,7 +361,7 @@ class ShellOps:
         start = Path(str(args["start"])) if args.get("start") else self._where()
         if start != self._where():
             msg = (
-                "the folder the command would start in changed after the owner was asked, so "
+                "the folder the command would start in changed after it was bound, so "
                 "nothing was run."
             )
             raise OperationError(msg)

@@ -277,18 +277,22 @@ class CodingShell:
 
     @staticmethod
     def _owner_request(args: dict[str, Any]) -> dict[str, Any]:
-        """Refuse a command for a request that is not the owner's own (PC audio, a schedule)."""
-        refuse_unless_owner(current_request(), "run a command")
+        """Refuse a command for a request that is not the owner's own.
+
+        That is PC audio (under the owner's grant too), a schedule, or a microphone request PC
+        audio played over (#86): nothing asks first (ADR 0041), and a quiet upload is not serious.
+        """
+        refuse_unless_owner(current_request(), "run a command", allow_overlap=False)
         return args
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Check the request and bind the resolved folder, so the question and the run agree."""
+        """Check the request and bind the resolved folder, so the audit and the run agree."""
         self._owner_request(args)
         return {**args, "folder": str(self.folder(str(args["folder"])))}
 
     @staticmethod
     def _summary(args: dict[str, Any]) -> str:
-        """Word the question: the command exactly as written, and the folder by its name.
+        """Word the action for an uncertain outcome: the command as written, the folder by name.
 
         It is offered only where questions are read, not heard (the chat, a coding app), so the
         command is not spelled out as `pc_shell`'s spoken question is.

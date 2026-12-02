@@ -743,8 +743,11 @@ class ScheduleOps:
             )
         except ArgumentError as exc:
             raise OperationError(f"{exc}. Call it again with that corrected.") from exc
-        what = "remind you" if job.action == "remind" else "do that"
-        sentence = f"I'll {what} {self._when(job)}."
+        sentence = (
+            f"I'll remind you {self._when(job)}."
+            if job.action == "remind"
+            else f"Scheduled for {self._when(job)}."
+        )
         if not self._voice_running():
             sentence += " The voice service isn't running, so it won't be said until it is started."
         text = f'Added {_kind(job)} {job.id}: "{job.text}", {self._when(job)}.'

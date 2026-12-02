@@ -40,7 +40,9 @@ asked is code a later change could wake.
   question panel and the ACP permission request are removed.
 - **What still refuses.** A tool set to `deny`. A request heard in PC audio without the owner's grant
   (ADR 0031): it may look things up and changes nothing. A request heard in PC audio under the grant
-  runs no shell command: the confirm key was the only thing between it and the shell. A serious call (ADR 0033) heard in PC audio,
+  runs no shell command (`pc_shell`, `run_command`), and neither does a microphone request PC audio
+  played over (#86): the confirm key was the only thing between them and the shell, and a quiet upload
+  is not serious. A serious call (ADR 0033) heard in PC audio,
   made while PC audio had just played (#86), or made by a scheduled job: refused, since nothing can ask
   and the caller may not be the owner. A shell command the owner did not say. Every file, web and
   boundary check that refused before still refuses. A refusal is never a question.
@@ -63,7 +65,11 @@ asked is code a later change could wake.
   fresh outside text and for anyone but the owner). It also includes what outlives the request: a
   note, the owner's details or the persona, all written into the system prompt, a memory, and a
   repeating scheduled job; the action rate limit is the only brake on how many. A paste is the owner's
-  words, so a pasted instruction can drive even a shell command or an address to open.
+  words, so a pasted instruction can drive even a shell command or an address to open. Requests heard
+  in PC audio under the grant may write files too, hidden names in the workspace included, and one
+  without the grant may still read a file and then search the web with words from it, since neither
+  is a side effect. `run_command` (coding mode) is not refused after outside text, unlike `pc_shell`:
+  it runs in a sandbox that holds only the project folder, though it shares the network.
 - **The echo check is off by default.** A request the speakers played that the microphone took for the
   owner's is caught only by the echo check (#86), which compares against the PC audio Jarvis hears and
   so works only with `audio.listen_to_pc` on. With it off (the default), a serious call from such a

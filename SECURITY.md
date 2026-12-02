@@ -63,9 +63,10 @@ exists today and what is in scope:
 - **Whose speech is whose.** Speech from the microphone is the owner's. Speech heard in PC audio (a call, a
   video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, it changes
   nothing unless the owner granted PC audio authority, it may never make a serious call (a power change, a
-  scheduled request, a change to memory, a serious shell command), and it stays out of the owner's
-  conversation history. A serious call from a microphone request that came while PC audio played, or from a
-  scheduled request, is refused too. See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
+  scheduled request, a change to memory) or run a shell command, granted or not, and it stays out of the
+  owner's conversation history. A serious call or a shell command from a microphone request that came while
+  PC audio played (only checked with `listen_to_pc` on), and a serious call from a scheduled request, are
+  refused too. See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
   [ADR 0031](docs/adr/0031-pc-audio-authority.md). Known limit: only the apps in `pc_audio_apps` are
   known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's;
   headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
