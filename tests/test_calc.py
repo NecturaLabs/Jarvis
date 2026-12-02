@@ -9,7 +9,12 @@ import pytest
 from jarvis import calc
 from jarvis.calc import CalcError, evaluate, operations
 from jarvis.config import FormatConfig
-from jarvis.operations import ArgumentError, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    OperationRefusedError,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import OpClass
 
 
@@ -415,3 +420,84 @@ def test_a_percent_sign_before_a_name_is_a_remainder(expression: str, value: str
 def test_a_percent_touching_a_minus_sign_is_refused_as_unclear(expression: str) -> None:
     with pytest.raises(CalcError, match="unclear"):
         evaluate(expression)
+
+
+def _prepare(expression: str) -> dict[str, object]:
+    """Run `calculate`'s `prepare` as the agent does before the call."""
+    (op,) = operations()
+    assert op.prepare is not None
+    return op.prepare({"expression": expression})
+
+
+def test_an_invented_sum_is_refused_once_and_then_runs() -> None:
+    # Regression (#89): a request for the time ran `calculate 12345 * 6789` on invented numbers.
+    with request_scope(foreign=False, words="what time is it"):
+        with pytest.raises(OperationRefusedError) as refused:
+            _prepare("12345 * 6789")
+
+        assert _prepare("12345 * 6789") == {"expression": "12345 * 6789"}
+
+    assert "make the same call again" in str(refused.value)
+    assert not any(ch.isdigit() for ch in str(refused.value))  # it must not teach the numbers
+
+
+def test_a_refusal_does_not_free_other_sums_on_the_same_invented_numbers() -> None:
+    with request_scope(foreign=False, words="what time is it"):
+        with pytest.raises(OperationRefusedError):
+            _prepare("12345 * 6789")
+
+        with pytest.raises(OperationRefusedError):
+            _prepare("12345 * 6790")
+
+
+def test_the_refusal_is_for_one_request_only() -> None:
+    for _ in range(2):  # the second request is refused too: the first one's refusal is not its own
+        with (
+            request_scope(foreign=False, words="what time is it"),
+            pytest.raises(OperationRefusedError),
+        ):
+            _prepare("12345 * 6789")
+
+
+def test_a_sum_on_the_owners_own_numbers_runs_at_once() -> None:
+    with request_scope(foreign=False, words="what is 12345 times 6,789?"):
+        assert _prepare("12345 * 6789") == {"expression": "12345 * 6789"}
+
+
+def test_the_owners_numbers_typed_while_the_request_ran_count() -> None:
+    with request_scope(foreign=False, words="work something out") as request:
+        request.added("it is 4,812 plus 90")
+
+        assert _prepare("4812 + 90") == {"expression": "4812 + 90"}
+
+
+def test_a_sum_on_numbers_a_tool_result_of_the_request_gave_runs_at_once() -> None:
+    with request_scope(foreign=False, words="double the balance") as request:
+        request.note_numbers("Balance: 45,678.50 dollars")
+
+        assert _prepare("45678.5 * 2") == {"expression": "45678.5 * 2"}
+
+
+def test_numbers_of_one_or_two_digits_and_plain_sums_need_no_source() -> None:
+    with request_scope(foreign=False):
+        for expression in ("48 * 31", "15% * 80", "0.25 * 8", "1.50 + 2", "2 ** 10"):
+            assert _prepare(expression) == {"expression": expression}
+
+
+def test_a_written_zero_tail_or_leading_zeros_do_not_hide_a_number_the_owner_said() -> None:
+    with request_scope(foreign=False, words="add 100.0 to 0042"):
+        assert _prepare("100 + 42") == {"expression": "100 + 42"}
+
+
+def test_numbers_spoken_as_words_work_on_the_second_call() -> None:
+    with request_scope(
+        foreign=False, words="twelve thousand three hundred and forty five times six"
+    ):
+        with pytest.raises(OperationRefusedError):
+            _prepare("12345 * 6")
+
+        assert _prepare("12345 * 6") == {"expression": "12345 * 6"}
+
+
+def test_outside_a_request_nothing_is_checked() -> None:
+    assert _prepare("12345 * 6789") == {"expression": "12345 * 6789"}

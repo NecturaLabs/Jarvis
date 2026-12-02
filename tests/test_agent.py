@@ -60,6 +60,7 @@ from jarvis.app import (
     think_operation,
 )
 from jarvis.audit import AuditLog
+from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig
 from jarvis.jsonutil import objs
 from jarvis.memory import Turn, tokens
@@ -7591,3 +7592,108 @@ def test_a_reply_call_with_tasks_open_sends_the_model_back_once() -> None:
     assert model.seen[2][-1]["content"] == OPEN_TASKS_REMINDER.format(count=1, s="")
     assert reply == "Still waiting on you."  # sent back after the test, then it stands
     assert _events(audit).count("carried_on") == 2
+
+
+def _sums(*, read: Counter | None = None, text: str = "") -> list[Operation]:
+    """The real `calculate` and a look-up (`read`) that answers `text`."""
+    ops = list(calc_operations())
+    if read is not None:
+        ops.append(read.op("read", text=text, side_effect=False))
+    return ops
+
+
+def test_a_sum_on_numbers_the_model_invented_is_refused_once_then_runs() -> None:
+    # Regression (#89): a request for the time ran `calculate 12345 * 6789` on invented numbers.
+    model = ScriptedModel(
+        [
+            _call("calculate", {"expression": "12345 * 6789"}),
+            _call("calculate", {"expression": "12345 * 6789"}, "c2"),
+            _say("That is 83,810,205."),
+        ]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    first, second = model.seen[1][-1], model.seen[2][-1]
+    assert first["content"].startswith("Refused: the numbers in that sum")
+    assert "83,810,205" not in first["content"]
+    assert second["content"] == "12345 * 6789 = 83,810,205"
+
+
+def test_a_sum_on_the_owners_numbers_runs_at_once() -> None:
+    model = ScriptedModel(
+        [_call("calculate", {"expression": "12345 * 6789"}), _say("That is 83,810,205.")]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is 12345 times 6789", NO_CONFIRM)
+
+    assert model.seen[1][-1]["content"] == "12345 * 6789 = 83,810,205"
+
+
+def test_a_sum_on_numbers_a_tool_result_of_the_request_gave_runs_at_once() -> None:
+    model = ScriptedModel(
+        [
+            _call("read"),
+            _call("calculate", {"expression": "45678 * 2"}, "c2"),
+            _say("That is 91,356."),
+        ]
+    )
+    agent, _ = _agent(model, _sums(read=Counter(), text="Balance: 45,678 dollars"))
+
+    agent.handle("double my balance", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "45678 * 2 = 91,356"
+
+
+def test_a_failed_tool_result_does_not_vouch_for_numbers() -> None:
+    # A failure often repeats the model's own arguments back: it is no source for a number.
+    failing = Counter().op("read", error=OperationError("no page 45678 here"), side_effect=False)
+    model = ScriptedModel(
+        [
+            _call("read"),
+            _call("calculate", {"expression": "45678 * 2"}, "c2"),
+            _say("Done."),
+        ]
+    )
+    agent, _ = _agent(model, [*_sums(), failing])
+
+    agent.handle("double my balance", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"].startswith("Refused: the numbers in that sum")
+
+
+def test_a_sum_on_numbers_of_a_remembered_turn_runs_at_once() -> None:
+    model = ScriptedModel(
+        [
+            _say("The total was 98,765 dollars."),
+            _call("calculate", {"expression": "98765 * 2"}),
+            _say("That is 197,530."),
+        ]
+    )
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("how much was the total", NO_CONFIRM)
+    agent.handle("double it", NO_CONFIRM)
+
+    assert model.seen[2][-1]["content"] == "98765 * 2 = 197,530"
+
+
+def test_numbers_the_model_wrote_in_an_earlier_call_are_no_source() -> None:
+    # The arguments of a remembered call are the model's own words, not a source.
+    model = ScriptedModel(
+        [
+            _call("calculate", {"expression": "12345 * 6789"}),
+            _call("calculate", {"expression": "12345 * 6789"}, "c2"),
+            _say("Done."),
+            _call("calculate", {"expression": "54321 * 9876"}),
+            _say("Done."),
+        ]
+    )
+    agent, _ = _agent(model, _sums())
+    agent.handle("what is the time", NO_CONFIRM)
+
+    agent.handle("and another", NO_CONFIRM)
+
+    assert model.seen[4][-1]["content"].startswith("Refused: the numbers in that sum")

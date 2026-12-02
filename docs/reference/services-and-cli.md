@@ -192,7 +192,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `calc.py`
 
-**Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded.
+**Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded. A number of 3 or more digits that is in none of the owner's words of the request, a result of one of its calls that worked or the remembered conversation (`Request.unsourced`) is refused once per request and sum, with a note that shows no number (#89): the same call made again runs, so numbers said in words still work.
 
 **Must not.** Run the text, read a name it does not list, or work out a sum without a bound.
 

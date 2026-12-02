@@ -1349,6 +1349,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `calculate` no longer runs a sum on numbers the model made up: after a request for the time it worked out a
+  product of two numbers nobody had said (#89). A number of 3 or more digits must be in your words of the
+  request, in a result of one of its calls that worked, or in the conversation Jarvis remembers; if none is, the
+  call is refused once with a note, and the same call made again runs, so numbers you said in words still work.
+
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

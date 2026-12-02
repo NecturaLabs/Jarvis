@@ -18,12 +18,23 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import wording
 from jarvis.config import FormatConfig
-from jarvis.operations import Operation, Result
+from jarvis.operations import (
+    Operation,
+    OperationRefusedError,
+    Result,
+    current_request,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 MAX_CHARS = 300  # a spoken sum is far shorter
+# No numbers in it: a refusal that repeated them would give them a source (`Request.numbers`).
+UNSOURCED = (
+    "the numbers in that sum are not in what the owner said, in a tool result or earlier in the"
+    " conversation. If the owner said them in words, make the same call again; if not, don't work"
+    " out numbers you made up"
+)
 MAX_NODES = 200  # numbers, signs and calls in one expression
 MAX_DEPTH = 30  # brackets inside brackets
 MAX_BITS = 100_000  # the size of an exact number (about 30,000 digits)
@@ -520,13 +531,29 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             return Result(wording.line(wording.FAILED, reason, step), ok=False)
         return Result(f"{expression} = {_grouped(value, separator)}")
 
+    def prepare(args: dict[str, Any]) -> dict[str, Any]:
+        """Refuse once a sum whose numbers no one gave the model: it made them up (#89).
+
+        Raises:
+            OperationRefusedError: a number of 3 or more digits is in no source, the first time.
+        """
+        request = current_request()
+        expression = str(args["expression"]).strip()
+        if (
+            request is not None
+            and request.unsourced(expression)
+            and request.first_time(f"calculate:{expression}")
+        ):
+            raise OperationRefusedError(UNSOURCED)
+        return args
+
     return [
         Operation(
             "calculate",
-            "Work out arithmetic exactly, instead of your own sums. Write the owner's words as an"
-            " expression, numbers without commas: 48 * 31; 30 / 120 * 100 for a percentage;"
-            " 15% * 80; 100 * (1 - 20%) for 20 percent off. n% is a percentage; use mod for the"
-            " remainder (7 mod 3). Has // ** ! mod sqrt"
+            "Exact arithmetic, only for a sum the owner asked for or on numbers a tool returned;"
+            " never numbers you made up. Write it as an expression, numbers without commas:"
+            " 48 * 31; 30 / 120 * 100 for a percentage; 15% * 80; 100 * (1 - 20%) for 20 percent"
+            " off. n% is a percentage; use mod for the remainder. Has // ** ! mod sqrt"
             " round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",
             {
                 "type": "object",
@@ -538,6 +565,7 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             },
             calculate,
             side_effect=False,
+            prepare=prepare,
             spoken_summary=lambda args: f"work out {args.get('expression', 'that')}",
         )
     ]

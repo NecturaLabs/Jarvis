@@ -1134,6 +1134,16 @@ OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
 _ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
 
 
+def _note_numbers(request: Request, remembered: Sequence[dict[str, Any]]) -> None:
+    """Note in `request` the numbers the remembered messages say (`Request.unsourced`).
+
+    Only each message's words: the arguments of a remembered call are the model's own, and a
+    number it made up is no source. The newest messages go first, so the cap drops the oldest.
+    """
+    for message in reversed(remembered):
+        request.note_numbers(_text(message))
+
+
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     """Count the outside text a request was handed over with as in its conversation from the start.
 
@@ -2774,6 +2784,7 @@ class Agent:
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
+            _note_numbers(request, remembered)
         turn = _Turn(
             [
                 {
@@ -3916,6 +3927,8 @@ class Agent:
         )
         cap = max(0, self._limits.tool_text_chars - len(note))
         body = text[:cap]
+        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
+            turn.request.note_numbers(body)
         if result.origin not in TRUSTED_ORIGINS:
             turn.untrusted = True
             # A process listing is remembered as such only when nothing else outside came in,
