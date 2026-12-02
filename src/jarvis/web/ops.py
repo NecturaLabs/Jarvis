@@ -250,17 +250,13 @@ def _canonical(url: str) -> str:
 def _hostname(url: str) -> str:
     """Return the host of an address as one spelling, or "" when it has none.
 
-    Lower case, without the trailing dot of a fully qualified name, and a name in another script
-    in its ASCII form, so `Blocked.example.` and `blocked.example` are one site.
+    Lower case and without the trailing dot of a fully qualified name, so `Blocked.example.` and
+    `blocked.example` are one site.
     """
     try:
-        host = (urlsplit(url).hostname or "").rstrip(".")
+        return (urlsplit(url).hostname or "").rstrip(".")
     except ValueError:
         return ""
-    try:
-        return host.encode("idna").decode("ascii")
-    except UnicodeError:
-        return host
 
 
 def _and(parts: list[str], last: str = " and ") -> str:

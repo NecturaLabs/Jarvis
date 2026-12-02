@@ -2269,7 +2269,7 @@ def test_a_redirect_into_a_site_known_to_refuse_is_not_followed() -> None:
 
 
 @pytest.mark.parametrize(
-    "spelled", ["https://blocked.example./landing", "https://BLOCKED.example/x"]
+    "spelled", ["https://blocked.example./landing", "https://BLOCKED.example./x"]
 )
 def test_a_redirect_into_a_refusing_site_spelled_another_way_is_not_followed(spelled: str) -> None:
     net = Net()
