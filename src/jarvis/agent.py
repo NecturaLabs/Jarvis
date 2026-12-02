@@ -269,8 +269,8 @@ CALL_AS_TEXT = (
 NO_ACTION_REMINDER = (
     "System check: you called no tool in this request, so nothing has changed. If the owner "
     "asked for an action, call the right tool now. Otherwise answer without saying that anything "
-    'was done; something done in an earlier request may be told as earlier ("I saved it '
-    'earlier"). The owner has not seen your last reply, so give your answer in full.'
+    "was done; what your memory shows you kept in an earlier request may be told as such ("
+    '"I saved it earlier"). The owner has not seen your last reply, so give your answer in full.'
 )
 SUMMARY_PROMPT = (
     "You keep the memory of a conversation between the owner and their assistant. Write a "
@@ -410,10 +410,14 @@ _DESCRIPTION = re.compile(
     rf"means|lets|makes|takes)\b|\s*,\s*{_GERUND}\b)|^(?i:added to (?:that|this))\b"
 )
 _LONE_GERUND = re.compile(rf"^{_GERUND}[.!]?$")  # "pausing" in "playing music, pausing, skipping"
-# A deed of an earlier request, said as earlier, is history, not a claim about this one.
-_EARLIER = re.compile(
-    r"\b(?:earlier|previously|last time|yesterday|ago|"
-    r"(?:our|the|an?) (?:last|earlier|previous|other) (?:chat|conversation|request|session))\b",
+# The owner's words kept or told in an earlier request, said as earlier ("and I saved it in memory
+# earlier"): history the model holds, not a claim about this request. Only these deeds, said by
+# Jarvis with the time last in the clause, so "Moved the alarm earlier" or "Muted it, like you
+# asked yesterday" still claim.
+_EARLIER_DEED = re.compile(
+    r"^(?:(?:and|so|but|then)\s+)?I\s+(?:saved|remembered|noted|stored|kept|wrote|told|mentioned)\b"
+    r".*\b(?:earlier|yesterday|last time|before|in (?:our|an|the) (?:last|earlier|previous|other) "
+    r"(?:chat|conversation|request|session))[.!]*$",
     re.IGNORECASE,
 )
 _COURTESY = re.compile(r"^no (?:problem|worries)\b[,.!]?\s*", re.IGNORECASE)  # not a denial
@@ -471,11 +475,11 @@ def claims_action(reply: str) -> bool:
     Only a sentence or clause that opens with the deed counts ("Paused.", "Sure thing, playing
     it now.", "I set the volume to thirty.", "Sure - I muted it."), or a past deed after a joining
     word ("Found the bug, so I patched it", "Read it and fixed it"). A sentence that denies
-    anything, names a deed as a thing or tells one as earlier ("I saved it yesterday") never
-    counts, nor does a question that asks ("Muted, or
-    just quieter?", "Set it to what, exactly?"); in one that only closes with a question, what
-    comes before it still counts ("Done, anything else?"). So an honest "I couldn't find that, so
-    nothing was saved" or "Playing music is my specialty" is left alone.
+    anything or names a deed as a thing never counts, nor does a clause in which Jarvis tells of
+    keeping something in an earlier request ("I saved it earlier"), nor a question that asks
+    ("Muted, or just quieter?", "Set it to what, exactly?"); in one that only closes with a
+    question, what comes before it still counts ("Done, anything else?"). So an honest "I
+    couldn't find that, so nothing was saved" or "Playing music is my specialty" is left alone.
     """
     return claimed_deeds(reply) > 0
 
@@ -490,12 +494,7 @@ def claimed_deeds(reply: str) -> int:
     deeds = 0
     for sentence in _SENTENCE_END.split(reply.replace("\u2019", "'").replace("\uff1f", "?")):
         text = " ".join(sentence.split()).strip(_EDGES + "([")
-        if (
-            not text
-            or _DENIAL.search(_COURTESY.sub("", text))
-            or _DESCRIPTION.match(text)
-            or _EARLIER.search(text)
-        ):
+        if not text or _DENIAL.search(_COURTESY.sub("", text)) or _DESCRIPTION.match(text):
             continue
         clauses = _clauses(text)
         if text.rstrip(_EDGES + "!").endswith("?"):
@@ -538,6 +537,8 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
                 )
             if claim and _DESCRIBED.search(words) and not _FIRST_PERSON.search(words):
                 claim = False  # "Created by Valve.", "Opened in 2015.": a fact, not a report
+            if claim and _EARLIER_DEED.match(words):
+                claim = False  # "I saved it earlier": an earlier request's, which memory holds
             out.append((words, claim))
     return out or [(text, False)]
 

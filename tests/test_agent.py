@@ -493,6 +493,14 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "I cancelled it.",
         "Played it.",
         "I played it.",
+        # Review: a time word does not make a deed of this request an earlier one.
+        "I queued it a minute ago.",
+        "Paused it earlier than planned.",
+        "Moved the alarm earlier.",
+        "Muted it, like you asked yesterday.",
+        "Playing yesterday's playlist now.",
+        "Done, same as last time.",
+        "I set it to thirty last time.",
         "Shutting down now.",
         "Suspending now.",
         "Restarting now.",
@@ -585,13 +593,12 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Moved to Paris in 2010.",
         "Updated in version 2.",
         "Released on Friday.",
-        # A deed of an earlier request, said as earlier (2026-12-02: a true "I saved it" was
-        # replaced with "That was not done.").
+        # What Jarvis kept in an earlier request, said as earlier (2026-12-02: a true "I saved
+        # it" was replaced with "That was not done.").
         "I know your name because you told me, and I saved it in memory earlier.",
         "I saved that note yesterday.",
-        "I set it to thirty last time.",
-        "I paused it before, in our last chat.",
-        "I queued it a minute ago.",
+        "I noted it last time.",
+        "I remembered it in our last chat.",
     ],
 )
 def test_an_honest_answer_is_not_a_claim(reply: str) -> None:
