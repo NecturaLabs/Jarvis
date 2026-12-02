@@ -46,6 +46,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Speak, answer or decide what a request means: it only hears.
 
+### `voice/watch.py`
+
+**Owns.** `VoiceWatch`: the barge-in watcher that listens while Jarvis works or speaks, or while an operation makes a sound (`audio.barge_in`, `Hooks.making_sound`): the wake word, or with `audio.barge_in_mode = "speech"` half a second of unbroken speech, holds the speech and the work while the request after it is heard; the request is answered next, or the speech goes on from the sentence it cut. It also holds the lock the agent's `cancelled` hook waits on, ends the speaking and puts the microphone back to rest.
+
+**Must not.** Say anything itself or decide what a request means.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
