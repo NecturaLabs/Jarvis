@@ -108,7 +108,7 @@ own names.
 Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` (find app streams: one long-lived `pw-dump --monitor` while PC audio is listened to),
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
 song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` and
-`journalctl --user` (the lifecycle commands in `cli.py`), `xdg-open` (the login link, unless
+`journalctl --user` (`cli/units.py` and `cli/lifecycle.py`), `xdg-open` (the login link, unless
 `--no-browser`), `wl-paste` (the chat's Ctrl+V, `chat/clipboard.py`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
 `systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`). A program the owner asks
 to open (`open_app`, `pc/apps.py`) is started by Hyprland, not by Jarvis: Jarvis sends the command
@@ -163,7 +163,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
 | `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
-| `_CodingFirst._lock` (`cli.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
+| `_CodingFirst._lock` (`cli/frontends.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
@@ -209,7 +209,7 @@ Where one lock is held while another is taken; take them in this order.
 | `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock` | `VoiceLoop._hold_for_request` |
 | `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
 | `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
-| `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `cli._load_voice` |
+| `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `_load_voice` (`cli/run.py`) |
 | `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
 | `_Session.lock` | `AcpServer._write_lock`, `AcpServer._threads_lock`, `AuditLog._lock` | `AcpServer._cancel`, `_evict_idle`, `_prompt`, `_answered_here`, `_show`, `_clear` |
 | `_CodingFirst._lock` | `AcpServer._write_lock` (the "waking up" line) and `AuditLog._lock` (the model switch's records, `modes.switch_model`) | `_CodingFirst.ready` |
@@ -236,9 +236,10 @@ and the model are shared on purpose. They cooperate in three ways and never bloc
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`cli._apply_from_chat`, `_restart_when_pending`); a pause unloads the model only
-  while holding off new requests and once none is answering in any process (`Controls._unload_when_idle`). A mode
-  switch that restarts Strata still waits for every request (`modes.Answering`).
+  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending` in `cli/run.py`); a
+  pause unloads the model only while holding off new requests and once none is answering in any process
+  (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
+  (`modes.Answering`).
 
 ## Where state lives
 

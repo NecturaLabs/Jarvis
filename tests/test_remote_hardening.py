@@ -29,6 +29,11 @@ from test_remote import KEY, LISTED, TUNNEL
 from jarvis import app, audio, cli, config, paths, services, update
 from jarvis.about import facts
 from jarvis.agent import Limits
+from jarvis.cli import common as cli_common
+from jarvis.cli import doctor as cli_doctor
+from jarvis.cli import run as cli_run
+from jarvis.cli import setup as cli_setup
+from jarvis.cli import status as cli_status
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
 
@@ -72,7 +77,7 @@ def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
     def run(_cmd: list[str], **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(cli.subprocess, "run", run)
+    monkeypatch.setattr(cli_doctor.subprocess, "run", run)
 
 
 def _remote(**settings: object) -> config.Config:
@@ -89,7 +94,7 @@ def _fake_strata(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
         return replace(real(cfg, key), transport=transport)
 
     monkeypatch.setattr(app, "strata_model", make)
-    monkeypatch.setattr(cli, "strata_model", make)
+    monkeypatch.setattr(cli_common, "strata_model", make)
 
 
 @pytest.fixture
@@ -99,8 +104,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
-    monkeypatch.setattr(cli, "_systemctl", _no_systemctl)
+    monkeypatch.setattr(cli_doctor, "unit_state", _inactive)
+    monkeypatch.setattr(cli_status, "unit_state", _inactive)
+    monkeypatch.setattr(cli_setup, "unit_state", _inactive)
+    monkeypatch.setattr(cli_setup, "systemctl", _no_systemctl)
     return tmp_path
 
 
@@ -241,12 +248,12 @@ def test_status_of_a_remote_client_with_the_backend_down_still_says_it_runs(
 ) -> None:
     config.save(_remote())
     services.write_remote_key(config.load(), KEY)
-    monkeypatch.setattr(cli, "_unit_state", _active)
+    monkeypatch.setattr(cli_status, "unit_state", _active)
 
     def slow(_command: str, **_kwargs: object) -> None:  # no answer: the service is still probing
         return None
 
-    monkeypatch.setattr(cli.control, "send", slow)
+    monkeypatch.setattr(cli_status.control, "send", slow)
 
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("offline", request=request)
@@ -275,7 +282,7 @@ def test_the_services_remote_status_is_a_cached_short_probe() -> None:
     clock = Clock()
     seen: list[httpx.Request] = []
     model = _model(_remote(), _refusing(clock, 2.0, seen), clock)
-    report = cli._remote_status(_remote(), model)  # pyright: ignore[reportPrivateUsage]
+    report = cli_run._remote_status(_remote(), model)  # pyright: ignore[reportPrivateUsage]
     assert report is not None
 
     first = report()
@@ -558,7 +565,7 @@ def test_an_unreachable_remote_behind_a_tunnel_says_the_tunnel_ends_at_reboot(
         raise httpx.ConnectError("offline", request=request)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    ok, _what, fix = cli._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
+    ok, _what, fix = cli_doctor._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
     assert not ok
     assert "reboot" in fix
     assert "logout" in fix
@@ -575,7 +582,7 @@ def test_a_remote_without_a_tunnel_gets_no_tunnel_hint(monkeypatch: pytest.Monke
         raise httpx.ConnectError("offline", request=request)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    _ok, _what, fix = cli._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
+    _ok, _what, fix = cli_doctor._split_model_check(config.load())  # pyright: ignore[reportPrivateUsage]
     assert "reboot" not in fix
 
 
@@ -675,7 +682,7 @@ class _Terminal:
 def _pty(monkeypatch: pytest.MonkeyPatch, typed: bytes) -> tuple[int, int]:
     """Stand in for /dev/tty with a pseudo-terminal; `typed` arrives once the prompt is shown."""
     master, slave = os.openpty()
-    monkeypatch.setattr(cli, "_TTY", Path(os.ttyname(slave)))
+    monkeypatch.setattr(cli_setup, "_TTY", Path(os.ttyname(slave)))
     monkeypatch.setattr(sys, "stdin", _Terminal())
 
     def type_when_asked() -> None:
@@ -694,7 +701,7 @@ def test_the_tty_prompt_reads_the_key_unechoed_and_restores_echo(
 ) -> None:
     master, slave = _pty(monkeypatch, f"{KEY}\n".encode())
     try:
-        assert cli._read_remote_key() == KEY  # pyright: ignore[reportPrivateUsage]
+        assert cli_setup._read_remote_key() == KEY  # pyright: ignore[reportPrivateUsage]
         assert termios.tcgetattr(slave)[3] & termios.ECHO
         os.set_blocking(master, False)
         echoed = b""
@@ -712,7 +719,7 @@ def test_the_tty_prompt_restores_echo_when_the_read_fails(
     master, slave = _pty(monkeypatch, b"\x04")  # end of input: nothing typed
     try:
         with pytest.raises(config.ConfigError):
-            cli._read_remote_key()  # pyright: ignore[reportPrivateUsage]
+            cli_setup._read_remote_key()  # pyright: ignore[reportPrivateUsage]
         assert termios.tcgetattr(slave)[3] & termios.ECHO
     finally:
         os.close(master)
@@ -753,11 +760,11 @@ def test_the_doctor_says_when_a_local_strata_still_runs_on_a_remote_client(
     )
     args = argparse.Namespace(essential=False, wait=False, no_service=False)
 
-    monkeypatch.setattr(cli, "_unit_state", _only_strata_active)
+    monkeypatch.setattr(cli_doctor, "unit_state", _only_strata_active)
     notes = " ".join(cli.doctor_report(args).notes)
     assert "systemctl --user disable --now jarvis-strata.service" in notes
 
-    monkeypatch.setattr(cli, "_unit_state", _inactive)
+    monkeypatch.setattr(cli_doctor, "unit_state", _inactive)
     assert "jarvis-strata" not in " ".join(cli.doctor_report(args).notes)
 
 
@@ -842,7 +849,7 @@ def test_status_and_doctor_answer_an_agent_in_one_line_in_backend_mode(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _stub_subprocess(monkeypatch)
-    monkeypatch.setattr(cli, "_memlock_notes", _no_notes)
+    monkeypatch.setattr(cli_doctor, "_memlock_notes", _no_notes)
     config.save(_backend(home, "127.0.0.1"))
     write_private(paths.backend_strata_key_file(), f"STRATA_API_KEY={KEY}\n")
     _fake_strata(

@@ -41,7 +41,17 @@ HTTPCORE_FILES = {
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
-    "cli.py": "systemctl, journalctl, the browser, and `jarvis doctor`'s no-network check",
+    "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
+    "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
+    "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",
+    "cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, and "
+    "`systemctl --user show` for when a unit started",
+    "cli/run.py": "`systemctl --user show` of the model server's unit, read by the keeper that "
+    "starts it again when it stopped",
+    "cli/setup.py": "`systemctl --user` to enable and start the units `jarvis setup` wrote, and "
+    "`xdg-open` for the Spotify login link",
+    "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "
+    "restart and `reset-failed` the commands ask for",
     "audio.py": "pw-record, pw-play, pw-dump, `voxtype transcribe`, `voxtype status` and "
     "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
     "--extended`), `wpctl` and `playerctl` with the fixed arguments of `pc_volume` and "
@@ -97,8 +107,8 @@ PROJECT_COMMANDS = frozenset(
 
 # Files that may build a path with a `voxtype` component other than the config directory.
 VOXTYPE_PATH_FILES = {
-    "cli.py": "`jarvis doctor` and the read-ahead at the wake word read (never write) Voxtype's "
-    "downloaded model in its data dir",
+    "cli/common.py": "`jarvis doctor` and the read-ahead at the wake word read (never write) "
+    "Voxtype's downloaded model in its data dir",
 }
 
 # Hosts a string literal may point at; everything else is a hosted service Jarvis must not call.
@@ -510,7 +520,7 @@ def test_a_voxtype_path_is_reported_on_its_own_line() -> None:
 
 def test_a_voxtype_data_path_is_allowed_only_where_listed() -> None:
     source = 'P = xdg_data_home() / "voxtype" / "models"'
-    assert scan_voxtype_config("cli.py", source) == []
+    assert scan_voxtype_config("cli/common.py", source) == []
     assert scan_voxtype_config("audio.py", source)
 
 
@@ -593,7 +603,7 @@ def test_the_project_lines_own_commands_pass() -> None:
         "subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)"
     )
     assert scan_project_commands("chat/project.py", source) == []
-    assert scan_project_commands("cli.py", 'subprocess.run(["sh"])') == []
+    assert scan_project_commands("cli/units.py", 'subprocess.run(["sh"])') == []
 
 
 def test_the_projects_line_starts_only_its_fixed_commands() -> None:

@@ -1,0 +1,265 @@
+"""Command-line entry point for `jarvis`."""
+
+import io
+import json
+import logging
+import sys
+import traceback
+from typing import TYPE_CHECKING, cast
+
+from jarvis import cliout, config, pluginsync, update, voices
+from jarvis.cli.data import cmd_archive, cmd_forget
+from jarvis.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
+from jarvis.cli.frontends import cmd_acp, cmd_ask, cmd_chat
+from jarvis.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
+from jarvis.cli.parser import build_parser, cmd_help
+from jarvis.cli.run import cmd_run
+from jarvis.cli.settings import (
+    CONSENT_SAID,
+    all_tool_settings,
+    cmd_consent,
+    cmd_pc_audio,
+    cmd_speed,
+    cmd_tools,
+    cmd_voice,
+    cmd_wake,
+)
+from jarvis.cli.setup import cmd_setup, cmd_spotify_login
+from jarvis.cli.speech import cmd_speech_test
+from jarvis.cli.status import (
+    cmd_confirm,
+    cmd_hush,
+    cmd_model,
+    cmd_overview,
+    cmd_pause,
+    cmd_resume,
+    cmd_status,
+    cmd_unload,
+)
+from jarvis.longterm import cli as memory_cli
+
+if TYPE_CHECKING:
+    import argparse
+    from collections.abc import Callable, Sequence
+
+    from jarvis.audit import AuditLog
+    from jarvis.toolswitch import ToolSetting
+
+log = logging.getLogger(__name__)
+
+
+def _update_plugins(cfg: config.Config, audit: AuditLog) -> None:
+    """Bring the plugins up to date as part of `jarvis update --apply`."""
+    pluginsync.update_all(cfg, launch_for_update, audit)
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "help": cmd_help,
+    "start": cmd_start,
+    "stop": cmd_stop,
+    "restart": cmd_restart,
+    "logs": cmd_logs,
+    "archive": cmd_archive,
+    "memory": memory_cli.command,
+    "forget": cmd_forget,
+    "setup": cmd_setup,
+    "spotify-login": cmd_spotify_login,
+    "ask": cmd_ask,
+    "acp": cmd_acp,
+    "chat": cmd_chat,
+    "run": cmd_run,
+    "doctor": cmd_doctor,
+    "update": lambda args: update.command(args, launch_for_update, _update_plugins),
+    "status": cmd_status,
+    "pause": cmd_pause,
+    "resume": cmd_resume,
+    "hush": cmd_hush,
+    "confirm": cmd_confirm,
+    "unload": cmd_unload,
+    "pc-audio": cmd_pc_audio,
+    "consent": cmd_consent,
+    "tools": cmd_tools,
+    "plugins": lambda args: pluginsync.command(args, launch_for_update),
+    "speed": cmd_speed,
+    "voice": cmd_voice,
+    "wake": cmd_wake,
+    "model": cmd_model,
+    "speech-test": cmd_speech_test,
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the `jarvis` command and return its exit code."""
+    words = sys.argv[1:] if argv is None else list(argv)
+    if cliout.agent_mode(asked=any(word in AGENT_FLAGS for word in words)):
+        return _agent_main(words)
+    args = build_parser().parse_args(words)
+    if args.command is None:
+        return cmd_overview(args)
+    try:
+        return COMMANDS[args.command](args)
+    except TimeoutError as exc:  # the settings stayed locked by another save (`config.save`)
+        print(f"jarvis: {exc}; try again in a moment", file=sys.stderr)
+        return 1
+
+
+AGENT_FLAGS = frozenset({"--agent", "--agent-format"})
+
+
+def _agent_main(words: list[str]) -> int:
+    """`main` for an agent: even a mistyped command line is answered in one line of JSON."""
+    out, err = io.StringIO(), io.StringIO()
+    args: argparse.Namespace | None = None
+    code = 2
+    with cliout.captured(out, err):
+        try:
+            args = build_parser().parse_args(words)
+        except SystemExit as exc:  # --help, or arguments argparse refused
+            code = exc.code if isinstance(exc.code, int) else 2
+    if args is not None:
+        return answer_agent(args)
+    command = next((word for word in words if word in COMMANDS), None)
+    cliout.emit(
+        {
+            "command": command,
+            "ok": code == 0,
+            "exit": code,
+            "output": _lines(out.getvalue()),
+            "errors": _lines(err.getvalue()),
+        }
+    )
+    return code
+
+
+# Commands that wait on a person or follow a live stream: they have no one-line answer.
+INTERACTIVE = frozenset(
+    {"acp", "chat", "forget", "logs", "run", "ask", "speech-test", "spotify-login"}
+)
+
+
+def _lines(text: str) -> list[str]:
+    return [cliout.strip(line) for line in text.splitlines() if line.strip()]
+
+
+def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:
+    return {"speech_speed": config.load().audio.speech_speed}
+
+
+def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
+    audio = config.load().audio
+    current = audio.voice
+    return {
+        "voice": current,
+        "voices": [
+            {
+                "id": v.choice,
+                "accent": v.accent,
+                "gender": v.gender,
+                "grade": v.grade,
+                "about": v.about,
+                "current": v.setting == current,
+            }
+            for v in voices.catalogue(audio.rvc)
+        ],
+    }
+
+
+def _agent_consent(_args: argparse.Namespace) -> dict[str, object]:
+    bypass = config.load().boundaries.bypass_consent
+    return {"consent": "bypassed" if bypass else "asks", "said": CONSENT_SAID[bypass]}
+
+
+def _tool_entry(s: ToolSetting) -> dict[str, object]:
+    return {
+        "name": s.name,
+        "setting": s.label,
+        "state": s.state.value,
+        "shipped": s.shipped.value,
+        "changed": s.state is not s.shipped,
+        "description": s.description or s.summary,
+    }
+
+
+def _agent_tools(args: argparse.Namespace) -> dict[str, object]:
+    rows = all_tool_settings(config.load())
+    if args.name is not None:
+        return {"tool": next((_tool_entry(s) for s in rows if s.name == args.name), None)}
+    return {"tools": [_tool_entry(s) for s in rows]}
+
+
+# Commands whose answer has fields of its own; any other command's answer carries its lines.
+def _agent_plugins(args: argparse.Namespace) -> dict[str, object]:
+    if args.action == "review":
+        return {"reviews": args.plugin_reviews}
+    return {"marketplaces": pluginsync.inventory(config.load(), launch_for_update)}
+
+
+def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", args.archive_summary)
+
+
+AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
+    "archive": _agent_archive,
+    "memory": memory_cli.agent_fields,
+    "plugins": _agent_plugins,
+    "speed": _agent_speed,
+    "voice": _agent_voice,
+    "consent": _agent_consent,
+    "tools": _agent_tools,
+}
+
+
+def answer_agent(args: argparse.Namespace) -> int:
+    """Run the command and write its answer as one line of JSON (`jarvis.cliout`)."""
+    name = args.command or "status"
+    if name in INTERACTIVE:
+        said = f"{name} is interactive: run it in a terminal, without --agent"
+        cliout.emit({"command": name, "ok": False, "exit": 2, "errors": [said]})
+        return 2
+    out, err = io.StringIO(), io.StringIO()
+    answer: dict[str, object] = {"command": name}
+    with cliout.captured(out, err):
+        try:
+            code = _run_for_agent(name, args, answer)
+        except SystemExit as exc:  # a command that gives up the way argparse does
+            code = exc.code if isinstance(exc.code, int) else 1
+            if isinstance(exc.code, str):
+                print(exc.code, file=sys.stderr)
+        except Exception:  # ruff: ignore[blind-except] - the agent still gets its one line, and the traceback
+            code = 1
+            traceback.print_exc()
+    answer |= {"ok": code == 0, "exit": code}
+    printed, errors = _lines(out.getvalue()), _lines(err.getvalue())
+    if name == "status" and printed:
+        answer |= json.loads(printed[-1])
+    elif name not in AGENT_FIELDS and name != "doctor":
+        answer["output"] = printed
+    if errors or (name not in AGENT_FIELDS and name not in {"doctor", "status"}):
+        answer["errors"] = errors
+    cliout.emit(answer)
+    return code
+
+
+def _run_for_agent(name: str, args: argparse.Namespace, answer: dict[str, object]) -> int:
+    """Run command `name`, adding its own fields to `answer`; return its exit code."""
+    if name == "doctor":
+        report = doctor_report(args)
+        answer |= _doctor_fields(report)
+        return int(bool(report.failed))
+    if name == "status":
+        args.json = True
+        return cmd_status(args)
+    code = COMMANDS[name](args)
+    if code == 0 and name in AGENT_FIELDS:
+        answer |= AGENT_FIELDS[name](args)
+    return code
+
+
+def _doctor_fields(report: DoctorReport) -> dict[str, object]:
+    checks = [
+        {"status": "ok" if ok else "fail", "what": what, "fix": "" if ok else fix}
+        for ok, what, fix in report.checks
+    ]
+    checks += [{"status": "ok", "what": line, "fix": ""} for line in report.verified]
+    notes = [cliout.strip(cliout.note(line))[len("note ") :] for line in report.notes]
+    return {"checks": checks, "notes": notes, "summary": report.summary}

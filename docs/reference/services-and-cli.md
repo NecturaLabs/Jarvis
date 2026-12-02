@@ -10,23 +10,101 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
-### `cli.py`
+### `cli/entry.py`
 
-**Owns.** The `jarvis` command: setup, download, update, run, ask, chat, acp, doctor, status, pause, resume, hush, confirm, start, stop, restart, logs, unload, pc-audio, consent, tools, spotify-login. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s. `SHARED_SETTINGS` lists Jarvis's own settings the chat's `/config` shows and `_set_shared` saves, the `[persona]` text ones included.
+**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
 
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
+**Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
+
+### `cli/common.py`
+
+**Owns.** What the commands share: reading the config, logging, the model server's client, where the wake, VAD and speech model files are.
+
+**Must not.** Know any one command.
+
+### `cli/units.py`
+
+**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs.
+
+**Must not.** Decide when a unit starts or stops; the commands do.
+
+### `cli/shared.py`
+
+**Owns.** `SHARED_SETTINGS`: the settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
+
+**Must not.** Restart the voice service; its caller does.
+
+### `cli/parser.py`
+
+**Owns.** `build_parser`: the commands by group, their help and arguments; `jarvis help`.
+
+**Must not.** Read the config or act on it; a command does.
+
+### `cli/setup.py`
+
+**Owns.** `jarvis setup` (config, Strata profile, user units, each role) and `jarvis spotify-login`.
+
+**Must not.** Save a config that fails its checks.
+
+### `cli/doctor.py`
+
+**Owns.** `jarvis doctor`: every check and note; the program launcher and health step of `jarvis update`.
+
+**Must not.** Load the model or generate tokens.
+
+### `cli/lifecycle.py`
+
+**Owns.** `jarvis start`, `stop`, `restart` and `logs`; the load bar read from the model server's journal.
+
+**Must not.** Start a model that does not fit in free RAM.
+
+### `cli/settings.py`
+
+**Owns.** `jarvis consent`, `speed`, `voice`, `tools`, `pc-audio` and `wake`: save, then apply or restart.
+
+**Must not.** Write a value the config refuses.
+
+### `cli/status.py`
+
+**Owns.** `jarvis` alone, `status`, `model`, `pause`, `resume`, `hush`, `confirm` and `unload`.
+
+**Must not.** Start or stop the voice service.
+
+### `cli/frontends.py`
+
+**Owns.** `jarvis ask`, `chat` and `acp`, wired: the agent, the archive and the hooks each front end is given.
+
+**Must not.** Hold the window's or the protocol's own logic.
+
+### `cli/run.py`
+
+**Owns.** `jarvis run`: the voice service's parts wired together, and the watch for a restart left waiting. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s.
+
+**Must not.** Hold logic tests need elsewhere.
+
+### `cli/speech.py`
+
+**Owns.** `jarvis speech-test`: the microphone, VAD and Voxtype it passes to `speechtest.py`.
+
+**Must not.** Score or compare; `speechtest.py` does.
+
+### `cli/data.py`
+
+**Owns.** `jarvis archive` and `jarvis forget`.
+
+**Must not.** Delete while the voice service or a chat runs.
 
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.
 
-**Must not.** Decide what a command checks or says; `cli.py` passes it the lines.
+**Must not.** Decide what a command checks or says; `cli/` passes it the lines.
 
 ### `logview.py`
 
-**Owns.** Turns the journal entries streamed by `cli.py` into the live terminal log, with local timestamps, service tags and severity.
+**Owns.** Turns the journal entries streamed by `cli/lifecycle.py` into the live terminal log, with local timestamps, service tags and severity.
 
-**Must not.** Journal access stays in `cli.py`.
+**Must not.** Journal access stays in `cli/lifecycle.py`.
 
 ### `ramguard.py`
 

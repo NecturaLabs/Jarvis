@@ -1,0 +1,415 @@
+"""`jarvis setup` and `jarvis spotify-login`: the config, the Strata profile and the user units."""
+
+import contextlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import termios
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from jarvis import config, modes, paths, services
+from jarvis.cli.common import load_config, terminal_confirm
+from jarvis.cli.shared import setup_persona
+from jarvis.cli.units import SYSTEMCTL_S, systemctl, unit_state
+from jarvis.model import NOT_PRIVATE, tls_context
+from jarvis.paths import spotify_token_file, strata_key_file
+from jarvis.pc.workspace import workspace_path, workspace_problem
+from jarvis.secretfile import MAX_KEY_INPUT, ensure_api_key, read_private, remote_key_input
+from jarvis.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis.spotify.auth import SpotifyAuthError, login, redirect_uri, scopes
+
+if TYPE_CHECKING:
+    import argparse
+
+
+KEY_INPUT_LIMIT = 4096
+_TTY = Path("/dev/tty")
+
+
+def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
+    if args.remote is not None:
+        return "remote"
+    if args.backend:
+        return "backend"
+    return "local" if args.local else current.mode
+
+
+def _setup_role(args: argparse.Namespace, current: config.Config) -> dict[str, object]:
+    mode = _setup_mode(args, current.strata)
+    if mode != "backend" and (args.listen is not None or args.ssh_target is not None):
+        msg = "--listen and --ssh-target require backend mode"
+        raise config.ConfigError(msg)
+    if mode != "remote" and (args.tls_ca is not None or args.allow_plain_http):
+        msg = "--tls-ca and --allow-plain-http require remote mode"
+        raise config.ConfigError(msg)
+    updates: dict[str, object] = {"mode": mode}
+    if mode != "remote":
+        updates |= {
+            "url": "",
+            "tls_ca": Path(),
+            "allow_plain_http": False,
+            "remote_pictures": False,
+        }
+    if mode != "backend":
+        updates["listen"] = "127.0.0.1"
+    if args.listen is not None:
+        updates["listen"] = args.listen
+    if mode == "remote":
+        updates.update(_remote_setup_settings(args, current.strata))
+    return updates
+
+
+def _remote_setup_settings(
+    args: argparse.Namespace, current: config.StrataConfig
+) -> dict[str, object]:
+    updates: dict[str, object] = {}
+    if args.remote is not None:
+        updates["url"] = args.remote
+        if args.remote != current.url:
+            updates |= {"tls_ca": Path(), "allow_plain_http": False}
+    if args.tls_ca is not None:
+        updates["tls_ca"] = args.tls_ca.expanduser().absolute()
+    if args.allow_plain_http:
+        updates["allow_plain_http"] = True
+    return updates
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """Write the config, key and units for the selected role."""
+    current = load_config()
+    if args.has_run_config:
+        return int(current.strata.mode == "local" and current.strata.run_config == Path())
+    try:
+        role = _setup_role(args, current)
+        persona = setup_persona(args, current.persona)
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    spotify = current.spotify.model_copy(
+        update={"client_id": args.spotify_client_id} if args.spotify_client_id is not None else {}
+    )
+    strata_updates = {
+        key: value
+        for key, value in {
+            "home": args.strata_home,
+            "components_parent": args.strata_components_parent,
+            "run_config": args.run_config,
+            "coding_run_config": args.coding_run_config,
+            "vram_reserve_mib": args.strata_vram_reserve_mib,
+        }.items()
+        if value is not None
+    }
+    audio = current.audio.model_copy(update={"source": args.mic} if args.mic is not None else {})
+    bypass = _setup_consent(args.consent, current=current.boundaries.bypass_consent)
+    updated = current.model_copy(
+        update={
+            "boundaries": current.boundaries.model_copy(update={"bypass_consent": bypass}),
+            "spotify": spotify,
+            "strata": current.strata.model_copy(update=strata_updates | role),
+            "audio": audio,
+            "persona": persona,
+            "model": current.model.model_copy(update={"base_url": ""})
+            if role["mode"] != "local"
+            else current.model,
+            "update": current.update.model_copy(update={"branch": args.update_branch})
+            if args.update_branch is not None
+            else current.update,
+            **({"data_dir": args.data_dir} if args.data_dir is not None else {}),
+        }
+    )
+    try:
+        updated = config.Config.model_validate(updated.model_dump())
+    except ValueError as exc:
+        print(f"jarvis: setup value refused: {exc}", file=sys.stderr)
+        return 2
+    if updated.strata.mode != "local":
+        return _setup_split(args, updated, current)
+    return _setup_local(args, updated, current)
+
+
+SETUP_CONSENT_QUESTION = (
+    "Jarvis asks for your yes before a risky action, or one after text from the web or a "
+    "message. Should it act without asking instead? A serious action (a restart, a dangerous "
+    "command) is asked about either way."
+)
+
+
+def _setup_consent(chosen: str | None, *, current: bool) -> bool:
+    """Return `boundaries.bypass_consent` for setup: as chosen, asked once, else as it was.
+
+    Only a first setup (no config file yet) on a terminal asks; a later one keeps the setting.
+    """
+    if chosen is not None:
+        return chosen == "bypass"
+    if paths.config_file().exists() or not sys.stdin.isatty():
+        return current
+    return terminal_confirm(SETUP_CONSENT_QUESTION) is True
+
+
+def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
+    """Render what a local setup writes, so nothing is saved that it cannot write.
+
+    A `ConfigError` from any of them says why `updated` cannot be served.
+    """
+    for mode in modes.MODES:  # the other mode's profile too: the switch writes it later
+        services.strata_profile(modes.effective(updated, mode))
+    services.due_expert_seed(modes.effective(updated, modes.current()))
+    if args.coding_run_config is not None:
+        services.due_expert_seed(modes.effective(updated, "coding"))
+    services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
+    services.jarvis_unit()
+
+
+def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
+    if updated.strata.run_config != Path():
+        try:  # a run config that cannot be served is refused before anything is saved
+            _check_setup_files(args, updated)
+        except config.ConfigError as exc:
+            print(f"jarvis: {exc}", file=sys.stderr)
+            return 2
+    config.save(updated, base=current)
+    ensure_api_key(strata_key_file())
+    _setup_workspace(updated)
+    if updated.strata.run_config == Path():
+        print(f"config: {paths.config_file()}")
+        print(
+            "next: run `strata launch` for the model, then "
+            "`jarvis setup --run-config <the strata-<model>.json it writes>`"
+        )
+        return 2 if args.enable else 0
+    try:
+        with modes.locked():  # not in the middle of a switch of modes, which writes them too
+            served, profile = write_mode_profiles(updated)
+            units = services.write_units(served, strata_key_file())
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    print(f"config: {paths.config_file()}\nstrata profile: {profile}")
+    print("units: " + ", ".join(str(u) for u in units))
+    result = _setup_units(STRATA_UNIT, JARVIS_UNIT, enable=args.enable)
+    _setup_spotify(updated, failed=result)
+    return result
+
+
+def write_mode_profiles(cfg: config.Config) -> tuple[config.Config, Path]:
+    """Write the Strata profile for the mode Jarvis is in; return that mode's config and the file.
+
+    The other mode's learned expert profile is started too, so the doctor finds it ready before
+    the first switch. When it cannot be, this says why and goes on.
+    """
+    current = modes.current()
+    served = modes.effective(cfg, current)  # a setup in coding mode keeps it
+    profile = services.write_strata_profile(served)
+    for mode in modes.MODES:
+        if mode != current:
+            _seed_other_mode(cfg, mode)
+    return served, profile
+
+
+def _seed_other_mode(cfg: config.Config, mode: modes.Mode) -> None:
+    try:
+        services.seed_expert_profile(modes.effective(cfg, mode))
+    except config.ConfigError as exc:
+        print(f"jarvis: {mode} mode's expert profile was not started: {exc}", file=sys.stderr)
+
+
+def _setup_workspace(cfg: config.Config) -> None:
+    """Make Jarvis's workspace folder if it is missing, and say if it cannot be used."""
+    folder = workspace_path(cfg.files, Path.home())
+    problem = workspace_problem(folder, create=True)
+    if problem:
+        print(
+            f"jarvis: files.workspace {folder} {problem}; fix that or point it elsewhere",
+            file=sys.stderr,
+        )
+    else:
+        print(f"workspace: {folder}")
+
+
+def _setup_units(*units: str, enable: bool) -> int:
+    commands = [["daemon-reload"]]
+    if enable:
+        # A unit stopped by its start limit refuses to start until its failed state is cleared.
+        commands.extend((["reset-failed", *units], ["enable", "--now", *units]))
+    for args in commands:
+        try:
+            done = subprocess.run(
+                ["systemctl", "--user", *args],
+                check=False,
+                timeout=SYSTEMCTL_S,
+                capture_output=args[0] == "reset-failed",
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"jarvis: could not reach the systemd user manager: {exc}", file=sys.stderr)
+            return 1
+        if done.returncode and args[0] != "reset-failed":
+            print(
+                f"jarvis: systemd could not {args[0]} user units; check jarvis logs",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
+
+
+def _setup_spotify(updated: config.Config, *, failed: int) -> None:
+    if not failed and updated.spotify.client_id and read_private(spotify_token_file()) is None:
+        print("next: jarvis spotify-login")
+
+
+def _typed_key() -> str:
+    """Read one line from the terminal with echo off, and put echo back whatever happens.
+
+    Raises:
+        ConfigError: the terminal does not take its echo switched off.
+    """
+    with _TTY.open(encoding="utf-8") as terminal, _TTY.open("w", encoding="utf-8") as prompt:
+        original: list[Any] | None = None
+        try:
+            original = termios.tcgetattr(terminal)
+            hidden = list(original)
+            hidden[3] &= ~termios.ECHO
+            termios.tcsetattr(terminal, termios.TCSAFLUSH, hidden)
+            print("Strata API key: ", file=prompt, end="", flush=True)
+            return terminal.readline(KEY_INPUT_LIMIT + 2)
+        except termios.error as exc:
+            msg = "could not read the key at the terminal; supply it on stdin instead"
+            raise config.ConfigError(msg) from exc
+        finally:
+            if original is not None:
+                with contextlib.suppress(termios.error):
+                    termios.tcsetattr(terminal, termios.TCSAFLUSH, original)
+            print(file=prompt, flush=True)
+
+
+def _read_remote_key() -> str:
+    entered = _typed_key() if sys.stdin.isatty() else sys.stdin.read(MAX_KEY_INPUT + 1)
+    key = remote_key_input(entered)
+    if key is None:
+        msg = "supply the Strata API key on stdin or enter it at the terminal prompt"
+        raise config.ConfigError(msg)
+    return key
+
+
+PLAIN_BACKEND = (
+    "warning: the backend listens beyond this machine over plain HTTP, so its key and the "
+    "conversations cross the network unencrypted. Keep strata.listen on 127.0.0.1 and use an SSH "
+    "tunnel, or put an HTTPS proxy in front of it."
+)
+
+
+def _client_command(cfg: config.Config, target: str | None) -> str:
+    ssh_destination = r"(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*"
+    if target is not None and not re.fullmatch(ssh_destination, target):
+        msg = "--ssh-target must be an OpenSSH host or user@host"
+        raise config.ConfigError(msg)
+    destination = shlex.quote(target) if target else "<ssh-target>"
+    bind = cfg.strata.listen
+    host = f"[{bind}]" if ":" in bind else bind
+    key_command = shlex.quote(f"cat -- {shlex.quote(str(services.key_file(cfg)))}")
+    return (
+        f"ssh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:{host}:{cfg.strata.port}"
+        f" -- {destination} && ssh -T -- {destination} {key_command} | "
+        "jarvis setup --remote http://127.0.0.1:18080 --enable"
+    )
+
+
+def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
+    try:
+        if cfg.strata.mode == "backend":
+            return _setup_backend(args, cfg, current)
+        return _setup_remote(args, cfg, current)
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    except OSError, ValueError:
+        print(
+            "jarvis: setup could not read or write its config, TLS CA, key or unit", file=sys.stderr
+        )
+        return 2
+
+
+def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
+    if cfg.strata.tls_ca != Path():
+        tls_context(cfg.strata.tls_ca)
+    if not config.private_endpoint(cfg.strata.host()):
+        msg = f"strata.url's {NOT_PRIVATE}"
+        raise config.ConfigError(msg)
+    # An explicit endpoint always needs a key. A routine setup reuses private state.
+    key = _read_remote_key() if args.remote is not None else services.read_key(cfg)
+    if not key:
+        msg = "no remote key file; run jarvis setup --remote <url>"
+        raise config.ConfigError(msg)
+    with modes.locked():
+        unit = services.write_voice_unit()
+        if args.remote is not None:
+            services.write_remote_key(cfg, key)
+        config.save(cfg, base=current)
+    _setup_workspace(cfg)
+    print(f"config: {paths.config_file()}\nvoice unit: {unit}")
+    active = args.enable and unit_state(JARVIS_UNIT) == "active"
+    code = _setup_units(JARVIS_UNIT, enable=args.enable)
+    if code == 0 and active:
+        code = systemctl("restart", JARVIS_UNIT)
+    _setup_spotify(cfg, failed=code)
+    return code
+
+
+def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
+    command = _client_command(cfg, args.ssh_target)
+    key_file = services.key_file(cfg)
+    with modes.locked():
+        if (services.unit_dir() / JARVIS_UNIT).exists():
+            msg = "backend setup needs an account without an installed Jarvis voice unit"
+            raise config.ConfigError(msg)
+        services.strata_profile(cfg)
+        services.strata_unit(cfg, key_file)  # validate both before writing anything
+        ensure_api_key(key_file)
+        profile = services.write_strata_profile(cfg)
+        unit = services.write_strata_unit(cfg, key_file)
+        config.save(cfg, base=current)
+    print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
+    if cfg.strata.serves_beyond_loopback():
+        print(PLAIN_BACKEND)
+    target_note = (
+        " (replace <ssh-target> with the backend's SSH destination)" if not args.ssh_target else ""
+    )
+    print(f"On the Jarvis client{target_note}:\n{command}")
+    active = args.enable and unit_state(STRATA_UNIT) == "active"
+    code = _setup_units(STRATA_UNIT, enable=args.enable)
+    return systemctl("restart", STRATA_UNIT) if code == 0 and active else code
+
+
+def cmd_spotify_login(args: argparse.Namespace) -> int:
+    """Run the PKCE login and store the tokens."""
+    cfg = load_config()
+    if not cfg.spotify.client_id:
+        print(
+            "jarvis: set the client ID first: jarvis setup --spotify-client-id <id>",
+            file=sys.stderr,
+        )
+        return 2
+
+    def show(url: str) -> None:
+        print(f"Redirect URI your app must list: {redirect_uri(cfg.spotify.redirect_port)}")
+        print(f"Open this link and allow access:\n\n{url}\n")
+        if not args.no_browser and shutil.which("xdg-open"):
+            subprocess.Popen(
+                ["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+
+    try:
+        login(
+            cfg.spotify.client_id,
+            cfg.spotify.redirect_port,
+            spotify_token_file(),
+            show,
+            asked=scopes(playlist_changes=cfg.spotify.playlist_changes),
+        )
+    except (SpotifyAuthError, OSError) as exc:
+        print(f"jarvis: Spotify login failed: {exc}", file=sys.stderr)
+        return 1
+    print("Spotify connected.")
+    return 0

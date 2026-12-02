@@ -14,6 +14,7 @@ from jarvis import app, cli, config, osskills, paths, pluginheads, plugins, plug
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
+from jarvis.cli import entry as cli_entry
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
 from jarvis.operations import (
     ArgumentError,
@@ -1141,7 +1142,7 @@ def test_update_all_audits_prints_and_respects_auto_update(
 
 @pytest.fixture
 def cli_git(git: FakeGit, monkeypatch: pytest.MonkeyPatch, data: Path) -> FakeGit:
-    monkeypatch.setattr(cli, "launch_for_update", git)
+    monkeypatch.setattr(cli_entry, "launch_for_update", git)
     config.save(Config(data_dir=data))
     return git
 
@@ -1288,7 +1289,7 @@ def test_update_apply_updates_plugins_first_and_a_check_does_not(
     def hook(_cfg: Config, _audit: AuditLog) -> None:
         order.append("plugins")
 
-    monkeypatch.setattr(cli, "_update_plugins", hook)
+    monkeypatch.setattr(cli_entry, "_update_plugins", hook)
 
     def checkout(*_args: object) -> object:
         order.append("checkout")
