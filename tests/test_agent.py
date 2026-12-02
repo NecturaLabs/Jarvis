@@ -4394,6 +4394,28 @@ def test_the_picture_follows_all_the_results_of_a_message_with_several_calls() -
     assert roles == ["tool", "tool", "user"]  # every result first, then the picture
 
 
+def test_a_screenshot_before_a_cut_call_reaches_the_model_after_that_messages_results() -> None:
+    cut = _cut_write()
+    cut["tool_calls"].insert(0, _call("shot", call_id="c0")["tool_calls"][0])
+    model = ScriptedModel([cut, _say("A red square, and the game is too long.")])
+    agent, audit = _agent(
+        model,
+        [_screenshot_op(), _writer(Counter())],
+        pictures=True,
+        limits=Limits(reply_tokens=2048),
+    )
+
+    agent.handle("look, then build a game", NO_CONFIRM)
+
+    after = model.seen[1]
+    assert [m["role"] for m in after[-3:]] == ["tool", "tool", "user"]
+    assert SEEN_NEXT in after[-3]["content"]
+    assert "cut off" in after[-2]["content"]
+    parts = objs(after[-1]["content"])
+    assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
+    assert "picture_seen" in _events(audit)
+
+
 def test_a_screenshot_called_on_the_last_step_is_not_run_and_no_picture_is_shown() -> None:
     # On the last step the model may only answer: any other call is dropped, never run.
     ran: list[str] = []

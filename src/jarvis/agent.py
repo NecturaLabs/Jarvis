@@ -3537,7 +3537,8 @@ class Agent:
         The cut call never runs, since its arguments never arrived whole. The calls before it
         run as usual. The model is told how much one answer holds and to send long text in
         parts; the cut text is not kept, so it is not read again with every later call. A second
-        such call in the request ends it with `CALL_TOO_LONG`.
+        such call in the request ends it with `CALL_TOO_LONG`. A screenshot among the calls that
+        ran is shown after the results, as in `_act` (`_show_looks`), unless they end in silence.
 
         The exception is a call whose start stands alone (`Operation.cut_args`, a song's first
         notes): the message is then handled like any other, with that part as its last call,
@@ -3568,6 +3569,7 @@ class Agent:
             hooks.hush()
             turn.answered = True
             return ""
+        self._show_looks(turn)
         return None
 
     def _whole_part(self, call: dict[str, Any]) -> dict[str, Any] | None:
