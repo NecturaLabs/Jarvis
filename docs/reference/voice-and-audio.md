@@ -64,6 +64,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Keep the loop's queue of requests, or decide what an operation may do (that is `policy.py`).
 
+### `voice/serve.py`
+
+**Owns.** `VoiceServe`: running one request and each one that follows it (a request spoken over Jarvis, or a follow-up heard after a spoken reply with no wake word, never while the owner dictates, a meeting runs, other audio plays or PC audio held speech), apologising for a failure without ending the loop, and admitting a request only when no mode switch or update holds the voice.
+
+**Must not.** Listen for the wake word itself, or hear PC audio.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
