@@ -34,6 +34,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Open a microphone or a speaker, or know the loop's state: it is given frames and returns what they held.
 
+### `voice/base.py`
+
+**Owns.** `VoiceBase`, the bottom layer of `VoiceLoop`'s chain: its state (`state`, audited as `voice_state`), every collaborator it is wired to (the microphone, wake word, VAD, speaker, transcriber, clips, due jobs, notices, screen watches and the PC-audio listener), the wake clips' bookkeeping (kept, dropped or ended with how the wake ended), the guards that ignore a wake while the owner dictates or the screen is locked, the sleep check and the PC-audio requests' reset.
+
+**Must not.** Hear, speak or run a request: it holds the state the layers above use and the helpers they all share.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.

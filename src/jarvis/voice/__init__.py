@@ -1,5 +1,6 @@
 """The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE."""
 
+from jarvis.voice.base import VoiceBase as VoiceBase
 from jarvis.voice.capture import EarlyTranscript as EarlyTranscript
 from jarvis.voice.capture import capture_utterance as capture_utterance
 from jarvis.voice.capture import keep_for_debugging as keep_for_debugging
