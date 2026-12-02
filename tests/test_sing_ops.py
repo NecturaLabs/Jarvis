@@ -486,9 +486,10 @@ def test_the_phoneme_cache_is_bounded() -> None:
 
 
 def test_numbers_in_the_lyrics_belong_to_the_syllables_not_to_the_beats() -> None:
-    notes = _op(Singer()).parameters["properties"]["notes"]
+    properties = _op(Singer()).parameters["properties"]
+    notes = properties["notes"]
 
-    assert "Numbers in the lyrics are written in words" in notes["description"]
+    assert "Numbers are written in words" in properties["lyrics"]["description"]
     assert "words" not in notes["items"]["properties"]["beats"]["description"]
 
 
@@ -709,3 +710,50 @@ def test_a_song_that_fits_says_nothing_of_notes_left_out() -> None:
 
     assert "first" not in result.text
     assert "too long" not in result.text
+
+
+MELODY = [{"pitch": p, "beats": 1} for p in ("C4", "C4", "G4", "G4", "A4", "A4", "G4")]
+
+
+def test_a_song_given_as_its_words_and_its_notes_is_sung_with_the_words_on_the_notes() -> None:
+    singer = Singer()
+    op = _op(singer)
+    assert op.prepare is not None
+
+    bound = op.prepare(
+        validate_args(op, {"lyrics": "Twinkle, twinkle little star", "notes": MELODY})
+    )
+    result = op.run(bound)
+
+    assert "lyrics" not in bound  # bound to the notes with their words, as the owner is asked
+    assert singer.scores[0].words == ("Twinkle", "twinkle", "little", "star")
+    assert "not sung" not in result.text
+    assert op.prepare(bound) == bound
+
+
+def test_words_that_found_no_note_are_named_so_the_model_sings_them_next() -> None:
+    op = _op(Singer())
+
+    result = op.run(
+        validate_args(
+            op, {"lyrics": "Twinkle twinkle little star how I wonder what you are", "notes": MELODY}
+        )
+    )
+
+    assert 'after "wonder"' in result.text
+    assert "3 words" in result.text
+
+
+def test_the_lyrics_come_before_the_notes_so_a_cut_call_keeps_them() -> None:
+    (op,) = SingOps(Singer).operations()
+
+    assert list(op.parameters["properties"])[:2] == ["lyrics", "notes"]
+    raw = (
+        '{"lyrics": "lit-tle star so bright", "notes": ['
+        + ", ".join(json.dumps(note) for note in MELODY[:5])
+        + ', {"pitch": "A'
+    )
+    kept = cut_args(raw)
+    assert kept is not None
+    assert kept["lyrics"] == "lit-tle star so bright"
+    assert len(kept["notes"]) == 5

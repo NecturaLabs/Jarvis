@@ -40,6 +40,7 @@ from jarvis.sing.score import (
     fitting,
     goes_on,
     parse,
+    spelled,
 )
 
 if TYPE_CHECKING:
@@ -87,6 +88,8 @@ def _budget(request: Request | None) -> Budget:
 
 MIN_KEPT = 4  # the notes the start of a song needs to be sung without the rest of it
 LEFT_OUT = "left_out"  # set by `_fitted`: how many notes at the end of the call are not sung
+WORDS_LEFT = "words_left"  # set by `_fitted`: how many words of the lyrics found no note
+MAX_LYRICS_CHARS = 1200
 
 
 def _fitted(args: dict[str, Any]) -> dict[str, Any]:
@@ -96,6 +99,13 @@ def _fitted(args: dict[str, Any]) -> dict[str, Any]:
     fits, and the result tells the model to sing the notes left out next (`LEFT_OUT` counts
     them). With fewer than `MIN_KEPT` notes fitting it is left as it is, for `parse` to refuse.
     """
+    if args.get("lyrics"):
+        # The words given as one text are laid on the notes here (`score.spelled`); from then
+        # on the call is its notes with their words, which is what the owner is asked about.
+        laid, unsung = spelled(args["notes"], str(args["lyrics"]))
+        args = {k: v for k, v in args.items() if k != "lyrics"} | {"notes": laid}
+        if unsung:
+            args[WORDS_LEFT] = unsung
     notes: list[dict[str, Any]] = args["notes"]
     tempo = int(args.get("tempo_bpm", DEFAULT_TEMPO))
     if not MIN_TEMPO <= tempo <= MAX_TEMPO:
@@ -219,18 +229,18 @@ def cut_args(raw: str) -> dict[str, Any] | None:
     return args
 
 
-NOTES = (
-    "The notes in order. A syllable ending in '-' has its word go on in the next note (hap-, py); "
-    "'~' as the syllable holds the sound before it on to a new pitch. Numbers in the lyrics are "
-    "written in words."
+LYRICS = (
+    "The words of this part. Each note takes the next syllable; a hyphen splits a word "
+    "(di-a-mond). Numbers are written in words."
 )
+NOTES = "The melody in order. '~' as a note's syllable holds the sound before it on to a new pitch."
 NOTE = {
     "type": "object",
     "properties": {
         "syllable": {
             "type": "string",
             "maxLength": MAX_SYLLABLE_CHARS + 2,
-            "description": "One word, or one syllable of it; leave out for a rest, or to sing la",
+            "description": "Only without lyrics: one word or syllable",
         },
         "pitch": {
             "type": "string",
@@ -311,6 +321,13 @@ class SingOps:
             if left
             else ""
         )
+        unsung = int(args.get(WORDS_LEFT, 0))
+        if unsung:
+            cut += (
+                f' There were more words than notes: the lyrics after "{score.words[-1]}" '
+                f"({unsung} words) are not sung yet. Sing only those, with their notes, in your "
+                "next call."
+            )
         return Result(
             f"The song is ready: {len(score.notes)} notes, {round(seconds)} "
             f"second{'' if round(seconds) == 1 else 's'}{often}.{cut} It plays now, after what "
@@ -329,6 +346,11 @@ class SingOps:
                 {
                     "type": "object",
                     "properties": {
+                        "lyrics": {
+                            "type": "string",
+                            "maxLength": MAX_LYRICS_CHARS,
+                            "description": LYRICS,
+                        },
                         "notes": {
                             "type": "array",
                             "minItems": 1,
