@@ -839,6 +839,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
+  ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
+  consonants on the beat, so the words trailed the rhythm.
+- Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to
+  16 verses, about five minutes), where a request used to end after one to five verses, and the model is told
+  to go on to the next verse until the song ends and to sing the song's own words and notes from the page it
+  looked up.
+- Songs that were refused and written again are now sung: one a little over 30 seconds is sung up to its
+  last whole word that fits and the rest follows as the next part, a `~` after a rest or at the start is sung
+  on "la", and a song written above or below the singing range is moved into it by whole octaves.
+- A tool's list argument sent as the JSON text of a list is read as the list and checked like any other.
 - A confirmation answer that is lost is asked for once more before it counts as no: nothing heard, too
   little speech, an answer that could not be made out, or PC audio speaking while it was awaited. A plain no
   is not asked about again, unless PC audio spoke over it.

@@ -4,8 +4,9 @@ A score is a list of notes, each with a `syllable`, a `pitch` and its `beats`. T
 word or one syllable of one; a syllable ending in `-` has its word go on in the next note
 (`hap-`, `py`). `~` holds the sound before it on to a new pitch, a pitch of `rest` is a rest, and a
 note written without a syllable is sung on "la". The pitch is a note name with its octave (`C4` is
-middle C, `F#4`, `Bb3`). Everything is checked here, before any sound is made: the length, the
-number of notes and the range of pitches all have caps.
+middle C, `F#4`, `Bb3`). Everything is checked here, before any sound is made: the length and the
+number of notes have caps, and a song written outside the range of pitches is moved into it by
+whole octaves.
 """
 
 import re
@@ -30,11 +31,12 @@ HIGHEST = 84  # C6
 MAX_SYLLABLE_CHARS = 24
 MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
-# What the `pitch` argument must match: a rest, or a note name from C2 to C6 (the range of LOWEST to
-# HIGHEST: C2 to B5, then C6).
-PITCH_PATTERN = r"^(?:rest|[A-G][#b]?[2-5]|C6)$"
+# What the `pitch` argument must match: a rest, or a note name in any octave of the piano. A song
+# is sung from LOWEST to HIGHEST; one written outside that is moved in by whole octaves (`_placed`).
+PITCH_PATTERN = r"^(?:rest|[A-Ga-g][#b]?[0-8])$"
 
-_PITCH = re.compile(r"([A-Ga-g])([#♯b♭]?)(-?\d)")
+_PITCH = re.compile(r"([A-Ga-g])([#♯b♭]?)([0-8])")
+_OCTAVE = 12
 _STEPS = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
 _SHARP, _FLAT = "#♯", "b♭"
 _DROPPED = re.compile(r"[.,;!?\"\u201c\u201d\u2018()\[\]:]")  # marks a lyric may carry; not sung
@@ -122,21 +124,47 @@ def note_name(midi: int) -> str:
 
 
 def pitch(text: str) -> int:
-    """Return the MIDI number of a note name (`C4`, `F#3`, `Bb4`).
+    """Return the MIDI number of a note name (`C4`, `F#3`, `Bb4`), in any octave from 0 to 8.
 
     Raises:
-        ScoreError: it is not a note name, or it lies outside C2 to C6.
+        ScoreError: it is not a note name.
     """
     if not (match := _PITCH.fullmatch(text)):
         msg = f"{text!r} is not a pitch: write a note name with its octave, like C4, F#4 or Bb3"
         raise ScoreError(msg)
     letter, accidental, octave = match.groups()
     shift = 1 if accidental and accidental in _SHARP else -1 if accidental else 0
-    midi = 12 * (int(octave) + 1) + _STEPS[letter.lower()] + shift
-    if not LOWEST <= midi <= HIGHEST:
-        msg = f"{text} is out of range: pitches go from C2 to C6"
-        raise ScoreError(msg)
-    return midi
+    return _OCTAVE * (int(octave) + 1) + _STEPS[letter.lower()] + shift
+
+
+def _outside(midis: Sequence[int], shift: int) -> int:
+    return sum(not LOWEST <= midi + shift <= HIGHEST for midi in midis)
+
+
+def _placed(notes: Sequence[Note]) -> tuple[Note, ...]:
+    """Return the notes within LOWEST to HIGHEST, the tune kept as far as it can be.
+
+    The singer moves a song by octaves to its voice anyway, so the octave a song is written in
+    says little. The whole song is moved by the fewest octaves that bring the most of its notes
+    into the range, which keeps the tune; a note still outside (a song wider than the range) is
+    folded in by octaves alone.
+    """
+    midis = [note.midi for note in notes if note.kind is not Kind.REST]
+    if not _outside(midis, 0):
+        return tuple(notes)
+    shifts = sorted(range(-6 * _OCTAVE, 6 * _OCTAVE + 1, _OCTAVE), key=abs)
+    shift = min(shifts, key=lambda by: _outside(midis, by))
+    placed: list[Note] = []
+    for note in notes:
+        midi = note.midi
+        if note.kind is not Kind.REST:
+            midi += shift
+            while midi < LOWEST:
+                midi += _OCTAVE
+            while midi > HIGHEST:
+                midi -= _OCTAVE
+        placed.append(Note(note.kind, note.text, midi, note.seconds, note.word))
+    return tuple(placed)
 
 
 def beats(value: float) -> float:
@@ -233,8 +261,10 @@ class _Builder:
 
     def hold(self, name: str, length: float) -> None:
         if not self.notes or self.notes[-1].kind is Kind.REST:
-            msg = "'~' holds the syllable before it, so it cannot follow a rest or begin"
-            raise ScoreError(msg)
+            # Nothing sounds before it to hold (the song's start, or a rest): it is sung as a
+            # note without a word, and the holds after it hold that.
+            self.syllable(HUMMED, name, length)
+            return
         word = self.notes[-1].word
         self.notes.append(Note(Kind.HOLD, "", pitch(name), beats(length) * self.beat_s, word))
 
@@ -272,7 +302,7 @@ def parse(notes: Sequence[Mapping[str, Any]], tempo: int = DEFAULT_TEMPO) -> Sco
         except ScoreError as exc:
             msg = f"note {number}: {exc}"
             raise ScoreError(msg) from exc
-    score = Score(tempo, tuple(build.notes), tuple(build.words))
+    score = Score(tempo, _placed(build.notes), tuple(build.words))
     if not score.words:
         msg = "the score has no words to sing"
         raise ScoreError(msg)
@@ -284,6 +314,28 @@ def parse(notes: Sequence[Mapping[str, Any]], tempo: int = DEFAULT_TEMPO) -> Sco
         raise ScoreError(msg)
     _check_moves(score)
     return score
+
+
+def fitting(notes: Sequence[Mapping[str, Any]], tempo: int) -> int:
+    """Return how many of `notes`, from the first, fit one song at `tempo` beats a minute.
+
+    All of them when the song lasts at most MAX_SECONDS. Of a longer one, the notes up to the
+    last that ends a word within that time, so no word is sung in half (0: not even one word
+    fits). A note that cannot be read ends the count; `parse` says what is wrong with it.
+    """
+    beat_s = 60.0 / tempo
+    at, going, whole = 0.0, False, 0
+    for number, row in enumerate(notes, start=1):
+        try:
+            at += float(row["beats"]) * beat_s
+        except KeyError, TypeError, ValueError:
+            return len(notes)
+        if at > MAX_SECONDS + 1e-9:
+            return whole
+        going = goes_on(row, going=going)
+        if not going:
+            whole = number
+    return len(notes)
 
 
 def _check_moves(score: Score) -> None:

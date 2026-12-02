@@ -89,7 +89,7 @@ def test_a_song_is_rendered_and_handed_back_as_sound_with_its_words() -> None:
     beat = 60 / 90
     assert result.sound.lyrics == ((0.0, 2 * beat, "Morning"), (2 * beat, 4 * beat, "light"))
     assert singer.scores[0].tempo == 90
-    assert "don't repeat the lyrics" in result.text
+    assert "never the lyrics" in result.text
 
 
 @pytest.mark.parametrize("signal", ["cancelled", "hushed"])
@@ -235,7 +235,7 @@ NOTE = {"syllable": "la", "pitch": "C4", "beats": 1}
         {"notes": [{**NOTE, "lyrics": "la"}]},  # a key a note does not have
         {"notes": [{"syllable": "la", "beats": 1}]},  # no pitch
         {"notes": [{"syllable": "la", "pitch": "C4"}]},  # no length
-        *({"notes": [{**NOTE, "pitch": pitch}]} for pitch in ("C9", "C7", "C1", "H4", "60", "C")),
+        *({"notes": [{**NOTE, "pitch": pitch}]} for pitch in ("C9", "H4", "60", "C")),
         *({"notes": [{**NOTE, "beats": beats}]} for beats in (0.1, 9, "1", "1/3")),
         {"notes": [{**NOTE, "syllable": "x" * 40}]},
     ],
@@ -635,3 +635,77 @@ def test_a_cut_sing_call_reads_no_more_notes_than_one_song_holds() -> None:
 
     assert kept is not None
     assert len(kept["notes"]) == MAX_NOTES
+
+
+def test_notes_sent_as_the_text_of_a_list_are_read_as_the_list() -> None:
+    singer = Singer()
+    op = _op(singer)
+
+    args = validate_args(op, {"notes": json.dumps(rows(LINE))})
+
+    assert args["notes"] == rows(LINE)
+    op.run(args)
+    assert singer.scores[0].lyrics == "Morning light"
+
+
+@pytest.mark.parametrize(
+    "notes", ['[{"syllable": "la", "pitch": "H4", "beats": 1}]', "[1]", "[", '{"a": 1}', "[]"]
+)
+def test_notes_sent_as_text_are_checked_like_any_others(notes: str) -> None:
+    with pytest.raises(ArgumentError):
+        validate_args(_op(Singer()), {"notes": notes})
+
+
+def _too_long() -> list[dict[str, Any]]:
+    """Thirty-three seconds at 60 a minute: 28 one-beat words, a two-note word, then three more."""
+    steps = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "B4", "A4", "G4", "F4", "E4", "D4"]
+    text = ", ".join(f"la {steps[n % len(steps)]} 1" for n in range(28))
+    return rows(f"{text}, mor- C4 1, ning D4 1.5, light E4 1, is F4 1, here G4 1")
+
+
+def test_a_song_a_little_too_long_is_sung_up_to_its_last_whole_word_that_fits() -> None:
+    singer = Singer()
+    op = _op(singer)
+    assert op.prepare is not None
+
+    bound = op.prepare(validate_args(op, {"notes": _too_long(), "tempo_bpm": 60}))
+    result = op.run(bound)
+
+    (score,) = singer.scores
+    assert len(score.notes) == 28
+    assert score.seconds == pytest.approx(28.0)
+    assert "light" not in score.lyrics
+    assert "first 28 of 33 notes" in result.text
+    assert "next call" in result.text
+    assert op.prepare(bound) == bound  # bound once: what was agreed to is what is sung
+
+
+def test_the_question_before_a_song_too_long_names_only_the_words_it_sings() -> None:
+    op = _op(Singer())
+    assert op.prepare is not None
+    assert op.spoken_summary is not None
+
+    asked = {"notes": _too_long(), "tempo_bpm": 60}
+    for args in (asked, op.prepare(validate_args(op, asked))):
+        summary = op.spoken_summary(args)
+        assert summary.startswith("sing a 28-second song")
+        assert "light" not in summary
+
+
+def test_a_song_too_long_run_without_its_check_is_cut_the_same_way() -> None:
+    singer = Singer()
+    op = _op(singer)
+
+    result = op.run(validate_args(op, {"notes": _too_long(), "tempo_bpm": 60}))
+
+    assert len(singer.scores[0].notes) == 28
+    assert "first 28 of 33 notes" in result.text
+
+
+def test_a_song_that_fits_says_nothing_of_notes_left_out() -> None:
+    op = _op(Singer())
+
+    result = op.run(validate_args(op, {"notes": rows(LINE)}))
+
+    assert "first" not in result.text
+    assert "too long" not in result.text
