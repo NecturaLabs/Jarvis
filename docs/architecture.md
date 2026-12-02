@@ -19,7 +19,7 @@ Reddit and a headless browser (`web/`).
  │ voice.py  VoiceLoop (main thread)        │  HTTP  │ 127.0.0.1, API key,  │
  │    │  voxtype transcribe (child process) │ ─────▶ │ lazy load, idle      │
  │    ▼                                     │ 127.0.0.1  unload            │
- │ agent.py  Agent ─▶ policy.py ─▶ Registry │        └──────────────────────┘
+ │ agent/    Agent ─▶ policy.py ─▶ Registry │        └──────────────────────┘
  │    │          shortcuts.py (no model)    │
  │    ▼                                     │        Spotify Web API (HTTPS)
  │ spotify/ops.py ─▶ spotify/api.py ────────┼──────▶ and the Spotify app
@@ -85,7 +85,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/__init__.py`, `agent/loop.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
@@ -268,9 +268,9 @@ AGENTS.md ("Boundaries") names the security-sensitive areas, and
 falls under its catch-all entry, so a change anywhere still asks for review). The code:
 
 - the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
-  in `agent.py`;
+  in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
-  `agent.py`, `pc/serious.py` and each operation's `serious`;
+  `agent/`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py` with its secret masking, `redact.py`, and its local session transcript and WAV export, `archivezip.py` (`jarvis archive`);
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
@@ -283,6 +283,6 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
 - the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
   your private data, `chat/archive.py`;
 - the chat window, which can turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
-- the owner's questions and their answers, which must never stand as permission: `askowner.py` and the notice path in `agent.py` (`Hooks.notices`).
+- the owner's questions and their answers, which must never stand as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
 
 Report a vulnerability as [SECURITY.md](../SECURITY.md) says.

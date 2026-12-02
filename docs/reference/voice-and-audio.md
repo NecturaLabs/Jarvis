@@ -257,7 +257,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). **Provenance is first
    attached here.**
-3. `agent.py`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
+3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.

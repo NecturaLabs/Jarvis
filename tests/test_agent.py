@@ -73,6 +73,7 @@ from jarvis.model import (
 )
 from jarvis.operations import (
     MAX_ONCE,
+    REMEMBERED,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
@@ -3463,7 +3464,7 @@ def test_a_reply_that_copied_the_wrapper_from_memory_is_still_marked_as_outside_
     assert agent.handle("say it again", NO_CONFIRM) == "The page says hi. It was short."
     agent.handle("and now", NO_CONFIRM)
 
-    assert agent.memory.turns[-1].outside == agent_module.REMEMBERED
+    assert agent.memory.turns[-1].outside == REMEMBERED
     remembered = model.seen[3][-2]["content"]
     assert remembered.endswith('<data origin="memory">The page says hi. It was short.</data>')
 

@@ -79,7 +79,7 @@ Chosen option 2.
 
 ## Related
 
-- `src/jarvis/askowner.py`, `src/jarvis/todos.py`, `src/jarvis/agent.py` (`Hooks.notices`),
+- `src/jarvis/askowner.py`, `src/jarvis/todos.py`, `src/jarvis/agent/` (`Hooks.notices`),
   `src/jarvis/chat/app.py`
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0013](0013-free-speech-no-new-shortcuts.md),
   [ADR 0028](0028-voice-and-chat-as-two-channels.md)
