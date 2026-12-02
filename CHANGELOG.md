@@ -1421,6 +1421,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A true reply about something done in an earlier request ("I saved it in memory") was taken for a claim
+  that nothing in this request backed, and replaced with "That was not done.". A deed told as earlier
+  ("earlier", "yesterday", "last time", "ago") is no claim now, and the model is told to say it that way.
 - Spotify no longer sends a play twice when a device takes a few seconds to start it, and an ad or an empty
   player after a play no longer counts as the play failing.
 - The chat's working line shows a wake word heard in PC audio while Jarvis is idle, and ends it when no request
