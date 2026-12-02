@@ -58,6 +58,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Decide whether a request may be spoken at all beyond the loop's own checks, or open a microphone.
 
+### `voice/request.py`
+
+**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
+
+**Must not.** Keep the loop's queue of requests, or decide what an operation may do (that is `policy.py`).
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
