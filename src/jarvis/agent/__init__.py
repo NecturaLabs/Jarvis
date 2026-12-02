@@ -66,6 +66,6 @@ from jarvis.agent.hooks import Progress as Progress
 from jarvis.agent.limits import Limits as Limits
 from jarvis.agent.limits import Setup as Setup
 from jarvis.agent.loop import Agent as Agent
-from jarvis.agent.loop import ReplyStream as ReplyStream
 from jarvis.agent.loop import TurnState as TurnState
 from jarvis.agent.loop import kept_work as kept_work
+from jarvis.agent.stream import ReplyStream as ReplyStream
