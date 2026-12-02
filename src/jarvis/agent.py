@@ -1644,6 +1644,7 @@ class _Turn:
     carried_on: int = 0  # how often it answered in words with tasks open and was sent back
     carrying_on: bool = False  # sent back, and no tool call since: another answer in words stands
     call_cut: bool = False  # the length cap cut off a call once, and the model was told
+    part: dict[str, Any] | None = None  # the whole part of a cut call, run in its place
     stuck: bool = False
     cold: bool = False  # the model must load first: the next model call may wait for that too
     answered: bool = False  # a model call returned: the model is in and working
@@ -3536,11 +3537,19 @@ class Agent:
         The cut call never runs, since its arguments never arrived whole. The calls before it
         run as usual. The model is told how much one answer holds and to send long text in
         parts; the cut text is not kept, so it is not read again with every later call. A second
-        cut call in the request ends it with `CALL_TOO_LONG`.
+        such call in the request ends it with `CALL_TOO_LONG`.
+
+        The exception is a call whose start stands alone (`Operation.cut_args`, a song's first
+        notes): the message is then handled like any other, with that part as its last call,
+        and the part's result tells the model the call was cut (`_part_note`).
         """
         self._cut(turn.stream)
         name = str(obj(calls[-1].get("function")).get("name", ""))
-        self._audit.record("call_cut", op=name[:MAX_AUDIT_TEXT])
+        part = self._whole_part(calls[-1])
+        self._audit.record("call_cut", op=name[:MAX_AUDIT_TEXT], kept=part is not None)
+        if part is not None:
+            turn.part = part
+            return self._act(turn, hooks, message, [*calls[:-1], part], cut=True)
         if turn.call_cut:
             return CALL_TOO_LONG
         turn.call_cut = True
@@ -3560,6 +3569,34 @@ class Agent:
             turn.answered = True
             return ""
         return None
+
+    def _whole_part(self, call: dict[str, Any]) -> dict[str, Any] | None:
+        """Return a cut call as one on the part of it that arrived whole (`Operation.cut_args`)."""
+        function = obj(call.get("function"))
+        op, raw = self._registry.get(str(function.get("name", ""))), function.get("arguments")
+        if op is None or op.cut_args is None or not isinstance(raw, str):
+            return None
+        kept = op.cut_args(raw)
+        if kept is None:
+            return None
+        return {**call, "function": {"name": op.name, "arguments": json.dumps(kept)}}
+
+    def _part_note(self, name: str, *, used: bool) -> str:
+        """Return what the model is told about a cut call that was run on its whole part.
+
+        `used` says the part did what it was for; one refused or failed is not to be skipped.
+        """
+        op = self._registry.get(name)
+        part = part_chars(self._limits.reply_tokens)
+        how = f": {op.in_parts}" if op is not None and op.in_parts else ""
+        cut = "This call was cut off at the length limit of one answer, so only its start arrived"
+        size = f"each at most about {part} characters"
+        if not used:
+            return f"{cut}. Send a call this long as several{how}, {size}."
+        return (
+            f"{cut} and was used. Send the rest from there in further calls{how}, {size}. "
+            "Do not send the start again."
+        )
 
     def _silent(self, turn: _Turn, results: list[Result], *, after: int = 0) -> bool:
         """Return whether one message's calls end the request in silence (`stay_quiet`).
@@ -3871,7 +3908,10 @@ class Agent:
             _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)
-        note = "".join(f"\n{line}" for line in (result.note, self._essentials(op, result)) if line)
+        cut = self._part_note(name, used=result.ok) if call is turn.part else ""
+        note = "".join(
+            f"\n{line}" for line in (result.note, self._essentials(op, result), cut) if line
+        )
         cap = max(0, self._limits.tool_text_chars - len(note))
         body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:

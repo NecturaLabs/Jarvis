@@ -2,6 +2,8 @@
 
 import contextlib
 import hashlib
+import json
+from itertools import starmap
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -23,8 +25,9 @@ from jarvis.policy import OpClass
 from jarvis.sing import engines, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
-from jarvis.sing.ops import SingOps
+from jarvis.sing.ops import SingOps, cut_args
 from jarvis.sing.psola import PsolaSinger
+from jarvis.sing.score import MAX_NOTES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -511,3 +514,124 @@ def test_a_stopped_song_does_not_name_jarvis() -> None:
         op.run(validate_args(op, {"notes": rows(LINE)}))
 
     assert "Jarvis" not in str(caught.value)
+
+
+def _cut(notes: str, head: str = "") -> str:
+    return "{" + head + '"notes": [' + notes
+
+
+def _row(syllable: str, pitch: str, beats: int) -> str:
+    return json.dumps({"syllable": syllable, "pitch": pitch, "beats": beats}) + ", "
+
+
+NOTE_ROWS = "".join(
+    starmap(
+        _row,
+        (
+            ("twin-", "C4", 1),
+            ("kle", "C4", 1),
+            ("lit-", "G4", 1),
+            ("tle", "G4", 1),
+            ("star", "A4", 2),
+        ),
+    )
+)
+
+
+def test_a_cut_sing_call_keeps_the_notes_that_arrived_whole_up_to_the_last_whole_word() -> None:
+    assert SingOps(Singer).operations()[0].cut_args is cut_args
+
+    kept = cut_args(_cut(NOTE_ROWS + '{"syllable": "how", "pitch": "F4", "beats": 1}, {"syll'))
+
+    assert kept is not None
+    assert [note["syllable"] for note in kept["notes"]] == [
+        "twin-",
+        "kle",
+        "lit-",
+        "tle",
+        "star",
+        "how",
+    ]
+
+
+def test_a_cut_sing_call_never_ends_in_the_middle_of_a_word_and_keeps_its_tempo() -> None:
+    kept = cut_args(
+        _cut(
+            NOTE_ROWS + '{"syllable": "won-", "pitch": "F4", "beats": 1}, {"syll',
+            '"tempo_bpm": 90, ',
+        )
+    )
+
+    assert kept is not None
+    assert kept["notes"][-1]["syllable"] == "star"
+    assert kept["tempo_bpm"] == 90
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        '{"tempo_bpm": 90',
+        _cut('{"syllable": "la", "pitch": "C4", "beats": 1}, {"syll'),
+        _cut(NOTE_ROWS.replace('"C4"', "C4")),
+        '{"notes": "la la la',
+    ],
+    ids=["nothing", "no-notes-yet", "too-few", "not-json", "not-a-list"],
+)
+def test_a_cut_sing_call_with_too_little_to_sing_keeps_nothing(raw: str) -> None:
+    assert cut_args(raw) is None
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        _row("won-", "F4", 1) + _row("~", "G4", 1),
+        _row("won\uff0d", "F4", 1),
+    ],
+    ids=["held-open-word", "fullwidth-hyphen"],
+)
+def test_a_cut_sing_call_reads_an_open_word_as_the_score_does(last: str) -> None:
+    # Review: a hold after "won-" keeps the word open, and the score folds a fullwidth hyphen.
+    kept = cut_args(_cut(NOTE_ROWS + last + '{"syllable": "der", "pi'))
+
+    assert kept is not None
+    assert kept["notes"][-1]["syllable"] == "star"
+
+
+def test_a_cut_sing_call_keeps_the_models_own_text_and_no_repeat_count() -> None:
+    # Review: a tempo the schema refuses must reach it as written, not rounded into a valid one.
+    kept = cut_args(_cut(NOTE_ROWS + '{"syll', '"times": 3, "tempo_bpm": 90.5, '))
+
+    assert kept == {"tempo_bpm": 90.5, "notes": json.loads(f"[{NOTE_ROWS.rstrip(', ')}]")}
+    with pytest.raises(ArgumentError):
+        validate_args(SingOps(Singer).operations()[0], kept)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"wrapper": {"notes": [' + NOTE_ROWS,
+        _cut(NOTE_ROWS.replace("}, {", "} {")),
+        _cut(NOTE_ROWS, '"notes": [], '),
+        _cut(NOTE_ROWS + '"la"'),
+    ],
+    ids=["nested", "no-commas", "two-lists", "not-a-note"],
+)
+def test_a_cut_sing_call_that_is_not_the_calls_own_list_of_notes_keeps_nothing(raw: str) -> None:
+    assert cut_args(raw) is None
+
+
+def test_a_cut_sing_call_with_a_value_nested_too_deep_does_not_fail() -> None:
+    deep = '{"syllable": ' + "[" * 100_000
+
+    kept = cut_args(_cut(NOTE_ROWS + deep))
+
+    assert kept is not None
+    assert len(kept["notes"]) == 5
+
+
+def test_a_cut_sing_call_reads_no_more_notes_than_one_song_holds() -> None:
+    kept = cut_args(_cut(_row("la", "C4", 1) * (MAX_NOTES + 40)))
+
+    assert kept is not None
+    assert len(kept["notes"]) == MAX_NOTES

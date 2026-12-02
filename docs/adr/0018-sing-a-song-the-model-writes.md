@@ -130,3 +130,18 @@ heard that the answer was too long. The default `agent.reply_tokens` is now 1024
 and a song longer than one answer is sung in parts: the tool's description says one verse to a call, and a
 cut `sing` call is told to send it that way (`Operation.in_parts`), each verse at most half an answer. The
 verses play in order, each after the one before.
+
+## Amendment (2026-12-02): a cut `sing` call sings what arrived
+
+In 10 of the owner's 14 song requests on one evening the model still wrote the whole song into its first
+`sing` call. The call was cut at the length of one answer, thrown away and written again in verses, which
+cost about 20 s before a note was sung. A cut `sing` call is now read as far as it came
+(`Operation.cut_args`, `sing.ops.cut_args`): the notes that arrived whole, up to the last one that ends a
+word and at least four, are sung as a call of their own, and its result tells the model that the call was
+cut and to send the rest from there in verses. The part is the model's own text, ended after a note and
+closed, so nothing in it is rebuilt: the tempo is kept when it came before the notes, and only a repeat
+count is left out. The message is handled like a whole one with that part as its last call: the schema,
+the policy, the question to the owner, the score's own rules and the audit log apply as written
+(`call_cut` records `kept`), and a part that was refused or failed is not called sung. A model that sends
+too much again is cut and sung again from there, within the request's own limits on steps, time and
+actions. Only an operation that sets `cut_args` gets this: every other cut call still never runs.

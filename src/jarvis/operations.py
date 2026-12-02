@@ -389,7 +389,10 @@ class Operation:
     `slow` marks an operation that usually takes more than a second (it waits on the web or a
     picture): a voice says what it is doing as it starts, rather than leave the owner in silence.
     `in_parts` says how a call too long for one answer is sent as several ("one verse in each
-    call"), for an operation whose text has no `append`; "" when it cannot be split.
+    call"), for an operation whose text has no `append`; "" when it cannot be split. `cut_args`,
+    for such an operation whose parts stand alone, reads the text of arguments the length of one
+    answer cut off and returns the arguments of the part that arrived whole (None when too little
+    did): the call then runs on that part, checked like any call, and the model sends the rest.
     """
 
     name: str
@@ -415,6 +418,7 @@ class Operation:
     first_note: str = ""
     slow: bool = False
     in_parts: str = ""
+    cut_args: Callable[[str], dict[str, Any] | None] | None = None
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

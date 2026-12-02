@@ -185,6 +185,20 @@ def _syllable(text: str) -> tuple[str, bool, bool]:
 HUMMED = "la"  # what a note written without a word is sung on
 
 
+def goes_on(row: Mapping[str, Any], *, going: bool) -> bool:
+    """Return whether a word is still open after this note: its next syllable has yet to come.
+
+    `going` says whether one was open before it. A hold keeps the word as it was, a rest ends it,
+    and a syllable leaves it open when it ends in a hyphen (a fullwidth one counts, as in a score).
+    """
+    text = unicodedata.normalize("NFKC", str(row.get("syllable") or "")).strip()
+    if str(row.get("pitch") or "").strip().lower() == REST:
+        return False
+    if text in _HOLD:
+        return going
+    return text.endswith("-")
+
+
 class _Builder:
     """Collects notes and the words they spell while a score is read."""
 
