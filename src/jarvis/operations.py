@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.jsonutil import unbroken
+from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import OpClass, Origin
 from jarvis.toolgroups import CORE_NAME, GROUPS, ToolGroup, group_name
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+    from fractions import Fraction
 
     from jarvis.pictures import Picture
     from jarvis.shortcuts import Shortcut
@@ -105,45 +107,8 @@ REMEMBERED_PRIVATE = "memory-private"  # ... when some of it came from the owner
 REMEMBERED_OWN = "memory-own"  # ... when all of it came from the PC itself (`policy.ON_THE_PC`)
 REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVATE, REMEMBERED_OWN})
 
-# What a request keeps to tell a number someone gave from one the model made up (`Request.numbers`).
-MIN_DIGITS = 3  # a number with fewer significant digits is not worth a source
-MAX_KNOWN_NUMBERS = 4000  # the numbers kept at most; past it a check errs on the side of asking
-MAX_NUMBER_CHARS = 40  # a longer number is not kept: the set stays under ~200 KB
-MAX_ONCE = 64  # the refusals a request remembers; past it nothing is refused
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-_SEPARATOR = re.compile(r"[.,]")
-
-
-def _canonical(number: str) -> str:
-    """Return `number` without leading zeros of the whole part or trailing zeros of the fraction."""
-    whole, _, fraction = number.partition(".")
-    whole, fraction = whole.lstrip("0") or "0", fraction.rstrip("0")
-    return f"{whole}.{fraction}" if fraction else whole
-
-
-def _worth_a_source(number: str) -> bool:
-    """Whether `number` (canonical) has `MIN_DIGITS` significant digits and is short enough."""
-    return (
-        len(number.replace(".", "").lstrip("0")) >= MIN_DIGITS and len(number) <= MAX_NUMBER_CHARS
-    )
-
-
-def numbers_in(text: str) -> Iterator[str]:
-    """Yield the numbers a reader of `text` could take from it, each in its canonical form.
-
-    A written `12,345` or `12.345` yields the whole number with the separators dropped and
-    each group on its own (`12`, `345`), so a sum may write it without the commas, and a
-    version or an address yields its parts. Only numbers of `MIN_DIGITS` digits or more.
-    """
-    for token in _NUMBER.findall(text):
-        for form in (
-            token.replace(",", ""),
-            _SEPARATOR.sub("", token),
-            *_SEPARATOR.split(token),
-        ):
-            number = _canonical(form)
-            if _worth_a_source(number):
-                yield number
+# What a request remembers of the refusals it gave once (`Request.refuse_once`).
+MAX_ONCE = 64
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -169,11 +134,9 @@ class Request:
     `noted` says which note began the request ("answer", "timed_out", "closed"), none otherwise:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
     audio source during an explicit owner grant, without changing who spoke. Tools that can
-    act for the owner check `may_act_for_owner`. `numbers` holds the numbers of 3 or more digits
-    that the results of the request's calls that worked and the conversation it remembers
-    contain, with the owner's words (`unsourced`), so an operation can tell a number someone
-    gave from one the model made up (`calculate`); `refused` is what an operation refused once
-    in the request (`first_time`).
+    act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
+    so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
+    is what an operation refused once in the request, and in which message (`refuse_once`).
     """
 
     foreign: bool
@@ -187,17 +150,19 @@ class Request:
     scheduled: bool = False
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
-    # Numbers of 3 or more digits that someone gave, not the model: the owner's words are read
-    # when asked (`words`), the rest is added by the agent from this request's successful tool
-    # results and the remembered conversation. At most `MAX_KNOWN_NUMBERS` of at most
-    # `MAX_NUMBER_CHARS` characters each; one past the cap is simply not kept.
-    numbers: set[str] = field(default_factory=set[str])
-    # What an operation refused once in this request, so the same call may be made again: at most
-    # `MAX_ONCE` keys (`first_time`).
-    refused: set[str] = field(default_factory=set[str])
+    # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
+    # the conversation it remembers and the results it reads (`numbersource.Sources`).
+    sources: Sources = field(default_factory=Sources)
+    # What an operation refused once in this request, with the model's message it was refused in:
+    # at most `MAX_ONCE` keys, the oldest dropped for a new one (`refuse_once`).
+    refused: dict[str, int] = field(default_factory=dict[str, int])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
     _waited: list[float] = field(default_factory=lambda: [0.0])
+
+    def __post_init__(self) -> None:
+        """Take the owner's words the request begins with as numbers someone gave the model."""
+        self.sources.give(self.typed)
 
     @property
     def owner_asked(self) -> bool:
@@ -233,6 +198,7 @@ class Request:
         """Note that the `calls` of the model's next message are about to run."""
         self._messages[0] += 1
         self._messages[1] = calls
+        self.sources.commit()  # the results of the messages before it were read by this one
 
     def note_action(self) -> None:
         """Note that a call that could change something was tried."""
@@ -252,28 +218,29 @@ class Request:
         """The owner's own words of the request, with those typed into it while it ran."""
         return "\n".join(part for part in (self.typed, *self.steered) if part)
 
-    def note_numbers(self, text: str) -> None:
-        """Note the numbers of `text`, which someone gave the model (a tool result, the memory)."""
-        for number in numbers_in(text):
-            if len(self.numbers) >= MAX_KNOWN_NUMBERS:
-                return
-            self.numbers.add(number)
+    def unsourced(self, operands: Iterable[Fraction]) -> list[Fraction]:
+        """Return the numbers among `operands` that need a source and no one gave the model.
 
-    def unsourced(self, expression: str) -> list[str]:
-        """Return the numbers of 3 or more digits in `expression` that no one gave the model.
-
-        A number is given when it is in the owner's words of the request, in a result of one of
-        its calls that worked, or in the conversation it remembers.
+        A number is given when it is in the owner's words of the request (and what they pasted or
+        attached), in a result the model read before the message that called this, or in the
+        conversation it remembers; `numbersource` says how a number may be written.
         """
-        known = self.numbers | set(numbers_in(self.words))
-        written = (_canonical(token.replace(",", "")) for token in _NUMBER.findall(expression))
-        return [number for number in written if _worth_a_source(number) and number not in known]
+        return unsourced(self.sources, operands)
 
-    def first_time(self, key: str) -> bool:
-        """Return whether `key` is new to this request, and remember it (a refusal given once)."""
-        if key in self.refused or len(self.refused) >= MAX_ONCE:
+    def refuse_once(self, key: str) -> bool:
+        """Return whether to refuse `key` now, and remember it: once per request, then it may run.
+
+        A call made again in a later message of the model than the refusal runs, as the model has
+        read the refusal; one in the same message was written before it. When the request holds
+        `MAX_ONCE` refusals the oldest is dropped, so the worst case is one refusal too many.
+        """
+        said = self.refused.get(key)
+        if said is not None and said != self.message:
             return False
-        self.refused.add(key)
+        if said is None:
+            if len(self.refused) >= MAX_ONCE:
+                del self.refused[next(iter(self.refused))]
+            self.refused[key] = self.message
         return True
 
     def saw(self, origin: str) -> None:
@@ -283,6 +250,7 @@ class Request:
     def added(self, words: str) -> None:
         """Note words the owner typed into the request while it ran, as their own."""
         self.steered.append(words)
+        self.sources.give(words)
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +437,9 @@ class Operation:
     for such an operation whose parts stand alone, reads the text of arguments the length of one
     answer cut off and returns the arguments of the part that arrived whole (None when too little
     did): the call then runs on that part, checked like any call, and the model sends the rest.
+    `answer_of` reads, in an operation whose result begins by repeating the model's own arguments
+    (`calculate`: "2 * 3 = 6"), the part that is the operation's own: only that part can be a
+    number someone gave the model (`Request.sources`).
     """
 
     name: str
@@ -495,6 +466,7 @@ class Operation:
     slow: bool = False
     in_parts: str = ""
     cut_args: Callable[[str], dict[str, Any] | None] | None = None
+    answer_of: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

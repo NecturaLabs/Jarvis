@@ -1134,14 +1134,9 @@ OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
 _ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
 
 
-def _note_numbers(request: Request, remembered: Sequence[dict[str, Any]]) -> None:
-    """Note in `request` the numbers the remembered messages say (`Request.unsourced`).
-
-    Only each message's words: the arguments of a remembered call are the model's own, and a
-    number it made up is no source. The newest messages go first, so the cap drops the oldest.
-    """
-    for message in reversed(remembered):
-        request.note_numbers(_text(message))
+def _failed(text: str) -> bool:
+    """Whether a remembered tool message tells of a call that did not work (`wording`)."""
+    return text.startswith(tuple(f"{prefix}:" for prefix in wording.PREFIXES))
 
 
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
@@ -1683,7 +1678,8 @@ class _Turn:
     # Each action call by its hash: how many actions will have run once it has. A repeat of it is
     # an action like any other once another one ran since (run the tests, edit, run them again).
     acted_by: dict[str, int] = field(default_factory=dict[str, int])
-    unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
+    # Calls whose target check refused once, with the model's message of it (`Request.message`)
+    unbound: dict[str, int] = field(default_factory=dict[str, int])
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
@@ -1700,6 +1696,15 @@ class _Turn:
     hidden: set[int] = field(default_factory=set[int])  # id() of calls refused as not offered now
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
+
+    def unbind(self, key: str) -> bool:
+        """Whether a call refused before it ran may be made again (`unbound`).
+
+        Its first refusal frees it, and so does one in the same message of the model: the model
+        had not read the first refusal when it wrote the second call.
+        """
+        message = self.request.message if self.request is not None else 0
+        return self.unbound.setdefault(key, message) == message
 
 
 @dataclass(frozen=True, slots=True)
@@ -2784,7 +2789,7 @@ class Agent:
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
-            _note_numbers(request, remembered)
+        self._note_numbers(request, remembered, text)
         turn = _Turn(
             [
                 {
@@ -2964,6 +2969,38 @@ class Agent:
         if kept:
             self._audit.record("tools_kept", groups=list(kept))
         return kept
+
+    def _note_numbers(
+        self, request: Request, remembered: Sequence[dict[str, Any]], text: str
+    ) -> None:
+        """Note in `request` the numbers the model was given: in `text` and the remembered messages.
+
+        The request's `text` is the owner's own, pasted or attached text in it too (a paste is
+        outside data for consent but the model reads it), unless the request was heard in PC
+        audio, scheduled or begun by Jarvis's own note, whose words are not the owner's. Of the
+        remembered messages the newest come first, as the room is short. Not a source: a call's
+        arguments (the model's own), the notes memory puts before a reply (`[looked up: ...]`
+        repeats them), a result that failed (it may repeat them too) and the part of a result
+        that repeats them (`Operation.answer_of`).
+        """
+        names = {
+            str(call.get("id", "")): _name(call)
+            for message in remembered
+            for call in objs(message.get("tool_calls"))
+        }
+        if not (request.foreign or self._scheduled or self._noted):
+            request.sources.give(text)
+        for message in reversed(remembered):
+            words = _text(message)
+            if message.get("role") == "assistant":
+                words = words[_copied_head(words, whole=True)[0] :]
+            elif message.get("role") == "tool":
+                op = self._registry.get(names.get(str(message.get("tool_call_id", "")), ""))
+                if _failed(words):
+                    continue
+                if op is not None and op.answer_of is not None:
+                    words = op.answer_of(words)
+            request.sources.remember(words)
 
     def _note_remembered(self, request: Request, *, call: bool = False) -> None:
         """Note in `request` the outside text the conversation it is given holds.
@@ -3927,8 +3964,6 @@ class Agent:
         )
         cap = max(0, self._limits.tool_text_chars - len(note))
         body = text[:cap]
-        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
-            turn.request.note_numbers(body)
         if result.origin not in TRUSTED_ORIGINS:
             turn.untrusted = True
             # A process listing is remembered as such only when nothing else outside came in,
@@ -3943,6 +3978,9 @@ class Agent:
             turn.public = turn.public or result.origin not in OWNERS_DATA
             body = _wrapped(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
+        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
+            given = op.answer_of(body) if op is not None and op.answer_of is not None else body
+            turn.request.sources.stage(given)  # read by the model's next message, not this one
         turn.messages.append(
             {
                 "role": "tool",
@@ -4402,9 +4440,9 @@ class Agent:
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say), but only once; refused again, it is a repeat after.
-                if asked_for not in turn.unbound:
-                    turn.unbound.add(asked_for)
+                # (a listing read, say), but only once; refused again, it is a repeat after. Twice
+                # in one message of the model is once: it had not read the first refusal.
+                if turn.unbind(asked_for):
                     turn.seen.discard(asked_for)
             else:
                 args = bound

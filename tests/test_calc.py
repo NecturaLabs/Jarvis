@@ -10,6 +10,7 @@ from jarvis import calc
 from jarvis.calc import CalcError, evaluate, operations
 from jarvis.config import FormatConfig
 from jarvis.operations import (
+    MAX_ONCE,
     ArgumentError,
     OperationRefusedError,
     request_scope,
@@ -429,11 +430,19 @@ def _prepare(expression: str) -> dict[str, object]:
     return op.prepare({"expression": expression})
 
 
-def test_an_invented_sum_is_refused_once_and_then_runs() -> None:
+def _refused(expression: str) -> None:
+    with pytest.raises(OperationRefusedError):
+        _prepare(expression)
+
+
+def test_an_invented_sum_is_refused_once_and_then_runs_in_a_later_message() -> None:
     # Regression (#89): a request for the time ran `calculate 12345 * 6789` on invented numbers.
-    with request_scope(foreign=False, words="what time is it"):
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
         with pytest.raises(OperationRefusedError) as refused:
             _prepare("12345 * 6789")
+
+        request.next_message()
 
         assert _prepare("12345 * 6789") == {"expression": "12345 * 6789"}
 
@@ -441,22 +450,37 @@ def test_an_invented_sum_is_refused_once_and_then_runs() -> None:
     assert not any(ch.isdigit() for ch in str(refused.value))  # it must not teach the numbers
 
 
-def test_a_refusal_does_not_free_other_sums_on_the_same_invented_numbers() -> None:
-    with request_scope(foreign=False, words="what time is it"):
-        with pytest.raises(OperationRefusedError):
-            _prepare("12345 * 6789")
+def test_the_refusal_says_numbers_in_a_picture_work_on_a_second_call_too() -> None:
+    assert "picture" in calc.UNSOURCED
 
-        with pytest.raises(OperationRefusedError):
-            _prepare("12345 * 6790")
+
+def test_two_spellings_of_one_sum_in_one_message_are_both_refused() -> None:
+    # Review: the second spelling ran before the model had read the refusal of the first.
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message(2)
+        _refused("12345+1")
+        _refused(" 12345 + 1 ")
+        _refused("(12345) + 1")
+
+        request.next_message()
+
+        assert _prepare("12345+1") == {"expression": "12345+1"}
+
+
+def test_a_refusal_does_not_free_other_sums_on_the_same_invented_numbers() -> None:
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        _refused("12345 * 6789")
+        request.next_message()
+
+        _refused("12345 * 6790")
 
 
 def test_the_refusal_is_for_one_request_only() -> None:
     for _ in range(2):  # the second request is refused too: the first one's refusal is not its own
-        with (
-            request_scope(foreign=False, words="what time is it"),
-            pytest.raises(OperationRefusedError),
-        ):
-            _prepare("12345 * 6789")
+        with request_scope(foreign=False, words="what time is it") as request:
+            request.next_message()
+            _refused("12345 * 6789")
 
 
 def test_a_sum_on_the_owners_own_numbers_runs_at_once() -> None:
@@ -471,30 +495,108 @@ def test_the_owners_numbers_typed_while_the_request_ran_count() -> None:
         assert _prepare("4812 + 90") == {"expression": "4812 + 90"}
 
 
-def test_a_sum_on_numbers_a_tool_result_of_the_request_gave_runs_at_once() -> None:
-    with request_scope(foreign=False, words="double the balance") as request:
-        request.note_numbers("Balance: 45,678.50 dollars")
+def test_a_percentage_of_the_owners_two_numbers_runs_at_once() -> None:
+    # Review: the tool's own example, 30 / 120 * 100, was refused for its 100.
+    with request_scope(foreign=False, words="30 is what percent of 120"):
+        assert _prepare("30 / 120 * 100") == {"expression": "30 / 120 * 100"}
 
-        assert _prepare("45678.5 * 2") == {"expression": "45678.5 * 2"}
 
-
-def test_numbers_of_one_or_two_digits_and_plain_sums_need_no_source() -> None:
+@pytest.mark.parametrize(
+    "expression",
+    ["48 * 31", "15% * 80", "0.25 * 8", "1.50 + 2", "2 ** 10", "1000 / 8", "250 + 3600"],
+)
+def test_numbers_of_fewer_than_three_significant_digits_need_no_source(expression: str) -> None:
     with request_scope(foreign=False):
-        for expression in ("48 * 31", "15% * 80", "0.25 * 8", "1.50 + 2", "2 ** 10"):
-            assert _prepare(expression) == {"expression": expression}
+        assert _prepare(expression) == {"expression": expression}
 
 
-def test_a_written_zero_tail_or_leading_zeros_do_not_hide_a_number_the_owner_said() -> None:
-    with request_scope(foreign=False, words="add 100.0 to 0042"):
-        assert _prepare("100 + 42") == {"expression": "100 + 42"}
+@pytest.mark.parametrize("expression", ["365 * 24", "1024 + 1", "12345 + 1", "0.125 * 2"])
+def test_numbers_of_three_significant_digits_or_more_need_one(expression: str) -> None:
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+
+        _refused(expression)
+
+
+def test_the_operands_are_the_calculators_own_not_a_run_of_digits() -> None:
+    # Review: max(123,456) was read as 123456, so it was refused with both numbers said and
+    # passed with only 123456 said.
+    with request_scope(foreign=False, words="the larger of 123 and 456") as request:
+        assert _prepare("max(123,456)") == {"expression": "max(123,456)"}
+
+    with request_scope(foreign=False, words="the larger of 123456 and 7") as request:
+        request.next_message()
+        _refused("max(123,456)")
+
+
+def test_a_hex_literal_is_the_number_it_evaluates_to() -> None:
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        _refused("0xFF + 1")
+
+    with request_scope(foreign=False, words="add 255 and 1"):
+        assert _prepare("0xFF + 1") == {"expression": "0xFF + 1"}
+
+
+def test_an_exponent_literal_is_the_number_it_evaluates_to() -> None:
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        _refused("1.234e6 * 2")
+
+    with request_scope(foreign=False, words="double 1234000"):
+        assert _prepare("1.234e6 * 2") == {"expression": "1.234e6 * 2"}
+
+
+@pytest.mark.parametrize(
+    "said", ["12,345", "12 345", "12'345", "12\u00a0345", "12\u202f345", "12.345", "1.2345e4"]
+)
+def test_a_number_the_owner_wrote_in_any_grouping_or_exponent_form_is_given(said: str) -> None:
+    with request_scope(foreign=False, words=f"add 1 to {said}"):
+        assert _prepare("12345 + 1") == {"expression": "12345 + 1"}
+
+
+@pytest.mark.parametrize("said", ["1.234", "1,234"])
+def test_a_point_or_comma_between_digits_is_taken_both_as_a_group_and_as_a_decimal(
+    said: str,
+) -> None:
+    with request_scope(foreign=False, words=f"double {said}"):
+        assert _prepare("1234 * 2") == {"expression": "1234 * 2"}
+        assert _prepare("1.234 * 2") == {"expression": "1.234 * 2"}
+
+
+def test_a_sum_that_does_not_parse_is_left_to_fail_on_its_own() -> None:
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+
+        assert _prepare("12345 +* 2") == {"expression": "12345 +* 2"}
+
+
+def test_a_sum_is_refused_again_at_the_sixty_fifth_expression() -> None:
+    # Review: past 64 refusals the memory was full and every new sum ran on its first call.
+    with request_scope(foreign=False, words="what time is it") as request:
+        for n in range(MAX_ONCE + 1):
+            request.next_message()
+            _refused(f"12345 + {n}")
+
+
+def test_an_operand_too_long_to_keep_is_unsourced_even_said_by_the_owner() -> None:
+    # Review: a 41-digit number was no number at all, so a sum on it ran at once.
+    long = "1" * 41
+    with request_scope(foreign=False, words=f"add 1 to {long}") as request:
+        request.next_message()
+        _refused(f"{long} + 1")
+        request.next_message()
+
+        assert _prepare(f"{long} + 1") == {"expression": f"{long} + 1"}
 
 
 def test_numbers_spoken_as_words_work_on_the_second_call() -> None:
     with request_scope(
         foreign=False, words="twelve thousand three hundred and forty five times six"
-    ):
-        with pytest.raises(OperationRefusedError):
-            _prepare("12345 * 6")
+    ) as request:
+        request.next_message()
+        _refused("12345 * 6")
+        request.next_message()
 
         assert _prepare("12345 * 6") == {"expression": "12345 * 6"}
 

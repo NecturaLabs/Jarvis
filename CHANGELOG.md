@@ -1354,9 +1354,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - `calculate` no longer runs a sum on numbers the model made up: after a request for the time it worked out a
-  product of two numbers nobody had said (#89). A number of 3 or more digits must be in your words of the
-  request, in a result of one of its calls that worked, or in the conversation Jarvis remembers; if none is, the
-  call is refused once with a note, and the same call made again runs, so numbers you said in words still work.
+  product of two numbers nobody had said (#89). A number with 3 or more significant digits (365, 1024, 12345;
+  not 100, 250, 3600 or 0.5) must be in your words of the request, in text you pasted or attached, in a result
+  the model read before the call, or in the conversation Jarvis remembers, in any common spelling (`12,345`,
+  `12 345`, `12'345`, `1.2345e4`); if none is, the call is refused once with a note, and the same call made
+  again in a later message runs, so numbers you said in words, or showed in a picture, still work. A number the
+  model wrote itself, in a call, an error or the answer line of an earlier sum, is never a source.
 - A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
   the result says not to try it again in this request, gives what the search said of that page and up to
   three results of the same search not read yet, by number, so the model can answer from a snippet or read

@@ -6,9 +6,6 @@ from typing import Any
 import pytest
 
 from jarvis.operations import (
-    MAX_KNOWN_NUMBERS,
-    MAX_NUMBER_CHARS,
-    MAX_ONCE,
     ArgumentError,
     Operation,
     OperationError,
@@ -342,39 +339,3 @@ def test_a_result_never_holds_a_broken_character() -> None:
         "**caf�**",
     )
     assert Result("plain").text == "plain"
-
-
-def test_a_request_knows_the_numbers_of_the_text_it_was_given_in_any_written_form() -> None:
-    with request_scope(foreign=False) as request:
-        request.note_numbers("Paid 12,345.60 on 2026-12-02, version 10.20.300, room 7")
-
-        assert request.unsourced("12345.6 + 2026 + 300") == []
-        assert request.unsourced("12 + 345 + 7") == []  # under 3 digits or a group of a number
-        assert request.unsourced("54321 + 2026") == ["54321"]
-
-
-def test_a_request_reads_the_owners_words_when_asked_not_only_when_noted() -> None:
-    with request_scope(foreign=False, words="add 4,812") as request:
-        assert request.unsourced("4812 + 1") == []
-        request.added("and 9000")
-        assert request.unsourced("4812 + 9000") == []
-
-
-def test_a_request_keeps_a_bounded_set_of_short_numbers() -> None:
-    with request_scope(foreign=False) as request:
-        request.note_numbers(" ".join(str(n) for n in range(1000, 1000 + 3 * MAX_KNOWN_NUMBERS)))
-        request.note_numbers("9" * (MAX_NUMBER_CHARS + 1))
-
-        assert len(request.numbers) == MAX_KNOWN_NUMBERS
-        assert all(len(number) <= MAX_NUMBER_CHARS for number in request.numbers)
-
-
-def test_a_refusal_is_given_once_per_key_and_the_keys_are_bounded() -> None:
-    with request_scope(foreign=False) as request:
-        assert request.first_time("a")
-        assert not request.first_time("a")
-        for number in range(MAX_ONCE * 2):
-            request.first_time(f"key {number}")
-
-        assert len(request.refused) == MAX_ONCE
-        assert not request.first_time("one more")

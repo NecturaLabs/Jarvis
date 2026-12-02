@@ -29,11 +29,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 MAX_CHARS = 300  # a spoken sum is far shorter
-# No numbers in it: a refusal that repeated them would give them a source (`Request.numbers`).
+# No digits in it: a refusal that repeated a number would be read as its source.
 UNSOURCED = (
-    "the numbers in that sum are not in what the owner said, in a tool result or earlier in the"
-    " conversation. If the owner said them in words, make the same call again; if not, don't work"
-    " out numbers you made up"
+    "the numbers in that sum are not in what the owner said or wrote, in a tool result or earlier"
+    " in the conversation. If the owner said them in words or showed them in a picture, make the"
+    " same call again; if not, don't work out numbers you made up"
 )
 MAX_NODES = 200  # numbers, signs and calls in one expression
 MAX_DEPTH = 30  # brackets inside brackets
@@ -465,6 +465,20 @@ def _parse(expression: str) -> ast.expr:
     return tree.body
 
 
+def operands(tree: ast.expr) -> list[Fraction]:
+    """Return the numbers written in a parsed expression, as the calculator reads them.
+
+    `0xFF` is 255 and `1e3` is 1000; the digits of `max(123,456)` are 123 and 456.
+    """
+    return [
+        Fraction(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and type(node.value) is not bool
+        and isinstance(node.value, (int, Fraction))
+    ]
+
+
 def _shown(value: Number) -> str:
     """Return the answer as people write it: whole, or to ten significant digits."""
     if isinstance(value, Fraction):
@@ -534,16 +548,20 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
     def prepare(args: dict[str, Any]) -> dict[str, Any]:
         """Refuse once a sum whose numbers no one gave the model: it made them up (#89).
 
+        Only a nudge, so a sum that cannot be read is left to fail on its own, as it would.
+
         Raises:
-            OperationRefusedError: a number of 3 or more digits is in no source, the first time.
+            OperationRefusedError: a number with 3 or more significant digits is in no source,
+                and this sum was not refused in an earlier message of the model.
         """
         request = current_request()
-        expression = str(args["expression"]).strip()
-        if (
-            request is not None
-            and request.unsourced(expression)
-            and request.first_time(f"calculate:{expression}")
-        ):
+        if request is None:
+            return args
+        try:
+            tree = _parse(str(args["expression"]).strip())
+        except CalcError, RecursionError, ValueError:
+            return args
+        if request.unsourced(operands(tree)) and request.refuse_once(f"calculate:{ast.dump(tree)}"):
             raise OperationRefusedError(UNSOURCED)
         return args
 
@@ -566,6 +584,7 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             calculate,
             side_effect=False,
             prepare=prepare,
+            answer_of=lambda text: text.rpartition(" = ")[2],
             spoken_summary=lambda args: f"work out {args.get('expression', 'that')}",
         )
     ]
