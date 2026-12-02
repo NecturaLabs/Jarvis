@@ -2652,6 +2652,27 @@ def test_a_cue_says_when_its_player_started() -> None:
     assert speaker.take_first_audio() is None  # a cue is not the answer's first sound
 
 
+def test_stop_ends_every_cue_player_when_two_overlap() -> None:
+    # Review of the PC-audio cues: a wake chime from the PC-audio watcher can overlap the loop's
+    # own cue; stopping Jarvis must end both players, not only the last one started.
+    speaker = _speaker(["sh", "-c", "cat > /dev/null; sleep 30"])
+    started = threading.Semaphore(0)
+    players = [
+        threading.Thread(target=speaker.chime, args=(kind, started.release), daemon=True)
+        for kind in ("listening", "heard")
+    ]
+    for player in players:
+        player.start()
+    assert started.acquire(timeout=5)
+    assert started.acquire(timeout=5)
+
+    speaker.stop()
+
+    for player in players:
+        player.join(timeout=5)
+    assert not any(player.is_alive() for player in players)
+
+
 # Practices audit V-05 (b): `audio.transcribe_pin` holds the speech model's pages in memory.
 def _locked_kib() -> int:
     for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():

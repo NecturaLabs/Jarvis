@@ -401,7 +401,10 @@ class Speaker:
         self._player_run = 0  # the run the open player was started for
         self._opened = 0.0
         self._written_s = 0.0
-        self._chime: subprocess.Popen[bytes] | None = None
+        # Every cue player running: cues can overlap (a wake chime from the PC-audio watcher's
+        # thread beside the loop's own), and `stop` ends each of them.
+        self._chimes: set[subprocess.Popen[bytes]] = set()
+        self._chimes_lock = threading.Lock()
         self._cues = {kind: render_cue(kind, cue_level) for kind in CUES}
         self._first_audio: float | None = (
             None  # when the first sound since `take_first_audio` plays
@@ -875,7 +878,8 @@ class Speaker:
         except OSError as exc:
             msg = f"could not start {cmd[0]}: {exc}"
             raise AudioError(msg) from exc
-        self._chime = proc
+        with self._chimes_lock:
+            self._chimes.add(proc)
         if started is not None:
             started()
         if self._stopped.is_set():  # a stop that came while the player was starting
@@ -891,7 +895,8 @@ class Speaker:
             msg = f"{cmd[0]} did not finish playing"
             raise AudioError(msg) from exc
         finally:
-            self._chime = None
+            with self._chimes_lock:
+                self._chimes.discard(proc)
 
     def chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
         """Play a short cue (`CUES`) and return once it has played.
@@ -913,7 +918,8 @@ class Speaker:
             converter, self._converter = self._converter, None
         if converter is not None:
             converter.close()
-        chime = self._chime
-        if chime is not None:
+        with self._chimes_lock:
+            chimes = list(self._chimes)
+        for chime in chimes:
             with contextlib.suppress(OSError):
                 chime.terminate()

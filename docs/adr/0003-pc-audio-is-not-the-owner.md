@@ -58,7 +58,8 @@ default (`audio.listen_to_pc`). When it is on:
   playback when the barge-in rules above allow it.
 - **A bare wake word is greeted aloud** (owner, 2026-11-28). A wake word in PC audio that came with its
   request gets no canned acknowledgement: the answer is the response. Since 2026-12-02 (owner) it plays the
-  microphone's cues: the wake chime when heard while Jarvis is idle, the heard cue once the request is taken
+  microphone's cues: the wake chime when heard while Jarvis is idle (not while every PC output is listened
+  to, where the chime would be captured as the request), the heard cue once the request is taken
   and the low note when it takes nothing; from 2026-11-28 it played none. One that came
   alone is greeted with a short line (`GREETINGS`: "Yes?", "Hey there.", "What's up?" ...), never the same
   one twice running, and the next utterance is taken as the request without another wake word, within

@@ -5937,6 +5937,59 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_the_dropped_cue() -> N
     assert speaker.said[0] in voice.GREETINGS
 
 
+def test_a_wake_word_in_pc_audio_at_the_lock_screen_plays_no_chime() -> None:
+    # Review: at the microphone a locked screen takes no wake word, so it chimes for none either.
+    speaker = Speaker()
+    agent = Agent()
+    locked = CFG.model_copy(update={"listen_when_locked": False})
+
+    _run(
+        _loop(
+            agent,
+            Mic(*[SILENCE] * 40),
+            speaker,
+            pc=PcAudio(*REQUEST),
+            cfg=locked,
+            locked=lambda: True,
+        )
+    )
+
+    assert speaker.cues == []
+    assert agent.calls == []
+
+
+def test_a_wake_word_heard_while_every_pc_output_is_listened_to_plays_no_wake_chime() -> None:
+    # The monitor of every output would capture the chime itself as the start of the request.
+    speaker = Speaker()
+    agent = Agent()
+    every = CFG.model_copy(update={"pc_audio_apps": []})
+
+    _run(
+        _loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST), cfg=every)
+    )
+
+    assert speaker.cues == ["heard"]
+
+
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard_cue_off() -> None:
+    speaker = Speaker()
+    agent = Agent()
+    quiet = CFG.model_copy(update={"heard_cue": False})
+    wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
+
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: len(speaker.said) > 0), *[SILENCE] * 40),
+            speaker,
+            pc=PcAudio(WAKE, *wait, *wait),
+            cfg=quiet,
+        )
+    )
+
+    assert speaker.cues == ["listening"]
+
+
 def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
     speaker = Speaker()
     agent = Agent()
