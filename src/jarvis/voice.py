@@ -2807,21 +2807,26 @@ class VoiceLoop:
     def _pc_wake_chimes(self, wake_at: float) -> bool:
         """Whether PC audio's wake word gets the wake chime, as at the microphone (2026-12-02).
 
-        Only while the loop is idle (a busy one plays the heard cue once it takes the request),
-        Jarvis is not paused, the screen lets requests in and no update holds them out, as the
-        microphone's wake word is checked; never for a wake word the microphone is serving
-        already, which chimed; and not while every PC output is listened to, where the chime
-        itself would be captured as the start of the request.
+        Never for a wake word the microphone is serving already, which chimed; otherwise as
+        `_pc_may_chime` says.
         """
         mic = self._mic_wake
         if mic is not None and _same_wake(mic.at, wake_at):
             return False
-        if (
-            self.state is not State.IDLE
-            or not self._cfg.pc_audio_apps
-            or self._paused()
-            or self._locked()
-        ):
+        return self._pc_may_chime()
+
+    def _pc_may_chime(self) -> bool:
+        """Whether a cue for PC audio may play now, checked as the microphone's wake word is.
+
+        Only while the loop is idle (a busy one plays the heard cue once it takes the request),
+        Jarvis is not paused, the screen lets requests in, the owner is not dictating and no
+        update holds requests out; and not while every PC output is listened to, where the cue
+        itself would be captured as PC audio. A cue would otherwise tell whoever is talking
+        through the PC that Jarvis heard its name where it takes nothing.
+        """
+        if self.state is not State.IDLE or not self._cfg.pc_audio_apps or self._paused():
+            return False
+        if self._locked() or self._dictating() is True:
             return False
         with modes.voice_request() as admitted:
             return admitted
@@ -2872,7 +2877,7 @@ class VoiceLoop:
             return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", _no_request(heard))
-            if self._cfg.heard_cue and self.state is State.IDLE and not self._paused():
+            if self._cfg.heard_cue and self._pc_may_chime():
                 # As at the microphone: nothing was taken. Its own thread, so the watcher reads on.
                 threading.Thread(
                     target=self._chime, args=("dropped",), name="jarvis-chime", daemon=True

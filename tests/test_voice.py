@@ -5990,6 +5990,56 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard
     assert speaker.cues == ["listening"]
 
 
+def test_a_wake_word_in_pc_audio_while_jarvis_asks_plays_no_pc_cue() -> None:
+    # Security review: a call's wake word must not chime into the owner's confirmation window.
+    holder: list[VoiceLoop] = []
+    pc_spoke = threading.Event()
+    agent = Agent(_asking("Should I?"))
+    speaker = Speaker()
+    pc = PcAudio(
+        until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
+        WAKE,
+        SPEECH,
+        SPEECH,
+        pc_spoke.set,
+    )
+    loop = _loop(agent, Mic(*REQUEST, until(pc_spoke.is_set), *ANSWER), speaker, pc=pc)
+    holder.append(loop)
+
+    _run(loop)
+
+    assert speaker.cues == ["listening", "heard"]
+
+
+@pytest.mark.parametrize("held_out", ["locked", "dictating", "updating"])
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_cue_where_requests_are_held_out(
+    held_out: str,
+) -> None:
+    # Security review: the low note told a caller at the lock screen that Jarvis knew its name.
+    speaker = Speaker()
+    wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
+    pc = PcAudio(WAKE, *wait, *wait)
+    cfg = CFG.model_copy(update={"listen_when_locked": False})
+    loop = _loop(
+        Agent(),
+        Mic(until(pc.ended.is_set), *[SILENCE] * 40),
+        speaker,
+        pc=pc,
+        cfg=cfg,
+        locked=lambda: held_out == "locked",
+        dictating=lambda: held_out == "dictating",
+    )
+
+    if held_out == "updating":
+        with modes.voice_idle() as idle:
+            assert idle
+            _run(loop)
+    else:
+        _run(loop)
+
+    assert speaker.cues == []
+
+
 def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
     speaker = Speaker()
     agent = Agent()

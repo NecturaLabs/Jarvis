@@ -215,8 +215,9 @@ greeted aloud (`GREETINGS`, never the same line twice running), then the request
 another wake word. A request said at the microphone or heard in PC audio is acknowledged with a soft
 falling chime (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word that
 ends with no request gets one low note. A wake word heard in PC audio while Jarvis is idle plays the
-wake chime, as at the microphone, except while every PC output is listened to (`pc_audio_apps = []`),
-where the chime would be captured as the start of the request. The cues are rendered once, at `audio.cue_level`. Each spoken
+wake chime, as at the microphone. PC audio's wake chime and low note play only where the microphone's
+wake word would be taken (not while paused, dictating, at the lock screen or during an update), and
+not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the

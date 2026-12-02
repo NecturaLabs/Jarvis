@@ -58,9 +58,10 @@ default (`audio.listen_to_pc`). When it is on:
   playback when the barge-in rules above allow it.
 - **A bare wake word is greeted aloud** (owner, 2026-11-28). A wake word in PC audio that came with its
   request gets no canned acknowledgement: the answer is the response. Since 2026-12-02 (owner) it plays the
-  microphone's cues: the wake chime when heard while Jarvis is idle (not while every PC output is listened
-  to, where the chime would be captured as the request), the heard cue once the request is taken
-  and the low note when it takes nothing; from 2026-11-28 it played none. One that came
+  microphone's cues: the wake chime when heard while Jarvis is idle, the heard cue once the request is
+  taken and the low note when it takes nothing; from 2026-11-28 it played none. The wake chime and the low
+  note play only where the microphone's wake word would be taken (not paused, dictating, at the lock screen
+  or during an update) and not while every PC output is listened to, where the cue would be captured. One that came
   alone is greeted with a short line (`GREETINGS`: "Yes?", "Hey there.", "What's up?" ...), never the same
   one twice running, and the next utterance is taken as the request without another wake word, within
   `audio.no_speech_timeout_s`, still as PC audio with every rule above. A wake word heard in PC audio by
@@ -77,6 +78,12 @@ default (`audio.listen_to_pc`). When it is on:
   answer. Only the apps in `pc_audio_apps` are known as PC audio: on speakers, another app's speech that
   reaches the microphone is heard as the owner's. Headphones or PipeWire echo cancellation close that gap
   (`docs/configuration.md`, "Speakers and other apps' speech").
+- **Bad:** the cues reach a call when the owner's speakers do. A caller hears whether Jarvis took its wake
+  word and a request, and so whether Jarvis was idle; the greeting already said the first. It gives no way
+  past the confirmation. `audio.heard_cue = false` silences the heard cue and the low note; the wake chime
+  for PC audio has no switch of its own. On speakers, a cue also reaches the microphone but not the PC
+  ring the echo check compares with, so it can weaken that check at the start of a capture (`pc_overlap`
+  still covers it); unmeasured.
 
 ## Amendment (2026-11-30): the call's own conversation
 
