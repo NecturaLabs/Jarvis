@@ -17,6 +17,7 @@ import pytest
 from strata_fixture import engine_run_config, install_engine
 
 from jarvis import app, audio, cli, config, modes, paths, services
+from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
@@ -451,7 +452,7 @@ def _fake_strata(
         return replace(real(cfg, key), transport=transport)
 
     monkeypatch.setattr(app, "strata_model", make)
-    monkeypatch.setattr(cli_entry, "strata_model", make)
+    monkeypatch.setattr(cli_common, "strata_model", make)
 
 
 def test_remote_doctor_and_status_use_only_authenticated_health_checks(

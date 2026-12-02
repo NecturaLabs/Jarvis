@@ -1,10 +1,16 @@
 """Command-line entry point for `jarvis`."""
 
+from jarvis.cli.common import AZURE_PYTHON as AZURE_PYTHON
+from jarvis.cli.common import QUIET_LIBRARIES as QUIET_LIBRARIES
+from jarvis.cli.common import VAD_MODEL as VAD_MODEL
+from jarvis.cli.common import WAKE_DIR as WAKE_DIR
+from jarvis.cli.common import WAKE_SUFFIX as WAKE_SUFFIX
+from jarvis.cli.common import setup_logging as setup_logging
+from jarvis.cli.common import wake_files as wake_files
 from jarvis.cli.entry import AGENT_FIELDS as AGENT_FIELDS
 from jarvis.cli.entry import AGENT_FLAGS as AGENT_FLAGS
 from jarvis.cli.entry import APPLIES_WHEN_IDLE as APPLIES_WHEN_IDLE
 from jarvis.cli.entry import AZURE_CHECK_S as AZURE_CHECK_S
-from jarvis.cli.entry import AZURE_PYTHON as AZURE_PYTHON
 from jarvis.cli.entry import COMMAND_GROUPS as COMMAND_GROUPS
 from jarvis.cli.entry import COMMANDS as COMMANDS
 from jarvis.cli.entry import CONSENT_SAID as CONSENT_SAID
@@ -16,7 +22,6 @@ from jarvis.cli.entry import LISTEN_WAIT_S as LISTEN_WAIT_S
 from jarvis.cli.entry import MODE_CHECK_S as MODE_CHECK_S
 from jarvis.cli.entry import PENDING_CHECK_S as PENDING_CHECK_S
 from jarvis.cli.entry import PERSONA as PERSONA
-from jarvis.cli.entry import QUIET_LIBRARIES as QUIET_LIBRARIES
 from jarvis.cli.entry import RENEW_WARNING_DAYS as RENEW_WARNING_DAYS
 from jarvis.cli.entry import RESTART_FAILED as RESTART_FAILED
 from jarvis.cli.entry import RESTART_WAIT_S as RESTART_WAIT_S
@@ -29,10 +34,7 @@ from jarvis.cli.entry import START_WAIT_S as START_WAIT_S
 from jarvis.cli.entry import SYSTEMCTL_QUERY_S as SYSTEMCTL_QUERY_S
 from jarvis.cli.entry import SYSTEMCTL_S as SYSTEMCTL_S
 from jarvis.cli.entry import TRAIT_SEPARATOR as TRAIT_SEPARATOR
-from jarvis.cli.entry import VAD_MODEL as VAD_MODEL
-from jarvis.cli.entry import WAKE_DIR as WAKE_DIR
 from jarvis.cli.entry import WAKE_NAME as WAKE_NAME
-from jarvis.cli.entry import WAKE_SUFFIX as WAKE_SUFFIX
 from jarvis.cli.entry import DoctorReport as DoctorReport
 from jarvis.cli.entry import RestartError as RestartError
 from jarvis.cli.entry import StrataUnits as StrataUnits
@@ -79,10 +81,8 @@ from jarvis.cli.entry import model_report as model_report
 from jarvis.cli.entry import persona_notes as persona_notes
 from jarvis.cli.entry import print_checks as print_checks
 from jarvis.cli.entry import set_tool as set_tool
-from jarvis.cli.entry import setup_logging as setup_logging
 from jarvis.cli.entry import shown_effort as shown_effort
 from jarvis.cli.entry import strata_status as strata_status
 from jarvis.cli.entry import switch_model as switch_model
 from jarvis.cli.entry import voice_service_lock as voice_service_lock
-from jarvis.cli.entry import wake_files as wake_files
 from jarvis.cli.entry import wake_word as wake_word

@@ -62,7 +62,6 @@ from jarvis.app import (
     echoes_hint,
     offered_registry,
     spotify_operations,
-    strata_model,
     system_prompt,
     voice_busy,
     with_remote_metadata,
@@ -72,16 +71,29 @@ from jarvis.chat import clipboard
 from jarvis.chat import project as chat_project
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.history import InputHistory
+from jarvis.cli.common import (
+    VAD_MODEL,
+    WAKE_DIR,
+    WAKE_SUFFIX,
+    azure_files,
+    load_config,
+    probe_fields,
+    probe_strata,
+    setup_logging,
+    speech_model_file,
+    strata_client,
+    terminal_confirm,
+    wake_files,
+)
 from jarvis.confirmkey import ConfirmKey
 from jarvis.files import write_atomic
-from jarvis.model import NOT_PRIVATE, ModelStatus, tls_context
+from jarvis.model import NOT_PRIVATE, tls_context
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.pc.hearing import Listening, PcHearing, save_authority, saved_authority
 from jarvis.pc.screenshot import folders as screenshot_folders
 from jarvis.pc.workspace import workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
-from jarvis.policy import OpClass, is_yes
 from jarvis.recording import OutputRecorder
 from jarvis.schedule import JobStore
 from jarvis.secretfile import (
@@ -112,6 +124,7 @@ if TYPE_CHECKING:
     from jarvis.chat.app import SharedSetting
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
+    from jarvis.policy import OpClass
     from jarvis.rvc import RvcSpeech
     from jarvis.todos import Todo
     from jarvis.voice import VoiceLoop
@@ -119,33 +132,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-WAKE_DIR = "wake"
-WAKE_SUFFIX = ".onnx"
-VAD_MODEL = "vad/silero_vad.onnx"
-AZURE_PYTHON = "azure-wake/venv/bin/python"
 AZURE_CHECK_S = 30.0
 SYSTEMCTL_S = 120.0  # a start or stop; Strata takes up to 45 s to stop (TimeoutStopSec)
 SYSTEMCTL_QUERY_S = 10.0  # is-active, show
 KEY_INPUT_LIMIT = 4096
 _TTY = Path("/dev/tty")
 WAKE_NAME = re.compile(r"\bjarvis\b", re.IGNORECASE)  # what an Azure model also wakes on
-
-
-def azure_files(cfg: config.Config) -> tuple[Path, Path]:
-    """Return the Azure keyword model file and the Python that runs its helper."""
-    model = Path(cfg.audio.azure_keyword_model).expanduser()
-    python = (
-        Path(cfg.audio.azure_python).expanduser()
-        if cfg.audio.azure_python
-        else cfg.data_dir / AZURE_PYTHON
-    )
-    return model, python
-
-
-def wake_files(cfg: config.Config) -> list[Path]:
-    """Return the model file of each wake word `audio.wake_words` turns on."""
-    folder = cfg.data_dir / WAKE_DIR
-    return [folder / f"{name}{WAKE_SUFFIX}" for name in cfg.audio.wake_words]
 
 
 def livekit_wake(cfg: config.Config) -> WakeWord:
@@ -713,39 +705,6 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     )
 
 
-# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
-# readiness check) and for every wake-word model load. Their warnings and errors still show.
-QUIET_LIBRARIES = ("httpx", "livekit")
-
-
-def setup_logging() -> None:
-    """Log to standard error, the journal for the services: INFO, or `JARVIS_LOG_LEVEL`.
-
-    Measurements and timings are DEBUG; `JARVIS_LOG_LEVEL=DEBUG` shows them.
-    """
-    logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
-    name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
-    level = logging.getLevelNamesMapping().get(name, logging.INFO)
-    logging.getLogger().setLevel(level)
-    if name and name not in logging.getLevelNamesMapping():
-        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at INFO", name)
-    for library in QUIET_LIBRARIES:
-        logging.getLogger(library).setLevel(logging.WARNING)
-
-
-def load_config() -> config.Config:
-    """Return the config.
-
-    Raises:
-        SystemExit: it cannot be read; the reason is printed and the command ends with 2.
-    """
-    try:
-        return config.load()
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
-
-
 def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
     if args.remote is not None:
         return "remote"
@@ -1167,16 +1126,6 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
         return 1
     print("Spotify connected.")
     return 0
-
-
-def terminal_confirm(question: str) -> bool | Declined:
-    """Ask on the terminal; a typed `y` is a yes, as are the spoken ones (`is_yes`)."""
-    try:
-        answer = input(f"{question} [y/n] ")
-    except EOFError:
-        return Declined(NoReason.NO_ANSWER)  # no terminal to answer on
-
-    return answer.strip().casefold() == "y" or is_yes(answer)
 
 
 def _terminal_confirm_always(question: str) -> bool | Declined:
@@ -2953,24 +2902,6 @@ def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> Pin
     return pinner
 
 
-def speech_model_file(audio: config.AudioConfig) -> Path | None:
-    """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell.
-
-    A Parakeet, Cohere or GGUF model is the file the config names. A Whisper model is that too, or
-    the file Voxtype downloaded for its name into its data folder, which Jarvis reads and never
-    writes. Other engines keep their models in their own forms.
-    """
-    from jarvis.audio import FILE_ENGINES  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-
-    engine, model = audio.transcribe_engine, audio.transcribe_model
-    whisper = engine in {"", "whisper"}
-    if not model or not (whisper or engine in FILE_ENGINES):
-        return None
-    if model.startswith("/"):
-        return Path(model)
-    return paths.xdg_data_home() / "voxtype" / "models" / f"ggml-{model}.bin" if whisper else None
-
-
 def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
     """Return the check that the speech model Jarvis asks Voxtype for is there.
 
@@ -3729,33 +3660,6 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         )
     )
     return checks
-
-
-def strata_client(cfg: config.Config) -> StrataModel:
-    """Return the model server's client, with the key this config names."""
-    return strata_model(cfg, services.read_key(cfg) or "")
-
-
-def probe_strata(cfg: config.Config) -> ModelStatus:
-    """Return the model server's state; unreachable, with why, when its key cannot be used."""
-    try:
-        key = services.read_key(cfg)
-    except OSError, ValueError:
-        return ModelStatus(reachable=False, latency_ms=0, issue="key could not be read")
-    if not key:
-        return ModelStatus(reachable=False, latency_ms=0, issue="key missing for this endpoint")
-    return strata_model(cfg, key).probe()
-
-
-def probe_fields(probe: ModelStatus, name: str) -> dict[str, object]:
-    """Return a probe as a status answer's model fields; `name` when the server gave none."""
-    return {
-        "model": (probe.state or "unknown") if probe.reachable else "unreachable",
-        "model_name": probe.name or name,
-        "model_latency_ms": probe.latency_ms,
-        "model_reachable": probe.reachable,
-        "model_issue": probe.issue,
-    }
 
 
 class StrataUnits:

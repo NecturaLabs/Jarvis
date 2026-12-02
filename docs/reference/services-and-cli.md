@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
 
+### `cli/common.py`
+
+**Owns.** What the commands share: reading the config, logging, the model server's client, where the wake, VAD and speech model files are.
+
+**Must not.** Know any one command.
+
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.

@@ -29,6 +29,7 @@ from test_remote import KEY, LISTED, TUNNEL
 from jarvis import app, audio, cli, config, paths, services, update
 from jarvis.about import facts
 from jarvis.agent import Limits
+from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
@@ -90,7 +91,7 @@ def _fake_strata(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
         return replace(real(cfg, key), transport=transport)
 
     monkeypatch.setattr(app, "strata_model", make)
-    monkeypatch.setattr(cli_entry, "strata_model", make)
+    monkeypatch.setattr(cli_common, "strata_model", make)
 
 
 @pytest.fixture

@@ -49,6 +49,7 @@ from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
 from jarvis.chat.archive import ChatArchive
+from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
 from jarvis.cliout import strip
@@ -2543,7 +2544,7 @@ def test_the_speech_model_file_is_the_one_voxtype_will_read(
 ) -> None:
     audio = config.AudioConfig(transcribe_engine=engine, transcribe_model=model)
 
-    found = cli_entry.speech_model_file(audio)
+    found = cli_common.speech_model_file(audio)
 
     data = str(paths.xdg_data_home())
     assert (None if found is None else str(found)) == (expected and expected.format(data=data))
