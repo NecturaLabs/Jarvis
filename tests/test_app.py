@@ -1492,6 +1492,15 @@ def test_opening_a_page_in_the_owners_browser_cannot_be_set_below_asking() -> No
     assert overrides_below_floor(config, []) == {"open_url": ["confirm", "strong", "deny"]}
 
 
+def test_forgetting_a_memory_cannot_be_set_below_asking() -> None:
+    config = Config(
+        boundaries=BoundariesConfig(classes={"memory_forget": "safe", "memory_save": "safe"})
+    )
+
+    # `memory_save` may be `safe`, as it ships: a call that replaces is raised where it is decided.
+    assert overrides_below_floor(config, []) == {"memory_forget": ["confirm", "strong", "deny"]}
+
+
 def test_acting_in_the_browser_cannot_be_set_below_asking(monkeypatch: pytest.MonkeyPatch) -> None:
     _browser_installed(monkeypatch, installed=True)
     config = Config(boundaries=BoundariesConfig(classes={"browser_act": "safe"}))

@@ -101,6 +101,49 @@ def test_what_was_recalled_is_for_that_request_only(tmp_path: Path) -> None:
     assert "is my dentist nearby" in _read(model, 1)
 
 
+def test_a_reply_that_repeats_a_memory_stays_in_the_conversation_as_any_reply_does(
+    tmp_path: Path,
+) -> None:
+    # What is kept apart is the recalled block. A fact the model says in its answer is part of
+    # the conversation from then on, like anything else it said (ADR 0040, the risks).
+    agent, model, audit = _built(
+        tmp_path, [say("Your dentist is Dr. Okafor on Mill Lane."), say("Half past two.")]
+    )
+
+    agent.handle("who is my dentist", NO)
+    agent.handle("what time is it", NO)
+
+    later = _read(model, 1)
+    assert "saved_memory" not in later  # no wrapper, no note: the block itself is gone
+    assert "long-term memory holds this" not in later
+    assert "Your dentist is Dr. Okafor on Mill Lane." in later
+    assert len(_recalls(audit)) == 1  # the second request recalled nothing
+
+
+def test_a_scheduled_request_after_such_a_reply_looks_nothing_up_itself(tmp_path: Path) -> None:
+    looked: list[str] = []
+    memory = MemoryOps(MemoryStore(tmp_path / "memory.sqlite", clock=lambda: START), zone=UTC)
+
+    def recall(words: str) -> Recalled:
+        looked.append(words)
+        return memory.recall(words)
+
+    agent, model, audit = _built(
+        tmp_path, [say("Your dentist is Dr. Okafor on Mill Lane."), say("Done.")], recall=recall
+    )
+
+    agent.handle("who is my dentist", NO)
+    agent.handle("who is my dentist", NO, scheduled=True)
+
+    assert looked == ["who is my dentist"]  # the owner's request only
+    assert len(_recalls(audit)) == 1
+    assert "long-term memory holds this" in _read(model, 0)
+    scheduled = _read(model, 1)
+    assert "long-term memory holds this" not in scheduled
+    # The earlier answer is conversation the scheduled request reads, as with any reply.
+    assert "Your dentist is Dr. Okafor on Mill Lane." in scheduled
+
+
 def test_a_recall_is_audited_by_number_and_never_by_text(tmp_path: Path) -> None:
     agent, _, audit = _built(tmp_path, [say("Dr. Okafor.")])
 

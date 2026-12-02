@@ -261,3 +261,64 @@ def test_a_command_it_cannot_read_for_certain_is_serious(command: str) -> None:
 )
 def test_everyday_work_the_stricter_reading_keeps(command: str) -> None:
     assert not serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Long-term memory and what `forget` deletes (ADR 0040): read, changed or dropped.
+        "jarvis memory",
+        "jarvis memory search bike",
+        "jarvis memory --unused 30",
+        "jarvis memory forget 1 --yes",
+        "jarvis memory correct 1 'The bike is green.'",
+        "jarvis --agent memory forget 1 --yes",
+        "jarvis forget --everything --yes",
+        "jarvis forget",
+        # Every other way to the same command
+        "/usr/bin/jarvis memory",
+        ".venv/bin/jarvis memory forget 2 --yes",
+        "uv run jarvis memory forget 1 --yes",
+        "uv run --project . jarvis forget --everything --yes",
+        "env JARVIS_AGENT_FORMAT=1 jarvis memory",
+        "timeout 5 jarvis memory search bike",
+        "bash -c 'jarvis memory forget 1 --yes'",
+        "echo $(jarvis memory)",
+        "true && jarvis memory | head -3",
+        "jarvis $what",
+        # A request of the owner's own, started from a shell, reaches memory like any other;
+        # the settings decide what is asked about.
+        "jarvis ask --yes 'forget what you know about my bike'",
+        "echo 'what do you remember' | jarvis ask",
+        "jarvis acp",
+        "jarvis consent off",
+        "jarvis tools memory_forget off",
+        "jarvis pc-audio on",
+    ],
+)
+def test_jarvis_run_from_its_own_shell_is_serious(command: str) -> None:
+    # The command would act with no request behind it: for whoever was heard, unasked.
+    assert serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "jarvis --version",
+        "jarvis --help",
+        "jarvis",
+        "jarvis status",
+        "jarvis --agent status",
+        "jarvis doctor",
+        "uv run jarvis --version",
+        "jarvis help",
+        "grep -rn memory src/jarvis",
+        "uv run ruff check src/jarvis tests",
+        "uv run pytest tests/test_longterm_store.py -q",
+        "cat docs/adr/0040-long-term-memory.md",
+        "echo jarvis memory forget",
+        "git commit -m 'jarvis memory forget'",
+    ],
+)
+def test_a_jarvis_command_that_only_reports_is_not_serious(command: str) -> None:
+    assert not serious_command(command)

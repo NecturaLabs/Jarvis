@@ -297,3 +297,71 @@ def test_every_language_replies_can_be_in_has_its_own_yes_words_and_status_lines
     assert all(
         set(lines) == {"undone", "maybe", "not_all"} for lines in speechlang.STATUS_LINES.values()
     )
+
+
+# --- a call the operation itself asks about (`Operation.asks`) --------------------------------
+
+
+def test_a_call_the_operation_asks_about_is_confirm_and_says_why() -> None:
+    op = _Op("save", OpClass.SAFE)
+
+    plain = decide(op, "save", {}, untrusted_in_context=False)
+    raised = decide(op, "save", {}, untrusted_in_context=False, asks="it replaces")
+
+    assert plain.verdict is Verdict.RUN
+    assert not plain.raised
+    assert raised.verdict is Verdict.CONFIRM
+    assert raised.op_class is OpClass.CONFIRM
+    assert raised.raised == "it replaces"
+    assert "it replaces" in raised.reason
+
+
+def test_the_owners_safe_does_not_lower_a_call_the_operation_asks_about() -> None:
+    op = _Op("save", OpClass.SAFE)
+
+    decision = decide(op, "save", {"save": "safe"}, untrusted_in_context=False, asks="it replaces")
+
+    assert decision.verdict is Verdict.CONFIRM
+    assert decision.raised == "it replaces"
+
+
+def test_a_reason_to_go_unasked_does_not_undo_what_the_operation_asks_about() -> None:
+    op = _Op("save", OpClass.CONFIRM)
+
+    decision = decide(
+        op, "save", {}, untrusted_in_context=False, unasked="a new one", asks="it replaces"
+    )
+
+    assert decision.verdict is Verdict.CONFIRM
+    assert not decision.unasked  # nothing is handed back as let through
+    assert decision.raised == "it replaces"
+
+
+@pytest.mark.parametrize(
+    ("default", "override", "expected"),
+    [
+        (OpClass.CONFIRM, None, Verdict.CONFIRM),
+        (OpClass.STRONG, None, Verdict.STRONG),
+        (OpClass.DENY, None, Verdict.DENY),
+        (OpClass.SAFE, "strong", Verdict.STRONG),
+        (OpClass.SAFE, "deny", Verdict.DENY),
+    ],
+)
+def test_what_an_operation_asks_about_only_ever_raises_a_call(
+    default: OpClass, override: str | None, expected: Verdict
+) -> None:
+    op = _Op("save", default)
+    overrides = {"save": override} if override else {}
+
+    decision = decide(op, "save", overrides, untrusted_in_context=False, asks="it replaces")
+
+    assert decision.verdict is expected
+    assert not decision.raised  # it was that high already: nothing was raised
+
+
+def test_a_read_the_operation_asks_about_is_confirm_too() -> None:
+    op = _Op("read", OpClass.SAFE, side_effect=False)
+
+    decision = decide(op, "read", {}, untrusted_in_context=True, asks="it reads it all")
+
+    assert decision.verdict is Verdict.CONFIRM

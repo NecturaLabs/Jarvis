@@ -202,6 +202,25 @@ def test_forget_keeps_a_memory_that_changed_while_the_owner_was_asked(
     assert _texts() == [new]
 
 
+def test_forget_keeps_another_memory_that_got_the_number_while_the_owner_was_asked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Everything was forgotten from another terminal and a new first memory kept: same number,
+    # same revision, other words. The yes was for the line shown.
+    def reset_meanwhile(_prompt: str = "") -> str:
+        paths.memory_file().unlink()
+        _store().save(KEY)
+        return "y"
+
+    _store().save(DENTIST)
+    monkeypatch.setattr("builtins.input", reset_meanwhile)
+
+    assert main(["memory", "forget", "1"]) == 1
+
+    assert "memory [1] changed meanwhile and was kept" in capsys.readouterr().err
+    assert _texts() == [KEY]
+
+
 def test_forget_with_yes_asks_nothing_and_takes_several(monkeypatch: pytest.MonkeyPatch) -> None:
     _store().save(DENTIST)
     _store().save(KEY)
@@ -256,8 +275,44 @@ def test_correct_puts_new_words_in_place_and_keeps_number_and_topics(
 
     (kept,) = _store().newest()
     assert (kept.id, kept.text, kept.topics) == (1, new, ("health",))
-    assert kept.outside is False  # typed at the owner's terminal: their own words now
-    assert f"[1] {TODAY}  {new}  (topics: health)" in capsys.readouterr().out
+    # The topics were written beside outside text and stay, so the mark stays with them.
+    assert kept.outside is True
+    out = capsys.readouterr().out
+    assert f"[1] {TODAY}  {new}  (topics: health; saved beside outside text)" in out
+    assert "--topics" in out  # how to take the mark off is said
+
+
+@pytest.mark.parametrize(("topics", "kept_topics"), [("teeth, care", ("teeth", "care")), ("", ())])
+def test_correct_with_its_own_topics_takes_the_outside_mark_off(
+    topics: str, kept_topics: tuple[str, ...]
+) -> None:
+    _store().save(DENTIST, topics=["health"], outside=True)
+    new = "The owner's dentist is Dr. Lindqvist on Quay Street."
+
+    assert main(["memory", "correct", "1", new, "--topics", topics]) == 0
+
+    (kept,) = _store().newest()
+    assert (kept.text, kept.topics) == (new, kept_topics)
+    assert kept.outside is False  # words and topics typed at the owner's terminal: their own now
+
+
+def test_correct_of_a_memory_without_topics_takes_the_outside_mark_off() -> None:
+    _store().save(DENTIST, outside=True)
+
+    assert main(["memory", "correct", "1", "The owner's dentist is Dr. Lindqvist."]) == 0
+
+    (kept,) = _store().newest()
+    assert kept.outside is False
+
+
+def test_topics_alone_do_not_take_the_outside_mark_off() -> None:
+    _store().save(DENTIST, outside=True)
+
+    assert main(["memory", "correct", "1", DENTIST, "--topics", "teeth"]) == 0
+
+    (kept,) = _store().newest()
+    assert kept.topics == ("teeth",)
+    assert kept.outside is True  # the words are still the ones saved beside outside text
 
 
 def test_correct_never_keeps_a_secret(capsys: pytest.CaptureFixture[str]) -> None:

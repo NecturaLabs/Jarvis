@@ -8,7 +8,6 @@ import pytest
 from jarvis.longterm.ops import MemoryOps, Recalled
 from jarvis.longterm.store import MAX_TEXT, MAX_TOPIC, MAX_TOPICS, MemoryStore
 from jarvis.operations import (
-    UNASKED_ARG,
     ArgumentError,
     Operation,
     OperationError,
@@ -17,7 +16,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin, Verdict, decide
+from jarvis.policy import TRUSTED_ORIGINS, OpClass, Origin, Verdict, decide, effective_class
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,8 +53,6 @@ def _run(
         if saw:
             request.saw(saw)
         cleaned = validate_args(op, args)
-        if op.unasked is not None and (why := op.unasked(cleaned)):
-            cleaned = {**cleaned, UNASKED_ARG: why}
         if op.prepare is not None:
             cleaned = op.prepare(cleaned)
         return op.run(cleaned)
@@ -117,32 +114,41 @@ def test_a_change_after_outside_text_is_serious(tmp_path: Path, name: str) -> No
 def test_a_new_fact_needs_no_question_but_a_correction_does(tmp_path: Path) -> None:
     ops, _store = _ops(tmp_path)
     op = _op(ops, "memory_save")
-    assert op.default_class is OpClass.CONFIRM
-    assert op.unasked is not None
-    new = op.unasked({"text": "The owner's bike is red."})
-    correction = op.unasked({"text": "The owner's bike is green.", "replaces": 1})
+    assert op.asks is not None
+    assert op.unasked is None  # nothing lowers a call: a new fact is `safe` as shipped
+    new = op.asks({"text": "The owner's bike is red."})
+    correction = op.asks({"text": "The owner's bike is green.", "replaces": 1})
 
-    assert new
-    assert not correction
-    assert decide(op, op.name, {}, untrusted_in_context=False, unasked=new).verdict is Verdict.RUN
-    assert decide(op, op.name, {}, untrusted_in_context=False).verdict is Verdict.CONFIRM
+    assert not new
+    assert correction == "it replaces a kept memory"
+    assert decide(op, op.name, {}, untrusted_in_context=False, asks=new).verdict is Verdict.RUN
+    asked = decide(op, op.name, {}, untrusted_in_context=False, asks=correction)
+    assert asked.verdict is Verdict.CONFIRM
     # Outside text in the conversation puts even a new fact behind a yes.
-    assert (
-        decide(op, op.name, {}, untrusted_in_context=True, unasked=new).verdict is Verdict.CONFIRM
-    )
+    assert decide(op, op.name, {}, untrusted_in_context=True, asks=new).verdict is Verdict.CONFIRM
 
 
-def test_a_call_let_through_as_new_cannot_replace(tmp_path: Path) -> None:
-    ops, store = _ops(tmp_path)
-    store.save("The owner's bike is red.")
-    op = _op(ops, "memory_save")
+@pytest.mark.parametrize("name", ["memory_save", "memory_forget"])
+def test_the_owner_cannot_set_a_correction_or_a_deletion_to_run_unasked(
+    tmp_path: Path, name: str
+) -> None:
+    ops, _store = _ops(tmp_path)
+    op = _op(ops, name)
+    args = {"text": "The owner's bike is green.", "replaces": 1} if op.asks else {"id": 1}
+    asks = op.asks(args) if op.asks else ""
 
-    with request_scope(foreign=False), pytest.raises(OperationRefusedError):
-        op.run({"text": "The owner's bike is green.", "replaces": 1, UNASKED_ARG: "a new fact"})
+    decision = decide(op, op.name, {name: "safe"}, untrusted_in_context=False, asks=asks)
 
-    kept = store.get(1)
-    assert kept is not None
-    assert kept.text == "The owner's bike is red."
+    assert decision.verdict is Verdict.CONFIRM
+
+
+def test_forgetting_is_confirm_and_never_lower(tmp_path: Path) -> None:
+    ops, _store = _ops(tmp_path)
+    op = _op(ops, "memory_forget")
+
+    assert op.default_class is OpClass.CONFIRM
+    assert op.lowest_class is OpClass.CONFIRM
+    assert effective_class(op, {"memory_forget": "safe"}) is OpClass.CONFIRM
 
 
 def test_a_correction_is_bound_to_the_text_it_replaces(tmp_path: Path) -> None:
@@ -229,6 +235,154 @@ def test_a_fact_already_kept_is_not_added_again(tmp_path: Path) -> None:
     assert result.ok
     assert "already" in result.text.lower()
     assert store.count() == 1
+
+
+def test_a_close_memory_of_the_owners_own_is_shown_as_data(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The owner's sister Ann has her birthday on 3 <May>.")
+
+    result = _run(ops, "memory_save", {"text": "The owner's sister Ann has her birthday on 4 May."})
+
+    assert result.origin in TRUSTED_ORIGINS
+    assert (
+        '<data origin="saved_memory">- [1] 2027-01-15: The owner\'s sister Ann has her '
+        "birthday on 3 &lt;May&gt;.</data>"
+    ) in result.text
+
+
+def test_a_close_memory_saved_beside_outside_text_comes_back_as_outside_text(
+    tmp_path: Path,
+) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The owner's sister Ann has her birthday on 3 May.", outside=True)
+
+    result = _run(ops, "memory_save", {"text": "The owner's sister Ann has her birthday on 4 May."})
+
+    assert not result.ok
+    assert store.count() == 1
+    assert result.origin is Origin.TRANSCRIPT  # outside and private: the request is tainted
+    assert "birthday on 3 May" in result.text
+    # Jarvis's own words are not in the outside text: they follow its wrapper.
+    assert "replaces" not in result.text
+    assert result.note.startswith("Not run:")
+    assert "replaces 1" in result.note
+    assert "separate" in result.note
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_fact_already_kept_is_named_by_number_only(tmp_path: Path, outside: bool) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The bins are collected on Tuesday mornings.", outside=outside)
+
+    result = _run(ops, "memory_save", {"text": "the bins are collected on tuesday mornings"})
+
+    assert result.ok
+    assert "[1]" in result.text
+    assert "Tuesday" not in result.text  # the kept words do not come back as Jarvis's own
+    assert store.count() == 1
+
+
+def test_a_correction_keeps_the_old_topics_and_the_mark_with_them(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The bins are collected on Tuesday mornings.", topics=["rubbish"], outside=True)
+
+    result = _run(
+        ops, "memory_save", {"text": "The bins are collected on Friday mornings.", "replaces": 1}
+    )
+
+    assert result.ok
+    kept = store.get(1)
+    assert kept is not None
+    assert kept.topics == ("rubbish",)
+    assert kept.outside
+
+
+def test_a_correction_with_its_own_topics_clears_the_mark(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The bins are collected on Tuesday mornings.", topics=["rubbish"], outside=True)
+
+    _run(
+        ops,
+        "memory_save",
+        {"text": "The bins are collected on Friday mornings.", "topics": [], "replaces": 1},
+    )
+
+    kept = store.get(1)
+    assert kept is not None
+    assert kept.topics == ()
+    assert not kept.outside
+
+
+def test_the_question_about_a_fact_names_its_topics(tmp_path: Path) -> None:
+    ops, _store = _ops(tmp_path)
+    op = _op(ops, "memory_save")
+
+    plain = op.spoken_summary({"text": "The owner's niece Mia plays the violin."})
+    found = op.spoken_summary(
+        {"text": "The owner's niece Mia plays the violin.", "topics": ["kids", "family"]}
+    )
+
+    assert plain == 'keep in long-term memory "The owner\'s niece Mia plays the violin."'
+    assert found == f'{plain}, found by "kids" and "family"'
+
+
+def test_the_question_about_a_correction_names_what_becomes_of_the_topics(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The owner's bike is red.", topics=["cycling"])
+    op = _op(ops, "memory_save")
+    assert op.prepare is not None
+
+    with request_scope(foreign=False):
+        kept = op.spoken_summary(op.prepare({"text": "The owner's bike is green.", "replaces": 1}))
+        new = op.spoken_summary(
+            op.prepare({"text": "The owner's bike is green.", "topics": ["rides"], "replaces": 1})
+        )
+        none = op.spoken_summary(
+            op.prepare({"text": "The owner's bike is green.", "topics": [], "replaces": 1})
+        )
+
+    asked = 'replace the memory "The owner\'s bike is red." with "The owner\'s bike is green."'
+    assert kept == asked
+    assert new == f'{asked}, found by "rides"'
+    assert none == f"{asked}, with no topics"
+
+
+def test_a_fact_without_a_word_is_refused_before_any_question(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    op = _op(ops, "memory_save")
+    assert op.prepare is not None
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="words"):
+        op.prepare(validate_args(op, {"text": "?!"}))
+    # A question that had to be worded all the same shows the signs, and says what they are.
+    assert op.spoken_summary({"text": "?!"}) == 'keep in long-term memory "?!" (signs, no words)'
+    assert store.count() == 0
+
+
+def test_a_change_approved_for_one_memory_does_not_run_on_another_with_its_number(
+    tmp_path: Path,
+) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The owner's bike is red.")
+    forget, save = _op(ops, "memory_forget"), _op(ops, "memory_save")
+    assert forget.prepare is not None
+    assert save.prepare is not None
+
+    with request_scope(foreign=False):
+        gone = forget.prepare(validate_args(forget, {"id": 1}))
+        changed = save.prepare(
+            validate_args(save, {"text": "The owner's bike is green.", "replaces": 1})
+        )
+        # Everything is forgotten while the owner is asked, and another first memory kept.
+        (tmp_path / "memory.sqlite").unlink()
+        store.save("The owner's kettle is copper.")
+        results = [forget.run(gone), save.run(changed)]
+
+    assert [result.ok for result in results] == [False, False]
+    kept = store.get(1)
+    assert kept is not None
+    assert kept.text == "The owner's kettle is copper."
+    assert kept.revision == 1
 
 
 def test_a_secret_is_refused_and_the_owner_is_told(tmp_path: Path) -> None:
@@ -459,6 +613,7 @@ def test_the_audit_log_keeps_no_memory_text(tmp_path: Path) -> None:
     by_name = {op.name: op for op in ops.operations()}
 
     assert by_name["memory_save"].hashed >= {"text", "topics", "was"}
+    assert by_name["memory_search"].hashed >= {"query"}
     assert by_name["memory_forget"].hashed >= {"was"}
     assert not any(op.audit_text for op in by_name.values())
     assert not any(op.shortcuts for op in by_name.values())
@@ -500,6 +655,10 @@ def test_recall_says_when_a_memory_was_saved_beside_outside_text(tmp_path: Path)
 
     assert found.ids == (1,)
     assert found.outside
+    # The wrapper the model reads says what it is too: outside text, as a marked search hit is.
+    assert '<data origin="transcript">- [1] 2027-01-15: The bins' in found.text
+    assert "saved_memory" not in found.text
+    assert "outside text" in found.text.split("<data")[0]
 
 
 def test_a_store_that_cannot_be_read_never_fails_a_request(tmp_path: Path) -> None:

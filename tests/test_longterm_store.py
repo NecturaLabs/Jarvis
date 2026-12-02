@@ -2,16 +2,19 @@
 
 import sqlite3
 import stat
-from typing import TYPE_CHECKING
+import threading
+from typing import TYPE_CHECKING, override
 
 import pytest
 
+from jarvis.longterm import store as store_module
 from jarvis.longterm.store import (
     HISTORY,
     MAX_ITEMS,
     MAX_TEXT,
     RECALL_CHARS,
     RECALL_ITEMS,
+    RECALL_WORDS,
     ChangedError,
     FullError,
     Memory,
@@ -569,3 +572,253 @@ def test_two_stores_on_one_file_both_write(tmp_path: Path) -> None:
     voice.forget(1)
 
     assert _texts(chat.newest()) == ["The owner's car is a blue estate."]
+
+
+def test_many_writers_at_once_all_keep_their_memories(tmp_path: Path) -> None:
+    path = tmp_path / "memory.sqlite"
+    MemoryStore(path).save("The owner's bike is red.")  # the file and its tables are there
+    writers, each = 6, 5
+    start = threading.Barrier(writers)
+    failed: list[BaseException] = []
+
+    def write(writer: int) -> None:
+        store = MemoryStore(path)  # every front end has its own
+        start.wait(timeout=30)
+        try:
+            for number in range(each):
+                store.save(f"Shelf {writer} holds box {number} of screws.", separate=True)
+        except BaseException as exc:  # ruff: ignore[blind-except] - reported below, in the test
+            failed.append(exc)
+
+    threads = [threading.Thread(target=write, args=(writer,)) for writer in range(writers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert not failed
+    kept = MemoryStore(path).newest(100)
+    assert len(kept) == writers * each + 1
+    assert len({memory.id for memory in kept}) == len(kept)
+    assert len({memory.text for memory in kept}) == len(kept)
+
+
+def test_a_writer_that_cannot_get_the_file_in_time_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    monkeypatch.setattr(store_module, "LOCK_WAIT_S", 0.05)
+    other = sqlite3.connect(tmp_path / "state" / "memory.sqlite", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")  # the other front end is in the middle of a change
+    try:
+        with pytest.raises(StoreError):
+            store.save("The owner's car is blue.")
+    finally:
+        other.execute("ROLLBACK")
+        other.close()
+
+    assert _texts(store.newest()) == ["The owner's bike is red."]
+
+
+# --- review fixes: the mark, the bound text, recall's bounds, the journal ---------------------
+
+
+def test_a_memory_without_a_word_is_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    for text in ("?!", "...", "- - -"):
+        with pytest.raises(ValueError, match="words"):
+            store.save(text)
+
+    assert store.count() == 0
+
+
+def test_a_correction_keeps_the_mark_while_the_old_topics_stay(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", topics=["rubbish"], outside=True)
+
+    saved = store.save("The bins are collected on Fridays.", replaces=1)
+
+    assert saved.memory is not None
+    assert saved.memory.topics == ("rubbish",)
+    assert saved.memory.outside
+
+
+def test_a_correction_with_the_same_words_keeps_the_mark(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", outside=True)
+
+    saved = store.save("the bins are collected on tuesdays", topics=["rubbish"], replaces=1)
+
+    assert saved.status == "replaced"
+    assert saved.memory is not None
+    assert saved.memory.outside
+
+
+def test_a_correction_never_takes_a_mark_the_request_gives(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", topics=["rubbish"])
+
+    saved = store.save(
+        "The bins are collected on Fridays.", topics=["waste"], outside=True, replaces=1
+    )
+
+    assert saved.memory is not None
+    assert saved.memory.outside
+
+
+def test_new_words_and_new_topics_from_a_clean_request_clear_the_mark(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", topics=["rubbish"], outside=True)
+    store.save("The recycling goes out on Mondays.", outside=True)
+
+    with_topics = store.save("The bins are collected on Fridays.", topics=["waste"], replaces=1)
+    without = store.save("The recycling goes out on Thursdays.", replaces=2)
+
+    assert with_topics.memory is not None
+    assert with_topics.memory.topics == ("waste",)
+    assert not with_topics.memory.outside
+    assert without.memory is not None
+    assert not without.memory.outside  # it had no topics: nothing of the old text is left
+
+
+def test_a_correction_can_drop_the_topics(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", topics=["rubbish"], outside=True)
+
+    saved = store.save("The bins are collected on Fridays.", topics=[], replaces=1)
+
+    assert saved.memory is not None
+    assert saved.memory.topics == ()
+    assert not saved.memory.outside
+    assert store.search("rubbish") == []
+
+
+def test_a_change_is_held_to_the_words_that_were_read(tmp_path: Path) -> None:
+    path = tmp_path / "state" / "memory.sqlite"
+    _store(tmp_path).save("The owner's bike is red.")
+    path.unlink()  # everything was forgotten meanwhile, and another first memory kept
+    store = _store(tmp_path)
+    store.save("The owner's kettle is copper.")
+
+    with pytest.raises(ChangedError):
+        store.forget(1, revision=1, was="The owner's bike is red.")
+    with pytest.raises(ChangedError):
+        store.save(
+            "The owner's bike is green.", replaces=1, revision=1, was="The owner's bike is red."
+        )
+
+    assert _texts(store.newest()) == ["The owner's kettle is copper."]
+    assert store.forget(1, revision=1, was="The owner's kettle is copper.").id == 1
+
+
+def test_recall_looks_up_only_so_many_words_of_a_long_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    looked: list[str] = []
+    connect = sqlite3.connect
+
+    def traced(path: Path, *, timeout: float, isolation_level: None) -> sqlite3.Connection:
+        db = connect(path, timeout=timeout, isolation_level=isolation_level)
+        # Each word looked up is one read of the index's vocabulary.
+        db.set_trace_callback(
+            lambda sql: looked.append(sql) if "FROM memory_vocab" in sql else None
+        )
+        return db
+
+    monkeypatch.setattr(store_module.sqlite3, "connect", traced)
+
+    found = store.recall(" ".join(f"word{number}" for number in range(5_000)) + " bike red")
+
+    assert found == []  # two words in thousands do not bear on it
+    assert 0 < len(looked) <= RECALL_WORDS
+
+
+@pytest.mark.parametrize("noted", [False, True])
+def test_recall_does_not_wait_for_a_busy_file_to_note_a_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, noted: bool
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    if noted:
+        store.recall("what colour is my bike")  # today is noted already
+    monkeypatch.setattr(store_module, "LOCK_WAIT_S", 30.0)
+    other = sqlite3.connect(tmp_path / "state" / "memory.sqlite", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")  # the other front end is in the middle of a change
+    found: list[list[Memory]] = []
+    reader = threading.Thread(
+        target=lambda: found.append(store.recall("what colour is my bike")), daemon=True
+    )
+    try:
+        reader.start()
+        reader.join(timeout=10)
+        waited = reader.is_alive()
+    finally:
+        other.execute("ROLLBACK")
+        other.close()
+
+    assert not waited
+    assert _texts(found[0]) == ["The owner's bike is red."]
+    # Unnoted, the day stays so: the request did not wait to write it.
+    assert len(store.search("bike")[0].recalled) == int(noted)
+
+
+def test_recall_drops_a_memory_corrected_while_it_was_ranked(tmp_path: Path) -> None:
+    class Meanwhile(Clock):
+        """A clock whose first reading after `arm` lets the other front end correct memory 1."""
+
+        armed = False
+
+        @override
+        def __call__(self) -> float:
+            if self.armed:
+                self.armed = False
+                _store(tmp_path).save(f"The owner's shed holds {'spades ' * 38}.", replaces=1)
+            return self.now
+
+    clock = Meanwhile()
+    store = _store(tmp_path, clock)
+    store.save("The owner's bike is red.")
+    clock.armed = True
+
+    found = store.recall("what colour is my bike")
+
+    assert all("spades" not in memory.text for memory in found)
+
+
+def test_a_store_left_in_another_journal_mode_is_put_back(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    path = tmp_path / "state" / "memory.sqlite"
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA journal_mode = WAL").fetchone()[0] == "wal"
+    db.close()
+
+    store.save("The owner's car is blue.")
+
+    db = sqlite3.connect(path)
+    mode = db.execute("PRAGMA journal_mode").fetchone()[0]
+    db.close()
+    assert mode == "delete"
+    assert not path.with_name("memory.sqlite-wal").exists()
+    assert not path.with_name("memory.sqlite-shm").exists()
+    assert store.count() == 2
+
+
+def test_a_store_another_program_holds_in_another_journal_mode_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    monkeypatch.setattr(store_module, "LOCK_WAIT_S", 0.05)
+    other = sqlite3.connect(tmp_path / "state" / "memory.sqlite")
+    other.execute("PRAGMA journal_mode = WAL")
+    other.execute("SELECT count(*) FROM memories").fetchone()
+    try:
+        with pytest.raises(StoreError):
+            store.save("The owner's car is blue.")
+    finally:
+        other.close()

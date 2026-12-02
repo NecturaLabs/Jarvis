@@ -3,8 +3,12 @@
 With consent bypassed, `run_command` and `pc_shell` run unasked. A command that could do harm
 the owner would want to stop first is serious: it raises rights, powers off or restarts the PC,
 ends a login session, deletes or overwrites widely, publishes or pushes off the PC, ends other
-programs, changes git's own configuration or hooks, runs code it was handed, or runs a download
-as a script. This is read from the command's words as bash reads them (quotes, escapes, a
+programs, changes git's own configuration or hooks, runs code it was handed, runs a download
+as a script, or runs Jarvis's own command for more than a report (`jarvis memory`, `jarvis
+forget`, `jarvis ask`, a setting: it would act as the owner with no request behind it, so a
+caller heard in PC audio could read or change what Jarvis keeps).
+
+This is read from the command's words as bash reads them (quotes, escapes, a
 backslash-newline, `#` only at the start of a word): every simple command in it is judged, in a
 pipeline or a list, in `$( )` and backticks, inside `if`, `for` and `{ }` blocks, after a wrapper
 (`env`, `timeout`, `xargs`…) and its options, in a wrapper's command string (`watch '…'`,
@@ -99,6 +103,11 @@ _GIT_BY_ARGUMENTS = frozenset({
     "push", "clean", "reset", "checkout", "restore", "switch", "stash", "branch", "config", "init",
     "clone",
 })  # fmt: skip
+# Jarvis's own command: these only report. Every other one reads or changes what Jarvis keeps
+# for the owner, starts a request of the owner's own, or changes a setting.
+_JARVIS = "jarvis"
+_JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
+_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx"})  # `uv run jarvis …`
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -108,7 +117,7 @@ _BY_ARGUMENTS = (
     | _BUSES
     | {
         "eval", "source", ".", "systemctl", "loginctl", "uwsm", "hyprctl", "rm", "find", "chmod",
-        "chown", "fuser", "gh",
+        "chown", "fuser", "gh", _JARVIS,
     }
 )  # fmt: skip
 _UNREADABLE = "it could not be read for certain"
@@ -504,7 +513,37 @@ def _find(rest: list[_Word]) -> str:
 def _by_name(name: str, rest: list[_Word]) -> str:
     """Return why the program `name` with arguments `rest` is serious, or ""."""
     texts = [word.text for word in rest]
-    return _system(name, texts) or _files(name, rest) or _off_the_pc(name, texts)
+    return (
+        _system(name, texts)
+        or _files(name, rest)
+        or _off_the_pc(name, texts)
+        or _jarvis(name, texts)
+    )
+
+
+def _jarvis(name: str, rest: list[str]) -> str:
+    """Return why a run of Jarvis's own command is serious: it does more than report.
+
+    `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
+    request of the owner's own, and a setting (`consent`, `tools`) decides what is asked about.
+    Only the commands that report are let through, and `jarvis` with no command.
+    """
+    if name in _JARVIS_STARTERS:
+        at = next((i for i, word in enumerate(rest) if _runs_jarvis(word)), None)
+        if at is None:
+            return ""
+        rest = rest[at + 1 :]
+    elif name != _JARVIS:
+        return ""
+    verb = next((word for word in rest if not word.startswith("-")), "")
+    if not verb or verb in _JARVIS_REPORTS:
+        return ""
+    return "it runs Jarvis's own command, which acts as the owner"
+
+
+def _runs_jarvis(word: str) -> bool:
+    """Whether a word after `uv run` is Jarvis's command: its name, or its file in a `bin`."""
+    return word == _JARVIS or word.endswith(f"/bin/{_JARVIS}")
 
 
 def _system(name: str, rest: list[str]) -> str:

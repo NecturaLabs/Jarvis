@@ -1251,8 +1251,9 @@ which is why the hidden files under home stay shut unless you open them.
 both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
-work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
-into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
+work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, pipes a download
+into a shell, or runs Jarvis's own command for more than a report (`jarvis memory`, `jarvis forget`,
+`jarvis ask`, a setting; `jarvis status` and `jarvis doctor` are not), wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
 `sh -c`). A command Jarvis cannot read for certain counts as serious. So does a request to run later
 (`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
 heard in PC audio; a reminder never is. The list is a safety net: a
@@ -1272,7 +1273,7 @@ A table from operation name to a class: `safe` (runs), `confirm` (needs your spo
 `pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
-its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `open_url`, `memory_save` and `memory_forget` (`confirm`; a new fact for long-term memory is kept without a question, a correction or a deletion asks; `memory_search = "deny"` also stops Jarvis looking memory up with each request) and `stop_process`
+its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `open_url` and `memory_forget` (`confirm`; a deletion from long-term memory cannot be set lower, and neither can a correction: `memory_save` is `safe` for a new fact, and a call that replaces a kept memory is `confirm` whatever lower class you set; `memory_search = "deny"` also stops Jarvis looking memory up with each request) and `stop_process`
 (`strong`): `spotify_*`, `time_now`, `weather`, `web_search`, `web_read`, `reddit_search`, `reddit_read`,
 `pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `search_files`, `find_processes`, `open_app`,
 `sing`, `browser_open`, `browser_screenshot`; set one to `deny` to switch it off: it is then

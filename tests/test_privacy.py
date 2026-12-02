@@ -363,6 +363,9 @@ def _everything_kept() -> dict[str, Path]:
         "notes": _file(paths.notes_file(), 1),
         "memory": _file(paths.memory_file(), 1),
         "memory journal": _file(state / "memory.sqlite-journal", 1),
+        # What another program's journal mode would leave: a log can hold old pages.
+        "memory log": _file(state / "memory.sqlite-wal", 1),
+        "memory log index": _file(state / "memory.sqlite-shm", 1),
         "schedule": _file(paths.schedule_file(), 1),
         "persona": _file(paths.persona_file(), 1),
         "ledger": _file(paths.workspace_ledger_file(), 1),

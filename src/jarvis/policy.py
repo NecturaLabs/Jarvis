@@ -106,12 +106,15 @@ class Decision:
 
     `unasked` is set when the call runs only because the operation said it needs no question:
     the agent hands it back to the operation, which then holds the write to what it judged.
+    `raised` is set when the call is `confirm` only because the operation asks about this one
+    call (`Operation.asks`): its reason, a fixed phrase of the operation's, for the audit log.
     """
 
     verdict: Verdict
     reason: str
     op_class: OpClass | None
     unasked: str = ""
+    raised: str = ""
 
 
 def action_hash(op_name: str, args: Mapping[str, object]) -> str:
@@ -138,6 +141,7 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
     untrusted_in_context: bool,
     private_in_context: bool = False,
     unasked: str = "",
+    asks: str = "",
 ) -> Decision:
     """Decide whether a validated tool call may run, needs confirmation or is refused.
 
@@ -147,6 +151,9 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
     and outside text in the conversation raises it back to `confirm` below, as it does any side
     effect. Lowering a `strong` is for an operation shipped as `strong` whose only call that
     makes things safer is named (`pc_audio_authority`'s revoke).
+    `asks` is the operation's reason this one call needs the owner's yes (`Operation.asks`): it
+    raises a call below `confirm` to `confirm`, whatever the owner set and after any lowering,
+    and never lowers one. Nothing below undoes it: the rules after it only raise.
     """
     if op is None:
         return Decision(Verdict.DENY, f"unknown operation {name!r}", None)
@@ -157,6 +164,10 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
     if unasked and cls in {OpClass.CONFIRM, OpClass.STRONG} and name not in overrides and floor:
         cls, lowered = OpClass.SAFE, unasked
         reason = f"class safe: {unasked}"
+    raised = ""
+    if asks and _RANK[cls] < _RANK[OpClass.CONFIRM]:
+        cls, lowered, raised = OpClass.CONFIRM, "", asks
+        reason = f"class confirm: the operation asks ({asks})"
     below_confirm = _RANK[cls] < _RANK[OpClass.CONFIRM]
     if untrusted_in_context and op.side_effect and below_confirm:
         cls, lowered = OpClass.CONFIRM, ""
@@ -170,7 +181,7 @@ def decide(  # ruff: ignore[too-many-arguments] - the call's facts, keyword-only
         OpClass.STRONG: Verdict.STRONG,
         OpClass.DENY: Verdict.DENY,
     }[cls]
-    return Decision(verdict, reason, cls, lowered)
+    return Decision(verdict, reason, cls, lowered, raised)
 
 
 _YES = frozenset(

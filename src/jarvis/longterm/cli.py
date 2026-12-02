@@ -2,8 +2,10 @@
 
 It runs at the owner's own terminal, on the file the agent's tools use, opened for one call at a
 time, so it works while Jarvis runs. `forget` shows each line and asks once at the terminal,
-unless `--yes` is given; a correction typed here is the owner's own words, so the memory is no
-longer marked as saved beside outside text.
+unless `--yes` is given, and deletes only a memory that still says what was shown. A correction
+typed here is the owner's own words: the mark of a memory saved beside outside text goes once
+nothing of the old memory stays, so with new words and, where it had topics, new ones
+(`--topics`).
 """
 
 import argparse
@@ -31,8 +33,12 @@ YES = frozenset({"y", "yes"})
 DETAILS = (
     "With no action it lists the newest memories; `search WORDS` finds them by shared words, "
     "`forget ID...` deletes after asking, `correct ID TEXT` puts new words in place of a "
-    "memory's, and `--unused DAYS` lists what was neither saved, corrected nor used in that "
-    "many days."
+    "memory's (and `--topics` new words to find it by), and `--unused DAYS` lists what was "
+    "neither saved, corrected nor used in that many days."
+)
+MARK_STAYS = (
+    "still marked as saved beside outside text: its {what} kept. "
+    "New words with `--topics WORDS` (or `--topics ''`) take the mark off."
 )
 
 
@@ -47,6 +53,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--all", action="store_true", help="list every memory, not the newest")
     parser.add_argument("--yes", action="store_true", help="forget without asking")
+    parser.add_argument(
+        "--topics",
+        metavar="WORDS",
+        help="with correct: the words to find the memory by, separated by commas ('' for "
+        "none); without it the memory keeps the ones it has",
+    )
 
 
 def _days(value: str) -> int:
@@ -154,7 +166,7 @@ def _refused(count: int, args: argparse.Namespace) -> int:
 def _dropped(store: MemoryStore, memory: Memory) -> bool:
     """Forget `memory` as it was shown; say so, or that it changed meanwhile and was kept."""
     try:
-        store.forget(memory.id, revision=memory.revision)
+        store.forget(memory.id, revision=memory.revision, was=memory.text)
     except LookupError, ChangedError:
         _fail(f"memory [{memory.id}] changed meanwhile and was kept", "look at it again")
         return False
@@ -206,8 +218,11 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     if old is None:
         _fail(f"there is no memory [{numbers[0]}]", "jarvis memory")
         return 1
+    topics = None if args.topics is None else [t.strip() for t in args.topics.split(",")]
     try:
-        saved = store.save(text, topics=old.topics, replaces=old.id, revision=old.revision)
+        saved = store.save(
+            text, topics=topics, replaces=old.id, revision=old.revision, was=old.text
+        )
     except (ValueError, LookupError, ChangedError) as exc:
         return _not_corrected(old, exc)
     kept = saved.memory
@@ -217,6 +232,9 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
         return 1
     _audit("memory_corrected", ids=[kept.id])
     print(cliout.check(f"memory {_line(kept)}", ok=True))
+    if kept.outside:
+        what = "topics were" if topics is None and old.topics else "words were"
+        print(cliout.note(MARK_STAYS.format(what=what)))
     args.memory_answer = {"corrected": _entry(kept)}
     return 0
 

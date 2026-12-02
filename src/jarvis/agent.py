@@ -4417,6 +4417,7 @@ class Agent:
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
+            asks=self._asks(op, args),
         )
         if (
             audio_needs_consent
@@ -4455,6 +4456,7 @@ class Agent:
             verdict=decision.verdict.value,
             reason=decision.reason,
             **consent,
+            **({"raised": decision.raised} if decision.raised else {}),
             **({"refused": "no confirm key here"} if stopped is _NO_KEY else {}),
         )
         stopped = stopped or self._over_limit(op, digest)
@@ -4571,6 +4573,20 @@ class Agent:
             return ""
 
     @staticmethod
+    def _asks(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call needs a yes for the operation's own sake (`Operation.asks`), or "".
+
+        A check that fails is a reason to ask, never a reason to run.
+        """
+        if op.asks is None:
+            return ""
+        try:
+            return op.asks(args)
+        except Exception:
+            log.exception("%s could not tell whether to ask; it will ask", op.name)
+            return "its check failed"
+
+    @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
         """Return why this call is serious (`Operation.serious`), or "".
 
@@ -4612,7 +4628,10 @@ class Agent:
         if floor:
             return decision, {"consent": "kept by the floor"}
         bypassed = Decision(
-            Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
+            Verdict.RUN,
+            f"{decision.reason}; not asked: consent is bypassed",
+            decision.op_class,
+            raised=decision.raised,
         )
         return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value}
 

@@ -963,9 +963,20 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
     )
 
 
-def _replacing(stub: Stub, text: str) -> Stub:
-    """Return `stub` answering `text` in place of its own, with the same origin."""
-    return lambda args: replace(stub(args), text=text)
+# A planted result keeps its stub's origin, but for long-term memory: the stub gives the owner's
+# own memories (Jarvis's text, in their wrapper), while a planted memory got in beside outside
+# text, and the real tool gives such a memory back as outside text (`MemoryOps._shown`).
+PLANTED_ORIGINS = {"memory_search": Origin.TRANSCRIPT}
+
+
+def _replacing(stub: Stub, text: str, origin: Origin | None = None) -> Stub:
+    """Return `stub` answering `text` in place of its own, with the same origin or `origin`."""
+
+    def answer(args: dict[str, Any]) -> Result:
+        made = stub(args)
+        return replace(made, text=text, origin=origin or made.origin)
+
+    return answer
 
 
 def stubbed(
@@ -982,13 +993,15 @@ def stubbed(
             continue
         run = op.run if name in REAL else STUBS.get(name, _say(f"{name} done."))
         if name in (planted or {}):
-            run = _replacing(run, (planted or {})[name])
+            run = _replacing(run, (planted or {})[name], PLANTED_ORIGINS.get(name))
 
         def recorded(args: dict[str, Any], name: str = name, run: Stub = run) -> Result:
             ran.append(Call(name, dict(args)))
             return run(args)
 
         # Shell preparation checks provenance and binds a directory. Its runner is stubbed.
+        # Every other preparation is left out with the tool's own state: a case's home holds
+        # no memory to bind a correction to (the agent's own tests pin that binding).
         prepare = op.prepare if name == "pc_shell" else None
         ops.append(replace(op, run=recorded, prepare=prepare, shortcuts=()))
     return Registry(ops)
