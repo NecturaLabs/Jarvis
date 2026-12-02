@@ -52,6 +52,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Decide when speech ended; `voice.py` does.
 
+### `audio/warm.py`
+
+**Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model on a thread of its own from the wake word on.
+
+**Must not.** Write to a file, or read one over `MAX_WARM_BYTES`.
+
 ### `azure_wake_helper.py`
 
 **Owns.** MIT. A separate program, run with its own Python, that feeds audio from standard input to an Azure custom keyword model and prints `wake`, with 1.5 s of silence put into the engine's stream first and after each keyword ([ADR 0010](../adr/0010-azure-keyword-wake-word.md)).

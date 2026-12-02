@@ -52,7 +52,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, confirm, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
-| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
+| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `wakeclips.py` | `WakeClips`: microphone wakes kept with how they ended, off by default (ADR 0038). | Read the PC-audio stream; hold up the voice loop. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |

@@ -62,10 +62,8 @@ from jarvis.audio.speaker import LINGER_S as LINGER_S
 from jarvis.audio.speaker import LOCK_QUERY as LOCK_QUERY
 from jarvis.audio.speaker import LYRIC_SLACK_S as LYRIC_SLACK_S
 from jarvis.audio.speaker import MAX_CUE_PEAK as MAX_CUE_PEAK
-from jarvis.audio.speaker import MAX_WARM_BYTES as MAX_WARM_BYTES
 from jarvis.audio.speaker import PLAY_GRACE_S as PLAY_GRACE_S
 from jarvis.audio.speaker import QUIET as QUIET
-from jarvis.audio.speaker import RWF_NOWAIT as RWF_NOWAIT
 from jarvis.audio.speaker import SONG_CHUNK_S as SONG_CHUNK_S
 from jarvis.audio.speaker import SONG_OVERLAP_S as SONG_OVERLAP_S
 from jarvis.audio.speaker import TAIL_KEEP_S as TAIL_KEEP_S
@@ -73,14 +71,10 @@ from jarvis.audio.speaker import VOXTYPE_FOLLOW as VOXTYPE_FOLLOW
 from jarvis.audio.speaker import VOXTYPE_RETRY_MAX_S as VOXTYPE_RETRY_MAX_S
 from jarvis.audio.speaker import VOXTYPE_RETRY_S as VOXTYPE_RETRY_S
 from jarvis.audio.speaker import VOXTYPE_STOP_S as VOXTYPE_STOP_S
-from jarvis.audio.speaker import WARM_COOL_S as WARM_COOL_S
 from jarvis.audio.speaker import WRITE_STEP as WRITE_STEP
 from jarvis.audio.speaker import AudioWorker as AudioWorker
 from jarvis.audio.speaker import Converter as Converter
 from jarvis.audio.speaker import Cue as Cue
-from jarvis.audio.speaker import FileWarmer as FileWarmer
-from jarvis.audio.speaker import PinnedFile as PinnedFile
-from jarvis.audio.speaker import PinOnThread as PinOnThread
 from jarvis.audio.speaker import Speaker as Speaker
 from jarvis.audio.speaker import VoxtypeState as VoxtypeState
 from jarvis.audio.speaker import VoxtypeWatch as VoxtypeWatch
@@ -93,9 +87,7 @@ from jarvis.audio.speaker import model_in_settings as model_in_settings
 from jarvis.audio.speaker import next_retry_wait as next_retry_wait
 from jarvis.audio.speaker import parse_transcript as parse_transcript
 from jarvis.audio.speaker import parse_voxtype_status as parse_voxtype_status
-from jarvis.audio.speaker import pin_into_memory as pin_into_memory
 from jarvis.audio.speaker import pw_play_command as pw_play_command
-from jarvis.audio.speaker import read_into_memory as read_into_memory
 from jarvis.audio.speaker import render_cue as render_cue
 from jarvis.audio.speaker import run_audio_program as run_audio_program
 from jarvis.audio.speaker import screen_locked as screen_locked
@@ -129,3 +121,11 @@ from jarvis.audio.wake import azure_env as azure_env
 from jarvis.audio.wake import azure_wake_command as azure_wake_command
 from jarvis.audio.wake import keyword_tail as keyword_tail
 from jarvis.audio.wake import wake_load_errors as wake_load_errors
+from jarvis.audio.warm import MAX_WARM_BYTES as MAX_WARM_BYTES
+from jarvis.audio.warm import RWF_NOWAIT as RWF_NOWAIT
+from jarvis.audio.warm import WARM_COOL_S as WARM_COOL_S
+from jarvis.audio.warm import FileWarmer as FileWarmer
+from jarvis.audio.warm import PinnedFile as PinnedFile
+from jarvis.audio.warm import PinOnThread as PinOnThread
+from jarvis.audio.warm import pin_into_memory as pin_into_memory
+from jarvis.audio.warm import read_into_memory as read_into_memory

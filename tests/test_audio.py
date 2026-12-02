@@ -64,6 +64,7 @@ from jarvis.audio import graph as audio_graph
 from jarvis.audio import mic as audio_mic
 from jarvis.audio import speaker as audio_speaker
 from jarvis.audio import vad as audio_vad
+from jarvis.audio import warm as audio_warm
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -2073,8 +2074,8 @@ def test_a_file_out_of_memory_is_read_whole(
 ) -> None:
     model = tmp_path / "speech.gguf"
     model.write_bytes(b"x" * 100_000)
-    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
-    monkeypatch.setattr(audio_speaker, "_WARM_CHUNK", 30_000)
+    monkeypatch.setattr(audio_warm.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_warm, "_WARM_CHUNK", 30_000)
     read: list[int] = []
     readv = os.readv
 
@@ -2082,7 +2083,7 @@ def test_a_file_out_of_memory_is_read_whole(
         read.append(readv(fd, buffers))
         return read[-1]
 
-    monkeypatch.setattr(audio_speaker.os, "readv", counted)
+    monkeypatch.setattr(audio_warm.os, "readv", counted)
     ticks = iter([10.0, 12.5])
 
     seconds = read_into_memory(model, lambda: next(ticks))
@@ -2106,8 +2107,8 @@ def test_a_file_already_in_memory_is_not_read_again(
     def unread(*_args: object) -> int:
         raise AssertionError
 
-    monkeypatch.setattr(audio_speaker.os, "preadv", in_memory)
-    monkeypatch.setattr(audio_speaker.os, "readv", unread)
+    monkeypatch.setattr(audio_warm.os, "preadv", in_memory)
+    monkeypatch.setattr(audio_warm.os, "readv", unread)
 
     assert read_into_memory(model) is None
     assert sampled[0] == 0
@@ -2137,7 +2138,7 @@ def test_a_file_partly_in_memory_is_read(tmp_path: Path, monkeypatch: pytest.Mon
             raise BlockingIOError
         return 1
 
-    monkeypatch.setattr(audio_speaker.os, "preadv", half)
+    monkeypatch.setattr(audio_warm.os, "preadv", half)
 
     assert read_into_memory(model) is not None
 
@@ -2152,7 +2153,7 @@ def test_a_python_that_cannot_ask_without_waiting_reads_the_file(
     def unsupported(*_args: object) -> int:
         raise NotImplementedError
 
-    monkeypatch.setattr(audio_speaker.os, "preadv", unsupported)
+    monkeypatch.setattr(audio_warm.os, "preadv", unsupported)
 
     assert read_into_memory(model) is not None
 
@@ -2160,12 +2161,12 @@ def test_a_python_that_cannot_ask_without_waiting_reads_the_file(
 def test_nothing_but_a_speech_model_sized_regular_file_is_read_ahead(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_warm.os, "preadv", _on_disk)
     empty = tmp_path / "empty.gguf"
     empty.touch()
     large = tmp_path / "large.gguf"
     large.write_bytes(b"x" * 2_000)
-    monkeypatch.setattr(audio_speaker, "MAX_WARM_BYTES", 1_999)
+    monkeypatch.setattr(audio_warm, "MAX_WARM_BYTES", 1_999)
 
     assert read_into_memory(tmp_path / "missing.gguf") is None
     assert read_into_memory(tmp_path) is None
@@ -2198,12 +2199,12 @@ def test_a_read_that_fails_part_way_is_given_up(
 ) -> None:
     model = tmp_path / "speech.gguf"
     model.write_bytes(b"x" * 100)
-    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_warm.os, "preadv", _on_disk)
 
     def failing(*_args: object) -> int:
         raise OSError(5, "Input/output error")
 
-    monkeypatch.setattr(audio_speaker.os, "readv", failing)
+    monkeypatch.setattr(audio_warm.os, "readv", failing)
 
     assert read_into_memory(model) is None
 
@@ -2688,7 +2689,7 @@ class _UnmappableLibc(_RefusingLibc):
     @override
     def mmap(self, *_args: object) -> int:
         self.calls.append("mmap")
-        return audio_speaker._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
+        return audio_warm._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
 
 
 def test_a_file_that_cannot_be_mapped_is_not_locked(tmp_path: Path) -> None:
