@@ -30,6 +30,7 @@ from jarvis.cli import entry as cli_entry
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
 from jarvis.cli import shared as cli_shared
+from jarvis.cli import status as cli_status
 from jarvis.cli import units as cli_units
 from jarvis.config import Config
 from jarvis.model import TODAY
@@ -633,9 +634,9 @@ def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...
 
     monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_entry, "unit_state", unit_state)
+    monkeypatch.setattr(cli_status, "unit_state", unit_state)
     monkeypatch.setattr(cli_units, "unit_state", unit_state)
-    monkeypatch.setattr(cli_entry, "voice_busy", lambda: False)
+    monkeypatch.setattr(cli_status, "voice_busy", lambda: False)
     return ran
 
 
@@ -707,7 +708,7 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli_entry, "strata_client", strata)
+    monkeypatch.setattr(cli_status, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 
@@ -738,7 +739,7 @@ def test_the_switch_line_says_only_what_the_server_reported(
     def strata(_cfg: Config) -> Server:
         return Server()
 
-    monkeypatch.setattr(cli_entry, "strata_client", strata)
+    monkeypatch.setattr(cli_status, "strata_client", strata)
 
     assert main(["model", "coding"]) == 0
 

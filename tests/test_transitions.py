@@ -24,6 +24,7 @@ from jarvis.app import no_action_operation, strata_model
 from jarvis.audit import AuditLog
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import lifecycle as cli_lifecycle
+from jarvis.cli import status as cli_status
 from jarvis.config import Config, ModelConfig, StrataConfig
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
@@ -321,7 +322,7 @@ def _unload_run(
     def strata(_cfg: object) -> Model:
         return model
 
-    monkeypatch.setattr(cli_entry, "strata_client", strata)
+    monkeypatch.setattr(cli_status, "strata_client", strata)
     code = cli.main(["unload"])
     return code, capsys.readouterr().out
 

@@ -22,6 +22,7 @@ from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import setup as cli_setup
+from jarvis.cli import status as cli_status
 from jarvis.cli import units as cli_units
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
@@ -42,7 +43,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return 0
 
     monkeypatch.setattr(cli_doctor, "unit_state", running)
-    monkeypatch.setattr(cli_entry, "unit_state", running)
+    monkeypatch.setattr(cli_status, "unit_state", running)
     monkeypatch.setattr(cli_lifecycle, "unit_state", running)
     monkeypatch.setattr(cli_setup, "unit_state", running)
     monkeypatch.setattr(cli_units, "unit_state", running)

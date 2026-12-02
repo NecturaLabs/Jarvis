@@ -33,6 +33,7 @@ from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import setup as cli_setup
+from jarvis.cli import status as cli_status
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
 
@@ -104,7 +105,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(cli_doctor, "unit_state", _inactive)
-    monkeypatch.setattr(cli_entry, "unit_state", _inactive)
+    monkeypatch.setattr(cli_status, "unit_state", _inactive)
     monkeypatch.setattr(cli_setup, "unit_state", _inactive)
     monkeypatch.setattr(cli_setup, "systemctl", _no_systemctl)
     return tmp_path
@@ -247,7 +248,7 @@ def test_status_of_a_remote_client_with_the_backend_down_still_says_it_runs(
 ) -> None:
     config.save(_remote())
     services.write_remote_key(config.load(), KEY)
-    monkeypatch.setattr(cli_entry, "unit_state", _active)
+    monkeypatch.setattr(cli_status, "unit_state", _active)
 
     def slow(_command: str, **_kwargs: object) -> None:  # no answer: the service is still probing
         return None

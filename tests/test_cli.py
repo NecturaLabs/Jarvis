@@ -57,6 +57,7 @@ from jarvis.cli import main
 from jarvis.cli import settings as cli_settings
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
+from jarvis.cli import status as cli_status
 from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
 from jarvis.confirmkey import ConfirmKey
@@ -99,6 +100,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return 0
 
     monkeypatch.setattr(cli_entry, "unit_state", inactive)
+    monkeypatch.setattr(cli_status, "unit_state", inactive)
     monkeypatch.setattr(cli_lifecycle, "unit_state", inactive)
     monkeypatch.setattr(cli_units, "unit_state", inactive)
     monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
@@ -213,8 +215,8 @@ def test_live_log_formats_both_services_and_hides_successful_probes(
         return SimpleNamespace(status=lambda: None)
 
     monkeypatch.setattr(subprocess, "Popen", fake_journal)
-    monkeypatch.setattr(cli_entry, "unit_state", active)
-    monkeypatch.setattr(cli_entry, "strata_client", fake_strata)
+    monkeypatch.setattr(cli_status, "unit_state", active)
+    monkeypatch.setattr(cli_status, "strata_client", fake_strata)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
@@ -1285,7 +1287,7 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
     def switcher(_cfg: config.Config, _source: str) -> SharedSwitcher:
         return SharedSwitcher()
 
-    monkeypatch.setattr(cli_entry, "_switcher", switcher)
+    monkeypatch.setattr(cli_status, "_switcher", switcher)
     first = cli_entry._CodingFirst()  # pyright: ignore[reportPrivateUsage] - use the real switch wrapper
     first.ready(Hooks(confirm=lambda _q: False, cancelled=cancelled.is_set))
 
@@ -3582,7 +3584,7 @@ def test_the_overview_asks_systemd_for_each_unit_once(
         asked.append(unit)
         return "inactive"
 
-    monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_status, "unit_state", state)
 
     assert main([]) == 0
     capsys.readouterr()
