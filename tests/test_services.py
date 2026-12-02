@@ -630,6 +630,22 @@ def test_kv_resident_keeps_that_much_of_the_context_in_vram_and_the_rest_in_ram(
     assert args[args.index("--max-context") + 1] == "65536"
 
 
+def test_strata_sizes_its_conversation_cache_unless_a_budget_is_set(tmp_path: Path) -> None:
+    assert "--conversation-cache-mib" not in _args(services.strata_profile(_config(tmp_path)))
+
+
+def test_a_conversation_cache_budget_is_passed_to_strata(tmp_path: Path) -> None:
+    args = _args(services.strata_profile(_config(tmp_path, conversation_cache_mib=3072)))
+
+    assert args[args.index("--conversation-cache-mib") + 1] == "3072"
+
+
+@pytest.mark.parametrize("mib", [-1, 65537])
+def test_a_conversation_cache_budget_out_of_range_is_refused(tmp_path: Path, mib: int) -> None:
+    with pytest.raises(ValidationError):
+        _config(tmp_path, conversation_cache_mib=mib)
+
+
 @pytest.mark.parametrize("cells", [1, 20479])
 def test_kv_resident_below_the_engines_minimum_is_refused(tmp_path: Path, cells: int) -> None:
     with pytest.raises(ValidationError, match="at least 20480"):

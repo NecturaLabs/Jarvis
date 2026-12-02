@@ -652,6 +652,19 @@ def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
     return args
 
 
+def _sizes(s: StrataConfig, args: list[str]) -> list[str]:
+    """Return the arguments with each size Jarvis's config sets; a size of 0 passes nothing."""
+    sizes = (
+        ("--vram-reserve-mib", s.vram_reserve_mib),
+        ("--kv-resident", s.kv_resident),
+        ("--conversation-cache-mib", s.conversation_cache_mib),
+    )
+    for flag, size in sizes:
+        if size:
+            args = _with(args, flag, str(size))
+    return args
+
+
 def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     """Return the run config's arguments with Jarvis's context and VRAM limits.
 
@@ -659,7 +672,8 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     `--expert-vram` or `--vram-experts-gb` take `expert_vram_gib` (the experts kept on the card,
     the rest go to RAM); an engine whose expert cache fills the card (`--expert-cache`) is held back
     by `vram_reserve_mib`, the VRAM it leaves free. An engine that starts from a routing profile
-    learns Jarvis's own (`learn_experts`, `expert_profile_file`). Without `strata.pictures`, or
+    learns Jarvis's own (`learn_experts`, `expert_profile_file`). A conversation cache budget
+    (`conversation_cache_mib`) replaces the engine's own. Without `strata.pictures`, or
     without a reader set up, `--vision` is dropped.
 
     Raises:
@@ -678,10 +692,7 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
         if flag in args:
             args = _with(args, flag, f"{s.expert_vram_gib:g}")
     args = _without(args, "--ram-experts-gb")  # the planner puts what the card does not hold in RAM
-    if s.vram_reserve_mib:
-        args = _with(args, "--vram-reserve-mib", str(s.vram_reserve_mib))
-    if s.kv_resident:
-        args = _with(args, "--kv-resident", str(s.kv_resident))
+    args = _sizes(s, args)
     if s.resident_experts:
         args = _resident(s, run, args)
     if learns_experts(config, run):
