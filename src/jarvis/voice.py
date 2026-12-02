@@ -2785,6 +2785,37 @@ class VoiceLoop:
         barge: bool = False,
         prompted: bool = False,
     ) -> None:
+        """Take a request said in PC audio after its wake word, and queue it for the loop.
+
+        While the loop is idle the chat is told PC audio's wake word was heard (`_note_pc`), and
+        that nothing runs if no request came of it. The loop's own state is left alone: only its
+        thread moves it.
+        """
+        shown = self._note_pc(State.CAPTURE)
+        handed = False
+        try:
+            handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
+        finally:
+            if shown and not handed:
+                self._note_pc(State.IDLE)
+
+    def _note_pc(self, state: State) -> bool:
+        """Audit a move of PC audio's own capture while the loop is idle; whether it was."""
+        if self._audit is None or self.state is not State.IDLE:
+            return False
+        self._audit.record("voice_state", state=state.value, origin=Origin.PC_AUDIO.value)
+        return True
+
+    def _take_pc_request(
+        self,
+        pc: PcListener,
+        frames: Iterator[NDArray[np.int16]],
+        wake_at: float,
+        *,
+        barge: bool,
+        prompted: bool,
+    ) -> bool:
+        """`_capture_pc`'s work; whether the loop now has it (a request, or a greeting)."""
         threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
@@ -2797,12 +2828,12 @@ class VoiceLoop:
             pc.wake.reset()
         if self._paused():
             log.info("dropped a PC audio request: Jarvis was paused meanwhile")
-            return
+            return False
         if capture.generation != self._pc_generation:
             log.info("dropped a PC audio request: listening restarted meanwhile")
-            return
+            return False
         if capture.blocked:
-            return
+            return False
         if (
             heard.reason == NO_SPEECH
             and not prompted
@@ -2811,14 +2842,14 @@ class VoiceLoop:
         ):
             log.info("a wake word in PC audio came alone: asking")
             self._prompt_pc(pc, frames, wake_at, capture.generation)
-            return
+            return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", _no_request(heard))
-            return
+            return False
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")
             self.hush()
-        self._queue_pc(_PcRequest(heard.samples, wake_at, capture.generation))
+        return self._queue_pc(_PcRequest(heard.samples, wake_at, capture.generation))
 
     def _pc_tap(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], capture: _PcCapture

@@ -6153,6 +6153,26 @@ def test_the_loop_says_it_is_idle_when_it_starts_and_when_it_ends() -> None:
     assert moves == ["idle", "idle"]
 
 
+def test_a_request_heard_in_pc_audio_shows_its_wake_word_on_the_working_line() -> None:
+    audit = AuditLog(None)
+    agent = Agent()
+
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: bool(agent.calls))),
+            Speaker(),
+            pc=PcAudio(*REQUEST),
+            audit=audit,
+        )
+    )
+
+    moves = [(e["state"], e.get("origin")) for e in audit.events if e["event"] == "voice_state"]
+    woke = moves.index(("capture", "pc_audio"))
+    assert ("transcribe", "pc_audio") in moves[woke:]
+    assert moves[-1][0] == "idle"
+
+
 def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:
     audit = AuditLog(None)
     agent = Agent()

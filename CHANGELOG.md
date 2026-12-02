@@ -1416,6 +1416,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Spotify no longer sends a play twice when a device takes a few seconds to start it, and an ad or an empty
+  player after a play no longer counts as the play failing.
+- The chat's working line shows a wake word heard in PC audio while Jarvis is idle, and ends it when no request
+  follows.
 - A caller heard in PC audio can no longer change how Jarvis talks for good: with the owner's consent a
   caller's style holds for the call only, is never saved, and ends 5 minutes after the call's last request or
   when the owner sets their own.

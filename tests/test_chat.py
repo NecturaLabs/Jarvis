@@ -2910,6 +2910,8 @@ def test_words_heard_in_pc_audio_say_so_on_the_working_line() -> None:
 
     async def test(pilot: Pilot[None]) -> None:
         working = app.query_one("#working", Static)
+        tail.entries.append(_moved("capture", origin="pc_audio"))
+        await _until(pilot, lambda: "wake word in PC audio" in _plain(working.content))
         tail.entries.append(_moved("transcribe", origin="pc_audio"))
         await _until(pilot, lambda: "Making out what PC audio said" in _plain(working.content))
 
