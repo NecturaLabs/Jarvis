@@ -31,7 +31,6 @@ from jarvis.about import facts
 from jarvis.agent import Limits
 from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
 from jarvis.cli import run as cli_run
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import status as cli_status
@@ -254,7 +253,7 @@ def test_status_of_a_remote_client_with_the_backend_down_still_says_it_runs(
     def slow(_command: str, **_kwargs: object) -> None:  # no answer: the service is still probing
         return None
 
-    monkeypatch.setattr(cli_entry.control, "send", slow)
+    monkeypatch.setattr(cli_status.control, "send", slow)
 
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("offline", request=request)

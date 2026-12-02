@@ -150,6 +150,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `cli/status.py` | `status`, `model`, `pause`, `resume`, `hush`, `confirm`, `unload`. | Start or stop the voice service. |
 | `cli/frontends.py` | `ask`, `chat` and `acp`, wired. | Hold the window's or protocol's logic. |
 | `cli/run.py` | `jarvis run`: the voice service, wired. | Hold logic tests need elsewhere. |
+| `cli/speech.py` | `jarvis speech-test`'s microphone and Voxtype. | Score or compare. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |

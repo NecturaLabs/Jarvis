@@ -59,6 +59,7 @@ from jarvis.cli import run as cli_run
 from jarvis.cli import settings as cli_settings
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
+from jarvis.cli import speech as cli_speech
 from jarvis.cli import status as cli_status
 from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
@@ -3858,8 +3859,8 @@ def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Con
         given.append(cfg)
         return transcribe, transcribe
 
-    monkeypatch.setattr(cli_entry, "build", build)
-    monkeypatch.setattr(cli_entry, "transcribers", transcribers)
+    monkeypatch.setattr(cli_speech, "build", build)
+    monkeypatch.setattr(cli_speech, "transcribers", transcribers)
     return given
 
 
@@ -3931,7 +3932,7 @@ def _fake_build(monkeypatch: pytest.MonkeyPatch) -> None:
         ops = SimpleNamespace(refresh=lambda: None, artist_names=list)
         return SimpleNamespace(ops=ops, hint=str)
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_speech, "build", build)
 
 
 def test_a_speech_test_says_when_a_model_path_cannot_go_in_voxtype_settings(
@@ -3976,7 +3977,7 @@ def test_a_speech_test_records_the_cards_with_music_marked_and_lets_the_mic_go(
     def listener(_cfg: config.Config) -> tuple[object, object]:
         return (lambda: np.ones(1600, dtype=np.int16)), (lambda: stopped.append(True))
 
-    monkeypatch.setattr(cli_entry, "_listener", listener)
+    monkeypatch.setattr(cli_speech, "_listener", listener)
     starts: list[str] = []
 
     def answer(prompt: str = "") -> str:
@@ -4010,8 +4011,8 @@ def test_a_speech_test_will_not_record_while_jarvis_is_listening(
     def listener(_cfg: config.Config) -> None:
         opened.append(True)
 
-    monkeypatch.setattr(cli_entry.control, "send", send)
-    monkeypatch.setattr(cli_entry, "_listener", listener)
+    monkeypatch.setattr(cli_speech.control, "send", send)
+    monkeypatch.setattr(cli_speech, "_listener", listener)
 
     assert main(["speech-test", "record", "--dir", str(home / "set")]) == 1
 
@@ -4054,8 +4055,8 @@ def test_a_speech_test_records_while_jarvis_is_paused(
         opened.append(True)
         return (lambda: None), (lambda: None)
 
-    monkeypatch.setattr(cli_entry.control, "send", send)
-    monkeypatch.setattr(cli_entry, "_listener", listener)
+    monkeypatch.setattr(cli_speech.control, "send", send)
+    monkeypatch.setattr(cli_speech, "_listener", listener)
     monkeypatch.setattr("builtins.input", lambda _prompt="": "q")
 
     assert main(["speech-test", "record", "--dir", str(home / "set")]) == 0

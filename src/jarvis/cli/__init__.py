@@ -23,11 +23,9 @@ from jarvis.cli.entry import AGENT_FIELDS as AGENT_FIELDS
 from jarvis.cli.entry import AGENT_FLAGS as AGENT_FLAGS
 from jarvis.cli.entry import COMMANDS as COMMANDS
 from jarvis.cli.entry import INTERACTIVE as INTERACTIVE
-from jarvis.cli.entry import LISTEN_WAIT_S as LISTEN_WAIT_S
 from jarvis.cli.entry import answer_agent as answer_agent
 from jarvis.cli.entry import cmd_archive as cmd_archive
 from jarvis.cli.entry import cmd_forget as cmd_forget
-from jarvis.cli.entry import cmd_speech_test as cmd_speech_test
 from jarvis.cli.entry import main as main
 from jarvis.cli.frontends import APPLIES_WHEN_IDLE as APPLIES_WHEN_IDLE
 from jarvis.cli.frontends import chat_archive_dir as chat_archive_dir
@@ -71,6 +69,8 @@ from jarvis.cli.setup import cmd_spotify_login as cmd_spotify_login
 from jarvis.cli.shared import PERSONA as PERSONA
 from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
+from jarvis.cli.speech import LISTEN_WAIT_S as LISTEN_WAIT_S
+from jarvis.cli.speech import cmd_speech_test as cmd_speech_test
 from jarvis.cli.status import cmd_confirm as cmd_confirm
 from jarvis.cli.status import cmd_hush as cmd_hush
 from jarvis.cli.status import cmd_model as cmd_model

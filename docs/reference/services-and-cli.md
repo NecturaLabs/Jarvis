@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/entry.py`
 
-**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`); `jarvis speech-test`, `archive` and `forget`.
+**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`); `jarvis archive` and `forget`.
 
 **Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
 
@@ -81,6 +81,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** `jarvis run`: the voice service's parts wired together, and the watch for a restart left waiting. `cmd_run` first takes `voice-service.lock` in the state folder, before it opens the microphone, so a second voice service refuses to start (exit 1) and says so; it then wires the threads and the signal handlers. It times its own start on a monotonic clock and, as the loop begins to listen, records `service_ready` in the audit log: the seconds of each phase (`imports`, `config`, `agent`, `speaker`, `audio`, `wake`, `loop`, `listening`) and their `total`, counted from the start of the service's own set-up, so `total` leaves out the interpreter's start and the imports before it (about 0.2 s, which the journal's start-to-listening time includes); the model is loaded in the background, so no phase waits for it. `tests/test_start_local.py` (a `local` test) fails when the latest total is over 2 s.
 
 **Must not.** Hold logic tests need elsewhere.
+
+### `cli/speech.py`
+
+**Owns.** `jarvis speech-test`: the microphone, VAD and Voxtype it passes to `speechtest.py`.
+
+**Must not.** Score or compare; `speechtest.py` does.
 
 ### `cliout.py`
 
