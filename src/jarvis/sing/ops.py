@@ -7,11 +7,13 @@ the wake word, ended by `jarvis hush` and silent while Jarvis is paused. The sam
 song while it is still being made, and the voice listens for the wake word meanwhile.
 """
 
+import json
 import logging
+import re
 import threading
 from contextlib import nullcontext
 from itertools import starmap
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from jarvis.operations import (
     Lyric,
@@ -35,6 +37,7 @@ from jarvis.sing.score import (
     PITCH_PATTERN,
     Score,
     ScoreError,
+    goes_on,
     parse,
 )
 
@@ -140,6 +143,57 @@ DESCRIPTION = (
     "letters as it sounds."
 )
 VERSES = "one verse in each call, sung one after the other"
+MIN_KEPT = 4  # the notes a call cut off at the length of one answer needs for its start to be sung
+_NOTES_START = re.compile(r'"notes"\s*:\s*\[\s*')
+_NEXT_NOTE = re.compile(r"\s*,\s*")
+
+
+def _whole_notes(raw: str, at: int) -> list[tuple[int, bool]] | None:
+    """Return where each whole note from `at` ends and whether its word goes on (None: no notes)."""
+    decoder, going = json.JSONDecoder(), False
+    ends: list[tuple[int, bool]] = []
+    while len(ends) < MAX_NOTES:
+        try:
+            note, end = decoder.raw_decode(raw, at)
+        except ValueError, RecursionError:
+            break
+        if not isinstance(note, dict):
+            return None
+        going = goes_on(cast("dict[str, Any]", note), going=going)
+        ends.append((end, going))
+        comma = _NEXT_NOTE.match(raw, end)
+        if comma is None:
+            break
+        at = comma.end()
+    return ends
+
+
+def cut_args(raw: str) -> dict[str, Any] | None:
+    """Return the arguments of a cut `sing` call up to the last note that arrived whole, or None.
+
+    They are the model's own text, ended after a note and closed: nothing is rebuilt, so what the
+    schema would refuse in a whole call it refuses here. The notes are kept up to the last one
+    that ends a word, so no word is sung in half; fewer than `MIN_KEPT` are not worth a song of
+    their own. A repeat count is left out, as it was meant for the whole song.
+    """
+    start = _NOTES_START.search(raw)
+    ends = _whole_notes(raw, start.end()) if start is not None else None
+    while ends and ends[-1][1]:
+        ends.pop()
+    if not ends or len(ends) < MIN_KEPT:
+        return None
+    try:
+        kept = json.loads(f"{raw[: ends[-1][0]]}]}}")
+    except ValueError, RecursionError:
+        return None
+    args = cast("dict[str, Any]", kept) if isinstance(kept, dict) else {}
+    notes = args.get("notes")
+    if not isinstance(notes, list) or len(cast("list[Any]", notes)) != len(ends):
+        return None  # the notes found were not this call's own list
+    args.pop("times", None)
+    return args
+
+
 NOTES = (
     "The notes in order. A syllable ending in '-' has its word go on in the next note (hap-, py); "
     "'~' as the syllable holds the sound before it on to a new pitch. Numbers in the lyrics are "
@@ -273,5 +327,6 @@ class SingOps:
                 spoken_summary=_summary,
                 prepare=_checked,
                 in_parts=VERSES,
+                cut_args=cut_args,
             )
         ]

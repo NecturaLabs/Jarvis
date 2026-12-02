@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from waiting import wait_until
 
 from jarvis.chat import project as project_module
 from jarvis.chat.project import (
@@ -204,10 +205,7 @@ def _alive(pid: int) -> bool:
 
 
 def gone(pid: int) -> bool:
-    ends = time.monotonic() + 5
-    while _alive(pid) and time.monotonic() < ends:
-        time.sleep(0.02)
-    return not _alive(pid)
+    return wait_until(lambda: not _alive(pid))
 
 
 # A `gh` that reports what it was started with, then answers with a green run.
@@ -288,12 +286,7 @@ def test_closing_ends_the_running_command_and_starts_no_other(
     reader = threading.Thread(target=line.read)
     reader.start()
     child = Path(f"{gh}.child")
-    ends = time.monotonic() + 5
-    while (
-        not (child.exists() and child.read_text(encoding="utf-8").strip())
-        and time.monotonic() < ends
-    ):
-        time.sleep(0.02)
+    wait_until(lambda: child.exists() and bool(child.read_text(encoding="utf-8").strip()))
 
     line.close()
     reader.join(3)

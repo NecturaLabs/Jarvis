@@ -1367,6 +1367,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
+  with that message's results, as the next message; it came late, after other results, or not at all when
+  the request ended first (#102).
+- A song the model wrote whole into one `sing` call is no longer thrown away when the call is cut at the
+  length of one answer: the notes that arrived are sung at once and the model sends the rest in verses. It
+  cost about 20 seconds of silence before the first note (ADR 0018, amended).
 - The question before `remember` removes a note now names the note, also when a new note replaces it or
   pushes the oldest out at the limit; it said only "forget note 2", or nothing about the removal at all. The
   yes is bound to that text: if the notes changed meanwhile so that others would go, nothing is removed.

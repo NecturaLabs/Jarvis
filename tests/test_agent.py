@@ -2158,6 +2158,121 @@ def test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write
     assert "call_cut" in _events(audit)
 
 
+def _keeps(kept: dict[str, Any] | None) -> Callable[[str], dict[str, Any] | None]:
+    """A `cut_args` that reads every cut call as `kept`."""
+
+    def whole(_raw: str) -> dict[str, Any] | None:
+        return kept
+
+    return whole
+
+
+def _cut_tune(kept: dict[str, Any] | None) -> tuple[Counter, Operation, dict[str, Any]]:
+    """An operation that can run on the part of a cut call that arrived whole, and such a call."""
+    counter = Counter()
+
+    def whole(_raw: str) -> dict[str, Any] | None:
+        return kept
+
+    tune = replace(counter.op("tune"), in_parts="one verse in each call", cut_args=whole)
+    message = _call("tune", {})
+    message["tool_calls"][0]["function"]["arguments"] = '{"q": "la la la la and then it goes o'
+    message["finish_reason"] = "length"
+    return counter, tune, message
+
+
+def test_a_cut_call_whose_start_stands_alone_runs_on_it_and_the_model_sends_the_rest() -> None:
+    # The owner's songs: the first call was cut at the length of one answer and thrown away,
+    # so nothing was sung until the model had written it all again in parts.
+    counter, tune, cut = _cut_tune({"q": "la la la la"})
+    model = ScriptedModel([cut, _call("tune", {"q": "and then it goes on"}), _say("Sung.")])
+    agent, audit = _agent(model, [tune], limits=Limits(reply_tokens=2048))
+
+    assert agent.handle("sing it", NO_CONFIRM) == "Sung."
+
+    assert [run["q"] for run in counter.runs] == ["la la la la", "and then it goes on"]
+    sent = model.seen[1][-2]["tool_calls"][0]["function"]["arguments"]
+    assert json.loads(sent) == {"q": "la la la la"}  # what ran, not the cut text
+    told = model.seen[1][-1]
+    assert told["role"] == "tool"
+    assert "cut off" in told["content"]
+    assert "one verse in each call" in told["content"]
+    cuts = [e for e in audit.events if e["event"] == "call_cut"]
+    assert [(e["op"], e["kept"]) for e in cuts] == [("tune", True)]
+
+
+def test_a_cut_call_run_on_its_start_answers_that_call_and_no_other() -> None:
+    _counter, tune, cut = _cut_tune({"q": "la la la la"})
+    model = ScriptedModel([cut, _say("Sung.")])
+    agent, _audit = _agent(model, [tune], limits=Limits(reply_tokens=2048))
+
+    agent.handle("sing it", NO_CONFIRM)
+
+    asked, told = model.seen[1][-2], model.seen[1][-1]
+    assert told["tool_call_id"] == asked["tool_calls"][0]["id"] == cut["tool_calls"][0]["id"]
+    assert "was used" in told["content"]
+    assert "Do not send the start again" in told["content"]
+
+
+def test_a_cut_call_whose_start_failed_is_not_called_used() -> None:
+    # Review: after a refusal or a failure the model was still told to skip the start.
+    counter = Counter()
+    failing = counter.op("tune", error=OperationError("No sound output."))
+    tune = replace(failing, in_parts="one verse in each call", cut_args=_keeps({"q": "la"}))
+    cut = _call("tune", {})
+    cut["tool_calls"][0]["function"]["arguments"] = '{"q": "la la la la and then it goes o'
+    cut["finish_reason"] = "length"
+    model = ScriptedModel([cut, _say("I couldn't sing it.")])
+    agent, audit = _agent(model, [tune], limits=Limits(reply_tokens=2048))
+
+    agent.handle("sing it", NO_CONFIRM)
+
+    told = model.seen[1][-1]["content"]
+    assert "No sound output." in told
+    assert "cut off" in told
+    assert "one verse in each call" in told
+    assert "was used" not in told
+    assert "Do not send the start again" not in told
+    assert [e["kept"] for e in audit.events if e["event"] == "call_cut"] == [True]
+
+
+def test_silence_asked_for_beside_a_cut_song_keeps_the_part_that_plays() -> None:
+    # Review: the kept part of a cut song was hushed where a whole song is left to play.
+    heard: list[object] = []
+    hushes: list[str] = []
+    both = _call("stay_quiet")
+    both["tool_calls"] += _call("sing", call_id="c2")["tool_calls"]
+    both["tool_calls"][1]["function"]["arguments"] = '{"notes": [{"syllable": "la'
+    both["finish_reason"] = "length"
+    sing = replace(_singing(), in_parts="one verse in each call", cut_args=_keeps({}))
+    agent, _ = _agent(ScriptedModel([both]), [sing, quiet_operation()])
+
+    reply = agent.handle(
+        "sing, then say nothing",
+        Hooks(
+            confirm=lambda _q: False,
+            speak=heard.append,
+            play=heard.append,
+            hush=lambda: hushes.append("hush"),
+        ),
+    )
+
+    assert not reply
+    assert heard == [SONG]
+    assert not hushes
+
+
+def test_a_cut_call_with_no_part_that_stands_alone_is_not_run() -> None:
+    counter, tune, cut = _cut_tune(None)
+    model = ScriptedModel([cut, _call("tune", {"q": "all of it"}), _say("Sung.")])
+    agent, _audit = _agent(model, [tune], limits=Limits(reply_tokens=2048))
+
+    assert agent.handle("sing it", NO_CONFIRM) == "Sung."
+
+    assert [run["q"] for run in counter.runs] == ["all of it"]
+    assert model.seen[1][-2]["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
 @pytest.mark.parametrize("arguments", ["", None])
 def test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any(
     arguments: str | None,
@@ -4279,6 +4394,28 @@ def test_the_picture_follows_all_the_results_of_a_message_with_several_calls() -
     assert roles == ["tool", "tool", "user"]  # every result first, then the picture
 
 
+def test_a_screenshot_before_a_cut_call_reaches_the_model_after_that_messages_results() -> None:
+    cut = _cut_write()
+    cut["tool_calls"].insert(0, _call("shot", call_id="c0")["tool_calls"][0])
+    model = ScriptedModel([cut, _say("A red square, and the game is too long.")])
+    agent, audit = _agent(
+        model,
+        [_screenshot_op(), _writer(Counter())],
+        pictures=True,
+        limits=Limits(reply_tokens=2048),
+    )
+
+    agent.handle("look, then build a game", NO_CONFIRM)
+
+    after = model.seen[1]
+    assert [m["role"] for m in after[-3:]] == ["tool", "tool", "user"]
+    assert SEEN_NEXT in after[-3]["content"]
+    assert "cut off" in after[-2]["content"]
+    parts = objs(after[-1]["content"])
+    assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
+    assert "picture_seen" in _events(audit)
+
+
 def test_a_screenshot_called_on_the_last_step_is_not_run_and_no_picture_is_shown() -> None:
     # On the last step the model may only answer: any other call is dropped, never run.
     ran: list[str] = []
@@ -6113,6 +6250,47 @@ def _sing_after_web_text(
     )
 
     return asked, played, singer, audit, validate_args(sing, {"notes": SUNG})
+
+
+@pytest.mark.parametrize("yes", [False, True], ids=["no", "yes"])
+def test_the_start_of_a_cut_song_is_asked_about_and_bound_like_a_whole_one(yes: bool) -> None:
+    # The real `sing`: its cut call runs on the notes that arrived whole, through every check.
+    singer = _Renders()
+    (sing,) = SingOps(lambda: singer).operations()
+    page = Counter().op("page", origin=Origin.WEB, side_effect=False)
+    first = [{"syllable": "la", "pitch": "C4", "beats": 1}] * 4
+    cut = _call("sing", {}, call_id="c2")
+    cut["tool_calls"][0]["function"]["arguments"] = json.dumps({"notes": first})[:-2] + ', {"syll'
+    cut["finish_reason"] = "length"
+    model = ScriptedModel([_call("page"), cut, _say("Done.")])
+    audit = AuditLog(None)
+    agent = Agent(
+        model,
+        Registry([page, sing, no_action_operation()]),
+        "system",
+        audit,
+        {},
+        clock=Clock(),
+        bypass_consent=False,
+    )
+    asked: list[str] = []
+    played: list[Sound] = []
+
+    agent.handle(
+        "find a song and sing it",
+        Hooks(confirm=lambda q: asked.append(q) or yes, play=played.append),
+    )
+
+    assert len(asked) == 1
+    (confirmation,) = [e for e in audit.events if e["event"] == "confirmation"]
+    (call,) = [e for e in audit.events if e["event"] == "tool_call" and e["op"] == "sing"]
+    args = validate_args(sing, {"notes": first})
+    assert confirmation["approved"] is yes
+    assert confirmation["action"] == call["action"] == action_hash("sing", args)
+    assert len(played) == len(singer.scores) == (1 if yes else 0)
+    told = model.seen[2][-1]
+    assert told["tool_call_id"] == "c2"
+    assert ("was used" in told["content"]) is yes
 
 
 @pytest.mark.parametrize("yes", [False, True], ids=["no", "yes"])
