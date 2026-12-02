@@ -158,6 +158,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py` | Which language and espeak voice each piece of a reply uses. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
+| `longterm/cli.py` | `jarvis memory`: the owner lists, searches, corrects and forgets memories at the terminal. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, and what a request recalls (`MemoryOps.recall`). | Serve a request that is not the owner's own; return a memory as instructions. |
 | `longterm/store.py` | `MemoryStore`: long-term memory in one private SQLite file, found by shared words (ADR 0040). | Keep a secret; drop a memory unasked; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |

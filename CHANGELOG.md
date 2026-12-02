@@ -18,8 +18,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is not kept twice, and one close to a kept memory is shown instead of added. Only your own request reads or
   changes it: not one heard in PC audio, a scheduled one or one Jarvis began itself. After outside text a
   change is asked about even with consent bypassed, and that memory counts as outside text when it comes back.
-  `jarvis forget --everything` deletes the file. No embedding model, second agent or new dependency:
-  claude-mem was read again and is not used.
+  `jarvis memory` lists, searches, corrects and forgets memories at your terminal (`--unused DAYS` lists what
+  was not used for that long), and `jarvis forget --everything` deletes the file. No embedding model, second
+  agent or new dependency: claude-mem was read again and is not used.
 - In coding mode `run_command` can keep a command running in the background, such as a dev server started
   with bun: it gets a free port, Jarvis gives you its link while it works, and it is ended by its own systemd
   scope when stopped (`stop_command`), after `[coding.shell] background_max_s`, when the conversation is cleared

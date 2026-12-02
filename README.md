@@ -45,7 +45,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
   or forget one and it asks first, naming the exact line. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
   kept twice, and a request heard in PC audio can neither read nor change it
-  ([ADR 0040](docs/adr/0040-long-term-memory.md)).
+  ([ADR 0040](docs/adr/0040-long-term-memory.md)). `jarvis memory` lists, searches, corrects and forgets
+  them at your terminal.
 - **Voice:** Kokoro by default (`kokoro:af_heart`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
@@ -272,6 +273,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
 | `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
+| `jarvis memory [list\|search WORDS\|forget ID...\|correct ID TEXT]` | List the newest facts in long-term memory (`--all` for every one), search them, forget some after a question (`--yes` skips it) or put new words in place of one. `--unused DAYS` lists what was not used for that long. |
 | `jarvis forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, long-term memory, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
 | `jarvis --version` | Print the version. |
 

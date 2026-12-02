@@ -1,0 +1,361 @@
+"""`jarvis memory`: the owner lists, searches, corrects and forgets long-term memory (ADR 0040)."""
+
+import json
+import time
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from jarvis import cliout, config, paths
+from jarvis.cli import main
+from jarvis.longterm.store import MemoryStore
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+DAY_S = 86_400.0
+TODAY = time.strftime("%Y-%m-%d")
+DENTIST = "The owner's dentist is Dr. Okafor on Mill Lane."
+KEY = "The spare key is under the blue flowerpot."
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test starts as a person would
+def _human_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(cliout.AGENT_ENV, raising=False)
+    config.save(config.Config())
+
+
+def _store(clock: Callable[[], float] = time.time) -> MemoryStore:
+    return MemoryStore(paths.memory_file(), clock=clock)
+
+
+def _typed(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[str]:
+    asked: list[str] = []
+
+    def typed(prompt: str = "") -> str:
+        asked.append(prompt)
+        return answer
+
+    monkeypatch.setattr("builtins.input", typed)
+    return asked
+
+
+def _texts() -> list[str]:
+    return [memory.text for memory in _store().newest(50)]
+
+
+def _answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1, out
+    return json.loads(out)
+
+
+# --- listing ----------------------------------------------------------------------------------
+
+
+def test_an_empty_memory_says_so_and_makes_no_file(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["memory"]) == 0
+
+    assert "Long-term memory holds nothing yet." in capsys.readouterr().out
+    assert not paths.memory_file().exists()
+
+
+def test_the_listing_gives_each_memory_its_number_day_text_and_topics(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store().save(DENTIST, topics=["health", "teeth"])
+    _store().save(KEY, outside=True)
+
+    assert main(["memory"]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "2 kept, newest first:",
+        f"[2] {TODAY}  {KEY}  (saved beside outside text)",
+        f"[1] {TODAY}  {DENTIST}  (topics: health, teeth)",
+    ]
+
+
+def test_a_long_memory_lists_its_newest_twenty_and_all_of_it_when_asked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    store = _store()
+    for number in range(1, 24):
+        store.save(f"Box {number} in the attic holds item {number * 37}.", separate=True)
+
+    assert main(["memory", "list"]) == 0
+    short = capsys.readouterr().out.splitlines()
+    assert main(["memory", "--all"]) == 0
+    whole = capsys.readouterr().out.splitlines()
+
+    assert short[0] == "The newest 20 of 23 (`--all` lists every one):"
+    assert len(short) == 21
+    assert short[1].startswith("[23] ")
+    assert whole[0] == "23 kept, newest first:"
+    assert len(whole) == 24
+
+
+def test_search_lists_what_shares_a_word_best_first(capsys: pytest.CaptureFixture[str]) -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+    _store().save("The dentist's practice on Mill Lane closes at five.", separate=True)
+
+    assert main(["memory", "search", "dentist", "Okafor"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "2 of 3 share a word with it, best match first:"
+    assert lines[1].startswith("[1] ")
+    assert lines[2].startswith("[3] ")
+
+
+def test_list_with_words_points_to_search(capsys: pytest.CaptureFixture[str]) -> None:
+    _store().save(DENTIST)
+
+    assert main(["memory", "list", "dentist"]) == 2
+
+    assert "jarvis memory search WORDS" in capsys.readouterr().err
+
+
+def test_unused_lists_only_what_was_not_used_for_that_long(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store(lambda: time.time() - 90 * DAY_S).save(DENTIST)
+    _store(lambda: time.time() - 10 * DAY_S).save(KEY)
+
+    assert main(["memory", "--unused", "30"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "1 of 2 not used in 30 days, longest unused first:"
+    assert len(lines) == 2
+    assert DENTIST in lines[1]
+    assert "last used " in lines[1]
+
+
+@pytest.mark.parametrize("days", ["0", "-3", "soon"])
+def test_unused_takes_a_day_or_more(days: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        main(["memory", "--unused", days])
+
+    assert refused.value.code == 2
+    assert "--unused" in capsys.readouterr().err
+
+
+# --- forgetting -------------------------------------------------------------------------------
+
+
+def test_forget_shows_the_line_asks_and_deletes_on_yes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+    asked = _typed(monkeypatch, " Y ")
+
+    assert main(["memory", "forget", "1"]) == 0
+
+    out = capsys.readouterr().out
+    assert asked == ["Forget this memory for good? [y/N] "]
+    assert f"[1] {TODAY}  {DENTIST}" in out
+    assert "forgot [1]" in out
+    assert _texts() == [KEY]
+
+
+@pytest.mark.parametrize("typed", ["", "n", "no", "maybe", "yes please"])
+def test_forget_deletes_nothing_for_any_other_answer(
+    typed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store().save(DENTIST)
+    _typed(monkeypatch, typed)
+
+    assert main(["memory", "forget", "1"]) == 1
+
+    assert "Nothing was forgotten." in capsys.readouterr().out
+    assert _texts() == [DENTIST]
+
+
+def test_forget_without_a_terminal_deletes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(_prompt: str = "") -> str:
+        raise EOFError
+
+    _store().save(DENTIST)
+    monkeypatch.setattr("builtins.input", closed)
+
+    assert main(["memory", "forget", "1"]) == 1
+
+    assert _texts() == [DENTIST]
+
+
+def test_forget_keeps_a_memory_that_changed_while_the_owner_was_asked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Jarvis corrected it by voice meanwhile: the yes was for the line shown, not for this one.
+    new = "The owner's dentist is Dr. Lindqvist on Quay Street."
+
+    def corrected_meanwhile(_prompt: str = "") -> str:
+        _store().save(new, replaces=1)
+        return "y"
+
+    _store().save(DENTIST)
+    monkeypatch.setattr("builtins.input", corrected_meanwhile)
+
+    assert main(["memory", "forget", "1"]) == 1
+
+    assert "memory [1] changed meanwhile and was kept" in capsys.readouterr().err
+    assert _texts() == [new]
+
+
+def test_forget_with_yes_asks_nothing_and_takes_several(monkeypatch: pytest.MonkeyPatch) -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+    asked = _typed(monkeypatch, "n")
+
+    assert main(["memory", "forget", "2", "1", "--yes"]) == 0
+
+    assert asked == []
+    assert _texts() == []
+
+
+def test_forget_of_a_number_that_is_not_there_deletes_none_of_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store().save(DENTIST)
+    asked = _typed(monkeypatch, "y")
+
+    assert main(["memory", "forget", "1", "7"]) == 1
+
+    assert "there is no memory [7]" in capsys.readouterr().err
+    assert asked == []
+    assert _texts() == [DENTIST]
+
+
+@pytest.mark.parametrize("values", [[], ["dentist"], ["1", "all"], ["-1"], ["1.5"]])
+def test_forget_takes_numbers_only(values: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    _store().save(DENTIST)
+    _typed(monkeypatch, "y")
+
+    try:
+        code = main(["memory", "forget", *values])
+    except SystemExit as refused:  # argparse's own refusal of "-1"
+        code = refused.code
+
+    assert code == 2
+    assert _texts() == [DENTIST]
+
+
+# --- correcting -------------------------------------------------------------------------------
+
+
+def test_correct_puts_new_words_in_place_and_keeps_number_and_topics(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store().save(DENTIST, topics=["health"], outside=True)
+    new = "The owner's dentist is Dr. Lindqvist on Quay Street."
+
+    assert (
+        main(["memory", "correct", "1", "The owner's dentist is", "Dr. Lindqvist on Quay Street."])
+        == 0
+    )
+
+    (kept,) = _store().newest()
+    assert (kept.id, kept.text, kept.topics) == (1, new, ("health",))
+    assert kept.outside is False  # typed at the owner's terminal: their own words now
+    assert f"[1] {TODAY}  {new}  (topics: health)" in capsys.readouterr().out
+
+
+def test_correct_never_keeps_a_secret(capsys: pytest.CaptureFixture[str]) -> None:
+    _store().save(DENTIST)
+
+    assert main(["memory", "correct", "1", "The owner's card is 4111 1111 1111 1111."]) == 1
+
+    assert "never keeps a secret" in capsys.readouterr().err
+    assert _texts() == [DENTIST]
+
+
+@pytest.mark.parametrize(
+    ("values", "code"),
+    [(["7", "Some new words."], 1), (["1"], 2), (["one", "Some new words."], 2), ([], 2)],
+)
+def test_correct_needs_a_kept_number_and_new_text(values: list[str], code: int) -> None:
+    _store().save(DENTIST)
+
+    assert main(["memory", "correct", *values]) == code
+
+    assert _texts() == [DENTIST]
+
+
+def test_correct_to_the_same_words_changes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+
+    assert main(["memory", "correct", "1", KEY]) == 1
+
+    assert "memory [2] already says that" in capsys.readouterr().err
+    assert _texts() == [KEY, DENTIST]
+
+
+def test_a_change_made_here_is_audited_by_number_and_never_by_text() -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+
+    assert main(["memory", "forget", "1", "--yes"]) == 0
+    assert main(["memory", "correct", "2", "The spare key is with the neighbour."]) == 0
+
+    written = paths.audit_file().read_text(encoding="utf-8")
+    events = [json.loads(line) for line in written.splitlines()]
+    assert [(e["event"], e["ids"], e["source"]) for e in events] == [
+        ("memory_forgotten", [1], "cli"),
+        ("memory_corrected", [2], "cli"),
+    ]
+    assert "Okafor" not in written
+    assert "neighbour" not in written
+
+
+# --- a file that cannot be used ---------------------------------------------------------------
+
+
+def test_a_memory_file_others_can_read_is_refused_with_its_path(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store().save(DENTIST)
+    paths.memory_file().chmod(0o644)
+
+    assert main(["memory"]) == 1
+
+    err = capsys.readouterr().err
+    assert "long-term memory could not be used" in err
+    assert str(paths.memory_file()) in err
+
+
+# --- the agent format -------------------------------------------------------------------------
+
+
+def test_an_agent_gets_the_memories_as_fields(capsys: pytest.CaptureFixture[str]) -> None:
+    _store().save(DENTIST, topics=["health"])
+
+    assert main(["memory", "--agent"]) == 0
+
+    answer = _answer(capsys)
+    (memory,) = answer.pop("memories")
+    assert answer == {"command": "memory", "ok": True, "exit": 0, "count": 1}
+    assert {k: memory[k] for k in ("id", "text", "topics", "outside")} == {
+        "id": 1,
+        "text": DENTIST,
+        "topics": ["health"],
+        "outside": False,
+    }
+    assert memory["saved"].startswith(time.strftime("%Y-%m-%dT", time.gmtime()))
+    assert memory["saved"].endswith("+00:00")
+    assert {"changed", "used"} <= memory.keys()
+
+
+def test_an_agent_must_say_yes_to_forget_since_nobody_can_be_asked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store().save(DENTIST)
+
+    assert main(["memory", "forget", "1", "--agent"]) == 2
+    refused = _answer(capsys)
+    assert main(["memory", "forget", "1", "--yes", "--agent"]) == 0
+    done = _answer(capsys)
+
+    assert refused["ok"] is False
+    assert "--yes" in " ".join(refused["errors"])
+    assert done == {"command": "memory", "ok": True, "exit": 0, "forgotten": [1], "count": 0}
