@@ -56,13 +56,15 @@ default (`audio.listen_to_pc`). When it is on:
   loop answers each in order once it is free, up to 16 (`MAX_PC_REQUESTS`; a request past that is dropped
   with a warning). Pausing Jarvis or the PC sleeping empties the queue. Another PC request can start during
   playback when the barge-in rules above allow it.
-- **No chime; a bare wake word is greeted aloud** (owner, 2026-11-28). A wake word in PC audio that came with
-  its request plays no chime and gets no canned acknowledgement: the answer is the response. One that came
+- **A bare wake word is greeted aloud** (owner, 2026-11-28). A wake word in PC audio that came with its
+  request gets no canned acknowledgement: the answer is the response. Since 2026-12-02 (owner) it plays the
+  microphone's cues: the wake chime when heard while Jarvis is idle, the heard cue once the request is taken
+  and the low note when it takes nothing; from 2026-11-28 it played none. One that came
   alone is greeted with a short line (`GREETINGS`: "Yes?", "Hey there.", "What's up?" ...), never the same
   one twice running, and the next utterance is taken as the request without another wake word, within
   `audio.no_speech_timeout_s`, still as PC audio with every rule above. A wake word heard in PC audio by
-  mistake (a video) is now greeted aloud, where before a bare one was dropped in silence. The microphone keeps
-  the chime; since 2026-12-01 a wake word at the microphone followed by silence is greeted aloud too
+  mistake (a video) is now greeted aloud, where before a bare one was dropped in silence. Since 2026-12-01 a wake
+  word at the microphone followed by silence is greeted aloud too
   (`audio.wake_greeting_s`), except when PC audio said it at the same moment.
 
 ### Consequences

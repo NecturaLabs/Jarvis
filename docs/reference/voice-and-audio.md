@@ -212,9 +212,10 @@ While Jarvis works or speaks (not over a confirmation question), the watcher hol
 Without one within `RESUME_AFTER_S` (2 s), the speech resumes from the cut sentence (`Speaker.resume`)
 and the work goes on. At the microphone, a wake word followed by `audio.wake_greeting_s` of silence is
 greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
-another wake word. A request said at the microphone is acknowledged with a soft falling chime
-(`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word there that ends
-with no request gets one low note. The cues are rendered once, at `audio.cue_level`. Each spoken
+another wake word. A request said at the microphone or heard in PC audio is acknowledged with a soft
+falling chime (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word that
+ends with no request gets one low note. A wake word heard in PC audio while Jarvis is idle plays the
+wake chime, as at the microphone. The cues are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the

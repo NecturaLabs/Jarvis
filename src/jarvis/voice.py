@@ -345,9 +345,9 @@ class State(StrEnum):
 
 
 # A wake word alone is greeted aloud, never the same way twice running, and the request after it
-# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a wake
-# word plays no chime; at the microphone the chime plays at once and the greeting follows when
-# nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
+# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a bare
+# wake word is greeted at once; at the microphone the chime plays at once and the greeting follows
+# when nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
 # when Jarvis heard its name, so an owner who waited after it thought it had not heard).
 GREETINGS = (
     "Yes?",
@@ -2142,11 +2142,16 @@ class VoiceLoop:
         echoed = (beside is not None and beside.played) or (
             wake_at is not None and self._heard_on_pc(wake_at)
         )
-        if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
+        if (
+            self._cfg.heard_cue
+            and not follow_up
+            and (origin is Origin.PC_AUDIO or (origin is Origin.OWNER_SPEECH and not echoed))
+        ):
             # Taken: a soft falling chime while the request is made out and answered, so the
             # owner is not left wondering whether it was heard. Speech waits for it to end. Not
             # in the follow-up window, where speech that cannot be made out is dropped without
-            # a sound, nor for a wake word PC audio said too.
+            # a sound, nor at the microphone for a wake word PC audio said too. A request heard in
+            # PC audio gets it as well (owner, 2026-12-02).
             self._chiming = threading.Thread(
                 target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
             )
@@ -2791,7 +2796,12 @@ class VoiceLoop:
         that nothing runs if no request came of it. The loop's own state is left alone: only its
         thread moves it.
         """
+        idle = self.state is State.IDLE
         shown = self._note_pc(State.CAPTURE)
+        if idle and not prompted:
+            # The wake chime, as at the microphone (owner, 2026-12-02); its own thread, so no
+            # frame of the request is missed. A busy loop plays the heard cue once it takes it.
+            threading.Thread(target=self._chime, name="jarvis-chime", daemon=True).start()
         handed = False
         try:
             handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
@@ -2845,6 +2855,8 @@ class VoiceLoop:
             return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", _no_request(heard))
+            if self._cfg.heard_cue and self.state is State.IDLE and not self._silent():
+                self._chime("dropped")  # as at the microphone: nothing was taken
             return False
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")

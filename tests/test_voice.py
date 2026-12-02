@@ -5908,13 +5908,45 @@ def test_a_request_said_at_the_microphone_is_acknowledged_before_it_is_made_out(
     assert speaker.heard_cues == 1
 
 
-def test_a_request_heard_in_pc_audio_gets_no_heard_cue() -> None:
+def test_a_request_heard_in_pc_audio_gets_the_cues_one_at_the_microphone_gets() -> None:
+    # Owner, 2026-12-02: the wake chime and the "taken" cue play for PC audio too (they did not
+    # since 2026-11-28).
     speaker = Speaker()
     agent = Agent()
 
     _run(_loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST)))
 
-    assert speaker.heard_cues == 0
+    assert sorted(speaker.cues) == ["heard", "listening"]
+
+
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_the_dropped_cue() -> None:
+    # A bare wake word is greeted; with still nothing said after it, the low note says so.
+    speaker = Speaker()
+    wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
+
+    _run(
+        _loop(
+            Agent(),
+            Mic(Idle(lambda: "dropped" in speaker.cues)),
+            speaker,
+            pc=PcAudio(WAKE, *wait, *wait),
+        )
+    )
+
+    assert speaker.cues == ["listening", "dropped"]
+    assert speaker.said[0] in voice.GREETINGS
+
+
+def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
+    speaker = Speaker()
+    agent = Agent()
+    quiet = CFG.model_copy(update={"heard_cue": False})
+
+    _run(
+        _loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST), cfg=quiet)
+    )
+
+    assert speaker.cues == ["listening"]
 
 
 def test_the_heard_cue_can_be_turned_off() -> None:
