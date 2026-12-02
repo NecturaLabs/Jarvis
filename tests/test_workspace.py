@@ -15,7 +15,7 @@ from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import files_boundary, no_action_operation, system_prompt
 from jarvis.audit import AuditLog
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
+from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import setup as cli_setup
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
 from jarvis.operations import (
@@ -582,9 +582,9 @@ def test_a_shell_command_starts_in_the_workspace_with_home_unchanged(home: Path)
 def test_the_chat_exports_into_the_workspace_else_where_it_did_before(home: Path) -> None:
     cfg = Config()
 
-    assert cli_entry._export_folder(cfg) == home / "Documents" / "Jarvis"  # pyright: ignore[reportPrivateUsage] - the chat's own folder choice
+    assert cli_frontends._export_folder(cfg) == home / "Documents" / "Jarvis"  # pyright: ignore[reportPrivateUsage] - the chat's own folder choice
     (home / "Documents" / "Jarvis").chmod(0o777)
-    assert cli_entry._export_folder(cfg) == home / "Documents"  # pyright: ignore[reportPrivateUsage] - same
+    assert cli_frontends._export_folder(cfg) == home / "Documents"  # pyright: ignore[reportPrivateUsage] - same
 
 
 def test_a_file_under_a_reused_inode_is_not_jarvis_s(home: Path) -> None:

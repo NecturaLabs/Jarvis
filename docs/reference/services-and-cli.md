@@ -70,6 +70,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Start or stop the voice service.
 
+### `cli/frontends.py`
+
+**Owns.** `jarvis ask`, `chat` and `acp`, wired: the agent, the archive and the hooks each front end is given.
+
+**Must not.** Hold the window's or the protocol's own logic.
+
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.

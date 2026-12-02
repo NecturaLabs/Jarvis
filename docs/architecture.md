@@ -148,6 +148,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `cli/lifecycle.py` | `start`, `stop`, `restart`, `logs`; the load bar. | Start a model that does not fit. |
 | `cli/settings.py` | `consent`, `speed`, `voice`, `tools`, `pc-audio`, `wake`. | Write a value the config refuses. |
 | `cli/status.py` | `status`, `model`, `pause`, `resume`, `hush`, `confirm`, `unload`. | Start or stop the voice service. |
+| `cli/frontends.py` | `ask`, `chat` and `acp`, wired. | Hold the window's or protocol's logic. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |

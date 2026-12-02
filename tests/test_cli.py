@@ -52,6 +52,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
 from jarvis.cli import settings as cli_settings
@@ -456,7 +457,7 @@ def test_archive_keeps_each_new_ask_in_its_own_transcript(
 
         return SimpleNamespace(agent=SimpleNamespace(handle=handle))
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
     AuditLog(paths.audit_file()).record("request", via="ask", text="Older request")
     assert main(["ask", "First request"]) == 0
     assert main(["ask", "Second request"]) == 0
@@ -877,10 +878,10 @@ class _Acp:
         def claim() -> tuple[None, None]:
             return None, None
 
-        monkeypatch.setattr(cli_entry, "build", build)
-        monkeypatch.setattr(cli_entry, "switch_model", switch)
-        monkeypatch.setattr(cli_entry.acp, "serve", serve)
-        monkeypatch.setattr(cli_entry, "_claim_stdio", claim)
+        monkeypatch.setattr(cli_frontends, "build", build)
+        monkeypatch.setattr(cli_frontends, "switch_model", switch)
+        monkeypatch.setattr(cli_frontends.acp, "serve", serve)
+        monkeypatch.setattr(cli_frontends, "_claim_stdio", claim)
         assert main(["acp", *args]) == 0
 
 
@@ -970,7 +971,7 @@ def test_the_chat_model_menu_names_a_broken_run_config_in_a_few_words(tmp_path: 
     _own_coding_model(tmp_path)
     (tmp_path / "coder.json").write_bytes(b"[" * 100_000)
 
-    choices = cli_entry._model_choices()  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
+    choices = cli_frontends._model_choices()  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
 
     assert choices["coding"] == ("Coding model not ready", modes.PURPOSE["coding"])
 
@@ -988,7 +989,7 @@ def test_the_chat_model_menu_offers_the_modes_alone_while_the_config_cannot_be_r
     else:
         path.write_bytes(written)
 
-    assert cli_entry._model_choices() == {}  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
+    assert cli_frontends._model_choices() == {}  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
 
 
 def test_acp_coding_lists_coding_mode_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1214,7 +1215,7 @@ def test_acp_coding_does_not_switch_after_waiting_cancelled_for_the_first_switch
     _own_coding_model(tmp_path)
     acp = _Acp()
     acp.run(monkeypatch, "--coding")
-    first = cli_entry._CodingFirst()  # pyright: ignore[reportPrivateUsage] - exercise the shared switch gate
+    first = cli_frontends._CodingFirst()  # pyright: ignore[reportPrivateUsage] - exercise the shared switch gate
     cancelled = threading.Event()
 
     @contextlib.contextmanager
@@ -1288,7 +1289,7 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
         return SharedSwitcher()
 
     monkeypatch.setattr(cli_status, "_switcher", switcher)
-    first = cli_entry._CodingFirst()  # pyright: ignore[reportPrivateUsage] - use the real switch wrapper
+    first = cli_frontends._CodingFirst()  # pyright: ignore[reportPrivateUsage] - use the real switch wrapper
     first.ready(Hooks(confirm=lambda _q: False, cancelled=cancelled.is_set))
 
     assert not switched
@@ -1990,7 +1991,7 @@ def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
             agent=SimpleNamespace(handle=handle), modes=None, todos=todos, questions=questions
         )
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
 
     assert main(["chat"]) == 0
 
@@ -2026,7 +2027,7 @@ def test_a_chat_that_keeps_no_archive_deletes_the_one_kept_before(
 
 def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
     ensure_api_key(paths.strata_key_file())
-    session = cli_entry._NormalSession(config.Config(), "s1")  # pyright: ignore[reportPrivateUsage] - what jarvis acp makes
+    session = cli_frontends._NormalSession(config.Config(), "s1")  # pyright: ignore[reportPrivateUsage] - what jarvis acp makes
     seen: list[tuple[str, ...]] = []
     session.follow_plan(lambda items: seen.append(tuple(item.content for item in items)))
     todo = session._agent._registry.get("todo_write")  # pyright: ignore[reportPrivateUsage] - the tool the model calls
@@ -2043,8 +2044,8 @@ def test_t3_code_sessions_are_not_kept_when_the_chat_keeps_no_archive() -> None:
     kept.mkdir(parents=True)
     (kept / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
 
-    assert cli_entry._acp_store(50) == kept  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
-    assert cli_entry._acp_store(0) is None  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
+    assert cli_frontends._acp_store(50) == kept  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
+    assert cli_frontends._acp_store(0) is None  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
     # what an earlier setting kept is deleted; only the time it was forgotten stays
     assert [p.name for p in kept.iterdir()] == [acpstore.FORGOTTEN]
 
@@ -3014,12 +3015,12 @@ def test_screenshots_are_looked_for_where_omarchy_saves_them_then_in_pictures(
     home = tmp_path
     env = {"OMASNAP_SCREENSHOT_DIR": str(tmp_path / "Shots")}
 
-    assert cli_entry._screenshot_folders(home, env) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
+    assert cli_frontends._screenshot_folders(home, env) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
         tmp_path / "Shots",
         home / "Pictures" / "Screenshots",
         home / "Pictures",
     )
-    assert cli_entry._screenshot_folders(home, {}) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
+    assert cli_frontends._screenshot_folders(home, {}) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
         home / "Pictures" / "Screenshots",
         home / "Pictures",
     )
@@ -3358,7 +3359,7 @@ def test_jarvis_ask_with_yes_has_no_confirm_key(
     def build(_cfg: object, **_kwargs: object) -> object:
         return types.SimpleNamespace(agent=agent)
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
 
     assert main(["ask", "--yes", "stop", "it"]) == 0
 
@@ -3385,7 +3386,7 @@ def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
         return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
 
     shown = _terminal()
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr(cli_entry.sys, "stderr", shown)
 
     assert main(["ask", "think"]) == 0
@@ -3404,7 +3405,7 @@ def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPa
     def build(_cfg: object, **_kwargs: object) -> object:
         return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr(cli_entry.sys, "stderr", io.StringIO())
 
     assert main(["ask", "think"]) == 0
@@ -3440,7 +3441,7 @@ def test_jarvis_ask_with_yes_still_asks_here_about_a_serious_action(
     def build(_cfg: object, **_kwargs: object) -> object:
         return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr("builtins.input", typing)
     monkeypatch.setattr(cli_entry.sys, "stdin", types.SimpleNamespace(isatty=lambda: terminal))
 
@@ -3480,7 +3481,7 @@ def test_jarvis_ask_takes_a_typed_y_as_yes(
     def typing(_prompt: str) -> str:
         return typed
 
-    monkeypatch.setattr(cli_entry, "build", build)
+    monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr("builtins.input", typing)
 
     assert main(["ask", "pause"]) == 0
@@ -4628,7 +4629,7 @@ def test_the_chats_own_settings_are_audited_once_saved() -> None:
     config.save(config.Config())
 
     chat = config.load().chat.model_copy(update={"thinking": "high", "toolbar": False})
-    cli_entry._save_chat_settings(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert config.load().chat.thinking == "high"
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
@@ -4646,7 +4647,7 @@ def test_the_chat_saves_only_the_settings_the_owner_changed() -> None:
     )  # another command changed one while the window was open
 
     chat = opened.model_copy(update={"thinking": "high"})
-    cli_entry._save_chat_settings(chat, None, opened)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat, None, opened)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     saved = config.load().chat
     assert saved.thinking == "high"
@@ -4668,7 +4669,7 @@ def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
     with pytest.raises(cli.RestartError, match="still runs on the old settings"):
-        cli_entry._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
 
 def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failures() -> None:
@@ -5231,7 +5232,7 @@ def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_sa
     memory = Conversation(budget=1000)
     memory.add(Turn("old talk", "An answer.", "", "", 1.0))
     old.save(memory)
-    archive = cli_entry._chat_archive(50, 30)  # pyright: ignore[reportPrivateUsage] - the chat's archive, as the window opens it
+    archive = cli_frontends._chat_archive(50, 30)  # pyright: ignore[reportPrivateUsage] - the chat's archive, as the window opens it
     assert archive is not None
 
     archive.record({"event": "request", "text": "new talk"})

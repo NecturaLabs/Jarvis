@@ -26,7 +26,7 @@ from jarvis.app import (
 )
 from jarvis.audit import AuditLog
 from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
+from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
 from jarvis.cli import shared as cli_shared
@@ -861,7 +861,7 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
     followed.setup("normal")
     chat = config.ChatConfig(thinking="high", thinking_max="high")
 
-    cli_entry._save_chat_settings(chat, followed)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat, followed)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert followed.setup("normal").limits == channel_limits(Config(chat=chat), "chat")
     assert config.load().chat.thinking == "high"
@@ -870,10 +870,10 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
 @pytest.mark.usefixtures("stopped_server")
 def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"response_format": "verbose"})
-    usual = cli_entry._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    usual = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert main(["model", "coding"]) == 0
 
-    coding = cli_entry._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    coding = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert "You are in coding mode" not in usual
     assert "You are in coding mode" in coding
@@ -886,7 +886,7 @@ def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config
 def test_the_chat_prompt_has_the_toolbox_when_routed(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"tools": "routed"})
 
-    prompt = cli_entry._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    prompt = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     served = modes.effective(installed.model_copy(update={"chat": chat}), "normal")
     tools = offered_registry(served, [], "chat", coding=False, via="chat", can_switch=True)

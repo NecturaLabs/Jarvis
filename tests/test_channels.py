@@ -34,6 +34,7 @@ from jarvis.app import build, no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.chat.widgets import Reply
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import frontends as cli_frontends
 from jarvis.cli import main
 from jarvis.config import ChatConfig, Config, SpotifyConfig
 from jarvis.handoff import ChatListener, HandoffError, Sent, State
@@ -760,11 +761,11 @@ def test_a_setting_changed_in_the_chat_leaves_a_note_while_a_spoken_request_runs
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     restarts: list[bool] = []
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_frontends, "restart_if_running", lambda: restarts.append(True) or True)
 
     with modes.voice_request() as admitted:
         assert admitted
-        said = cli_entry._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        said = cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
 
     assert said == cli.APPLIES_WHEN_IDLE
     assert paths.restart_pending_file().exists()
@@ -812,9 +813,9 @@ def test_a_request_beginning_at_the_moment_of_the_restart_is_not_admitted(
             admitted_during.append(admitted)
         return True
 
-    monkeypatch.setattr(cli_entry, "restart_if_running", restart)
+    monkeypatch.setattr(cli_frontends, "restart_if_running", restart)
 
-    assert not cli_entry._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    assert not cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert admitted_during == [False]
 
 
@@ -824,9 +825,9 @@ def test_a_setting_changed_in_the_chat_restarts_at_once_when_nothing_is_spoken(
     restarts: list[bool] = []
     paths.restart_pending_file().parent.mkdir(parents=True, exist_ok=True)
     paths.restart_pending_file().write_text("x", encoding="utf-8")
-    monkeypatch.setattr(cli_entry, "restart_if_running", lambda: restarts.append(True) or True)
+    monkeypatch.setattr(cli_frontends, "restart_if_running", lambda: restarts.append(True) or True)
 
-    assert not cli_entry._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    assert not cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
     assert restarts == [True]
     assert not paths.restart_pending_file().exists()
 
@@ -1035,11 +1036,11 @@ def test_the_chat_says_when_a_pause_keeps_the_model_loaded_for_its_request(
     def paused(*_a: object, **_k: object) -> dict[str, object]:
         return {"ok": True, "paused": True}
 
-    monkeypatch.setattr(cli_entry, "unit_state", active)
-    monkeypatch.setattr(cli_entry, "strata_client", strata)
+    monkeypatch.setattr(cli_frontends, "unit_state", active)
+    monkeypatch.setattr(cli_frontends, "strata_client", strata)
     monkeypatch.setattr(control, "send", paused)
 
-    line = cli_entry._chat_status(Config())  # pyright: ignore[reportPrivateUsage] - the toolbar's line
+    line = cli_frontends._chat_status(Config())  # pyright: ignore[reportPrivateUsage] - the toolbar's line
 
     assert "paused: it unloads when no request is running" in line
 

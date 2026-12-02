@@ -163,7 +163,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
 | `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
-| `_CodingFirst._lock` (`cli/`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
+| `_CodingFirst._lock` (`cli/frontends.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
@@ -236,9 +236,10 @@ and the model are shared on purpose. They cooperate in three ways and never bloc
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`cli._apply_from_chat`, `_restart_when_pending`); a pause unloads the model only
-  while holding off new requests and once none is answering in any process (`Controls._unload_when_idle`). A mode
-  switch that restarts Strata still waits for every request (`modes.Answering`).
+  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending`); a pause unloads
+  the model only while holding off new requests and once none is answering in any process
+  (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
+  (`modes.Answering`).
 
 ## Where state lives
 
