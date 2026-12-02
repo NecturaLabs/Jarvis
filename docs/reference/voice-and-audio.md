@@ -40,6 +40,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Hear, speak or run a request: it holds the state the layers above use and the helpers they all share.
 
+### `voice/hearing.py`
+
+**Owns.** `VoiceHearing`: capturing a request at the microphone (`_capture_request`, with the early transcript when `audio.transcribe_early` and the speech may be a request, and the PC audio kept for the echo check), hearing one after the wake word (dropped when dictation starts or the PC sleeps meanwhile), and the follow-up window after a reply: frames until it ends, whether speech in it may still be, and is, taken as a request.
+
+**Must not.** Speak, answer or decide what a request means: it only hears.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
