@@ -309,6 +309,42 @@ def test_jarvis_run_from_its_own_shell_is_serious(command: str) -> None:
 @pytest.mark.parametrize(
     "command",
     [
+        "rm -rf build",
+        "python -c 'import os'",
+        "sudo reboot",
+        "bash -c 'rm -rf ~'",
+        "git push --force",
+        "$X memory forget 1",
+    ],
+)
+def test_a_command_uv_run_starts_is_judged_as_the_command_itself(command: str) -> None:
+    # `uv run` runs any command in the project's environment, the system's own included.
+    assert serious_command(command)
+    assert serious_command(f"uv run {command}")
+    assert serious_command(f"uv run --with httpx {command}")
+    assert serious_command(f"uv --directory app run {command}")
+    assert serious_command(f"uv --offline -p 3.14 run {command}")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv run pytest -q",
+        "uv run ruff check src tests",
+        "uv sync",
+        "uv lock --upgrade",
+        "uv --version",
+        "uv tool run ruff check",
+        "uv pip install run",
+    ],
+)
+def test_everyday_uv_commands_stay_not_serious(command: str) -> None:
+    assert not serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "jarvis --version",
         "jarvis --help",
         "jarvis",

@@ -108,6 +108,11 @@ _GIT_BY_ARGUMENTS = frozenset({
 _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
+# uv's subcommands other than `run`: one of them before a `run` makes that word an argument.
+_UV_COMMANDS = frozenset({
+    "add", "auth", "build", "cache", "export", "format", "help", "init", "lock", "pip", "publish",
+    "python", "remove", "self", "sync", "tool", "tree", "venv", "version",
+})  # fmt: skip
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -403,8 +408,9 @@ def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
     if _unreadable(head, name, rest):
         return _UNREADABLE
     texts = [word.text for word in rest]
-    if name in _WRAPPERS:
-        return _wrapped(name, rest)
+    at = 0 if name in _WRAPPERS else _uv_run(rest) if name == "uv" else None
+    if at is not None:
+        return _wrapped(name, rest[at:])
     if name in _SHELLS:
         return _shell(texts)
     if name == "eval":
@@ -463,6 +469,23 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
         }:
             return "it runs a command on words it reads from input"
     return ""
+
+
+def _uv_run(rest: list[_Word]) -> int | None:
+    """Return where the command after `uv run` starts, or None when uv does something else.
+
+    `uv run` runs any command in the project's environment, the system's own included, so the
+    command is judged as after any wrapper. Before `run` only uv's own options and their values
+    may stand (`uv --directory app run`); another subcommand first (`uv tool run`, `uv pip`)
+    is not this. `uvx` and `pipx run` are not read this way either: they start a program of a
+    named package, not a command on the PC.
+    """
+    for index, word in enumerate(rest):
+        if word.text == "run":
+            return index + 1
+        if word.text in _UV_COMMANDS:
+            return None
+    return None
 
 
 def _shell(texts: list[str]) -> str:

@@ -225,3 +225,11 @@ string and after `uv run` or `python` (there a word may be an argument, so a pat
 folder); an argument the shell would expand makes it unreadable, so serious. A serious command is
 refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
 a script that imports Jarvis, or a copy of the command under another name, is not read.
+
+## Amendment (2026-12-02): the command `uv run` starts is judged
+
+`uv run` runs any command in the project's environment, the system's own included, so `uv run rm -rf build`
+deleted a folder as plain `rm -rf build` does, but was not serious: uv was not read as a wrapper. Now the
+words after `run` are judged as after any wrapper, when nothing but uv's own options and their values stands
+before `run` (`uv --directory app run …`). A subcommand before it (`uv tool run`, `uv pip install run`) is not
+this. `uvx` and `pipx run` stay unread: they start a program of a named package, not a command on the PC.

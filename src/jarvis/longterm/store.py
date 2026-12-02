@@ -35,6 +35,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from jarvis.longterm.words import grammar_words
@@ -43,7 +44,6 @@ from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Sequence
-    from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -303,16 +303,21 @@ class MemoryStore:
 
     # --- the file ---------------------------------------------------------------------------
 
-    def _check(self) -> bool:
-        """Return whether the file is there, after checking it is the owner's own private file.
+    def _check(self) -> os.stat_result | None:
+        """Return the file's status if it is there, after checking it is the owner's private file.
+
+        Its folder is checked first, on every open: one widened since the file was made is made
+        private again, and one of another user's is not used.
 
         Raises:
-            StoreError: it is a link, not a regular file, another user's or open to others.
+            StoreError: it is a link, not a regular file, another user's or open to others, or
+                its folder is another user's.
         """
+        self._check_folder()
         try:
             status = self._path.lstat()
         except FileNotFoundError:
-            return False
+            return None
         except OSError as exc:
             msg = f"the memory file could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
@@ -325,7 +330,54 @@ class MemoryStore:
         if status.st_mode & 0o077:
             msg = "the memory file is not private (others can read it)"
             raise StoreError(msg)
-        return True
+        return status
+
+    def _check_folder(self) -> None:
+        """Make the file's folder private again if it was widened; refuse another user's.
+
+        Raises:
+            StoreError: the folder is another user's.
+        """
+        folder = self._path.parent
+        try:
+            status = folder.stat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            msg = f"the memory folder could not be read ({exc.strerror})"
+            raise StoreError(msg) from exc
+        if status.st_uid != os.geteuid():
+            msg = "the memory folder is not a folder of the owner's own"
+            raise StoreError(msg)
+        if stat.S_IMODE(status.st_mode) & 0o077:
+            try:
+                folder.chmod(0o700)
+            except OSError as exc:
+                msg = f"the memory folder could not be made private ({exc.strerror})"
+                raise StoreError(msg) from exc
+
+    def _opened_is(self, checked: os.stat_result) -> None:
+        """Make sure the file SQLite holds open is the file that was checked.
+
+        The file is checked by its name and opened by SQLite by the same name; in between it
+        could be replaced. Every descriptor of this process open on that name must be the
+        checked file (Linux: `/proc/self/fd`).
+
+        Raises:
+            StoreError: SQLite holds another file than the one checked.
+        """
+        name = str(self._path.absolute())
+        fds = Path("/proc/self/fd")
+        for entry in fds.iterdir():
+            try:
+                if str(entry.readlink()) != name:
+                    continue
+                status = entry.stat()  # follows the descriptor to the open file
+            except OSError:
+                continue  # closed meanwhile, or the listing's own descriptor
+            if (status.st_dev, status.st_ino) != (checked.st_dev, checked.st_ino):
+                msg = "the memory file changed while it was opened, so it is not used"
+                raise StoreError(msg)
 
     def _create(self) -> None:
         private_folder(self._path.parent)
@@ -333,22 +385,22 @@ class MemoryStore:
         with contextlib.suppress(FileExistsError):  # the other front end made it just now
             os.close(os.open(self._path, flags, 0o600))
 
-    def _present(self, *, write: bool) -> bool:
-        """Return whether there is a file to open, making it first for a write.
+    def _present(self, *, write: bool) -> os.stat_result | None:
+        """Return the checked file's status, making the file first for a write; None: no file.
 
         Raises:
             StoreError: the file cannot be used or made.
         """
         try:
-            if self._check():
-                return True
+            if status := self._check():
+                return status
             if write:
                 self._create()
-                self._check()
+                return self._check()
         except OSError as exc:
             msg = f"the memory file could not be made ({exc.strerror})"
             raise StoreError(msg) from exc
-        return write
+        return None
 
     @staticmethod
     def _begin(db: sqlite3.Connection, *, write: bool) -> bool:
@@ -389,13 +441,16 @@ class MemoryStore:
         Raises:
             StoreError: the file cannot be used.
         """
-        if not self._present(write=write):
+        checked = self._present(write=write)
+        if checked is None:
             yield None
             return
         timeout = LOCK_WAIT_S if wait is None else wait
         db = sqlite3.connect(self._path, timeout=timeout, isolation_level=None)
         try:
-            yield db if self._begin(db, write=write) else None
+            ready = self._begin(db, write=write)  # SQLite has the file open from here
+            self._opened_is(checked)  # a replaced file is refused before a row is read or kept
+            yield db if ready else None
             db.execute("COMMIT")
         except sqlite3.Error as exc:
             msg = f"the memory file could not be used ({exc})"

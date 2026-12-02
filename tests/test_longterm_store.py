@@ -535,6 +535,40 @@ def test_a_file_others_can_read_or_a_link_is_not_used(tmp_path: Path) -> None:
         store.newest()
 
 
+def test_a_folder_widened_after_the_first_save_is_made_private_again_on_the_next_open(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    folder = tmp_path / "state"
+    folder.chmod(0o755)
+
+    assert [m.text for m in store.newest()] == ["The owner's bike is red."]
+
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_a_file_swapped_after_its_check_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    store.save("The owner's bike is red.")
+    path = tmp_path / "state" / "memory.sqlite"
+    other = _store(tmp_path / "other")
+    other.save("Planted.")
+    planted = tmp_path / "other" / "state" / "memory.sqlite"
+    connect = sqlite3.connect
+
+    def swapped(target: Path, **kwargs: float | None) -> sqlite3.Connection:
+        planted.replace(path)  # between the check and SQLite's open
+        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None)
+
+    monkeypatch.setattr(store_module.sqlite3, "connect", swapped)
+
+    with pytest.raises(StoreError, match="changed"):
+        store.newest()
+
+
 def test_a_file_that_is_not_a_memory_store_is_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "memory.sqlite"
     path.write_text("not a database at all, but long enough to be read as one " * 40)
