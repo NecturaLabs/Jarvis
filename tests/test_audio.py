@@ -63,6 +63,7 @@ from jarvis.audio import apps as audio_apps
 from jarvis.audio import graph as audio_graph
 from jarvis.audio import mic as audio_mic
 from jarvis.audio import speaker as audio_speaker
+from jarvis.audio import vad as audio_vad
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -1783,7 +1784,7 @@ def _vad(monkeypatch: pytest.MonkeyPatch, probabilities: list[float]) -> tuple[V
     def load(*_args: object, **_kwargs: object) -> _SileroSession:
         return session
 
-    monkeypatch.setattr(audio_speaker.ort, "InferenceSession", load)
+    monkeypatch.setattr(audio_vad.ort, "InferenceSession", load)
     return Vad(Path("/nonexistent/silero.onnx")), session
 
 

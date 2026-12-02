@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `audio/speaker.py`
 
-**Owns.** Whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), Silero VAD, `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+**Owns.** Whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
@@ -45,6 +45,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** The wake word: LiveKit's `WakeWord`, `AzureWake` talking to the helper, `FallbackWake` (Azure's model until its helper fails, then LiveKit's for good), and `OwnVoiceCheck`, which tells whether a sentence Jarvis is about to say would itself trigger the wake word.
 
 **Must not.** Start the Azure helper any way but `azure_wake_command` (no network).
+
+### `audio/vad.py`
+
+**Owns.** `Vad`: Silero VAD over 32 ms chunks of a frame.
+
+**Must not.** Decide when speech ended; `voice.py` does.
 
 ### `azure_wake_helper.py`
 

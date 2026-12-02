@@ -27,9 +27,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, Self, cast
 
 import numpy as np
-import onnxruntime as ort
 
-from jarvis.audio.base import RATE, AudioError, AudioProgramStoppedError, quiet_session_options
+from jarvis.audio.base import RATE, AudioError, AudioProgramStoppedError
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
 
@@ -66,45 +65,6 @@ if TYPE_CHECKING:
     from typing import IO, BinaryIO
 
     from numpy.typing import NDArray
-
-VAD_CHUNK = 512
-VAD_CONTEXT = 64
-
-
-class Vad:
-    """Silero VAD (ONNX) over 32 ms chunks with its 64-sample context."""
-
-    def __init__(self, model_path: Path) -> None:
-        """Load the model on one CPU thread."""
-        super().__init__()
-        self._session = ort.InferenceSession(
-            str(model_path),
-            sess_options=quiet_session_options(),
-            providers=["CPUExecutionProvider"],
-        )
-        self._state = np.zeros((2, 1, 128), dtype=np.float32)
-        self._context = np.zeros((1, VAD_CONTEXT), dtype=np.float32)
-        self._pending = np.zeros(0, dtype=np.float32)
-
-    def reset(self) -> None:
-        """Clear the recurrent state."""
-        self._state = np.zeros((2, 1, 128), dtype=np.float32)
-        self._context = np.zeros((1, VAD_CONTEXT), dtype=np.float32)
-        self._pending = np.zeros(0, dtype=np.float32)
-
-    def speech_probability(self, frame: NDArray[np.int16]) -> float:
-        """Return the highest speech probability among the chunks this frame completes."""
-        self._pending = np.concatenate([self._pending, frame.astype(np.float32) / 32768.0])
-        best = 0.0
-        while len(self._pending) >= VAD_CHUNK:
-            chunk, self._pending = self._pending[:VAD_CHUNK], self._pending[VAD_CHUNK:]
-            x = np.concatenate([self._context, chunk.reshape(1, -1)], axis=1)
-            out, self._state = self._session.run(
-                None, {"input": x, "state": self._state, "sr": np.array(RATE, dtype=np.int64)}
-            )
-            self._context = x[:, -VAD_CONTEXT:]
-            best = max(best, float(np.asarray(out).reshape(-1)[0]))
-        return best
 
 
 def write_wav(target: Path | IO[bytes], samples: NDArray[np.int16]) -> None:

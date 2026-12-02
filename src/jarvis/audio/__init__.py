@@ -69,8 +69,6 @@ from jarvis.audio.speaker import RWF_NOWAIT as RWF_NOWAIT
 from jarvis.audio.speaker import SONG_CHUNK_S as SONG_CHUNK_S
 from jarvis.audio.speaker import SONG_OVERLAP_S as SONG_OVERLAP_S
 from jarvis.audio.speaker import TAIL_KEEP_S as TAIL_KEEP_S
-from jarvis.audio.speaker import VAD_CHUNK as VAD_CHUNK
-from jarvis.audio.speaker import VAD_CONTEXT as VAD_CONTEXT
 from jarvis.audio.speaker import VOXTYPE_FOLLOW as VOXTYPE_FOLLOW
 from jarvis.audio.speaker import VOXTYPE_RETRY_MAX_S as VOXTYPE_RETRY_MAX_S
 from jarvis.audio.speaker import VOXTYPE_RETRY_S as VOXTYPE_RETRY_S
@@ -84,7 +82,6 @@ from jarvis.audio.speaker import FileWarmer as FileWarmer
 from jarvis.audio.speaker import PinnedFile as PinnedFile
 from jarvis.audio.speaker import PinOnThread as PinOnThread
 from jarvis.audio.speaker import Speaker as Speaker
-from jarvis.audio.speaker import Vad as Vad
 from jarvis.audio.speaker import VoxtypeState as VoxtypeState
 from jarvis.audio.speaker import VoxtypeWatch as VoxtypeWatch
 from jarvis.audio.speaker import gguf_architecture as gguf_architecture
@@ -110,6 +107,9 @@ from jarvis.audio.speaker import voice_files as voice_files
 from jarvis.audio.speaker import voxtype_command as voxtype_command
 from jarvis.audio.speaker import voxtype_settings as voxtype_settings
 from jarvis.audio.speaker import write_wav as write_wav
+from jarvis.audio.vad import VAD_CHUNK as VAD_CHUNK
+from jarvis.audio.vad import VAD_CONTEXT as VAD_CONTEXT
+from jarvis.audio.vad import Vad as Vad
 from jarvis.audio.wake import AZURE_CLOSE_S as AZURE_CLOSE_S
 from jarvis.audio.wake import AZURE_ERR_LINES as AZURE_ERR_LINES
 from jarvis.audio.wake import AZURE_HELPER as AZURE_HELPER
