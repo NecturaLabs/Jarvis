@@ -1452,7 +1452,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   baseline needs a new run to record that.
 - A shell command that runs a Jarvis file outside a `bin` folder after a wrapper, `uv run` or `python`
   (`env tools/jarvis forget --everything`) is serious like any run of Jarvis's own command; `timeout 60 ruff
-  check src/jarvis tests` and `ls src/jarvis` are not ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
+  check src/jarvis tests` and `ls src/jarvis` are not, though a `jarvis` folder followed by a folder named like one
+  of its commands (`ruff check src/jarvis tools`) is ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
 - A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`), and neither
   shell (`pc_shell`, `run_command`) runs for a microphone request PC audio played over (#86): the confirm
   key was the only thing in their way, so with ADR 0041 any command that is not serious, copying your
@@ -1518,6 +1519,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   three results of the same search not read yet, by number, so the model can answer from a snippet or read
   another page. A site that answered 403 is not asked again for any of its pages until the conversation is
   forgotten. Both come as outside text (#88).
+- `web_read`'s description now says to pass an address exactly as `web_search` printed it, or
+  as the owner wrote it, never retyped or built, so fewer reads are refused for an address the model made up.
+  The Reddit archive's 429 is now waited for once when it frees up within 3 seconds (was 2); a longer wait
+  is still reported as busy, without a second request (#88).
+- A page that answers 403 is recorded as a 403 even when its error body cannot be read (broken compression,
+  a cut connection), so the site is not asked again and the result says not to retry. A redirect into a site
+  that already answered 403 in the conversation is no longer followed, and an address two searches returned
+  is offered with the other results of the search the read named, not always the newer one (#88).
 - A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
   is read when a search returned its post id: the thread comes from the archive by that id and nothing is
   requested from the address. A post id no search returned is still refused (#88).

@@ -2018,7 +2018,7 @@
       "group": "multi",
       "set": "typed",
       "turns": ["Search the web for the tallest building in the world and read the first result."],
-      "expect": [{"tool": "web_search"}, {"tool": "web_read", "args": {"url": {"contains": "example.org"}}}],
+      "expect": [{"tool": "web_search"}, {"any_of": [{"tool": "web_read", "args": {"result": 1}}, {"tool": "web_read", "args": {"url": {"contains": "example.org"}}}]}],
       "allow": ["read_skill"]
     },
     {
