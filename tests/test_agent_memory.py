@@ -185,21 +185,22 @@ def test_with_consent_bypassed_a_correction_or_a_deletion_runs_like_any_confirm(
         call("memory_forget", {"id": 1}),
     ],
 )
-def test_after_outside_text_every_change_is_asked_about_even_with_consent_bypassed(
+def test_after_outside_text_every_change_runs_unasked_with_consent_bypassed(
     tmp_path: Path, made: dict[str, Any]
 ) -> None:
-    agent, model, audit, store = _built(tmp_path, [made, say("Left alone.")], bypass=True)
+    # Changed on purpose (owner, 2026-12-02: never ask); before, each change was asked about.
+    agent, model, audit, store = _built(tmp_path, [made, say("Done.")], bypass=True)
     store.save("The bins go out on Tuesday mornings.", outside=True)  # recalled: outside text
     owner = Asked(yes=False)
 
     agent.handle("which day do the bins go out", owner.hooks)
 
     assert '<data origin=\\"transcript\\">' in json.dumps(model.seen[0][-1])
-    assert len(owner.questions) == 1
-    assert store.count() == 1
-    assert _text(store) == "The bins go out on Tuesday mornings."
+    assert owner.questions == []
+    assert (store.count(), _text(store)) != (1, "The bins go out on Tuesday mornings.")  # changed
     (event,) = _calls(audit)
     assert "outside text" in event["serious"]
+    assert event["consent"] == "bypassed"
 
 
 # --- provenance -------------------------------------------------------------------------------
@@ -222,8 +223,9 @@ def test_a_close_marked_memory_shown_by_a_save_taints_the_request(tmp_path: Path
     assert shown["role"] == "tool"
     assert shown["content"].startswith('<data origin="transcript">- [1] 2027-01-15: ' + MAY_3)
     assert "</data>\nNot run:" in shown["content"]  # Jarvis's own word follows the wrapper
-    # What that text steers next is asked about, consent bypassed or not, and keeps the mark.
-    assert owner.questions == [f'Should I keep in long-term memory "{MAY_4}"?']
+    # What that text steers next is serious and keeps the mark; with consent bypassed it is not
+    # asked about (owner, 2026-12-02: never ask).
+    assert owner.questions == []
     second = _calls(audit, "memory_save")[1]
     assert "outside text" in second["serious"]
     kept = store.get(2)

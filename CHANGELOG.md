@@ -868,6 +868,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- With `boundaries.bypass_consent` on, Jarvis never asks (owner): serious actions, the confirm key, the
+  bypass floor and a request that came while PC audio played all run unasked now. `bypass_floor` is no
+  longer read. `deny` still refuses, and a caller heard in PC audio still needs your grant.
 - A request heard in PC audio plays the cues one at the microphone plays: the wake chime when its wake word
   is heard while Jarvis is idle (not where the microphone's wake word would be ignored: paused, dictating,
   at the lock screen or during an update; nor while every PC output is listened to, where it would be captured),

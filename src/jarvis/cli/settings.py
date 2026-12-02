@@ -50,8 +50,8 @@ def _apply_or_restart(setting: str) -> bool:
 
 
 CONSENT_SAID = {
-    True: "consent: bypassed (Jarvis acts without asking, except a serious action such as a "
-    "restart or a dangerous command, which still waits for your yes; `deny` still refuses)",
+    True: "consent: bypassed (Jarvis never asks, a serious action such as a restart or a "
+    "dangerous command included; `deny` still refuses)",
     False: "consent: asks (a risky action, or one after outside text, needs your yes)",
 }
 

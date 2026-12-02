@@ -25,10 +25,10 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
 - every process it started is killed when it ends: nothing is left running.
 
 The folder must be one the file operations may write (`Boundary.writable`), never a write root
-itself or the workspace root. A command is `confirm`: with consent bypassed it runs unasked,
-unless it is serious (`jarvis.pc.serious`), which is always asked. A command in a request that
-outside text came into (a page, a file, an issue) is serious too, so an injected command is never
-run unasked. Its output is other
+itself or the workspace root. A command is `confirm`: with consent bypassed it runs unasked, a
+serious one (`jarvis.pc.serious`) included. A command in a request that outside text came into (a
+page, a file, an issue) is serious too, so while consent is asked an injected command is never run
+unasked. Its output is other
 programs' words, kept as data (`Origin.SHELL`).
 """
 

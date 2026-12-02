@@ -126,7 +126,8 @@ def test_a_request_heard_in_pc_audio_or_scheduled_changes_nothing() -> None:
     assert launch.calls == []
 
 
-def test_with_consent_bypassed_the_owner_is_still_asked_and_a_no_changes_nothing() -> None:
+def test_with_consent_bypassed_a_power_change_runs_unasked() -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "shut_down"}), _say("Okay.")])
@@ -135,8 +136,8 @@ def test_with_consent_bypassed_the_owner_is_still_asked_and_a_no_changes_nothing
 
     agent.handle("shut it down", Hooks(confirm=lambda q: asked.append(q) or False))
 
-    assert asked == ["Should I shut the PC down?"]
-    assert launch.calls == []
+    assert asked == []
+    assert len(launch.calls) == 1
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["serious"] == "it changes the PC's power"
     assert op.default_class is OpClass.CONFIRM
@@ -211,7 +212,8 @@ def test_the_description_says_a_change_is_asked_and_a_cancel_is_not() -> None:
     description = PowerOps().operations()[0].description
 
     assert "cancelling one runs without a question" in description
-    assert "always asked before a change" in description
+    # Changed on purpose (2026-12-02): with consent bypassed a change is not asked about either.
+    assert "asked first unless questions are off" in description
     assert " s after" not in description  # the delay is in words
 
 
@@ -400,10 +402,8 @@ def test_a_request_heard_in_pc_audio_or_scheduled_does_nothing_even_to_cancel(ac
 
 
 @pytest.mark.parametrize("action", ["suspend", "restart", "shut_down"])
-@pytest.mark.parametrize("bypass", [True, False])
-def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(
-    bypass: bool, action: str
-) -> None:
+def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(action: str) -> None:
+    # While consent is asked: with it bypassed nothing is (owner, 2026-12-02).
     # The class may go down to safe only so a cancel can run unasked; a change stays serious.
     launch = Launcher()
     op = PowerOps(launch).operations()[0]
@@ -411,7 +411,7 @@ def test_a_change_is_asked_even_when_the_owner_sets_the_tool_safe(
     registry = Registry([op, no_action_operation()])
     overrides = {"pc_power": "safe"}
     agent = Agent(
-        model, registry, "system", AuditLog(None), overrides, clock=Clock(), bypass_consent=bypass
+        model, registry, "system", AuditLog(None), overrides, clock=Clock(), bypass_consent=False
     )
     asked: list[str] = []
 

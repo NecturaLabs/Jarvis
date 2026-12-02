@@ -725,7 +725,7 @@ the served model on the backend.
 
 In coding mode, in the chat and in T3 Code (`jarvis acp`), Jarvis has `run_command`: one shell
 command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
-build). It is `confirm`, so with `bypass_consent` on it runs unasked unless it is serious
+build). It is `confirm`, so with `bypass_consent` on it runs unasked, a serious one too
 ([`[boundaries]`](#boundaries-whether-jarvis-asks-first)). A command is serious, and asked about, when text
 from off this PC is in the request or the conversation it remembers: a web or Reddit page, a message, a paste,
 a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
@@ -882,9 +882,10 @@ a request came from. Pausing or suspending clears the queue.
 PC-audio requests are separate from the conversation that your microphone and chat share.
 Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
 you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool is `strong` for a grant (it waits for the confirm key, even with `bypass_consent` on, because a
-caller's voice played through the speakers can reach the microphone and say a yes) and runs without a
-question for a revoke. Where there is no confirm key (the chat window, `jarvis ask`), a grant is refused.
+tool is `strong` for a grant (it waits for the confirm key, because a caller's voice played through the
+speakers can reach the microphone and say a yes; with `bypass_consent` on it runs unasked) and runs without
+a question for a revoke. Where there is no confirm key (the chat window, `jarvis ask`), a grant is refused
+unless `bypass_consent` is on.
 `jarvis pc-audio --authority on` (or `off`) sets the same grant from a terminal.
 The explicit grant stays on until you revoke it, including across service restarts.
 It applies only to the source configuration you granted. Any caller or recording played on those
@@ -950,7 +951,8 @@ wall time) for each `--extended` one that polling would make.
 Jarvis knows only the apps in `pc_audio_apps` as PC audio. For those, with `listen_to_pc` on, it compares each
 request heard at the microphone with the last 10 s they played: a request your speakers played into the
 microphone is taken as PC audio, someone else's, and one that stays yours but came within 10 s of PC audio is
-asked about even with `boundaries.bypass_consent` on (#86). On speakers, speech from any other app (a video
+asked about (#86); with `boundaries.bypass_consent` on nothing is asked, and a serious action such a request
+asks for is refused instead (2026-12-02). On speakers, speech from any other app (a video
 in the browser, a game's dialogue) can reach the microphone, and Jarvis hears it as you: it can wake Jarvis,
 and a "yes" in it can answer a question. With headphones nothing reaches the microphone. On speakers,
 PipeWire's echo cancellation removes everything the PC plays from the microphone before Jarvis hears it. It
@@ -1236,8 +1238,8 @@ are not asked about it.
 A file's text is data, like a web page (a shell command's output counts as one): while it is in the conversation, side effects need your yes,
 and so do the operations that send words off the PC (`web_search`, `reddit_search`, and `weather` or
 `time_now` for a named place), so a file's contents cannot leave in a search without you seeing it.
-With `boundaries.bypass_consent` on, none of these questions is asked except the bypass floor's (below),
-which is why the hidden files under home stay shut unless you open them.
+With `boundaries.bypass_consent` on, none of these questions is asked, which is why the hidden files under
+home stay shut unless you open them.
 
 ## `[privacy]`: what is kept, and for how long
 
@@ -1253,13 +1255,13 @@ which is why the hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `bypass_consent` | `false` | `true`, `false` | A new install asks first: a first `jarvis setup` on a terminal asks you once which you want (`--consent ask` or `--consent bypass` answers it), and a config from before schema 2 that left the key out keeps `true`, the default it was made with. `true`: Jarvis asks for no yes, except for a serious action (see below). Every other action that would need one runs at once and is audited as run with consent bypassed: `confirm` actions, side effects after outside or file text, searches while file text is in the conversation, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). With `audio.listen_to_pc` on, a request heard at the microphone within 10 s of PC audio playing, holding the wake word or being taken (`pc_overlap`) is still asked about, audited as `consent = "kept: PC audio just played"`: a caller's voice from your speakers may be what the microphone heard (#86). A `strong` action still waits for the confirm key, except a `pc_shell` command that is not serious and a revoke of PC audio's authority. Giving that authority waits for the key unless you set `pc_audio_authority` to a lower class, which makes it a spoken question, never none. A serious action (see below) is always asked about, and an operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
-| `bypass_floor` | `"trifecta"` | `"trifecta"`, `"none"` | With `bypass_consent` on, `"trifecta"` still asks before a call that sends words off the PC (`web_search`, `reddit_search`, a named place for `weather`) while the conversation holds both outside text (a web page, a message, a picture, what PC audio carried) and your own data (a file, a command's output, what was heard in PC audio): the three together are what lets outside text carry your data away. The call is audited with `consent = "kept by the floor"`. `"none"` asks about nothing more than the serious actions. Text the conversation remembers from earlier requests counts as outside text whatever its kind, and what a transcript search finds counts as both. A file or a command's output counts only as your data, even when it holds text you fetched, and a shell command that reaches the network is not covered: the floor watches the tools that send words off the PC. |
+| `bypass_consent` | `false` | `true`, `false` | A new install asks first: a first `jarvis setup` on a terminal asks you once which you want (`--consent ask` or `--consent bypass` answers it), and a config from before schema 2 that left the key out keeps `true`, the default it was made with. `true`: Jarvis never asks (the owner, 2026-12-02): every action that would need a yes or the confirm key runs at once, a serious one included, and is audited as run with consent bypassed: `confirm` and `strong` actions, side effects after outside or file text, searches while file text is in the conversation, a microphone request that came while PC audio played, and requests heard in PC audio under your grant (`pc_audio_authority`). Without the grant, an action heard in PC audio that would need a yes is refused, not run: bypass is your consent, never a caller's ([ADR 0031](adr/0031-pc-audio-authority.md)). An operation set to `deny` is still refused. `false`: Jarvis asks as described below. `jarvis consent ask` or `jarvis consent bypass` switches it and restarts the voice service; if the restart fails the command exits with an error, the setting is saved, and the voice service runs on the old one until it restarts. |
+| `bypass_floor` | `"trifecta"` | `"trifecta"`, `"none"` | No longer read (2026-12-02): with `bypass_consent` on nothing is asked, and with it off the questions it would have kept are asked anyway. Kept only so a file that sets it still loads. |
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvis ask` together, in both consent modes. One past it is refused, audited as `action_limit` and Jarvis says why: with the window already full, before you are asked. Only actions that run count, taking their place once you said yes (or no yes was needed); one you decline, or one declined unasked after a no, takes none. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `600.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
-**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) wait for your yes in
-both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
+**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) wait for your yes even
+when the action itself would not, unless `bypass_consent` is on (since 2026-12-02 it asks nothing): a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
 work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, pipes a download
@@ -1280,8 +1282,7 @@ audio you do not trust.
 ## `[boundaries.classes]`
 
 A table from operation name to a class: `safe` (runs), `confirm` (needs your spoken yes), `strong`
-(needs the confirm key, below; never a spoken yes, and not skipped by `bypass_consent` except for a
-`pc_shell` command that is not serious) or `deny`.
+(needs the confirm key, below; never a spoken yes; skipped by `bypass_consent`) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
 its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `open_url` and `memory_forget` (`confirm`; a deletion from long-term memory cannot be set lower, and neither can a correction: `memory_save` is `safe` for a new fact, and a call that replaces a kept memory is `confirm` whatever lower class you set; `memory_search = "deny"` also stops Jarvis looking memory up with each request) and `stop_process`
@@ -1374,8 +1375,8 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 ## Power: suspend, restart, shut down, log out
 
 `pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: it
-asks first even with `bypass_consent` on, and a request heard in PC audio or a scheduled one is
-refused. Ten seconds after your yes, a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
+asks first unless `bypass_consent` is on, and a request heard in PC audio or a scheduled one is
+refused. Ten seconds after your yes (or the request, with `bypass_consent` on), a user timer runs `systemctl suspend`, `reboot` or `poweroff`,
 or `uwsm stop`, so Jarvis answers first and you can still ask it to cancel. A cancel is not asked
 about, whatever `bypass_consent` says, unless you give `pc_power` a stricter class in
 `boundaries.classes`; giving it `safe` still leaves every change asked, as each one is serious. One change waits at a time.
@@ -1546,9 +1547,9 @@ tasks_max = 256      # processes and threads together
 ```
 
 Every command is `strong`: only your confirm key runs it. No `[boundaries.classes]` entry lowers that
-(`deny` still turns it off). With `bypass_consent` on, a command that is not serious (see
+(`deny` still turns it off). With `bypass_consent` on, every command (see
 [`[boundaries]`](#boundaries-whether-jarvis-asks-first)) runs without the key and without being read
-out; a serious one still waits for the key. Before the key, Jarvis reads the command
+out, a serious one included. Before the key, Jarvis reads the command
 out character by character, so that two commands that run differently never sound the same: each symbol by
 its name ("ls space star dot txt"), each space as "space", and capitals marked ("all capitals HOME",
 "capitalised Notes"). A command with a tab, a line break or two spaces in a row, or one too long to read out

@@ -1325,9 +1325,7 @@ def test_an_owner_override_cannot_take_stop_process_below_strong(proc: FakeProc)
         _model_call("stop_process", {"pid": 4242}, "c2"),
         _say("Okay."),
     ]
-    agent, _ = _agent(
-        _ops(proc, stopper), replies, overrides={"stop_process": "safe"}, bypass_consent=True
-    )
+    agent, _ = _agent(_ops(proc, stopper), replies, overrides={"stop_process": "safe"})
     key = Key(answer=False)
 
     agent.handle("kill orbit", Hooks(confirm=lambda _q: True, confirm_key=key))
@@ -1462,7 +1460,7 @@ def test_where_there_is_no_confirm_key_nothing_is_stopped(proc: FakeProc) -> Non
         _model_call("stop_process", {"pid": 4242}, "c2"),
         _say("I can't here."),
     ]
-    agent, _ = _agent(_ops(proc, stopper), replies, bypass_consent=True)
+    agent, _ = _agent(_ops(proc, stopper), replies)  # consent asked: with it bypassed, it runs
 
     agent.handle("kill orbit", Hooks(confirm=lambda _q: True))
 

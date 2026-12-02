@@ -91,7 +91,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
     confirm: Callable[[str], bool | Declined] = (
         (lambda q: print(q, "-> yes") is None) if args.yes else terminal_confirm
     )
-    # `--yes` cannot answer for a serious call, which always asks the owner (ADR 0033).
+    # `--yes` cannot answer for a serious call, which asks the owner while consent is asked.
     always = _terminal_confirm_always if args.yes else None
     # On a terminal, the lines of a long answer in progress go to standard error, so the reply
     # on standard output stays what it was; piped, nothing shows them and the model is not

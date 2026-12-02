@@ -174,3 +174,12 @@ PC audio played through the speakers, or the check could not run; only then is i
 PC-audio requests heard meanwhile already wait in their queue until the loop is idle. The risk this
 takes: a voice on the call that the echo check misses (see the limits above) could answer for the
 owner. When the answer is lost, the model is told PC audio spoke over it, not that the owner said no.
+
+## Amendment (2026-12-02): no question under bypass
+
+With `boundaries.bypass_consent` on, a microphone request that came while PC audio played is no longer
+asked about (`kept: PC audio just played`, above): the owner chose never to be asked. Its echo check still
+runs, and a request the speakers played into the microphone is still PC audio, someone else's. A serious
+call such a request asks for (a power change, a serious command, a grant of PC audio's authority) is
+refused instead, audited `serious, PC audio just played`: with no question and no confirm key left, a
+caller's voice from the speakers could otherwise grant itself the owner's tools.

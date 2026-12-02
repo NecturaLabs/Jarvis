@@ -9,7 +9,7 @@ after the request, and the model can search for more.
 Only the owner's own request reaches it, to read as to write: not one heard in PC audio, even
 under the owner's authority (the caller would hear the answer), nor a scheduled one or one Jarvis
 began by itself. With outside text in the request or the conversation it remembers, a change is
-serious (ADR 0033): asked about even with consent bypassed, with the exact text in the question,
+serious (ADR 0033): asked about unless consent is bypassed, with the exact text in the question,
 and the memory is marked as saved beside outside text. A correction or a deletion is `confirm`
 and cannot be set lower (`Operation.asks`, `lowest_class`), bound to the text it takes away; like
 any `confirm` it runs unasked while the owner has consent bypassed. What comes back is data,

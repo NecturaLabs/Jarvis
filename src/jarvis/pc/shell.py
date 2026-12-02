@@ -3,9 +3,9 @@
 Off unless `[shell] enabled` is set (ADR 0002): a shell cannot be bounded by command names, so
 it is never part of what Jarvis can do by default. When on, every call is `strong`, whatever
 `[boundaries.classes]` says: the owner hears the exact command and presses the confirm key at
-the PC, unless consent is bypassed, which since ADR 0033 runs it unasked unless the command is
-serious (`jarvis.pc.serious`), which is always asked. Only a request of the owner's own, with no
-outside text in it, may run one.
+the PC, unless consent is bypassed, which runs it unasked, a serious one included
+(`jarvis.pc.serious`, 2026-12-02). Only a request of the owner's own, with no outside text in it,
+may run one.
 
 Each command runs once, as the owner's user, under `systemd-run --user --scope` with memory,
 swap, CPU, task and run-time limits, behind `setpriv --no-new-privs` (so `sudo` and every other
@@ -489,10 +489,7 @@ class ShellOps:
     def _asking(*, bypass_consent: bool) -> str:
         """Say, as the setting has it, when the owner is asked before a command runs."""
         if bypass_consent:
-            return (
-                "An everyday command runs at once; a serious one (it deletes, publishes, raises "
-                "rights or powers off) waits for the owner's yes at the PC."
-            )
+            return "A command runs at once, without a question."
         return "The owner hears the command word for word and must confirm it at the PC first."
 
     def operations(self, *, bypass_consent: bool = True) -> list[Operation]:

@@ -480,9 +480,8 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         "mode",
         nargs="?",
         choices=["bypass", "ask"],
-        help="ask: ask for a yes before a risky action or one after outside text; bypass: act "
-        "without asking, except a serious action (a restart, a dangerous command), which still "
-        "waits for a yes",
+        help="ask: ask for a yes before a risky action or one after outside text; bypass: never "
+        "ask, a serious action (a restart, a dangerous command) included",
     )
     made["speed"].add_argument(
         "value",

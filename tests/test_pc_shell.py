@@ -453,7 +453,8 @@ def test_with_consent_bypassed_an_everyday_command_runs_without_the_key() -> Non
     assert call["consent"] == "bypassed"
 
 
-def test_with_consent_bypassed_a_serious_command_still_waits_for_the_key() -> None:
+def test_with_consent_bypassed_a_serious_command_runs_without_the_key() -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for the confirm key.
     runner = FakeRunner()
     key = Key(answer=False)
     replies = [_call({"command": "rm -rf ~/old"}), _say("Okay.")]
@@ -461,21 +462,21 @@ def test_with_consent_bypassed_a_serious_command_still_waits_for_the_key() -> No
 
     agent.handle("clear out old", Hooks(confirm=_never, confirm_key=key))
 
-    assert runner.calls == []
-    assert len(key.asked) == 1
+    assert len(runner.calls) == 1
+    assert key.asked == []
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["serious"] == "it deletes folders and what is in them"
-    assert call["verdict"] == "strong"
+    assert (call["verdict"], call["consent"]) == ("run", "bypassed")
 
 
-def test_with_consent_bypassed_a_serious_command_is_refused_where_there_is_no_key() -> None:
+def test_with_consent_bypassed_a_serious_command_runs_where_there_is_no_key() -> None:
     runner = FakeRunner()
-    replies = [_call({"command": "sudo pacman -Syu"}), _say("I can't.")]
+    replies = [_call({"command": "sudo pacman -Syu"}), _say("Done.")]
     agent, _ = _agent(_ops(runner), replies, bypass=True)
 
-    agent.handle("update the system", Hooks(confirm=lambda _q: True))
+    agent.handle("update the system", Hooks(confirm=_never))
 
-    assert runner.calls == []
+    assert len(runner.calls) == 1
 
 
 def test_a_command_after_outside_text_is_refused_before_the_key_is_asked() -> None:
@@ -807,7 +808,7 @@ def test_the_description_says_what_is_asked_as_consent_is_set() -> None:
 
     assert "confirm key" not in bypassing.description
     assert "runs at once" in bypassing.description
-    assert "serious" in bypassing.description
+    assert "without a question" in bypassing.description  # serious ones too, since 2026-12-02
     assert "must confirm it at the PC first" in asking.description
     assert "runs at once" not in asking.description
 

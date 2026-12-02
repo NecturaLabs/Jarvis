@@ -695,7 +695,7 @@ def _serious_add(args: dict[str, Any]) -> str:
     """Say why adding this job is serious: a request to run later, asked for beside outside text.
 
     Words from a page, a file or PC audio could set a request that acts again and again on its
-    own, so it is asked about once, as it is added, whatever the consent setting (ADR 0033); a
+    own, so it is asked about once, as it is added, unless consent is bypassed (ADR 0033); a
     reminder only says words. Outside a request nothing says whose words they are, so it is asked.
     """
     if args.get("action") != "do":

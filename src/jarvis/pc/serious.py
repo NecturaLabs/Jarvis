@@ -1,24 +1,22 @@
-"""Which shell commands are serious: they always need the owner's yes (ADR 0033).
+"""Which shell commands are serious: they need the owner's yes while consent is asked (ADR 0033).
 
-With consent bypassed, `run_command` and `pc_shell` run unasked. A command that could do harm
-the owner would want to stop first is serious: it raises rights, powers off or restarts the PC,
-ends a login session, deletes or overwrites widely, publishes or pushes off the PC, ends other
-programs, changes git's own configuration or hooks, runs code it was handed, runs a download
-as a script, or runs Jarvis's own command for more than a report (`jarvis memory`, `jarvis
-forget`, `jarvis ask`, a setting: it would act as the owner with no request behind it, so a
-caller heard in PC audio could read or change what Jarvis keeps).
-
-This is read from the command's words as bash reads them (quotes, escapes, a
-backslash-newline, `#` only at the start of a word): every simple command in it is judged, in a
-pipeline or a list, in `$( )` and backticks, inside `if`, `for` and `{ }` blocks, after a wrapper
-(`env`, `timeout`, `xargs`…) and its options, in a wrapper's command string (`watch '…'`,
-`flock -c`, `env -S`, `ssh host '…'`), through `sh -c` and `eval`, and after every `find -exec`.
-
-It fails closed: a command it cannot read for certain is serious. That is a quote left open, a
-here-document, a process substitution (`<( )`, `>( )`), a command word the shell would expand or
-glob (`$c`, `$(…)`, `r?`), and an expanded word among the arguments of a program whose arguments
-decide whether it is serious (`systemctl $verb`). It is a safety net, not the boundary:
-`run_command` runs in a sandbox that can write only its project folder whatever the command says.
+With consent bypassed, `run_command` and `pc_shell` run unasked, serious or not (2026-12-02). A
+command that could do harm the owner would want to stop first is serious: it raises rights, powers
+off or restarts the PC, ends a login session, deletes or overwrites widely, publishes or pushes off
+the PC, ends other programs, changes git's own configuration or hooks, runs code it was handed, runs
+a download as a script, or runs Jarvis's own command for more than a report (`jarvis memory`,
+`jarvis forget`, `jarvis ask`, a setting: it would act as the owner with no request behind it, so a
+caller heard in PC audio could read or change what Jarvis keeps). This is read from the command's
+words as bash reads them (quotes, escapes, a backslash-newline, `#` only at the start of a word):
+every simple command in it is judged, in a pipeline or a list, in `$( )` and backticks, inside `if`,
+`for` and `{ }` blocks, after a wrapper (`env`, `timeout`, `xargs`…) and its options, in a wrapper's
+command string (`watch '…'`, `flock -c`, `env -S`, `ssh host '…'`), through `sh -c` and `eval`, and
+after every `find -exec`. It fails closed: a command it cannot read for certain is serious. That is
+a quote left open, a here-document, a process substitution (`<( )`, `>( )`), a command word the
+shell would expand or glob (`$c`, `$(…)`, `r?`), and an expanded word among the arguments of a
+program whose arguments decide whether it is serious (`systemctl $verb`). It is a safety net, not
+the boundary: `run_command` runs in a sandbox that can write only its project folder whatever the
+command says.
 """
 
 import re

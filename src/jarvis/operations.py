@@ -429,9 +429,9 @@ class Operation:
     model message; only a read-only operation whose `run` is safe in several threads at once
     may set it. `serious` says, for one call's validated arguments, why that call is serious
     (power off the PC, a command that deletes or publishes), or "" when it is not: a serious call
-    is always asked about, even while the owner has consent bypassed
-    (`boundaries.bypass_consent`), is refused for a request heard in PC audio, and is never lowered
-    by `unasked` (ADR 0033).
+    is asked about unless the owner has consent bypassed (`boundaries.bypass_consent`, which asks
+    nothing since 2026-12-02), is refused for a request heard in PC audio, and is never lowered by
+    `unasked` (ADR 0033).
     `offered` says whether the model is offered the operation now; without it the operation is
     always offered. A tool list that changes between requests makes the server read the whole
     prompt again, so use it only for what changes rarely.
