@@ -23,6 +23,7 @@ anything but `save`. A correction keeps the mark of outside text while any of th
 """
 
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -168,6 +169,16 @@ class Memory:
     revision: int
 
     @property
+    def stamp(self) -> str:
+        """What tells this memory from any other: a digest of all of it but the days it was used.
+
+        A change held to it runs only on the memory that was read: not on one corrected since,
+        nor on another that got its number, even with the same words, in a file made anew.
+        """
+        whole = [self.id, self.revision, self.text, self.topics, self.saved, self.changed]
+        return hashlib.sha256(json.dumps([*whole, self.outside]).encode()).hexdigest()
+
+    @property
     def used(self) -> float:
         """When it was last saved, corrected or recalled, as seconds since the epoch (UTC)."""
         if not self.recalled:
@@ -234,8 +245,8 @@ def _same(text: str) -> str:
 
 
 def has_words(text: str) -> bool:
-    """Whether `text` has a word to find it by: a letter or a digit, in any script."""
-    return bool(_same(text))
+    """Whether `text` has a word to find it by: a letter or a digit as written, in any script."""
+    return _WORD.search(text) is not None
 
 
 def _weight(count: int, holders: int) -> float:
@@ -514,7 +525,7 @@ class MemoryStore:
         outside: bool = False,
         replaces: int = 0,
         revision: int | None = None,
-        was: str | None = None,
+        stamp: str | None = None,
         separate: bool = False,
     ) -> Saved:
         """Keep `text`, or put it in place of memory `replaces`; say what was done (`Saved`).
@@ -522,9 +533,9 @@ class MemoryStore:
         `topics` are words to find it by; a correction given none keeps the old ones, and given
         an empty list drops them. `outside` marks that outside text was in the request. A
         correction keeps an old mark unless nothing of the old memory stays: other words, and
-        other topics or none kept. A memory already kept is not kept twice, and one close to a
-        kept one is not added unless `separate` says both are wanted. `revision` and `was` hold
-        a correction to the memory that was read: its revision and its exact text.
+        none of its topics. A memory already kept is not kept twice, and one close to a kept one
+        is not added unless `separate` says both are wanted. `revision` and `stamp` hold a
+        correction to the memory that was read (`Memory.stamp`).
 
         A correction also raises what `_held` does (no such memory, or changed since), and any
         call `StoreError` when the file cannot be used.
@@ -546,15 +557,16 @@ class MemoryStore:
         now = self._clock()
         with self._open(write=True) as db:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
-            old = self._held(db, replaces, revision, was) if replaces else None
+            old = self._held(db, replaces, revision, stamp) if replaces else None
             known = db.execute(_KNOWN, (_same(line), replaces)).fetchone()
             if known is not None:
                 return Saved("known", self._used(db, [self._memory(known)], now)[0])
             if old is not None:
                 kept = old.topics if topics is None else about
                 # The mark goes only when nothing of the old memory stays: neither its words
-                # nor its topics.
-                stays = _same(line) == _same(old.text) or (topics is None and bool(old.topics))
+                # nor any of its topics, kept or given again.
+                were = {_same(topic) for topic in old.topics}
+                stays = _same(line) == _same(old.text) or any(_same(t) in were for t in kept)
                 db.execute(
                     "UPDATE memories SET text = ?, topics = ?, same = ?, changed = ?, outside = ?,"
                     " revision = revision + 1 WHERE id = ?",
@@ -580,7 +592,7 @@ class MemoryStore:
             return Saved("saved", self._by_ids(db, [int(made or 0)])[0])
 
     def _held(
-        self, db: sqlite3.Connection, number: int, revision: int | None, was: str | None = None
+        self, db: sqlite3.Connection, number: int, revision: int | None, stamp: str | None = None
     ) -> Memory:
         """Return memory `number`, which must be there and the one the caller read.
 
@@ -589,14 +601,14 @@ class MemoryStore:
 
         Raises:
             LookupError: there is no such memory.
-            ChangedError: it is not at `revision`, or does not say `was`.
+            ChangedError: it is not at `revision`, or not the memory `stamp` was taken of.
         """
         found = self._by_ids(db, [number])
         if not found:
             raise LookupError(number)
         if revision is not None and found[0].revision != revision:
             raise ChangedError(number)
-        if was is not None and found[0].text != was:
+        if stamp is not None and found[0].stamp != stamp:
             raise ChangedError(number)
         return found[0]
 
@@ -646,15 +658,17 @@ class MemoryStore:
             db.execute("UPDATE memories SET recalled = ? WHERE id = ?", (" ".join(days), memory.id))
         return self._by_ids(db, [memory.id for memory in memories])
 
-    def forget(self, number: int, *, revision: int | None = None, was: str | None = None) -> Memory:
+    def forget(
+        self, number: int, *, revision: int | None = None, stamp: str | None = None
+    ) -> Memory:
         """Delete memory `number` and return it as it was.
 
-        Raises what `_held` does (no such memory, or not the one read: `revision`, `was`), and
+        Raises what `_held` does (no such memory, or not the one read: `revision`, `stamp`), and
         `StoreError` when the file cannot be used.
         """
         with self._open(write=True) as db:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
-            gone = self._held(db, number, revision, was)
+            gone = self._held(db, number, revision, stamp)
             db.execute("DELETE FROM memories WHERE id = ?", (number,))
             return gone
 
@@ -708,13 +722,15 @@ class MemoryStore:
         else gets nothing. Among equals, the memory used most lately and most often comes first.
         The work is bounded: the start of `words` is read (`RECALL_READ`) and its longest words
         looked up (`RECALL_WORDS`), and a memory must still share three in ten of all of them.
+        What comes back is what one reading of the file found and ranked.
         """
+        words = words[:RECALL_READ]
         if not words.strip():
             return []
         with self._open(write=False) as db:
             if db is None:
                 return []
-            said = self._content_words(db, words[:RECALL_READ])
+            said = self._content_words(db, words)
             asked = sorted(said, key=lambda word: (-len(word), word))[:RECALL_WORDS]
             scores, shared = self._scores(db, asked)
             least = RECALL_SHARE * _weight(self._count(db), 1)
@@ -739,23 +755,24 @@ class MemoryStore:
             # The request does not wait for the other process just to note a day.
             with self._open(write=True, wait=0.0) as db:
                 assert db is not None  # ruff: ignore[assert] - a write always has the file
-                return self._noted(db, given, today)
+                self._note(db, given, today)
         except StoreError:  # busy: what was found still stands, its day goes unnoted
             log.info("a recalled memory's day could not be noted", exc_info=True)
-            return given
+        return given
 
-    def _noted(self, db: sqlite3.Connection, ranked: Sequence[Memory], today: str) -> list[Memory]:
-        """Note `today` on each of `ranked` that is still as it was ranked; return those.
+    def _note(self, db: sqlite3.Connection, ranked: Sequence[Memory], today: str) -> None:
+        """Note `today` as a day of use on each of `ranked` that is still the memory ranked.
 
-        One corrected or forgotten since it was read is left out: it is not what was ranked and
-        measured, and the next request finds it as it is now.
+        One corrected or forgotten since it was read is passed over: the words it has now are
+        not the ones the request recalled.
         """
         now = {memory.id: memory for memory in self._by_ids(db, [m.id for m in ranked])}
-        still = [m for m in ranked if m.id in now and now[m.id].revision == m.revision]
-        for memory in still:
-            days = sorted({*now[memory.id].recalled, today})[-HISTORY:]
+        for memory in ranked:
+            kept = now.get(memory.id)
+            if kept is None or kept.stamp != memory.stamp:
+                continue
+            days = sorted({*kept.recalled, today})[-HISTORY:]
             db.execute("UPDATE memories SET recalled = ? WHERE id = ?", (" ".join(days), memory.id))
-        return still
 
     def unused(self, days: int) -> list[Memory]:
         """Return the memories neither saved, corrected nor recalled in `days`, oldest use first."""

@@ -220,8 +220,8 @@ command line has no provenance, so the tools' own rule (only the owner's own req
 
 `serious_command` now finds every run of Jarvis's own command serious unless it only reports: `jarvis` alone,
 `--version`, `--help`, `status`, `doctor` and `help`. That covers `memory`, `forget`, `ask`, `acp` and the
-settings (`consent`, `tools`, `pc-audio`), by its name or its file in a `bin` folder, after a wrapper, in a
-command string and after `uv run` or `python`; an argument the shell would expand makes it unreadable, so
-serious. A serious command is
+settings (`consent`, `tools`, `pc-audio`), by its name wherever its file is, after a wrapper, in a command
+string and after `uv run` or `python` (there a word may be an argument, so a path counts only in a `bin`
+folder); an argument the shell would expand makes it unreadable, so serious. A serious command is
 refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
 a script that imports Jarvis, or a copy of the command under another name, is not read.

@@ -295,6 +295,11 @@ def test_a_correction_keeps_the_old_topics_and_the_mark_with_them(tmp_path: Path
     assert kept is not None
     assert kept.topics == ("rubbish",)
     assert kept.outside
+    # The answer says back only what this call gave: none of the old words or topics.
+    assert result.origin in TRUSTED_ORIGINS
+    assert "Friday mornings" in result.text
+    assert "Tuesday" not in result.text
+    assert "rubbish" not in result.text
 
 
 def test_a_correction_with_its_own_topics_clears_the_mark(tmp_path: Path) -> None:
@@ -342,7 +347,7 @@ def test_the_question_about_a_correction_names_what_becomes_of_the_topics(tmp_pa
         )
 
     asked = 'replace the memory "The owner\'s bike is red." with "The owner\'s bike is green."'
-    assert kept == asked
+    assert kept == f'{asked}, still found by "cycling"'
     assert new == f'{asked}, found by "rides"'
     assert none == f"{asked}, with no topics"
 
@@ -377,8 +382,15 @@ def test_a_change_approved_for_one_memory_does_not_run_on_another_with_its_numbe
         (tmp_path / "memory.sqlite").unlink()
         store.save("The owner's kettle is copper.")
         results = [forget.run(gone), save.run(changed)]
+        # Even the same words kept anew are another memory: its topics were never shown.
+        (tmp_path / "memory.sqlite").unlink()
+        store.save("The owner's bike is red.", topics=["garage"])
+        results += [forget.run(gone), save.run(changed)]
+        assert store.get(1) is not None
+        (tmp_path / "memory.sqlite").unlink()
+        store.save("The owner's kettle is copper.")
 
-    assert [result.ok for result in results] == [False, False]
+    assert [result.ok for result in results] == [False, False, False, False]
     kept = store.get(1)
     assert kept is not None
     assert kept.text == "The owner's kettle is copper."

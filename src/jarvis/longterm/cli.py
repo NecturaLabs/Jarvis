@@ -4,8 +4,8 @@ It runs at the owner's own terminal, on the file the agent's tools use, opened f
 time, so it works while Jarvis runs. `forget` shows each line and asks once at the terminal,
 unless `--yes` is given, and deletes only a memory that still says what was shown. A correction
 typed here is the owner's own words: the mark of a memory saved beside outside text goes once
-nothing of the old memory stays, so with new words and, where it had topics, new ones
-(`--topics`).
+nothing of the old memory stays, so with new words and, where it had topics, other ones or
+none (`--topics`).
 """
 
 import argparse
@@ -37,8 +37,8 @@ DETAILS = (
     "neither saved, corrected nor used in that many days."
 )
 MARK_STAYS = (
-    "still marked as saved beside outside text: its {what} kept. "
-    "New words with `--topics WORDS` (or `--topics ''`) take the mark off."
+    "still marked as saved beside outside text: some of its old words or topics were kept. "
+    "New words with other topics (`--topics WORDS`, or `--topics ''`) take the mark off."
 )
 
 
@@ -166,7 +166,7 @@ def _refused(count: int, args: argparse.Namespace) -> int:
 def _dropped(store: MemoryStore, memory: Memory) -> bool:
     """Forget `memory` as it was shown; say so, or that it changed meanwhile and was kept."""
     try:
-        store.forget(memory.id, revision=memory.revision, was=memory.text)
+        store.forget(memory.id, revision=memory.revision, stamp=memory.stamp)
     except LookupError, ChangedError:
         _fail(f"memory [{memory.id}] changed meanwhile and was kept", "look at it again")
         return False
@@ -221,7 +221,7 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     topics = None if args.topics is None else [t.strip() for t in args.topics.split(",")]
     try:
         saved = store.save(
-            text, topics=topics, replaces=old.id, revision=old.revision, was=old.text
+            text, topics=topics, replaces=old.id, revision=old.revision, stamp=old.stamp
         )
     except (ValueError, LookupError, ChangedError) as exc:
         return _not_corrected(old, exc)
@@ -233,8 +233,7 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     _audit("memory_corrected", ids=[kept.id])
     print(cliout.check(f"memory {_line(kept)}", ok=True))
     if kept.outside:
-        what = "topics were" if topics is None and old.topics else "words were"
-        print(cliout.note(MARK_STAYS.format(what=what)))
+        print(cliout.note(MARK_STAYS))
     args.memory_answer = {"corrected": _entry(kept)}
     return 0
 

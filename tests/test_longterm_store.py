@@ -627,7 +627,13 @@ def test_a_writer_that_cannot_get_the_file_in_time_says_so(
 def test_a_memory_without_a_word_is_refused(tmp_path: Path) -> None:
     store = _store(tmp_path)
 
-    for text in ("?!", "...", "- - -"):
+    for text in (
+        "?!",
+        "...",
+        "- - -",
+        "\u2122",
+        "\u2026 \u00a9",
+    ):  # signs, however they are written
         with pytest.raises(ValueError, match="words"):
             store.save(text)
 
@@ -695,22 +701,66 @@ def test_a_correction_can_drop_the_topics(tmp_path: Path) -> None:
     assert store.search("rubbish") == []
 
 
-def test_a_change_is_held_to_the_words_that_were_read(tmp_path: Path) -> None:
+def test_a_change_is_held_to_the_memory_that_was_read(tmp_path: Path) -> None:
     path = tmp_path / "state" / "memory.sqlite"
-    _store(tmp_path).save("The owner's bike is red.")
+    seen = _store(tmp_path).save("The owner's bike is red.", topics=["cycling"]).memory
+    assert seen is not None
     path.unlink()  # everything was forgotten meanwhile, and another first memory kept
     store = _store(tmp_path)
     store.save("The owner's kettle is copper.")
 
     with pytest.raises(ChangedError):
-        store.forget(1, revision=1, was="The owner's bike is red.")
+        store.forget(1, revision=1, stamp=seen.stamp)
     with pytest.raises(ChangedError):
-        store.save(
-            "The owner's bike is green.", replaces=1, revision=1, was="The owner's bike is red."
-        )
+        store.save("The owner's bike is green.", replaces=1, revision=1, stamp=seen.stamp)
 
     assert _texts(store.newest()) == ["The owner's kettle is copper."]
-    assert store.forget(1, revision=1, was="The owner's kettle is copper.").id == 1
+    now = store.get(1)
+    assert now is not None
+    assert store.forget(1, revision=1, stamp=now.stamp).id == 1
+
+
+def test_the_same_words_kept_anew_with_other_topics_are_another_memory(tmp_path: Path) -> None:
+    clock = Clock()
+    path = tmp_path / "state" / "memory.sqlite"
+    seen = _store(tmp_path, clock).save("The owner's bike is red.", topics=["cycling"]).memory
+    assert seen is not None
+    path.unlink()
+    clock.now += DAY
+    store = _store(tmp_path, clock)
+    store.save("The owner's bike is red.", topics=["garage"])  # same number, revision and words
+
+    with pytest.raises(ChangedError):
+        store.forget(1, revision=1, stamp=seen.stamp)
+    with pytest.raises(ChangedError):
+        store.save("The owner's bike is green.", replaces=1, revision=1, stamp=seen.stamp)
+
+    kept = store.get(1)
+    assert kept is not None
+    assert kept.topics == ("garage",)
+
+
+def test_using_a_memory_does_not_make_it_another(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    seen = store.save("The owner's bike is red.").memory
+    assert seen is not None
+
+    assert store.recall("what colour is my bike")  # notes the day it was used
+
+    assert store.forget(1, stamp=seen.stamp).id == 1
+
+
+def test_a_correction_that_gives_an_old_topic_again_keeps_the_mark(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("The bins are collected on Tuesdays.", topics=["Rubbish", "bins"], outside=True)
+
+    saved = store.save(
+        "The bins are collected on Fridays.", topics=["waste", "rubbish"], replaces=1
+    )
+
+    assert saved.memory is not None
+    assert saved.memory.topics == ("waste", "rubbish")
+    assert saved.memory.outside  # a word saved beside outside text is still there to find it by
 
 
 def test_recall_looks_up_only_so_many_words_of_a_long_request(
@@ -766,7 +816,9 @@ def test_recall_does_not_wait_for_a_busy_file_to_note_a_use(
     assert len(store.search("bike")[0].recalled) == int(noted)
 
 
-def test_recall_drops_a_memory_corrected_while_it_was_ranked(tmp_path: Path) -> None:
+def test_recall_gives_what_it_ranked_and_notes_no_use_on_a_memory_corrected_since(
+    tmp_path: Path,
+) -> None:
     class Meanwhile(Clock):
         """A clock whose first reading after `arm` lets the other front end correct memory 1."""
 
@@ -786,7 +838,13 @@ def test_recall_drops_a_memory_corrected_while_it_was_ranked(tmp_path: Path) -> 
 
     found = store.recall("what colour is my bike")
 
-    assert all("spades" not in memory.text for memory in found)
+    # What was read and ranked is what is given: never the words put there after the reading,
+    # which were neither ranked nor measured. And those are not noted as used.
+    assert _texts(found) == ["The owner's bike is red."]
+    corrected = store.get(1)
+    assert corrected is not None
+    assert "spades" in corrected.text
+    assert corrected.recalled == ()
 
 
 def test_a_store_left_in_another_journal_mode_is_put_back(tmp_path: Path) -> None:

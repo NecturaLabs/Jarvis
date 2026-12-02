@@ -388,8 +388,12 @@ def _git_files(tokens: list[_Token]) -> str:
     return ""
 
 
-def _serious_words(words: list[_Word]) -> str:
-    """Return why one simple command, as its words, is serious, or ""."""
+def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
+    """Return why one simple command, as its words, is serious, or "".
+
+    `guessed` says the words are only where a command could start (after a wrapper), so the
+    first may be an argument.
+    """
     while words and _ASSIGNMENT.match(words[0].text):
         words = words[1:]
     if not words:
@@ -409,7 +413,7 @@ def _serious_words(words: list[_Word]) -> str:
         _code(name, texts)
         or (name == "find" and _find(rest))
         or _by_name(name, rest)
-        or _jarvis(head.text, texts)
+        or _jarvis(head.text, texts, guessed=guessed)
     )
 
 
@@ -448,7 +452,9 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     """
     for index, word in enumerate(rest):
         line = any(char in word.text for char in " \t\n;|&")
-        if why := (line and serious_command(word.text)) or _serious_words(rest[index:]):
+        if why := (line and serious_command(word.text)) or _serious_words(
+            rest[index:], guessed=True
+        ):
             return why
     if name == "xargs":
         names = {_name(word.text) for word in rest}
@@ -521,21 +527,22 @@ def _by_name(name: str, rest: list[_Word]) -> str:
     return _system(name, texts) or _files(name, rest) or _off_the_pc(name, texts)
 
 
-def _jarvis(head: str, rest: list[str]) -> str:
+def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     """Return why a run of Jarvis's own command is serious: it does more than report.
 
     `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
     request of the owner's own, and a setting (`consent`, `tools`) decides what is asked about.
     Only the commands that report are let through, and `jarvis` with no command. The command is
-    the head word, or a word after a program that starts it (`uv run jarvis`, `python
-    .venv/bin/jarvis`).
+    the head word under that name, wherever its file is, or a word after a program that starts
+    it (`uv run jarvis`, `python .venv/bin/jarvis`). There, and where the head is only `guessed`
+    to start a command, the word may be an argument, so a path counts only in a `bin` folder.
     """
     if re.sub(r"[\d.]+$", "", _name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word)), None)
         if at is None:
             return ""
         rest = rest[at + 1 :]
-    elif not _runs_jarvis(head):
+    elif _name(head) != _JARVIS or (guessed and not _runs_jarvis(head)):
         return ""
     verb = next((word for word in rest if not word.startswith("-")), "")
     if not verb or verb in _JARVIS_REPORTS:
@@ -544,7 +551,7 @@ def _jarvis(head: str, rest: list[str]) -> str:
 
 
 def _runs_jarvis(word: str) -> bool:
-    """Whether a word is Jarvis's command: its name, or its file in a `bin` or this folder.
+    """Whether a word that may be an argument is Jarvis's command: its name, or its file in a `bin`.
 
     A folder of its name (`src/jarvis`) is not: a command that only reads the source is no run.
     """

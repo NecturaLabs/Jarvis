@@ -283,6 +283,8 @@ def test_everyday_work_the_stricter_reading_keeps(command: str) -> None:
         "python3 .venv/bin/jarvis memory forget 1 --yes",
         ".venv/bin/python .venv/bin/jarvis memory",
         "./jarvis memory",
+        "/opt/tools/jarvis memory forget 1 --yes",
+        "tools/jarvis forget --everything --yes",
         "env JARVIS_AGENT_FORMAT=1 jarvis memory",
         "timeout 5 jarvis memory search bike",
         "bash -c 'jarvis memory forget 1 --yes'",

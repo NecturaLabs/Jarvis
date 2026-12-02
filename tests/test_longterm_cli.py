@@ -221,6 +221,47 @@ def test_forget_keeps_another_memory_that_got_the_number_while_the_owner_was_ask
     assert _texts() == [KEY]
 
 
+def test_forget_keeps_the_same_words_kept_anew_with_other_topics(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def reset_meanwhile(_prompt: str = "") -> str:
+        paths.memory_file().unlink()
+        _store(lambda: time.time() + DAY_S).save(DENTIST, topics=["teeth"])
+        return "y"
+
+    _store().save(DENTIST, topics=["health"])
+    monkeypatch.setattr("builtins.input", reset_meanwhile)
+
+    assert main(["memory", "forget", "1"]) == 1
+
+    assert "memory [1] changed meanwhile and was kept" in capsys.readouterr().err
+    assert [memory.topics for memory in _store().newest()] == [("teeth",)]
+
+
+def test_correct_with_a_topic_it_had_keeps_the_outside_mark(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store().save(DENTIST, topics=["health"], outside=True)
+
+    assert (
+        main(
+            [
+                "memory",
+                "correct",
+                "1",
+                "The owner's dentist is Dr. Lindqvist.",
+                "--topics",
+                "Health",
+            ]
+        )
+        == 0
+    )
+
+    (kept,) = _store().newest()
+    assert kept.outside is True
+    assert "still marked" in capsys.readouterr().out
+
+
 def test_forget_with_yes_asks_nothing_and_takes_several(monkeypatch: pytest.MonkeyPatch) -> None:
     _store().save(DENTIST)
     _store().save(KEY)

@@ -100,16 +100,17 @@ What changes:
     be set lower in `boundaries.classes`: `memory_forget` by its `lowest_class`, a `memory_save` that replaces
     by `Operation.asks`, a rule this record adds to the policy (`decide(..., asks=...)`): an operation names
     the calls that need a yes, which raises that call to `confirm` after every lowering and never lowers one.
-    The question names the exact text taken away, the new text and its topics, and the call runs only on the
-    memory that was asked about: the same number, revision and words. Like every `confirm`, it is not asked
+    The question names the exact text taken away, the new text and the topics it is found by afterwards (new
+    ones, or the ones it keeps), and the call runs only on the memory that was asked about: the same number,
+    revision, words, topics and times. Like every `confirm`, it is not asked
     while the owner has consent bypassed (`boundaries.bypass_consent`), and `jarvis ask --yes` answers it.
   - With outside text in the request or the conversation it remembers, any change is serious
     ([ADR 0033](0033-serious-actions-and-coding-commands.md)): asked about even with consent bypassed. The
     memory is marked as saved beside outside text, and whenever its words come back (recalled, searched, or
     shown because a new fact is close to it) the request counts as holding outside text, so later actions need
     the owner's yes as after any page. A correction keeps the mark while anything of the old memory stays: the
-    same words, or its topics. It goes only when a request without outside text, or the owner at the terminal,
-    gives new words and, where the memory had topics, new ones or none.
+    same words, or any of its topics. It goes only when a request without outside text, or the owner at the
+    terminal, gives new words and, where the memory had topics, none of the old ones.
   - What comes back is data inside a wrapper, each memory one line with its angle brackets spelled out. A
     memory saved in the owner's own request does not mark the request private: like the notes, it is what the
     owner chose to tell Jarvis. One saved beside outside text comes back as transcript text does (`transcript`:

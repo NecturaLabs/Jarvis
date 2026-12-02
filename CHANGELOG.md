@@ -19,7 +19,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is not kept twice, and one close to a kept memory is shown instead of added. Only your own request reads or
   changes it: not one heard in PC audio, a scheduled one or one Jarvis began itself. After outside text a
   change is asked about even with consent bypassed, and that memory counts as outside text when it comes back;
-  a correction keeps that mark while the old words or topics stay.
+  a correction keeps that mark while the old words or any old topic stay.
   `jarvis memory` lists, searches, corrects and forgets memories at your terminal (`--unused DAYS` lists what
   was not used for that long, `correct --topics` replaces the words a memory is found by), and
   `jarvis forget --everything` deletes the file. No embedding model, second
