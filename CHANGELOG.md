@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `spotify.playlist_changes_by_others`, off by default. With playlist changes on, only your own request
+  changes a playlist. A request heard in PC audio, with the PC-audio grant too, or a scheduled one is refused
+  unless this switch is on.
 - `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
   English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
   transcript in a script none of them uses is heard again in the first, and dropped if it still is.

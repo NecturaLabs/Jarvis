@@ -77,3 +77,14 @@ The check stays at the operation, so it still fails closed.
 ## Amendment (2026-12-02): nothing asks before an action
 
 The grant no longer waits for the confirm key, and its time limit (`audio.pc_audio_grant_s`) is gone with the other question settings (ADR 0041): a grant made by microphone stays on until revoked. Without it a caller still changes nothing.
+
+## Amendment (2026-12-03): playlist changes have their own switch
+
+The owner decided (#99) that a playlist is changed for the owner's own request, and for anyone else
+only with a separate switch that is off by default and has no link to this grant. With
+`spotify.playlist_changes` on, `spotify_library`'s `add_to_playlist` refuses in code, before Spotify is
+asked anything, any request that is not the owner's own and present: one heard in PC audio with or
+without the grant, a scheduled one, and one begun by the note that a question went unanswered.
+`spotify.playlist_changes_by_others` lifts that refusal. Granting or revoking PC-audio authority
+never changes it, and it never widens the grant. It is a config key rather than a spoken grant, so
+no voice in the room can turn it on; each start of the voice service records it while it is on.

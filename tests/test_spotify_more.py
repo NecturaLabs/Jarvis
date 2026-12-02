@@ -7,8 +7,15 @@ import httpx
 import pytest
 from test_spotify_ops import LOW_TIDE, PC, FakeSpotify, build_ops, find_op, playing_state
 
-from jarvis.config import SpotifyConfig
-from jarvis.operations import ArgumentError, Operation, OperationError, validate_args
+from jarvis.cli.run import started_fields
+from jarvis.config import Config, SpotifyConfig
+from jarvis.operations import (
+    ArgumentError,
+    Operation,
+    OperationError,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis.spotify.auth import SCOPES, scopes
@@ -33,6 +40,12 @@ def _run(op: Operation, args: dict[str, Any]) -> tuple[Result, dict[str, Any]]:
     checked = validate_args(op, args)
     prepared = op.prepare(checked) if op.prepare else checked
     return op.run(prepared), prepared
+
+
+def _owners_run(op: Operation, args: dict[str, Any]) -> tuple[Result, dict[str, Any]]:
+    """Run `op` for the owner's own request: only that changes a playlist."""
+    with request_scope(foreign=False, words="add this song to my playlist"):
+        return _run(op, args)
 
 
 def _positions(fake: FakeSpotify) -> list[str]:
@@ -239,7 +252,7 @@ def test_adding_to_a_playlist_of_the_owners_binds_it_first(
     fake = FakeSpotify(state=playing_state(), playlists=[MINE, SHARED, THEIRS])
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
-    result, prepared = _run(library, {"change": "add_to_playlist", "playlist": said})
+    result, prepared = _owners_run(library, {"change": "add_to_playlist", "playlist": said})
 
     assert [json.loads(r.content) for r in fake.calls("POST", f"/playlists/{playlist}/items")] == [
         {"uris": ["spotify:track:lowtide"]}
@@ -259,7 +272,7 @@ def test_two_equally_close_playlists_are_asked_about_not_picked_by_list_order(
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match=r"Road Trip 1 or Road Trip 2") as caught:
-        _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+        _owners_run(library, {"change": "add_to_playlist", "playlist": "road trip"})
 
     assert caught.value.origin is Origin.SPOTIFY
     assert not fake.calls("POST", "/playlists/p7/items")
@@ -271,14 +284,14 @@ def test_a_playlist_someone_else_owns_is_not_offered(tmp_path: Path) -> None:
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match="Road Trip"):
-        _run(library, {"change": "add_to_playlist", "playlist": "top hits"})
+        _owners_run(library, {"change": "add_to_playlist", "playlist": "top hits"})
     assert not fake.calls("POST", "/playlists/p3/items")
 
 
 def test_adding_to_a_playlist_needs_its_name(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
     with pytest.raises(OperationError, match="Ask the owner which playlist"):
-        _run(_with_scopes(fake, tmp_path, ALL_SCOPES), {"change": "add_to_playlist"})
+        _owners_run(_with_scopes(fake, tmp_path, ALL_SCOPES), {"change": "add_to_playlist"})
 
 
 def test_a_login_from_before_playlists_could_be_changed_says_to_log_in_again(
@@ -288,7 +301,7 @@ def test_a_login_from_before_playlists_could_be_changed_says_to_log_in_again(
     library = _with_scopes(fake, tmp_path, " ".join(SCOPES))
 
     with pytest.raises(OperationError, match="log in again"):
-        _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+        _owners_run(library, {"change": "add_to_playlist", "playlist": "road trip"})
     assert not [r for r in fake.requests if r.method == "POST"]
 
 
@@ -336,7 +349,94 @@ def test_a_refused_change_is_said_plainly(tmp_path: Path) -> None:
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(Exception, match="nope"):
-        _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+        _owners_run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+
+
+# --- whose request may change a playlist --------------------------------------------------------
+
+OTHERS_ON = SpotifyConfig(device_name="pc", playlist_changes=True, playlist_changes_by_others=True)
+_ROAD_TRIP = {"change": "add_to_playlist", "playlist": "road trip"}
+# Each request that is not the owner's own and present: heard in PC audio (with the grant, a
+# delegated one), scheduled earlier, and begun by the note that a question went unanswered.
+_SOMEONE_ELSE: dict[str, dict[str, Any]] = {
+    "pc_audio": {"foreign": True},
+    "pc_audio_granted": {"foreign": True, "delegated": True},
+    "scheduled": {"foreign": False, "scheduled": True},
+    "unanswered_note": {"foreign": False, "noted": "timed_out"},
+}
+
+
+@pytest.mark.parametrize("words", ["add this to road trip", ""])
+def test_the_owners_own_request_changes_a_playlist(tmp_path: Path, words: str) -> None:
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
+
+    with request_scope(foreign=False, words=words):  # the microphone, or the chat
+        result, _prepared = _run(library, _ROAD_TRIP)
+
+    assert fake.calls("POST", "/playlists/p1/items")
+    assert "Added Low Tide" in result.text
+
+
+@pytest.mark.parametrize("who", sorted(_SOMEONE_ELSE))
+def test_someone_elses_request_is_refused_before_spotify_is_asked(tmp_path: Path, who: str) -> None:
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
+    assert library.prepare is not None
+    bound = {**_ROAD_TRIP, "uri": "spotify:track:lowtide", "name": "Low Tide", "playlist_id": "p1"}
+
+    with request_scope(words="add this to road trip", **_SOMEONE_ELSE[who]):
+        with pytest.raises(OperationError, match="only the owner's own request"):
+            library.prepare(validate_args(library, _ROAD_TRIP))
+        assert fake.requests == []
+        with pytest.raises(OperationError, match="only the owner's own request"):
+            library.run(bound)
+
+    assert not [r for r in fake.requests if r.method == "POST"]
+
+
+@pytest.mark.parametrize("who", sorted(_SOMEONE_ELSE))
+def test_someone_else_changes_a_playlist_only_with_its_own_switch(tmp_path: Path, who: str) -> None:
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES, OTHERS_ON)
+
+    with request_scope(words="add this to road trip", **_SOMEONE_ELSE[who]):
+        _run(library, _ROAD_TRIP)
+
+    assert fake.calls("POST", "/playlists/p1/items")
+
+
+def test_a_playlist_change_outside_any_request_is_refused(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
+
+    with pytest.raises(OperationError, match="only the owner's own request"):
+        _run(library, _ROAD_TRIP)
+    assert fake.requests == []
+
+
+def test_changing_playlists_for_others_is_off_by_default_and_needs_playlist_changes(
+    tmp_path: Path,
+) -> None:
+    assert SpotifyConfig().playlist_changes_by_others is False
+    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
+    others_only = SpotifyConfig(device_name="pc", playlist_changes_by_others=True)
+    library = _with_scopes(fake, tmp_path, ALL_SCOPES, others_only)
+    assert library.prepare is not None
+
+    with request_scope(foreign=True), pytest.raises(OperationError, match="switched off"):
+        library.prepare(_ROAD_TRIP)  # the schema does not offer it either
+    assert fake.requests == []
+
+
+def test_unliking_stays_open_to_any_request_the_tool_runs_for(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state())
+    library = find_op(build_ops(fake, tmp_path, CHANGES_ON), "spotify_library")
+
+    with request_scope(foreign=True, delegated=True):
+        _run(library, {"change": "unlike"})
+
+    assert fake.calls("DELETE", "/me/library")
 
 
 # --- a yes is for what was bound ---------------------------------------------------------------
@@ -388,5 +488,17 @@ def test_a_playlist_with_an_odd_id_is_not_offered(tmp_path: Path, playlist_id: s
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
     with pytest.raises(OperationError, match="none of the owner's playlists"):
-        _run(library, {"change": "add_to_playlist", "playlist": "road trip"})
+        _owners_run(library, {"change": "add_to_playlist", "playlist": "road trip"})
     assert not [r for r in fake.requests if r.method == "POST"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "others", "recorded"),
+    [(True, True, {"playlist_changes_by_others": True}), (True, False, {}), (False, True, {})],
+)
+def test_each_start_records_whether_others_may_change_playlists(
+    *, changes: bool, others: bool, recorded: dict[str, object]
+) -> None:
+    spotify = SpotifyConfig(playlist_changes=changes, playlist_changes_by_others=others)
+
+    assert started_fields(Config(spotify=spotify)) == recorded

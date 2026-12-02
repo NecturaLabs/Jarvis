@@ -276,6 +276,17 @@ def _load_voice(
     return synthesize, converter
 
 
+def started_fields(cfg: config.Config) -> dict[str, object]:
+    """Return what the `service_started` event records of the settings that widen who may act.
+
+    A setting is read when the service starts, so each start records the one in force: turning
+    `spotify.playlist_changes_by_others` on or off shows in the next start's event.
+    """
+    if cfg.spotify.playlist_changes and cfg.spotify.playlist_changes_by_others:
+        return {"playlist_changes_by_others": True}
+    return {}
+
+
 def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice) -> None:
     """Prepare the new voice, save its setting, then start using it for speech.
 
@@ -619,7 +630,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         local=cfg.strata.mode == "local",
     )
     speech_model.start()
-    jarvis.audit.record("service_started")
+    jarvis.audit.record("service_started", **started_fields(cfg))
 
     def ready() -> None:
         start.phase("listening")

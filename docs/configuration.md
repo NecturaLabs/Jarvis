@@ -792,7 +792,8 @@ too. `memory_tokens` is still held to what the context leaves, as in `[chat]`.
 | `queue_max` | `20` | 1 to 100 | Most songs one queue request may add. |
 | `search_pages` | `8` | 1 to 20 | Search result pages read while looking for a match. |
 | `library_refresh_s` | `21600` | 60 or more | How often the playlist and liked-songs cache is refreshed in the background. |
-| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. |
+| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. On, only the owner's own request changes a playlist (from the microphone or a text front end), unless `playlist_changes_by_others` is on too. |
+| `playlist_changes_by_others` | `false` | `true`, `false` | With `playlist_changes` on, let a request that is not the owner's own change a playlist too: one heard in PC audio, with or without the PC-audio grant, a scheduled one, or one begun by the note that a question went unanswered. Off, such a request is refused in code before Spotify is asked anything. It is its own switch: `jarvis pc-audio --authority` neither turns it on nor follows it. While it is on, each start of the voice service records it in the audit log (`service_started`, `playlist_changes_by_others`). |
 
 The login (`jarvis spotify-login`) asks Spotify for: reading and controlling playback, reading what plays and
 what played recently, reading and changing your library (Liked Songs), reading your playlists, and reading your
