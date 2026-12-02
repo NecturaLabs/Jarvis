@@ -31,6 +31,7 @@ from jarvis.cli.common import (
     WAKE_DIR,
     azure_files,
     load_config,
+    pinned_bytes,
     probe_strata,
     speech_model_file,
     strata_client,
@@ -773,7 +774,7 @@ def finish_update() -> int:
             services.write_strata_unit(cfg, services.key_file(cfg))
         case _:
             served, _profile = write_mode_profiles(cfg)
-            services.write_units(served, paths.strata_key_file())
+            services.write_units(served, paths.strata_key_file(), pinned_bytes(cfg.audio))
     checks, _notes = essential_checks(cfg)
     return int(bool(print_checks([check for check in checks if not check[0]])))
 

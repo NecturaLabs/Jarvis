@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis import config, modes, paths, services
-from jarvis.cli.common import load_config, terminal_confirm
+from jarvis.cli.common import load_config, pinned_bytes, terminal_confirm
 from jarvis.cli.shared import setup_persona
 from jarvis.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis.model import NOT_PRIVATE, tls_context
@@ -183,7 +183,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     try:
         with modes.locked():  # not in the middle of a switch of modes, which writes them too
             served, profile = write_mode_profiles(updated)
-            units = services.write_units(served, strata_key_file())
+            units = services.write_units(served, strata_key_file(), pinned_bytes(updated.audio))
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2

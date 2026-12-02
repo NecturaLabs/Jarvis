@@ -946,8 +946,17 @@ WantedBy={target}
 """
 
 
-def jarvis_unit(*, remote: bool = False) -> str:
-    """Return the `jarvis.service` unit text (the voice loop)."""
+VOICE_MEMORY_GIB = 4  # the voice service's own memory cap, without a pinned speech model
+
+
+def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
+    """Return the `jarvis.service` unit text (the voice loop).
+
+    With `pinned` bytes of speech model held in memory (`audio.transcribe_pin`), the unit may
+    lock memory, and its cap grows by the model's size: locked pages count against it.
+    """
+    gib = VOICE_MEMORY_GIB + (-(-pinned // (1 << 30)) if pinned > 0 else 0)
+    lock = "LimitMEMLOCK=infinity\n" if pinned > 0 else ""
     exe = exec_program(str(Path(sys.executable).parent / "jarvis"), "jarvis executable")
     dependency = "\n" if remote else f" {STRATA_UNIT}\nWants={STRATA_UNIT}\n"
     return f"""[Unit]
@@ -962,8 +971,8 @@ RestartPreventExitStatus={_SETUP_ERROR}
 RestartSec=5
 RestartSteps=5
 RestartMaxDelaySec=120
-MemoryMax=4G
-CPUWeight={_CPU_WEIGHT}
+MemoryMax={gib}G
+{lock}CPUWeight={_CPU_WEIGHT}
 TimeoutStopSec=15
 {_HARDENING}{_HARDENING_VOICE}
 [Install]
@@ -990,13 +999,16 @@ def write_voice_unit() -> Path:
     return path
 
 
-def write_units(config: Config, key_file: Path) -> list[Path]:
-    """Write both unit files and return their paths.
+def write_units(config: Config, key_file: Path, pinned: int = 0) -> list[Path]:
+    """Write both unit files and return their paths; `pinned` as `jarvis_unit` takes it.
 
     Both texts are rendered, and so checked, before the first file is written: a ConfigError leaves
     the existing units untouched.
     """
-    texts = ((STRATA_UNIT, strata_unit(config, key_file)), (JARVIS_UNIT, jarvis_unit()))
+    texts = (
+        (STRATA_UNIT, strata_unit(config, key_file)),
+        (JARVIS_UNIT, jarvis_unit(pinned=pinned)),
+    )
     directory = unit_dir()
     written: list[Path] = []
     for name, text in texts:

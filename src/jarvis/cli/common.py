@@ -84,6 +84,15 @@ def terminal_confirm(question: str) -> bool | Declined:
     return answer.strip().casefold() == "y" or is_yes(answer)
 
 
+def pinned_bytes(audio: config.AudioConfig) -> int:
+    """Return how much speech model `audio.transcribe_pin` holds in memory: 0 when none."""
+    path = speech_model_file(audio) if audio.transcribe_pin else None
+    try:
+        return path.stat().st_size if path is not None else 0
+    except OSError:
+        return 0
+
+
 def speech_model_file(audio: config.AudioConfig) -> Path | None:
     """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell.
 

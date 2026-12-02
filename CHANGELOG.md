@@ -865,6 +865,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- With `audio.transcribe_pin` on, `jarvis setup` writes the voice service with the locked-memory limit the pin
+  needs and room for the speech model in its memory cap, so the pin takes effect instead of only logging a warning.
 - A shell command that runs Jarvis's own command (`pc_shell`, `run_command`) is serious unless it only reports
   (`jarvis status`, `jarvis doctor`, `--version`, `--help`): `jarvis memory`, `jarvis forget`, `jarvis ask`
   and the settings are asked about whatever the consent setting and refused for a request heard in PC audio
