@@ -12,7 +12,8 @@ from pydantic import ValidationError
 from strata_fixture import engine_run_config, inkling_run_config, install_engine
 
 from jarvis import paths, services
-from jarvis.config import Config, ConfigError, StrataConfig
+from jarvis.cli.common import pinned_bytes
+from jarvis.config import AudioConfig, Config, ConfigError, StrataConfig
 
 
 @pytest.fixture
@@ -1074,3 +1075,29 @@ def test_a_model_log_that_is_a_link_does_not_stop_setup(
     assert path.is_file()
     assert "could not be made private" in caplog.text
     assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o644
+
+
+def test_the_voice_unit_may_hold_the_pinned_speech_model_in_memory() -> None:
+    gib = 1 << 30
+    lines = _lines(services.jarvis_unit(pinned=2 * gib + 1))
+
+    assert "LimitMEMLOCK=infinity" in lines  # mlock needs the limit; 8 MiB by default
+    assert "MemoryMax=7G" in lines  # the usual 4G, and room for the model's 2.0 GiB, rounded up
+
+
+def test_the_voice_unit_locks_nothing_when_no_model_is_pinned() -> None:
+    lines = _lines(services.jarvis_unit())
+
+    assert "MemoryMax=4G" in lines
+    assert not [line for line in lines if line.startswith("LimitMEMLOCK")]
+
+
+def test_the_pinned_size_is_the_speech_models_when_the_pin_is_on(tmp_path: Path) -> None:
+    model = tmp_path / "speech.gguf"
+    model.write_bytes(b"x" * 1000)
+    audio = AudioConfig(transcribe_engine="gguf", transcribe_model=str(model))
+
+    assert pinned_bytes(audio) == 0
+    assert pinned_bytes(audio.model_copy(update={"transcribe_pin": True})) == 1000
+    gone = audio.model_copy(update={"transcribe_pin": True, "transcribe_model": str(model) + "x"})
+    assert pinned_bytes(gone) == 0
