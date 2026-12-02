@@ -761,6 +761,20 @@ class WebOps:
         self._remember(self._found.urls, url)
         return url
 
+    def _thread_known(self, post_id: str) -> bool:
+        """Return whether a search returned the Reddit thread `post_id`, as a thread or an address.
+
+        A Reddit address is read from the archive by its post id alone, never fetched, so the
+        id decides and the rest of the address, which the model may have built, does not.
+        """
+        with self._found.lock:
+            if post_id in self._found.posts:
+                return True
+            return any(
+                (thread := _reddit_thread(seen)) is not None and thread[0] == post_id
+                for seen in self._found.urls
+            )
+
     def _remembered(self, url: str) -> str | None:
         """Return the remembered address that is `url`, written as it was remembered, or None."""
         with self._found.lock:
@@ -795,14 +809,18 @@ class WebOps:
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a page a recent search returned, or one the owner wrote, and give its main text.
 
-        Which addresses may be read is `admit`'s rule.
+        Which addresses may be read is `admit`'s rule, except that a Reddit thread whose post id a
+        search returned is read from the archive whatever the rest of its address says.
 
         Raises:
             OperationError: the address came from no search and not from the owner, or the
                 page could not be read.
         """
-        url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
+        url = self._named(args, "url", self._found.listed, "web_search")
         thread = _reddit_thread(url)
+        if thread is None or not self._thread_known(thread[0]):
+            url = self.admit(url)
+            thread = _reddit_thread(url)
         if thread is not None:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
             self._remember(self._found.posts, thread[0])

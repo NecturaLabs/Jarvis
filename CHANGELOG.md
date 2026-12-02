@@ -1349,6 +1349,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
+  is read when a search returned its post id: the thread comes from the archive by that id and nothing is
+  requested from the address. A post id no search returned is still refused (#88).
 - An address the model writes a little differently from the one a search printed (capitals in the host, the
   default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
   address is the one requested; any other change is still refused. A refusal lists up to three addresses

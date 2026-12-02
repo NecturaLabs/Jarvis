@@ -1066,6 +1066,53 @@ def test_a_reddit_thread_in_web_results_is_read_from_the_archive() -> None:
     assert "www.reddit.com" not in net.hosts()
 
 
+@pytest.mark.parametrize(
+    "built",
+    [
+        "https://www.reddit.com/r/Coffee/comments/abc123/another_slug/",
+        "https://old.reddit.com/r/espresso/comments/abc123",
+        "https://www.reddit.com/r/Coffee/comments/abc123/kettle_scale/?context=3",
+    ],
+)
+def test_a_reddit_address_built_from_a_post_id_a_web_search_returned_is_read(built: str) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", url=built)
+
+    assert "- (score 9) Citric acid, every month." in result.text
+    assert not {"www.reddit.com", "old.reddit.com", "reddit.com"} & set(net.hosts())
+
+
+def test_a_reddit_address_built_from_a_post_id_a_reddit_search_returned_is_read() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "reddit_search", query="kettle")
+
+    result = _run(ops, "web_read", url="https://www.reddit.com/r/tea/comments/def456/made_up/")
+
+    assert "Tea kettles" in result.text
+    assert "www.reddit.com" not in net.hosts()
+
+
+@pytest.mark.parametrize(
+    "built",
+    [
+        "https://www.reddit.com/r/Coffee/comments/zzz999/guessed/",
+        "https://reddit.com.evil.example/r/Coffee/comments/abc123/",
+    ],
+)
+def test_a_reddit_address_with_a_post_id_no_search_returned_is_never_fetched(built: str) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="Search for"):
+        _run(ops, "web_read", url=built)
+    assert net.hosts() == ["127.0.0.1"]
+
+
 def test_the_page_text_is_capped_for_the_model() -> None:
     ops = _ops(Net(), Config(research=ResearchConfig(page_chars=500)))
     _run(ops, "web_search", query="kettle")
