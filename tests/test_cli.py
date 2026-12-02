@@ -50,6 +50,7 @@ from jarvis.audit import AuditLog
 from jarvis.chat.app import ChatApp
 from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
+from jarvis.cli import data as cli_data
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import frontends as cli_frontends
@@ -102,7 +103,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     def systemctl(*_args: str) -> int:
         return 0
 
-    monkeypatch.setattr(cli_entry, "unit_state", inactive)
+    monkeypatch.setattr(cli_data, "unit_state", inactive)
     monkeypatch.setattr(cli_status, "unit_state", inactive)
     monkeypatch.setattr(cli_lifecycle, "unit_state", inactive)
     monkeypatch.setattr(cli_units, "unit_state", inactive)
@@ -665,7 +666,7 @@ def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_wher
     assert "another device" in recommended[0]
     assert "https://github.com/pingdotgg/t3code" in recommended[0]
 
-    (cli_entry.Path.home() / ".t3").mkdir()
+    (Path.home() / ".t3").mkdir()
 
     def which(_name: str) -> str:
         return "/opt/bin/jarvis"
@@ -779,9 +780,7 @@ def test_doctor_does_not_call_t3_code_missing_when_its_data_is_here_and_pushing_
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _t3_absent(monkeypatch)
-    (
-        cli_entry.Path.home() / ".t3"
-    ).mkdir()  # T3 Code's data is here, its program is not on the path
+    (Path.home() / ".t3").mkdir()  # T3 Code's data is here, its program is not on the path
 
     cli.main(["doctor"])
 
@@ -3175,7 +3174,7 @@ def test_a_consent_change_the_service_cannot_take_live_restarts_it(
     with _service(service):
         assert main(["consent", "bypass"]) == 0
 
-    assert ("restart", cli_entry.JARVIS_UNIT) in calls
+    assert ("restart", services.JARVIS_UNIT) in calls
     assert config.load().boundaries.bypass_consent is True
 
 
@@ -3191,7 +3190,7 @@ def test_a_consent_change_the_service_does_not_answer_restarts_it(
 
     assert main(["consent", "bypass"]) == 0
 
-    assert ("restart", cli_entry.JARVIS_UNIT) in calls
+    assert ("restart", services.JARVIS_UNIT) in calls
 
 
 def test_a_consent_change_with_no_service_running_does_nothing_more(
@@ -3213,7 +3212,7 @@ def test_a_consent_change_while_the_service_is_still_starting_restarts_it(
 
     assert main(["consent", "ask"]) == 0
 
-    assert ("restart", cli_entry.JARVIS_UNIT) in calls
+    assert ("restart", services.JARVIS_UNIT) in calls
 
 
 def test_the_running_service_takes_the_saved_consent_mode_when_asked(
@@ -5012,7 +5011,7 @@ def _stopped(monkeypatch: pytest.MonkeyPatch, state: str = "inactive") -> None:
     def unit_state(_unit: str) -> str:
         return state
 
-    monkeypatch.setattr(cli_entry, "unit_state", unit_state)
+    monkeypatch.setattr(cli_data, "unit_state", unit_state)
 
 
 def _keep_something() -> tuple[Path, Path]:
@@ -5100,9 +5099,9 @@ def test_forget_is_refused_while_the_model_server_runs(
     conversation, _ = _keep_something()
 
     def unit_state(unit: str) -> str:
-        return "active" if unit == cli_entry.STRATA_UNIT else "inactive"
+        return "active" if unit == services.STRATA_UNIT else "inactive"
 
-    monkeypatch.setattr(cli_entry, "unit_state", unit_state)
+    monkeypatch.setattr(cli_data, "unit_state", unit_state)
     asked = _typed(monkeypatch, "forget everything")
 
     assert main(["forget", "--everything"]) == 2

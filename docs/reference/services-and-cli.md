@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/entry.py`
 
-**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`); `jarvis archive` and `forget`.
+**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
 
 **Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
 
@@ -87,6 +87,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** `jarvis speech-test`: the microphone, VAD and Voxtype it passes to `speechtest.py`.
 
 **Must not.** Score or compare; `speechtest.py` does.
+
+### `cli/data.py`
+
+**Owns.** `jarvis archive` and `jarvis forget`.
+
+**Must not.** Delete while the voice service or a chat runs.
 
 ### `cliout.py`
 

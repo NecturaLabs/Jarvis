@@ -7,6 +7,8 @@ from jarvis.cli.common import WAKE_DIR as WAKE_DIR
 from jarvis.cli.common import WAKE_SUFFIX as WAKE_SUFFIX
 from jarvis.cli.common import setup_logging as setup_logging
 from jarvis.cli.common import wake_files as wake_files
+from jarvis.cli.data import cmd_archive as cmd_archive
+from jarvis.cli.data import cmd_forget as cmd_forget
 from jarvis.cli.doctor import AZURE_CHECK_S as AZURE_CHECK_S
 from jarvis.cli.doctor import FETCH_MODELS as FETCH_MODELS
 from jarvis.cli.doctor import RENEW_WARNING_DAYS as RENEW_WARNING_DAYS
@@ -24,8 +26,6 @@ from jarvis.cli.entry import AGENT_FLAGS as AGENT_FLAGS
 from jarvis.cli.entry import COMMANDS as COMMANDS
 from jarvis.cli.entry import INTERACTIVE as INTERACTIVE
 from jarvis.cli.entry import answer_agent as answer_agent
-from jarvis.cli.entry import cmd_archive as cmd_archive
-from jarvis.cli.entry import cmd_forget as cmd_forget
 from jarvis.cli.entry import main as main
 from jarvis.cli.frontends import APPLIES_WHEN_IDLE as APPLIES_WHEN_IDLE
 from jarvis.cli.frontends import chat_archive_dir as chat_archive_dir
