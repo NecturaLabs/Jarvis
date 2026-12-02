@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Change what a reply means, or call anything outside the text it is given.
 
+### `voice/constants.py`
+
+**Owns.** The voice loop's `State`, its timings (`FRAME_S`, the least speech in a request, the pre-roll, the wake dedupe window, the resume, barge-in, early-transcript and PC-audio waits, the screen-check pauses and the working-line gaps), the lines it says on its own (the greetings, the model-waking line, the internal-error apology) and `time_asleep`, how long the PC has been suspended.
+
+**Must not.** Hold behaviour beyond `time_asleep`, or import anything of the loop.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
