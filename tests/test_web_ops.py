@@ -1809,3 +1809,39 @@ def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
     week = web_ops._weather_result(forecast, "week", "Berlin")  # pyright: ignore[reportPrivateUsage]
 
     assert "little rain" not in week.text
+
+
+def test_open_url_is_wired_to_the_addresses_a_read_would_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = _wired(monkeypatch, Net())
+    op = registry.get("open_url")
+    assert op is not None
+    assert op.prepare is not None
+
+    with (
+        request_scope(foreign=False, words="open the kettle page"),
+        pytest.raises(OperationError, match="Search for"),
+    ):
+        op.prepare(validate_args(op, {"url": "https://kettles.example/descale"}))
+
+    _web_run(registry, "web_search", query="kettle")
+    with request_scope(foreign=False):
+        bound = op.prepare(validate_args(op, {"result": 2}))
+        written = op.prepare(validate_args(op, {"url": SEARCH["results"][0]["url"]}))
+    assert bound == {"url": SEARCH["results"][1]["url"]}
+    assert written == {"url": SEARCH["results"][0]["url"]}
+
+
+def test_an_address_the_owner_wrote_can_be_opened_in_their_browser() -> None:
+    ops = _ops(Net())
+
+    with request_scope(foreign=False, words="open https://kettles.example/descale in my browser"):
+        assert ops.address({"url": "https://kettles.example/descale"}) == (
+            "https://kettles.example/descale"
+        )
+    with (
+        request_scope(foreign=False, words="open kettles.example/descale"),
+        pytest.raises(OperationError, match="Search for"),
+    ):
+        ops.address({"url": "https://kettles.example/other"})
