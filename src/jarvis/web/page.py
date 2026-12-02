@@ -58,7 +58,19 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 class PageError(Exception):
-    """The page could not be read; the message says why in plain words."""
+    """The page could not be read; the message says why in plain words.
+
+    `status` is the HTTP status the site answered with, or 0 when it gave none.
+    """
+
+    def __init__(self, message: str, *, status: int = 0) -> None:
+        """Keep the message and the status the site answered with."""
+        super().__init__(message)
+        self.status = status
+
+
+class NoTextError(PageError):
+    """The page was read but holds no text to give: it is built by scripts, or is a video."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,9 +466,10 @@ class PageReader:
     def read(self, url: str) -> Page:
         """Return the page at `url`, following at most `MAX_REDIRECTS` redirects.
 
+        A `PageError` says the address or a redirect is refused, the page failed, or is not text.
+
         Raises:
-            PageError: the address or a redirect is refused, the page failed, is not text, or
-                has no readable text.
+            NoTextError: the page has no readable text (a `PageError`).
         """
         body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False)
         text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
@@ -465,7 +478,7 @@ class PageReader:
         title, main, image = _extract(text, body.url)
         if not main.strip():
             msg = "the page has no readable text"
-            raise PageError(msg)
+            raise NoTextError(msg)
         return Page(body.url, title, main, image)
 
     def picture(self, url: str) -> bytes:
@@ -507,7 +520,7 @@ class PageReader:
                 continue
             if status != HTTPStatus.OK:
                 msg = f"the page answered {status}"
-                raise PageError(msg)
+                raise PageError(msg, status=status)
             return _Body(current, body.data, body.kind, body.encoding)
         msg = "the page redirected too many times"
         raise PageError(msg)

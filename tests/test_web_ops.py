@@ -171,6 +171,8 @@ class Net:
         self.picture: bytes = _png()
         self.page: bytes = PAGE
         self.results: object = SEARCH  # what SearXNG answers a web search with
+        self.statuses: dict[str, int] = {}  # page hosts that answer with an error status
+        self.bodies: dict[str, bytes] = {}  # page hosts that answer with a page of their own
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
         # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
@@ -201,8 +203,16 @@ class Net:
             return httpx.Response(200, json=FORECAST)
         if (archived := self._archive(request)) is not None:
             return archived
+        if host in self.statuses:
+            return httpx.Response(
+                self.statuses[host],
+                stream=httpx.ByteStream(b"refused"),
+                headers={"content-type": "text/html"},
+            )
         return httpx.Response(
-            200, stream=httpx.ByteStream(self.page), headers={"content-type": "text/html"}
+            200,
+            stream=httpx.ByteStream(self.bodies.get(host, self.page)),
+            headers={"content-type": "text/html"},
         )
 
     def _archive(self, request: httpx.Request) -> httpx.Response | None:
@@ -1111,6 +1121,155 @@ def test_a_reddit_address_with_a_post_id_no_search_returned_is_never_fetched(bui
     with pytest.raises(OperationError, match="Search for"):
         _run(ops, "web_read", url=built)
     assert net.hosts() == ["127.0.0.1"]
+
+
+SCRIPT_PAGE = b"<html><head><title>App</title></head><body><script>render()</script></body></html>"
+
+
+def _snippets(*hosts: str) -> dict[str, list[dict[str, str]]]:
+    """Return a search answer with a page on each of `hosts`, its snippet saying which."""
+    return {
+        "results": [
+            {
+                "url": f"https://{host}/page",
+                "title": f"Title of {host}",
+                "content": f"Snippet of {host}.",
+            }
+            for host in hosts
+        ]
+    }
+
+
+def _unreadable(ops: WebOps, **args: object) -> OperationError:
+    with pytest.raises(OperationError) as failed:
+        _run(ops, "web_read", **args)
+    return failed.value
+
+
+def test_a_site_that_blocks_reading_says_not_to_retry_and_offers_the_rest_of_the_search() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "b.example", "c.example", "d.example", "e.example")
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+
+    assert "the page answered 403" in str(failed)
+    assert wording.NO_RETRY in failed.note
+    assert "Snippet of blocked.example." in str(failed)  # what the search said of the page itself
+    assert re.findall(r"^(\d+)\. Title of", str(failed), re.MULTILINE) == ["2", "3", "4"]
+    assert "Snippet of c.example." in str(failed)
+    assert "e.example" not in str(failed)  # three at most
+    assert failed.origin is Origin.WEB  # titles and snippets are outside text
+
+
+def test_a_failed_page_offers_only_results_not_yet_read_or_failed() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "b.example", "c.example", "d.example", "e.example")
+    net.statuses["blocked.example"] = 403
+    net.bodies["c.example"] = SCRIPT_PAGE
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _run(ops, "web_read", result=2)  # read already: not offered again
+
+    first = _unreadable(ops, result=1)
+    second = _unreadable(ops, result=3)  # no text: not offered again either
+
+    assert re.findall(r"^(\d+)\. Title of", str(first), re.MULTILINE) == ["3", "4", "5"]
+    assert re.findall(r"^(\d+)\. Title of", str(second), re.MULTILINE) == ["4", "5"]
+
+
+def test_only_results_of_the_same_search_are_offered() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "b.example")
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="first")
+    net.results = _snippets("other.example", "more.example")
+    _run(ops, "web_search", query="second")
+
+    failed = _unreadable(ops, result=1)
+
+    assert re.findall(r"^(\d+)\. Title of", str(failed), re.MULTILINE) == ["2"]
+
+
+def test_a_page_with_no_text_says_not_to_retry_and_offers_the_rest_of_the_search() -> None:
+    net = Net()
+    net.results = _snippets("app.example", "b.example", "c.example")
+    net.bodies["app.example"] = SCRIPT_PAGE
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+
+    assert "no readable text" in str(failed)
+    assert wording.NO_RETRY in failed.note
+    assert "Snippet of app.example." in str(failed)
+    assert re.findall(r"^(\d+)\. Title of", str(failed), re.MULTILINE) == ["2", "3"]
+
+
+def test_a_blocked_site_is_not_asked_again_for_the_conversation() -> None:
+    net = Net()
+    net.results = _listing(
+        "https://blocked.example/a", "https://blocked.example/b", "https://ok.example/c"
+    )
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=1)
+    asked = net.hosts().count("blocked.example")
+
+    again = _unreadable(ops, result=2)
+
+    assert net.hosts().count("blocked.example") == asked  # nothing was sent
+    assert "blocked.example" in str(again)
+    assert wording.NO_RETRY in again.note
+    assert "citric acid" in _run(ops, "web_read", result=3).text  # other sites are unaffected
+    ops.reset()
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=4)
+    assert net.hosts().count("blocked.example") == asked + 1  # a new conversation tries again
+
+
+def test_a_page_with_no_text_does_not_block_its_site() -> None:
+    net = Net()
+    net.results = _listing("https://app.example/a", "https://app.example/b")
+    net.bodies["app.example"] = SCRIPT_PAGE
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=1)
+
+    _unreadable(ops, result=2)
+
+    assert net.hosts().count("app.example") == 2
+
+
+def test_another_failure_keeps_its_plain_message() -> None:
+    net = Net()
+    net.results = _snippets("gone.example", "b.example")
+    net.statuses["gone.example"] = 404
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+
+    assert str(failed) == "the page could not be read: the page answered 404"
+    assert failed.origin is Origin.TOOL_STATUS
+    assert not failed.note
+
+
+def test_a_failed_page_with_nothing_else_to_offer_still_says_not_to_retry() -> None:
+    net = Net()
+    net.results = _listing("https://blocked.example/a")
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+
+    assert wording.NO_RETRY in str(failed) + failed.note
+    assert failed.origin is Origin.TOOL_STATUS
 
 
 def test_the_page_text_is_capped_for_the_model() -> None:
