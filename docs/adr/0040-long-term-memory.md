@@ -106,8 +106,10 @@ What changes:
 - **Hygiene, in the store.** A text that looks like a key, a token, a password inside an address, a long code or
   a card number is refused. The same fact is not kept twice. A fact close to a kept one is shown and not added,
   so the model corrects the old one or keeps both on purpose. A forgotten or corrected memory's words are wiped
-  from the file, in the table and the index. The owner lists, searches and forgets with `jarvis memory`, which
-  also lists what was not used for a while; `jarvis forget --everything` deletes the file.
+  from the file, in the table and the index. The owner lists, searches, corrects and forgets with
+  `jarvis memory` at the terminal (`src/jarvis/longterm/cli.py`), which also lists what was not used for a
+  while; `jarvis forget --everything` deletes the file. Nothing is dropped for being old: a full memory
+  refuses the next fact and names that listing.
 
 What Jarvis will not do: write a memory the owner did not ask for; keep a memory from a request heard in PC audio;
 load a second model or run a service for memory; send a memory anywhere.
@@ -148,5 +150,5 @@ load a second model or run a service for memory; send a memory anywhere.
 - Issue #35: the earlier design this builds on; it differs in asking no question for a new fact's read-back, in
   not marking recalled memory private, and in adding `topics`.
 - `src/jarvis/longterm/`, `src/jarvis/agent.py` (`Agent._recall`), `src/jarvis/app.py`, `src/jarvis/privacy.py`,
-  `src/jarvis/cli.py` (`jarvis memory`), `tests/test_longterm_store.py`, `tests/test_longterm_ops.py`,
-  `tests/test_longterm_recall.py`
+  `tests/test_longterm_store.py`, `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`,
+  `tests/test_agent_recall.py`, `tests/test_longterm_cli.py`
