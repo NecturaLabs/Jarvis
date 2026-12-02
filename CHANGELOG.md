@@ -1444,6 +1444,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
+  correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
+  baseline needs a new run to record that.
 - A shell command that runs a Jarvis file outside a `bin` folder after a wrapper, `uv run` or `python`
   (`env tools/jarvis forget --everything`) is serious like any run of Jarvis's own command; `timeout 60 ruff
   check src/jarvis tests` and `ls src/jarvis` are not ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
