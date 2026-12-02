@@ -3019,7 +3019,7 @@ def test_a_picture_that_fails_to_load_unexpectedly_leaves_the_window_open(
     def broken(_data: bytes, _name: str) -> Picture:
         raise RuntimeError("decoder bug")
 
-    monkeypatch.setattr("jarvis.chat.app.prepare", broken)
+    monkeypatch.setattr("jarvis.chat.prompt.prepare", broken)
     app = _picture_app(FakeSession(), paste=_clipboard(Clip(image=_png(), mime="image/png")))
 
     async def test(pilot: Pilot[None]) -> None:

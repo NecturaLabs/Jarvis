@@ -58,6 +58,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run two requests at once.
 
+### `chat/prompt.py`
+
+**Owns.** `ChatPrompt`: what is typed before it is sent: pictures attached by Ctrl+V, a dropped file or `/image` (`[Image #N]` tags), pasted text, the command menu while a `/` command is typed, and the input history on ↑ and ↓.
+
+**Must not.** Read the clipboard without a key press.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
