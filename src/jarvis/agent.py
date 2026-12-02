@@ -1878,6 +1878,7 @@ class _Closed:
 
     reply: str
     kept: Turn | None  # the remembered turn; None for a request heard in PC audio
+    call: Turn | None = None  # the turn a request heard in PC audio left in the call's conversation
 
 
 class Agent:
@@ -2671,25 +2672,25 @@ class Agent:
             return "scheduled"
         return "voice" if self._spoken else self._shared.channel
 
-    def _remember_call(self, text: str, reply: str, turn: _Turn) -> None:
+    def _remember_call(self, text: str, reply: str, turn: _Turn) -> Turn:
         """Keep a request heard in PC audio and its reply in the call's own conversation.
 
         Only the words and what was done are kept, not the work, and the oldest turns go once
-        the call outgrows its budget: it is never summarized, saved or shared.
+        the call outgrows its budget: it is never summarized, saved or shared. Returns the turn.
         """
         outside = turn.outside or (REMEMBERED if self._call.holds_outside_text else "")
-        self._call.add(
-            Turn(
-                text,
-                reply,
-                "; ".join([*turn.earlier, *turn.actions]),
-                outside,
-                self._clock(),
-                private=turn.private and bool(outside),
-                looked=_newest(turn.looked, MAX_LOOKED),
-            )
+        kept = Turn(
+            text,
+            reply,
+            "; ".join([*turn.earlier, *turn.actions]),
+            outside,
+            self._clock(),
+            private=turn.private and bool(outside),
+            looked=_newest(turn.looked, MAX_LOOKED),
         )
+        self._call.add(kept)
         self._call.drop_to_fit()
+        return kept
 
     def _leave_hand_off(self, kept: Turn, turn: _Turn) -> None:
         """Drop the voice's turn that handed words to the chat, which keeps them as said aloud."""
@@ -3056,20 +3057,20 @@ class Agent:
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
         asked = "\n".join([asked, *steered, *noted])
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
-        kept = None
+        kept = call = None
         if not turn.foreign and (turn.answered or not turn.failed):
             kept = self._remember(
                 asked, said, turn, work
             )  # never an apology for a model that failed
             self._groups = turn.loaded
         elif turn.foreign and turn.answered:
-            self._remember_call(asked, said, turn)
+            call = self._remember_call(asked, said, turn)
             self._call_groups = turn.loaded
         flag = {"stopped": True} if turn.stopped else {}
         self._audit.record("reply", text=reply, seconds=seconds, **flag)
         if self._transcript is not None:
             self._transcript.reply(turn.session, reply, seconds=seconds, stopped=turn.stopped)
-        return _Closed(reply, kept)
+        return _Closed(reply, kept, call)
 
     def _settle(self, closed: _Closed, turn: _Turn, hooks: Hooks) -> str:
         """Wait for the reply to play, keep only what was heard of it, then share it.
@@ -3077,7 +3078,8 @@ class Agent:
         A reply a new request cut off is remembered as the sentences that began to play and a
         note that the owner stopped it there, without the work behind the rest, unless the
         conversation was condensed past it meanwhile; the audit's `reply_cut` says what was
-        heard. Return the reply as it stands.
+        heard. A call's conversation keeps only what was heard as well, so a question the cut
+        left unheard is not answered by the caller's next words. Return the reply as it stands.
         """
         reply, kept = closed.reply, closed.kept
         heard = hooks.heard_reply()
@@ -3092,6 +3094,8 @@ class Agent:
             if kept is not None and any(t is kept for t in self._memory.turns):
                 kept.reply, kept.work = said, []
                 self._save_memory()
+            if closed.call is not None and any(t is closed.call for t in self._call.turns):
+                closed.call.reply = said
         if kept is not None:
             self._leave_hand_off(kept, turn)
         if self._forget_next:
