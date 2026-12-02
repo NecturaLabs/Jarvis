@@ -1349,6 +1349,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- An address the model writes a little differently from the one a search printed (capitals in the host, the
+  default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
+  address is the one requested; any other change is still refused. A refusal lists up to three addresses
+  recent searches returned on the same site, so the model can pick one instead of searching again (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

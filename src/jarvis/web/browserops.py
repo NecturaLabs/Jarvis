@@ -165,13 +165,13 @@ class BrowserOps:
     def __init__(
         self,
         browser: Browser,
-        admit: Callable[[str], None],
+        admit: Callable[[str], str],
         *,
         page_chars: int,
         shown: PictureCache | None = None,
         preview: Callable[[str], tuple[Browser, str]] | None = None,
     ) -> None:
-        """Drive `browser`; `admit` raises OperationError for an address that may not be opened.
+        """Drive `browser`; `admit` returns the address to open, or raises OperationError.
 
         `page_chars` is the room for one result. With `shown`, where the chat keeps the pictures it
         shows, `browser_screenshot` is offered too. With `preview`, `browser_preview` is: it starts
@@ -256,7 +256,7 @@ class BrowserOps:
             except BrowserError as exc:
                 raise OperationError(f"the page could not be opened: {exc}") from exc
         if url:
-            self._admit(url)
+            url = self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
             address = self._browser.link(_ref(link)) if link else url

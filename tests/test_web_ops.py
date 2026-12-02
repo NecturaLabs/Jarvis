@@ -170,6 +170,7 @@ class Net:
         self.down: set[str] = set()
         self.picture: bytes = _png()
         self.page: bytes = PAGE
+        self.results: object = SEARCH  # what SearXNG answers a web search with
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
         # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
@@ -189,7 +190,7 @@ class Net:
                 return httpx.Response(
                     200, json={"results": [], "unresponsive_engines": self.engines}
                 )
-            return httpx.Response(200, json=IMAGES if images else SEARCH)
+            return httpx.Response(200, json=IMAGES if images else self.results)
         if host == "img.example":
             return httpx.Response(
                 200, stream=httpx.ByteStream(self.picture), headers={"content-type": "image/png"}
@@ -908,6 +909,101 @@ def test_an_address_no_search_returned_is_never_fetched() -> None:
     with pytest.raises(OperationError, match="Search for"):
         _run(ops, "web_read", url="https://kettles.example/descale?owner=said-this")
     assert net.hosts() == ["127.0.0.1"]
+
+
+def _listing(*urls: str) -> dict[str, list[dict[str, str]]]:
+    """Return a search answer listing `urls`, each under its own title."""
+    return {
+        "results": [
+            {"url": url, "title": f"Result {n}", "content": ""} for n, url in enumerate(urls, 1)
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "HTTPS://Kettles.Example/descale",
+        "https://kettles.example:443/descale",
+        "https://kettles.example/descale#vinegar",
+        "https://kettles.example/descale/",
+        "https://kettles.example/%64escale",
+    ],
+)
+def test_an_address_written_another_way_reads_the_one_the_search_returned(asked: str) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    result = _run(ops, "web_read", url=asked)
+
+    assert "citric acid" in result.text
+    fetched = net.seen[-1].url
+    assert (fetched.scheme, fetched.host, fetched.path, fetched.query) == (
+        "https",
+        "kettles.example",
+        "/descale",
+        b"",
+    )
+    assert not net.seen[-1].url.fragment
+    assert net.seen[-1].url.port is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "http://kettles.example/descale",
+        "https://kettles.example:8443/descale",
+        "https://kettles.example/descale?leak=1",
+        "https://kettles.example/descale/more",
+        "https://www.kettles.example/descale",
+        "https://kettles.example.evil.example/descale",
+        "https://user:pass@kettles.example/descale",
+    ],
+)
+def test_an_address_that_differs_in_more_than_its_spelling_is_still_refused(asked: str) -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError, match="Search for"):
+        _run(ops, "web_read", url=asked)
+    assert net.hosts() == ["127.0.0.1"]
+
+
+def test_a_refused_address_lists_up_to_three_the_searches_returned_on_the_same_host() -> None:
+    net = Net()
+    net.results = _listing(
+        "https://wiki.example/a",
+        "https://other.example/x",
+        "https://wiki.example/b",
+        "https://wiki.example/c",
+        "https://wiki.example/d",
+    )
+    ops = _ops(net)
+    _run(ops, "web_search", query="wiki")
+
+    with pytest.raises(OperationError) as refused:
+        _run(ops, "web_read", url="https://wiki.example/category/guessed")
+
+    text = f"{refused.value} {refused.value.note}"
+    assert "Search for" in text
+    assert re.findall(r"https://wiki\.example/(\w+)", text) == ["b", "c", "d"]  # the newest three
+    assert "other.example" not in text
+    assert refused.value.origin is Origin.WEB  # addresses a search returned are outside text
+    assert net.hosts() == ["127.0.0.1"]
+
+
+def test_a_refusal_for_a_host_no_search_returned_lists_nothing() -> None:
+    net = Net()
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    with pytest.raises(OperationError) as refused:
+        _run(ops, "web_read", url="https://unknown.example/page")
+
+    assert refused.value.origin is Origin.TOOL_STATUS
+    assert "kettles.example" not in str(refused.value)
 
 
 @pytest.mark.parametrize(

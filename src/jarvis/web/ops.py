@@ -16,6 +16,7 @@ When the conversation is forgotten (`reset`), so is what its searches returned.
 """
 
 import re
+import string
 import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
@@ -202,6 +203,55 @@ def _reddit_thread(url: str) -> tuple[str, str] | None:
         return None
     match = _REDDIT_POST.match(parts.path)
     return None if match is None else (match["id"], match["sub"])
+
+
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+MAX_SAME_HOST = 3
+
+
+def _spelled(text: str) -> str:
+    """Return percent-escapes in `text` in capitals, and those of plain characters undone."""
+
+    def one(found: re.Match[str]) -> str:
+        char = chr(int(found[1], 16))
+        return char if char in _UNRESERVED else found[0].upper()
+
+    return _ESCAPE.sub(one, text)
+
+
+def _canonical(url: str) -> str:
+    """Return `url` with the spellings that name one resource written one way.
+
+    Only what cannot change which page is asked for or carry anything to it: the scheme and
+    host in lower case, a default port left out, no fragment (never sent), a trailing slash
+    after a path left out, and percent-escapes in capitals with those of plain characters
+    undone. The query stays as it is, and an address with a user name or password stays whole,
+    so it only equals itself.
+    """
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return url
+    if not host or parts.username is not None or parts.password is not None:
+        return url
+    scheme = parts.scheme.lower()
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != _DEFAULT_PORTS.get(scheme):
+        netloc += f":{port}"
+    path = _spelled(parts.path).rstrip("/") or "/"
+    query = f"?{_spelled(parts.query)}" if parts.query else ""
+    return f"{scheme}://{netloc}{path}{query}"
+
+
+def _hostname(url: str) -> str:
+    """Return the host of an address in lower case, or "" when it has none."""
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
 
 
 def _and(parts: list[str], last: str = " and ") -> str:
@@ -687,10 +737,12 @@ class WebOps:
             )
         return Result(f"Results for {query!r}:\n" + "\n".join(lines), Origin.WEB)
 
-    def admit(self, url: str) -> None:
+    def admit(self, url: str) -> str:
         """Allow `url` to be opened when a recent search returned it or the owner wrote it.
 
-        An address the owner wrote counts only as written, in their own words of a request
+        Return the address to open: the one the search returned, when `url` is another spelling
+        of it (`_canonical`), so what is requested is always an address a search listed. An
+        address the owner wrote counts only as written, in their own words of a request
         (`Request.words`): never one in a paste, a page, a file or PC audio, where anyone could
         have put an address that carries data off in its query. Once written it is remembered
         like a search result, until the conversation is forgotten. `web_read` and the browser
@@ -699,16 +751,46 @@ class WebOps:
         Raises:
             OperationRefusedError: the address came from no search and not from the owner.
         """
-        if self._knows(self._found.urls, url):
-            return
+        known = self._remembered(url)
+        if known is not None:
+            return known
         if url not in _written(current_request()):
-            msg = (
-                "that address came from neither a search in this conversation nor the owner, so "
-                "it can't be opened. Search for the page first."
-            )
-            raise OperationRefusedError(msg)
+            message, fields = self._refusal(url)
+            raise OperationRefusedError(message, **fields)
         # Known from now on, like a search result, so a follow-up may read it again.
         self._remember(self._found.urls, url)
+        return url
+
+    def _remembered(self, url: str) -> str | None:
+        """Return the remembered address that is `url`, written as it was remembered, or None."""
+        with self._found.lock:
+            if url in self._found.urls:
+                return url
+            wanted = _canonical(url)
+            return next(
+                (seen for seen in reversed(self._found.urls) if _canonical(seen) == wanted), None
+            )
+
+    def _refusal(self, url: str) -> tuple[str, dict[str, Any]]:
+        """Return the message and `OperationError` fields refusing an address no search returned.
+
+        Up to `MAX_SAME_HOST` of the newest addresses remembered on the same site are listed:
+        the model built the address from what it knew of the site. They came from outside, so
+        the list is outside text and Jarvis's own words come beside it.
+        """
+        msg = (
+            "that address came from neither a search in this conversation nor the owner, so "
+            "it can't be opened. Search for the page first."
+        )
+        host = _hostname(url)
+        with self._found.lock:
+            same = [seen for seen in self._found.urls if host and _hostname(seen) == host]
+        if not same:
+            return msg, {}
+        listed = "\n".join(f"- {seen}" for seen in same[-MAX_SAME_HOST:])
+        note = "Read one of the addresses listed, exactly as written, or by its result number."
+        text = f"{msg}\nAddresses a search returned on {host}:\n{listed}"
+        return text, {"origin": Origin.WEB, "note": note}
 
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a page a recent search returned, or one the owner wrote, and give its main text.
@@ -719,8 +801,7 @@ class WebOps:
             OperationError: the address came from no search and not from the owner, or the
                 page could not be read.
         """
-        url = self._named(args, "url", self._found.listed, "web_search")
-        self.admit(url)
+        url = self.admit(self._named(args, "url", self._found.listed, "web_search"))
         thread = _reddit_thread(url)
         if thread is not None:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
