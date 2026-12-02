@@ -356,6 +356,9 @@ def test_a_uv_option_value_named_like_a_uv_command_does_not_hide_the_run(
         "uv --directory x ru$y sudo reboot",
         "uv --directory x r?n sudo reboot",
         "pipx $v sudo reboot",
+        "uv --directory run tool run --from pip rm -rf ~",
+        "uv --project run tool run --with pip rm -rf ~",
+        "uv --directory run tool --offline run --from pip rm -rf ~",
     ],
 )
 def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(

@@ -242,4 +242,5 @@ $FILES` and `uv run pytest -k mount` stay what `pytest` with those arguments is,
 (`uv --directory run run rm -rf ~`), so a later `run` is read too while it stands before the command the
 reading from the earlier one found. A word the shell changes (`$v`, `r?n`) before the first `run` of `uv` or
 `pipx`, or anywhere in a `uv` or `pipx` command without one, could be `run`, so the command is not read for
-certain and is serious: `uv pip install $PKG` is asked about.
+certain and is serious: `uv pip install $PKG`, `uv add $pkg` and `pipx install *.whl` are asked about,
+the price of not telling such a word from a hidden `run`.

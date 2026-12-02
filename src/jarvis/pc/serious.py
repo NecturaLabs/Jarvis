@@ -506,7 +506,10 @@ def _after_runs(rest: list[_Word]) -> str | None:
         why, start = _runner(rest[at + 1 :])
         if why:
             return why
-        reach = at + 1 + start
+        found = at + 1 + start
+        # `tool` found there is uv's own subcommand, whose `run` comes later: read on to it.
+        if found >= len(rest) or rest[found].text != "tool":
+            reach = found
     return ""
 
 
