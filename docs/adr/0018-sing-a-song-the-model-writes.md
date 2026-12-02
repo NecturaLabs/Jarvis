@@ -120,7 +120,7 @@ CPU singer instead of leaving the owner without a song.
 - [ADR 0005](0005-local-only.md): local and free
 - [ADR 0008](0008-speak-while-writing-and-barge-in.md): speech playback and barge-in
 - [ADR 0013](0013-free-speech-no-new-shortcuts.md): no hardcoded phrasings
-- `src/jarvis/sing/`, `src/jarvis/audio.py` (`Speaker.queue_sound`, `run_singer`), `tools/get_singer.py`,
+- `src/jarvis/sing/`, `src/jarvis/audio/` (`Speaker.queue_sound`, `run_singer`), `tools/get_singer.py`,
   `docs/models.md` (Singing), `docs/configuration.md` (`[sing]`)
 
 ## Amendment (2026-12-01): a long song goes in verses

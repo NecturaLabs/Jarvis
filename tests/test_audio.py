@@ -59,6 +59,7 @@ from jarvis.audio import (
     voxtype_command,
     voxtype_settings,
 )
+from jarvis.audio import speaker as audio_speaker
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -279,8 +280,8 @@ def test_named_pc_audio_never_records_jarvis_own_player(monkeypatch: pytest.Monk
 
     jarvis = _stream(1, "pw-play", "pw-play", pid=7)
     other = _stream(2, "pw-play", "pw-play", pid=50)
-    monkeypatch.setattr("jarvis.audio._ours", ours)
-    monkeypatch.setattr("jarvis.audio.pw_dump", lambda: [jarvis, other])
+    monkeypatch.setattr("jarvis.audio.speaker._ours", ours)
+    monkeypatch.setattr("jarvis.audio.speaker.pw_dump", lambda: [jarvis, other])
 
     assert app_stream_serials(["pw-play"]) == ["2"]
 
@@ -699,7 +700,7 @@ def test_a_full_buffer_survives_a_concurrent_drain() -> None:
 def test_stop_ends_a_capture_tool_that_ignores_the_polite_signal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(audio_module, "STOP_WAIT_S", 0.2)
+    monkeypatch.setattr(audio_speaker, "STOP_WAIT_S", 0.2)
     ignores_term = f"trap '' TERM; head -c {FRAME * 2} /dev/zero; while :; do sleep 0.05; done"
     mic = Microphone(command=["sh", "-c", ignores_term])
     mic.start()
@@ -1308,8 +1309,8 @@ def test_a_status_that_cannot_be_parsed_does_not_leave_the_command_running(
         msg = "parse failed"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(audio_module, "parse_voxtype_status", broken)
-    monkeypatch.setattr(audio_module, "VOXTYPE_STOP_S", 0.5)
+    monkeypatch.setattr(audio_speaker, "parse_voxtype_status", broken)
+    monkeypatch.setattr(audio_speaker, "VOXTYPE_STOP_S", 0.5)
     failures: list[BaseException | None] = []
 
     def record(args: threading.ExceptHookArgs) -> None:
@@ -1710,9 +1711,9 @@ def test_a_stop_between_the_two_halves_of_a_start_does_not_touch_the_new_capture
             if getattr(target, "__name__", "") == "_read":
                 mic.stop()
 
-    monkeypatch.setattr(audio_module.threading, "Thread", StopsWhileStarting)
+    monkeypatch.setattr(audio_speaker.threading, "Thread", StopsWhileStarting)
     mic.start()
-    monkeypatch.setattr(audio_module.threading, "Thread", real_thread)
+    monkeypatch.setattr(audio_speaker.threading, "Thread", real_thread)
     try:
         assert started_processes[-1].stdout is not None
         assert not started_processes[-1].stdout.closed
@@ -1779,7 +1780,7 @@ def _vad(monkeypatch: pytest.MonkeyPatch, probabilities: list[float]) -> tuple[V
     def load(*_args: object, **_kwargs: object) -> _SileroSession:
         return session
 
-    monkeypatch.setattr(audio_module.ort, "InferenceSession", load)
+    monkeypatch.setattr(audio_speaker.ort, "InferenceSession", load)
     return Vad(Path("/nonexistent/silero.onnx")), session
 
 
@@ -2068,8 +2069,8 @@ def test_a_file_out_of_memory_is_read_whole(
 ) -> None:
     model = tmp_path / "speech.gguf"
     model.write_bytes(b"x" * 100_000)
-    monkeypatch.setattr(audio_module.os, "preadv", _on_disk)
-    monkeypatch.setattr(audio_module, "_WARM_CHUNK", 30_000)
+    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_speaker, "_WARM_CHUNK", 30_000)
     read: list[int] = []
     readv = os.readv
 
@@ -2077,7 +2078,7 @@ def test_a_file_out_of_memory_is_read_whole(
         read.append(readv(fd, buffers))
         return read[-1]
 
-    monkeypatch.setattr(audio_module.os, "readv", counted)
+    monkeypatch.setattr(audio_speaker.os, "readv", counted)
     ticks = iter([10.0, 12.5])
 
     seconds = read_into_memory(model, lambda: next(ticks))
@@ -2101,8 +2102,8 @@ def test_a_file_already_in_memory_is_not_read_again(
     def unread(*_args: object) -> int:
         raise AssertionError
 
-    monkeypatch.setattr(audio_module.os, "preadv", in_memory)
-    monkeypatch.setattr(audio_module.os, "readv", unread)
+    monkeypatch.setattr(audio_speaker.os, "preadv", in_memory)
+    monkeypatch.setattr(audio_speaker.os, "readv", unread)
 
     assert read_into_memory(model) is None
     assert sampled[0] == 0
@@ -2132,7 +2133,7 @@ def test_a_file_partly_in_memory_is_read(tmp_path: Path, monkeypatch: pytest.Mon
             raise BlockingIOError
         return 1
 
-    monkeypatch.setattr(audio_module.os, "preadv", half)
+    monkeypatch.setattr(audio_speaker.os, "preadv", half)
 
     assert read_into_memory(model) is not None
 
@@ -2147,7 +2148,7 @@ def test_a_python_that_cannot_ask_without_waiting_reads_the_file(
     def unsupported(*_args: object) -> int:
         raise NotImplementedError
 
-    monkeypatch.setattr(audio_module.os, "preadv", unsupported)
+    monkeypatch.setattr(audio_speaker.os, "preadv", unsupported)
 
     assert read_into_memory(model) is not None
 
@@ -2155,12 +2156,12 @@ def test_a_python_that_cannot_ask_without_waiting_reads_the_file(
 def test_nothing_but_a_speech_model_sized_regular_file_is_read_ahead(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(audio_module.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
     empty = tmp_path / "empty.gguf"
     empty.touch()
     large = tmp_path / "large.gguf"
     large.write_bytes(b"x" * 2_000)
-    monkeypatch.setattr(audio_module, "MAX_WARM_BYTES", 1_999)
+    monkeypatch.setattr(audio_speaker, "MAX_WARM_BYTES", 1_999)
 
     assert read_into_memory(tmp_path / "missing.gguf") is None
     assert read_into_memory(tmp_path) is None
@@ -2193,12 +2194,12 @@ def test_a_read_that_fails_part_way_is_given_up(
 ) -> None:
     model = tmp_path / "speech.gguf"
     model.write_bytes(b"x" * 100)
-    monkeypatch.setattr(audio_module.os, "preadv", _on_disk)
+    monkeypatch.setattr(audio_speaker.os, "preadv", _on_disk)
 
     def failing(*_args: object) -> int:
         raise OSError(5, "Input/output error")
 
-    monkeypatch.setattr(audio_module.os, "readv", failing)
+    monkeypatch.setattr(audio_speaker.os, "readv", failing)
 
     assert read_into_memory(model) is None
 
@@ -2303,7 +2304,7 @@ def test_wpctl_runs_with_a_fixed_argument_list_and_returns_its_output(
         seen.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "Volume: 0.25\n", "")
 
-    monkeypatch.setattr(audio_module.subprocess, "run", run)
+    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
 
     assert audio_module.wpctl(["get-volume", "@DEFAULT_AUDIO_SINK@"]) == "Volume: 0.25\n"
     assert seen == [["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]]
@@ -2315,7 +2316,7 @@ def test_a_media_command_not_answered_in_time_says_it_may_have_run(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd, 5.0)
 
-    monkeypatch.setattr(audio_module.subprocess, "run", run)
+    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
 
     with pytest.raises(audio_module.ControlTimeoutError):
         audio_module.playerctl(["-p", "vlc", "next"])
@@ -2333,7 +2334,7 @@ def test_a_wpctl_that_fails_raises_an_audio_error(
             raise outcome
         return subprocess.CompletedProcess(cmd, 1, "", "no such node")
 
-    monkeypatch.setattr(audio_module.subprocess, "run", run)
+    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError, match="sound server"):
         audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
@@ -2345,7 +2346,7 @@ def test_a_control_program_refusal_keeps_its_own_words_out_of_the_error(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 1, "", "Failed to set volume: node 41 (secret)")
 
-    monkeypatch.setattr(audio_module.subprocess, "run", run)
+    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError) as caught:
         audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
@@ -2359,7 +2360,7 @@ def test_playerctl_finding_no_player_is_told_apart_without_its_other_words(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 1, "", "No players found\nextra words")
 
-    monkeypatch.setattr(audio_module.subprocess, "run", run)
+    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError) as caught:
         audio_module.playerctl(["-l"])
@@ -2549,7 +2550,7 @@ def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
         looked.append(1)
         return playing_app_streams(objects, apps)
 
-    monkeypatch.setattr(audio_module, "playing_app_streams", counted)
+    monkeypatch.setattr(audio_speaker, "playing_app_streams", counted)
     graph = GraphWatch(_graph_script([_stream(1, "Discord", "x", state="idle")]))
     graph.start()
     _until(lambda: graph.objects() is not None)
@@ -2683,7 +2684,7 @@ class _UnmappableLibc(_RefusingLibc):
     @override
     def mmap(self, *_args: object) -> int:
         self.calls.append("mmap")
-        return audio_module._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
+        return audio_speaker._MAP_FAILED or 0  # pyright: ignore[reportPrivateUsage] - the C library's own failure value
 
 
 def test_a_file_that_cannot_be_mapped_is_not_locked(tmp_path: Path) -> None:

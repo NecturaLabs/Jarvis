@@ -1160,7 +1160,7 @@ class WakeWord:
         self.forget_audio()
 
 
-AZURE_HELPER = Path(__file__).with_name("azure_wake_helper.py")
+AZURE_HELPER = Path(__file__).parent.with_name("azure_wake_helper.py")
 AZURE_READY_S = 30.0  # how long the helper may take to load and try its model
 AZURE_CLOSE_S = 1.0  # how long the helper may take to end once its input closes
 AZURE_HISTORY = 40  # frames kept (3.2 s), so the words right after the keyword are not lost
