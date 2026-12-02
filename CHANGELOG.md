@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The chat shows a working line for a spoken request (with the voice shown) from the moment its speech starts
+  being made out until the reply, saying what Jarvis is doing, instead of nothing until the reply appears.
 - Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
   and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
   memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the

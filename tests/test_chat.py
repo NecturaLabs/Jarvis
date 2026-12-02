@@ -37,6 +37,7 @@ from jarvis.chat import commands
 from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.clipboard import Clip, ClipboardError
+from jarvis.chat.feed import HEARD_QUIET_S, TRANSCRIBING_QUIET_S
 from jarvis.chat.history import InputHistory
 from jarvis.chat.project import Project, ProjectLine
 from jarvis.chat.settings import SettingsPanel
@@ -2841,6 +2842,97 @@ def test_a_spoken_request_answered_in_silence_shows_no_empty_reply() -> None:
         await _until(pilot, lambda: _has(app, "be quiet now") and not tail.entries)
         await pilot.pause(0.05)
         assert not [w for w in _transcript(app) if isinstance(w, Reply)]
+
+    _run(test, app)
+
+
+def test_a_spoken_request_shows_a_working_line_until_its_reply() -> None:
+    """The owner saw nothing for seconds while the voice's request ran: it shows it worked."""
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        spoken: dict[str, object] = {
+            "via": "voice",
+            "session": "voice-1",
+            "ts": "2026-11-21T10:00:00+00:00",
+        }
+        tail.entries.append({"event": "request", "text": "what's the weather", **spoken})
+        await _until(pilot, lambda: "Thinking" in _plain(working.content) and working.display)
+        assert "esc to interrupt" not in _plain(working.content)  # esc stops the chat's own only
+        tail.entries.append({"event": "tool_call", "op": "weather", **spoken})
+        await _until(pilot, lambda: "Checking the weather" in _plain(working.content))
+        tail.entries.append({"event": "reply", "text": "Sunny.", "seconds": 2.0, **spoken})
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_spoken_words_being_made_out_show_work_before_the_request_comes() -> None:
+    clock = Clock()
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True), clock=clock)
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        spoken = {"via": "voice", "ts": "2026-11-21T10:00:00+00:00"}
+        tail.entries.append({"event": "transcribing", "origin": "owner_speech", **spoken})
+        await _until(pilot, lambda: "Making out what was said" in _plain(working.content))
+        clock.now += 4
+        tail.entries.append({"event": "request", "text": "hi", "session": "voice-1", **spoken})
+        await _until(pilot, lambda: "Thinking" in _plain(working.content))
+        assert "4s" in _plain(working.content)  # timed from when the words were being made out
+        clock.now += TRANSCRIBING_QUIET_S + 1  # a request is not dropped at the shorter wait
+        await pilot.pause(0.3)
+        assert working.display
+
+    _run(test, app)
+
+
+def test_spoken_words_that_were_never_made_out_stop_showing_work() -> None:
+    clock = Clock()
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True), clock=clock)
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        spoken = {"via": "voice", "ts": "2026-11-21T10:00:00+00:00"}
+        tail.entries.append({"event": "transcribing", "origin": "owner_speech", **spoken})
+        await _until(pilot, lambda: working.display)
+        clock.now += TRANSCRIBING_QUIET_S + 1
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_a_spoken_request_whose_end_never_comes_stops_showing_work() -> None:
+    clock = Clock()
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True), clock=clock)
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        spoken = {"via": "voice", "session": "voice-1", "ts": "2026-11-21T10:00:00+00:00"}
+        tail.entries.append({"event": "request", "text": "hello", **spoken})
+        await _until(pilot, lambda: working.display)
+        clock.now += HEARD_QUIET_S + 1
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_a_spoken_request_shows_no_working_line_when_the_voice_is_not_shown() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=False))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        spoken = {"via": "voice", "session": "voice-1", "ts": "2026-11-21T10:00:00+00:00"}
+        tail.entries.append({"event": "request", "text": "hello", **spoken})
+        await _until(pilot, lambda: not tail.entries)
+        await pilot.pause(0.3)
+        assert not working.display
 
     _run(test, app)
 

@@ -15,7 +15,7 @@ from jarvis.activity import (
     when_said,
     working_label,
 )
-from jarvis.chat.base import ChatBase
+from jarvis.chat.base import ChatBase, Heard
 from jarvis.chat.widgets import STAR, Chain, Entry, Note, PictureView, Reply, Request, worked_line
 from jarvis.memory import NOTED, STEERED
 
@@ -23,6 +23,12 @@ RESUMED_TURNS = 12  # remembered turns shown when the window opens on an earlier
 
 
 MAX_CAPTION = 200
+# A spoken request the log said nothing of for this long has ended some other way: its working
+# line goes. A model call that writes for long says nothing meanwhile, so it is generous.
+HEARD_QUIET_S = 180.0
+# Speech being made out that never became a request (nothing could be made out of it) ends here.
+TRANSCRIBING_QUIET_S = 20.0
+TRANSCRIBING = "Making out what was said"
 
 
 def _segments(request: str) -> list[tuple[str, str]]:
@@ -90,6 +96,13 @@ class ChatFeed(ChatBase):
 
     def _show_log(self) -> None:
         self._follow_down()  # a reply's Markdown grows after it is mounted
+        was = self._heard
+        self._heard_gone_quiet()
+        self._show_entries()
+        if (was is not None or self._heard is not None) and self._work is None:
+            self._tick()  # the ticker runs for the window's own request only
+
+    def _show_entries(self) -> None:
         for entry in self._new_entries():
             own = bool(self._session_id) and entry.get("session") == self._session_id
             if own:
@@ -100,12 +113,50 @@ class ChatFeed(ChatBase):
                     continue  # shown as it was sent, and as it was written
                 if entry.get("event") == "tool_result" and entry.get("picture"):
                     self._show_shown(entry)
+            else:
+                self._follow_heard(entry)
             shown = describe(entry, twelve_hour=self._services.twelve_hour)
             if shown is None:
                 continue
             if self._chained(entry, shown):
                 continue
             self._show_event(entry, shown)
+
+    def _follow_heard(self, entry: dict[str, object]) -> None:
+        """Keep the working line on what a spoken request is doing, from its start to its reply.
+
+        Only the voice's requests: another window's show in that window. The log is read four
+        times a second (`POLL_S`), so the line follows the request within a quarter second.
+        """
+        if entry.get("via") != VOICE_VIA:
+            return
+        now, event, session = self._clock(), entry.get("event"), entry.get("session")
+        heard = self._heard
+        if event == "transcribing":
+            self._heard = Heard(None, now, now, TRANSCRIBING)
+            return
+        if event == "request":
+            made_out = heard is not None and heard.label == TRANSCRIBING
+            self._heard = Heard(session, heard.started if made_out and heard else now, now)
+            return
+        if heard is None or heard.session != session:
+            return
+        if event == "reply":
+            self._heard = None
+            return
+        heard.seen = now
+        label = working_label(entry)
+        if label is not None:
+            heard.label = label
+
+    def _heard_gone_quiet(self) -> None:
+        """Drop a spoken request's working line once the log was quiet of it too long."""
+        heard = self._heard
+        if heard is None:
+            return
+        quiet = TRANSCRIBING_QUIET_S if heard.label == TRANSCRIBING else HEARD_QUIET_S
+        if self._clock() - heard.seen > quiet:
+            self._heard = None
 
     def _show_event(self, entry: dict[str, object], shown: Shown) -> None:
         """Add one event's own row: a request, a reply or anything else."""

@@ -207,7 +207,8 @@ greeted aloud (`GREETINGS`, never the same line twice running), then the request
 another wake word. A request said at the microphone is acknowledged with a soft falling chime
 (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word there that ends
 with no request gets one low note. The cues are rendered once, at `audio.cue_level`. Each spoken
-request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
+request records a `transcribing` audit event when its speech starts being made out (where it was heard, never
+words), so the chat can show the work at once, and a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the
 transcript was made early: with `audio.transcribe_early`, `capture_utterance` tells `EarlyTranscript` of each

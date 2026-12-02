@@ -2007,6 +2007,11 @@ class VoiceLoop:
         finally:
             self._reply_origin = None
 
+    def _record_transcribing(self, origin: Origin) -> None:
+        """Audit that speech is being made out, with no words: the chat shows work from here."""
+        if self._audit is not None:
+            self._audit.record("transcribing", origin=origin.value)
+
     def _reply(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
@@ -2018,6 +2023,7 @@ class VoiceLoop:
         commands: Reach = Reach.NONE,
     ) -> None:
         self.state = State.TRANSCRIBE
+        self._record_transcribing(origin)
         echoed = wake_at is not None and self._heard_on_pc(wake_at)
         if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
             # Taken: a soft falling chime while the request is made out and answered, so the

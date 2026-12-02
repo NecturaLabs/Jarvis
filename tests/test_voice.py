@@ -3400,7 +3400,11 @@ def test_a_request_is_taken_again_after_dictation_that_cut_one_short() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
-    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
+    assert [event["event"] for event in audit.events] == [
+        "wake_ignored",
+        "transcribing",  # the one request taken
+        "voice_timing",
+    ]
 
 
 def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
@@ -3412,7 +3416,11 @@ def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert len(agent.calls) == 1
-    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
+    assert [event["event"] for event in audit.events] == [
+        "wake_ignored",
+        "transcribing",  # the one request taken
+        "voice_timing",
+    ]
 
 
 def test_a_wake_word_is_taken_while_the_status_is_unknown() -> None:
@@ -3442,7 +3450,11 @@ def test_a_wake_word_said_over_jarvis_while_the_owner_dictates_starts_no_request
     _run(_loop(agent, mic, speaker, dictating=lambda: bool(agent.calls), audit=audit))
 
     assert len(agent.calls) == 1
-    assert [event["event"] for event in audit.events] == ["wake_ignored", "voice_timing"]
+    assert [event["event"] for event in audit.events] == [
+        "transcribing",  # the one request taken, before the wake word said over its answer
+        "wake_ignored",
+        "voice_timing",
+    ]
 
 
 def test_no_window_opens_while_a_meeting_runs() -> None:
@@ -6065,6 +6077,23 @@ def test_each_spoken_request_records_its_timing_as_numbers_only() -> None:
     assert "wake_to_cue_ms" in fields
     assert all(isinstance(value, int | float) for value in fields.values())
     assert 0 <= cast("float", fields["first_words_s"]) <= cast("float", fields["spoken_s"])
+
+
+def test_a_spoken_request_says_it_is_being_made_out_before_its_words_are_known() -> None:
+    """The chat shows work from here, not only once the words come seconds later."""
+    audit = AuditLog(None)
+    before: list[list[dict[str, object]]] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        before.append(list(audit.events))
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), Speaker(), audit=audit))
+
+    (seen,) = before
+    (transcribing,) = (e for e in seen if e["event"] == "transcribing")
+    assert {k for k in transcribing if k not in {"event", "ts"}} == {"origin"}  # no words
+    assert transcribing["origin"] == Origin.OWNER_SPEECH.value
 
 
 def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:
