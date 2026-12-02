@@ -257,9 +257,16 @@ class Session(Protocol):
         ...
 
 
-class _Announcements(Protocol):
-    def __iter__(self) -> Iterator[Announcement]: ...
-    def close(self) -> None: ...
+class Announcements(Protocol):
+    """The voice service's announcements, as they come."""
+
+    def __iter__(self) -> Iterator[Announcement]:
+        """Yield each announcement as it arrives."""
+        ...
+
+    def close(self) -> None:
+        """Stop reading them."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,7 +309,7 @@ class Services:
     shown: PictureCache | None = None  # where the pictures Jarvis shows are kept
     twelve_hour: bool = True  # "done 7:37 PM" under a reply, or "done 19:37"
     # Opens the voice service's announcements (a reminder it says): each is shown as a dim line.
-    announcements: Callable[[], _Announcements | None] | None = None
+    announcements: Callable[[], Announcements | None] | None = None
     todos: TodoList | None = None  # the conversation's todo list, shown above the input
     questions: Questions | None = None  # the picker for the model's questions (`ask_owner`)
 
@@ -700,7 +707,7 @@ class ChatApp(App[None]):
         self._work: _Work | None = None
         self._closing = False
         self._announce_stop = threading.Event()
-        self._announce_feed: _Announcements | None = None
+        self._announce_feed: Announcements | None = None
         self._question: _Question | None = None
         self._ask: Question | None = None  # the model's question that is open
         self._ask_marked: set[int] = set()  # the options marked, when several may be
