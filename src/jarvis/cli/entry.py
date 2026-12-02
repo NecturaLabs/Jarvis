@@ -191,11 +191,11 @@ def _restart_now(note: Path, stop: threading.Event) -> None:
             log.warning("the voice service did not restart: %s", RESTART_FAILED)
 
 
-type _Transcriber = Callable[[NDArray[np.int16]], str]
+type Transcriber = Callable[[NDArray[np.int16]], str]
 
 
 def _pc_listening(
-    cfg: config.Config, answer: _Transcriber, *, paused: Callable[[], bool]
+    cfg: config.Config, answer: Transcriber, *, paused: Callable[[], bool]
 ) -> Listening | None:
     """Return how the voice service hears PC audio for `pc_audio_listen`; None while it is off.
 
@@ -222,7 +222,7 @@ def _pc_listening(
 
 def transcribers(
     cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
-) -> tuple[_Transcriber, _Transcriber]:
+) -> tuple[Transcriber, Transcriber]:
     """Return the request transcriber (with the vocabulary hint) and the yes/no one (without).
 
     Both run Voxtype with Jarvis's own settings, written here to `settings_file` in Jarvis's
@@ -1014,7 +1014,7 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
 def _record_set(
     cfg: config.Config,
     folder: Path,
-    request: _Transcriber,
+    request: Transcriber,
     args: argparse.Namespace,
     about: tuple[list[str], str],
 ) -> int:
