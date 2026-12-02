@@ -15,6 +15,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis's instructions tell it to say only what it knows or what a request's tool results, pictures and
   messages showed, and to say plainly when it could not see or read something, never filling it in.
 
+- The chat shows the voice's whole process on its working line (with the voice shown): the wake word heard,
+  the words being made out, thinking and each tool, waiting for an answer, speaking and the follow-up window,
+  instead of nothing until the reply appeared.
 - Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
   and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
   memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the

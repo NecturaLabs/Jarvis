@@ -125,6 +125,19 @@ class Work:
         self.label, self.tokens, self.rate = label, "", ""
 
 
+@dataclass(slots=True)
+class Heard:
+    """The voice's process (`voice_state`), seen in the audit log while it runs.
+
+    The window cannot stop it, so its working line says what it does and how long, nothing more.
+    """
+
+    state: str  # the voice loop's state
+    started: float
+    seen: float  # when the log last said anything of it
+    label: str = "Thinking"
+
+
 class Transcript(VerticalScroll):
     """The scrolling list of entries; it says so when its size changes, so the window can follow."""
 
@@ -181,6 +194,7 @@ class ChatBase(App[None]):
         self._clock = clock
         self._lock = threading.Lock()
         self._work: Work | None = None
+        self._heard: Heard | None = None  # a spoken request the log shows running
         self._closing = False
         self._announce_stop = threading.Event()
         self._announce_feed: Announcements | None = None
@@ -419,7 +433,7 @@ class ChatBase(App[None]):
         work = self._work
         working = self.query_one("#working", Static)
         if work is None:
-            working.display = False
+            self._draw_heard(working)
             return
         stopping = work.stop.is_set()
         asking = self._question is not None or (self._ask is not None and self._ask.wait)
@@ -435,6 +449,21 @@ class ChatBase(App[None]):
             step=step,
             last=last,
             interrupt=not only,
+        )
+        working.update(working_rows(line, working.size.width or self.size.width))
+        working.display = True
+
+    def _draw_heard(self, working: Static) -> None:
+        """Show what a spoken request is doing, when the window has no request of its own."""
+        heard = self._heard
+        if heard is None:
+            working.display = False
+            return
+        line = Working(
+            SPINNER[int(self._clock() / TICK_S) % len(SPINNER)],
+            heard.label,
+            self._clock() - heard.started,
+            interrupt=False,  # esc stops the window's own request, never the voice's
         )
         working.update(working_rows(line, working.size.width or self.size.width))
         working.display = True

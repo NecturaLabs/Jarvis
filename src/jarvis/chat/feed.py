@@ -15,7 +15,7 @@ from jarvis.activity import (
     when_said,
     working_label,
 )
-from jarvis.chat.base import ChatBase
+from jarvis.chat.base import ChatBase, Heard
 from jarvis.chat.widgets import STAR, Chain, Entry, Note, PictureView, Reply, Request, worked_line
 from jarvis.memory import NOTED, STEERED
 
@@ -23,6 +23,19 @@ RESUMED_TURNS = 12  # remembered turns shown when the window opens on an earlier
 
 
 MAX_CAPTION = 200
+# A spoken request the log said nothing of for this long has ended some other way: its working
+# line goes. A model call that writes for long says nothing meanwhile, so it is generous.
+HEARD_QUIET_S = 600.0  # with no move of the voice's for this long, its process is gone
+# What the working line says in each state of the voice's loop (`voice.State`, `voice_state`).
+VOICE_STATES = {
+    "capture": "Heard the wake word, listening",
+    "transcribe": "Making out what was said",
+    "think": "Thinking",
+    "confirm": "Waiting for your answer",
+    "speak": "Speaking",
+    "follow-up": "Listening for a follow-up, no wake word needed",
+}
+PC_HEARD = "Making out what PC audio said"
 
 
 def _segments(request: str) -> list[tuple[str, str]]:
@@ -90,6 +103,13 @@ class ChatFeed(ChatBase):
 
     def _show_log(self) -> None:
         self._follow_down()  # a reply's Markdown grows after it is mounted
+        was = self._heard
+        self._heard_gone_quiet()
+        self._show_entries()
+        if (was is not None or self._heard is not None) and self._work is None:
+            self._tick()  # the ticker runs for the window's own request only
+
+    def _show_entries(self) -> None:
         for entry in self._new_entries():
             own = bool(self._session_id) and entry.get("session") == self._session_id
             if own:
@@ -100,12 +120,50 @@ class ChatFeed(ChatBase):
                     continue  # shown as it was sent, and as it was written
                 if entry.get("event") == "tool_result" and entry.get("picture"):
                     self._show_shown(entry)
+            else:
+                self._follow_heard(entry)
             shown = describe(entry, twelve_hour=self._services.twelve_hour)
             if shown is None:
                 continue
             if self._chained(entry, shown):
                 continue
             self._show_event(entry, shown)
+
+    def _follow_heard(self, entry: dict[str, object]) -> None:
+        """Keep the working line on the voice's process, from the wake word back to idle.
+
+        Each move of the voice's loop is a `voice_state` event with no words; idle (or a lost
+        microphone) ends the line however the request ended. While it thinks, its tool calls
+        relabel the line. The log is read four times a second (`POLL_S`).
+        """
+        if entry.get("via") != VOICE_VIA:
+            return
+        now, heard = self._clock(), self._heard
+        if entry.get("event") == "voice_state":
+            state = str(entry.get("state", ""))
+            label = VOICE_STATES.get(state)
+            if label is None:  # idle, or no microphone: nothing runs
+                self._heard = None
+                return
+            if state == "transcribe" and entry.get("origin") == "pc_audio":
+                label = PC_HEARD
+            if heard is None:
+                self._heard = Heard(state, now, now, label)
+            else:
+                heard.state, heard.seen, heard.label = state, now, label
+            return
+        if heard is None:
+            return
+        heard.seen = now
+        label = working_label(entry)
+        if heard.state == "think" and label is not None:
+            heard.label = label
+
+    def _heard_gone_quiet(self) -> None:
+        """Drop the voice's working line once nothing of it came for `HEARD_QUIET_S`."""
+        heard = self._heard
+        if heard is not None and self._clock() - heard.seen > HEARD_QUIET_S:
+            self._heard = None
 
     def _show_event(self, entry: dict[str, object], shown: Shown) -> None:
         """Add one event's own row: a request, a reply or anything else."""

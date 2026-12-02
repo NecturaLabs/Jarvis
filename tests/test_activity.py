@@ -670,3 +670,13 @@ def test_the_topic_said_is_the_start_of_the_search_in_a_few_words() -> None:
     assert research_topic(entry) == "how do you score points in Icy Tower"
     assert not research_topic({"event": "tool_call", "op": "web_read", "args": {"result": 2}})
     assert not research_topic({"event": "tool_call", "op": "weather", "args": {"query": "x"}})
+
+
+def test_the_voices_moves_are_shown_on_the_working_line_never_as_rows() -> None:
+    entry: dict[str, object] = {
+        "event": "voice_state",
+        "state": "capture",
+        "ts": "2026-11-21T10:00:00+00:00",
+    }
+
+    assert describe(entry) is None

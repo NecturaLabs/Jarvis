@@ -37,6 +37,7 @@ from jarvis.chat import commands
 from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
 from jarvis.chat.archive import ChatArchive
 from jarvis.chat.clipboard import Clip, ClipboardError
+from jarvis.chat.feed import HEARD_QUIET_S
 from jarvis.chat.history import InputHistory
 from jarvis.chat.project import Project, ProjectLine
 from jarvis.chat.settings import SettingsPanel
@@ -2841,6 +2842,120 @@ def test_a_spoken_request_answered_in_silence_shows_no_empty_reply() -> None:
         await _until(pilot, lambda: _has(app, "be quiet now") and not tail.entries)
         await pilot.pause(0.05)
         assert not [w for w in _transcript(app) if isinstance(w, Reply)]
+
+    _run(test, app)
+
+
+VOICE = {"via": "voice", "ts": "2026-11-21T10:00:00+00:00"}  # the voice's events carry no session
+
+
+def _moved(state: str, **more: object) -> dict[str, object]:
+    return {"event": "voice_state", "state": state, **more, **VOICE}
+
+
+def test_the_working_line_follows_the_whole_spoken_process() -> None:
+    """The owner saw nothing for seconds while the voice worked: each step shows as it happens."""
+    clock = Clock()
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True), clock=clock)
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+
+        def says(words: str) -> bool:
+            return working.display and words in _plain(working.content)
+
+        tail.entries.append(_moved("capture"))
+        await _until(pilot, lambda: says("Heard the wake word"))
+        assert "esc to interrupt" not in _plain(working.content)  # esc stops the window's own
+        clock.now += 3
+        tail.entries.append(_moved("transcribe", origin="owner_speech"))
+        await _until(pilot, lambda: says("Making out what was said"))
+        assert "3s" in _plain(working.content)  # timed from the wake word
+        tail.entries.append(_moved("think", origin="owner_speech"))
+        tail.entries.append({"event": "request", "text": "what's the weather", **VOICE})
+        await _until(pilot, lambda: says("Thinking"))
+        tail.entries.append({"event": "tool_call", "op": "weather", **VOICE})
+        await _until(pilot, lambda: says("Checking the weather"))
+        tail.entries.append(_moved("confirm", origin="owner_speech"))
+        await _until(pilot, lambda: says("Waiting for your answer"))
+        tail.entries.append(_moved("speak", origin="owner_speech"))
+        tail.entries.append({"event": "reply", "text": "Sunny.", "seconds": 2.0, **VOICE})
+        await _until(pilot, lambda: says("Speaking"))
+        tail.entries.append(_moved("follow-up"))
+        await _until(pilot, lambda: says("Listening for a follow-up"))
+        tail.entries.append(_moved("idle"))
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_a_wake_word_with_no_request_ends_its_working_line() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        tail.entries.append(_moved("capture"))
+        await _until(pilot, lambda: working.display)
+        tail.entries.append(_moved("idle"))  # nothing was said, or it could not be made out
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_words_heard_in_pc_audio_say_so_on_the_working_line() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        tail.entries.append(_moved("transcribe", origin="pc_audio"))
+        await _until(pilot, lambda: "Making out what PC audio said" in _plain(working.content))
+
+    _run(test, app)
+
+
+def test_a_tool_call_outside_thinking_does_not_relabel_the_working_line() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        tail.entries.append(_moved("speak"))
+        tail.entries.append({"event": "tool_call", "op": "weather", **VOICE})
+        await _until(pilot, lambda: not tail.entries)
+        await pilot.pause(0.3)
+        assert "Speaking" in _plain(working.content)
+
+    _run(test, app)
+
+
+def test_a_voice_that_went_quiet_stops_showing_work() -> None:
+    clock = Clock()
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True), clock=clock)
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        tail.entries.append(_moved("think"))
+        await _until(pilot, lambda: working.display)
+        clock.now += HEARD_QUIET_S + 1  # the voice's process is gone
+        await _until(pilot, lambda: not working.display)
+
+    _run(test, app)
+
+
+def test_the_voices_process_shows_no_working_line_when_the_voice_is_not_shown() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=False))
+
+    async def test(pilot: Pilot[None]) -> None:
+        working = app.query_one("#working", Static)
+        tail.entries.append(_moved("capture"))
+        await _until(pilot, lambda: not tail.entries)
+        await pilot.pause(0.3)
+        assert not working.display
 
     _run(test, app)
 

@@ -791,6 +791,7 @@ class VoiceLoop:
     _greeted = ""  # the last greeting a bare wake word got
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
+    _state = State.IDLE
     _outcome: Outcome | None = None  # how the agent said the last request ended
     # A request heard over Jarvis's held speech, and how long hearing it took.
     _barged_request: tuple[NDArray[np.int16], float] | None = None
@@ -936,6 +937,33 @@ class VoiceLoop:
         self._progress: list[str] = []  # the working lines said in this request
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
         self._progress_on = False  # this request may say working lines at all
+        self.state = State.IDLE
+
+    @property
+    def state(self) -> State:
+        """Where the loop is."""
+        return self._state
+
+    @state.setter
+    def state(self, state: State) -> None:
+        """Move the loop to `state`, and audit the move (`voice_state`), never any words.
+
+        The chat follows the whole spoken process from these: the wake word heard, the words
+        being made out, the answer, a question, speech, the follow-up window, and back to idle,
+        which ends it however the request ended.
+        """
+        if state is self._state:
+            return
+        self._state = state
+        if self._audit is not None:
+            origin = self._reply_origin
+            self._audit.record(
+                "voice_state", state=state.value, **({"origin": origin.value} if origin else {})
+            )
+
+    def _mark_idle(self) -> None:
+        """Say the loop is idle even if it already was, ending any line an earlier run left."""
+        self._state = State.CAPTURE  # any other state, so the move to idle is audited
         self.state = State.IDLE
 
     def _chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
@@ -2092,7 +2120,6 @@ class VoiceLoop:
         follow_up: bool = False,
         commands: Reach = Reach.NONE,
     ) -> None:
-        self.state = State.TRANSCRIBE
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
         echoed = (beside is not None and beside.played) or (
             wake_at is not None and self._heard_on_pc(wake_at)
@@ -2106,6 +2133,7 @@ class VoiceLoop:
                 target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
             )
             self._chiming.start()
+        self.state = State.TRANSCRIBE  # after the chime starts: the move is written to the log
         log.debug("levels: %s", levels(samples).summary())
         started = heard_at = time.perf_counter()
         heard_mono = time.monotonic()
@@ -2859,12 +2887,22 @@ class VoiceLoop:
         A request that fails is apologised for and the loop carries on. A microphone whose
         capture ends on its own is reopened by `reopen` (the bar shows Jarvis unavailable
         meanwhile). `jarvis pause` lets the microphone go until `resume`: the request in flight
-        ends, and listening starts afresh.
+        ends, and listening starts afresh. A microphone that ends with no `reopen` raises
+        AudioError (`_listen_until_stopped`).
+        """
+        self._should_stop = should_stop
+        self._mark_idle()  # a process stopped mid-request left its last state in the audit log
+        try:
+            self._listen_until_stopped(should_stop)
+        finally:
+            self._mark_idle()
+
+    def _listen_until_stopped(self, should_stop: Callable[[], bool]) -> None:
+        """Run's loop: listen, and recover from a pause or a microphone that stopped.
 
         Raises:
             AudioError: the microphone's capture ended and the loop has no `reopen`.
         """
-        self._should_stop = should_stop
         log.info("listening for the wake word")
         if self._pc is not None:
             log.info("also listening to PC audio")

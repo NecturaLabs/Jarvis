@@ -556,13 +556,17 @@ _EVENTS = {
 }
 
 
+# Shown on the working line as they happen, never as rows: each move of the voice's loop.
+ON_THE_WORKING_LINE = frozenset({"voice_state"})
+
+
 def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | None:
     """Return how the window shows one audit event, or None for an entry with no event name.
 
     Its time is written on a twelve-hour clock, or a 24-hour one when `twelve_hour` is off.
     """
     event = entry.get("event")
-    if not isinstance(event, str) or not event:
+    if not isinstance(event, str) or not event or event in ON_THE_WORKING_LINE:
         return None
     render = _EVENTS.get(event)
     line = (render(entry) if render else _simple(entry)) or ("detail", _plain(event), True, "")
