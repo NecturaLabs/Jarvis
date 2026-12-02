@@ -540,12 +540,26 @@ def test_the_arguments_are_checked_before_anything_is_kept(tmp_path: Path) -> No
     op = next(op for op in ops.operations() if op.name == "schedule_add")
 
     with pytest.raises(ArgumentError):
-        validate_args(op, {"text": "tea", "in_minutes": 0})
+        validate_args(op, {"text": "tea", "in_minutes": "soon"})
     with pytest.raises(ArgumentError):
         validate_args(op, {"text": "tea", "repeat": "hourly"})
     with pytest.raises(ArgumentError):
         validate_args(op, {"text": "tea", "in_minutes": 5, "sound": "loud"})
     assert store.jobs() == []
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    assert validate_args(op, {"text": "tea", "in_minutes": 0})["in_minutes"] == 1
+
+
+def test_a_repeat_asked_more_often_than_the_floor_runs_at_the_floor() -> None:
+    op = next(
+        op
+        for op in ScheduleOps(JobStore.__new__(JobStore)).operations()
+        if op.name == "schedule_add"
+    )
+
+    args = validate_args(op, {"text": "stretch", "every_minutes": 1})
+
+    assert args["every_minutes"] == op.parameters["properties"]["every_minutes"]["minimum"] == 5
 
 
 def test_only_listing_changes_nothing() -> None:

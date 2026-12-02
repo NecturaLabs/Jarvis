@@ -442,6 +442,7 @@ class HearingOps:
                     "additionalProperties": False,
                 },
                 run=self.run,
+                clamped=frozenset({"seconds"}),
                 default_class=OpClass.SAFE,
                 side_effect=False,
                 spoken_summary=lambda args: f"listen to PC audio for {args['seconds']} seconds",

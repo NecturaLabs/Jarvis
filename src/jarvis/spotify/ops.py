@@ -1695,6 +1695,7 @@ class SpotifyOps:
                     "additionalProperties": False,
                 },
                 self._seek,
+                clamped=frozenset({"by_s", "to_s"}),
                 spoken_summary=_seek_question,
                 prepare=self._prepare_seek,
             ),
@@ -1703,6 +1704,7 @@ class SpotifyOps:
                 "Skip to the next track, or count tracks ahead.",
                 _SKIP_ARGS,
                 self.next_track,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"skip {a['count']} tracks" if a.get("count", 1) > 1 else "skip this track"
                 ),
@@ -1713,6 +1715,7 @@ class SpotifyOps:
                 "Go back to the previous track, or count tracks back.",
                 _SKIP_ARGS,
                 self.previous_track,
+                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"go back {a['count']} tracks" if a.get("count", 1) > 1 else "go back a track"
                 ),
@@ -1729,6 +1732,7 @@ class SpotifyOps:
                     "additionalProperties": False,
                 },
                 self.set_volume,
+                clamped=frozenset({"percent"}),
                 spoken_summary=lambda a: f"set the volume to {a['percent']} percent",
                 shortcuts=(_SET_VOLUME,),
             ),
@@ -1739,11 +1743,12 @@ class SpotifyOps:
                 "the owner names Spotify or the music.",
                 {
                     "type": "object",
-                    "properties": {"delta": {"type": "integer", "minimum": -50, "maximum": 50}},
+                    "properties": {"delta": {"type": "integer", "minimum": -100, "maximum": 100}},
                     "required": ["delta"],
                     "additionalProperties": False,
                 },
                 self.change_volume,
+                clamped=frozenset({"delta"}),
                 spoken_summary=lambda a: (
                     f"change the volume from {a['current']} to {a['target']} percent"
                     if "target" in a
@@ -1802,6 +1807,7 @@ class SpotifyOps:
                     "additionalProperties": False,
                 },
                 self.queue,
+                clamped=frozenset({"count"}),
                 spoken_summary=_queue_question,
             ),
             Operation(

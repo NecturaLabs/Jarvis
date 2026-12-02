@@ -1582,6 +1582,15 @@ def test_change_volume_clamps_to_the_range(tmp_path: Path) -> None:
     assert request.url.params["volume_percent"] == "100"
 
 
+def test_a_step_past_the_end_of_spotify_s_volume_lands_on_the_end(tmp_path: Path) -> None:
+    fake = FakeSpotify(state=playing_state(volume=20))
+    op = find_op(build_ops(fake, tmp_path), "spotify_change_volume")
+
+    op.run(validate_args(op, {"delta": 80}))
+
+    assert fake.calls("PUT", "/me/player/volume")[0].url.params["volume_percent"] == "100"
+
+
 def test_change_volume_cannot_go_below_zero(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(volume=5))
 
@@ -2770,7 +2779,8 @@ SHIPPED: list[tuple[str, str, bool, dict[str, Any]]] = [
         True,
         {
             "additionalProperties": False,
-            "properties": {"delta": {"maximum": 50, "minimum": -50, "type": "integer"}},
+            # Changed on purpose (owner, 2026-12-02): a step reaches either end of the range.
+            "properties": {"delta": {"maximum": 100, "minimum": -100, "type": "integer"}},
             "required": ["delta"],
             "type": "object",
         },
@@ -3069,10 +3079,10 @@ def test_skipping_is_one_track_without_a_count(tmp_path: Path) -> None:
 
 
 def test_a_count_is_capped(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     op = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_next")
 
-    with pytest.raises(ArgumentError):
-        validate_args(op, {"count": 11})
+    assert validate_args(op, {"count": 11}) == {"count": 10}
 
 
 def test_a_skip_that_fails_part_way_says_how_far_it_got(tmp_path: Path) -> None:

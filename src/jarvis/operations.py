@@ -422,6 +422,9 @@ class Operation:
     under the question (speech says only how much). `hashed` names the arguments the audit log
     keeps only as a SHA-256 and a length, never as text. `verbatim` names the string arguments
     kept exactly as written, not trimmed: file text, whose leading spaces and line breaks matter.
+    `clamped` names the number arguments that are amounts: a value past either end of its range
+    is brought to that end instead of refused (a volume of 200 is the most, 100). Never a number
+    that picks something (an id, a PID, a listed number): the nearest one is another thing.
     `lowest_class` is as low as the owner's `boundaries.classes` may set it. With
     `audit_text=False` the audit log keeps a result's text only as a SHA-256 and a length (a
     shell command's output can hold anything the owner's user can read).
@@ -475,6 +478,7 @@ class Operation:
     preview: Callable[[dict[str, Any]], str] | None = None
     hashed: frozenset[str] = frozenset()
     verbatim: frozenset[str] = frozenset()
+    clamped: frozenset[str] = frozenset()
     audit_text: bool = True
     concurrent: bool = False
     serious: Callable[[dict[str, Any]], str] | None = None
@@ -491,11 +495,20 @@ class Operation:
         """Refuse an operation that acts yet claims to run beside others.
 
         Raises:
-            ValueError: `concurrent` is set on an operation with a side effect.
+            ValueError: `concurrent` is set on an operation with a side effect, or `clamped`
+                names an argument that is not a number with a range.
         """
         if self.concurrent and self.side_effect:
             msg = f"{self.name}: only a read-only operation may run beside others"
             raise ValueError(msg)
+        props: dict[str, dict[str, Any]] = self.parameters.get("properties", {})
+        for key in self.clamped:
+            spec = props.get(key, {})
+            if spec.get("type") not in {"integer", "number"} or not {"minimum", "maximum"} <= set(
+                spec
+            ):
+                msg = f"{self.name}: clamped {key!r} is not a number with a range"
+                raise ValueError(msg)
 
     def sends_words(self, args: Mapping[str, Any]) -> bool:
         """Whether this call sends words the model wrote off the PC.
@@ -546,19 +559,21 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
     return text
 
 
-def _check_integer(name: str, spec: dict[str, Any], value: object) -> int:
+def _check_integer(name: str, spec: dict[str, Any], value: object, *, clamp: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ArgumentError(f"{name} must be an integer")
     if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
         raise ArgumentError(f"{name} must be an integer")
     number = int(value)
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
+    if clamp:
+        return min(max(number, low), high)
     if not low <= number <= high:
         raise ArgumentError(f"{name} must be between {low} and {high}")
     return number
 
 
-def _check_number(name: str, spec: dict[str, Any], value: object) -> float:
+def _check_number(name: str, spec: dict[str, Any], value: object, *, clamp: bool = False) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ArgumentError(f"{name} must be a number")
     try:
@@ -568,6 +583,8 @@ def _check_number(name: str, spec: dict[str, Any], value: object) -> float:
     if not math.isfinite(number):
         raise ArgumentError(f"{name} must be a number")
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
+    if clamp:
+        return float(min(max(number, low), high))
     if not low <= number <= high:
         raise ArgumentError(f"{name} must be between {low} and {high}")
     return number
@@ -632,7 +649,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
 
     Raises:
         ArgumentError: the arguments are not an object, miss a required key, have an unknown key or
-            a value of the wrong type or range.
+            a value of the wrong type or range (a `clamped` number out of range is brought in).
     """
     if not isinstance(args, dict):
         raise ArgumentError("arguments must be a JSON object")
@@ -642,8 +659,13 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
     for key, value in cast("dict[str, object]", args).items():
         if key not in props:
             raise ArgumentError(f"unknown argument {key!r}")
-        if key in op.verbatim and props[key].get("type") == "string":
+        kind = props[key].get("type")
+        if key in op.verbatim and kind == "string":
             cleaned[key] = _check_string(key, props[key], value, verbatim=True)
+        elif key in op.clamped and kind == "integer":
+            cleaned[key] = _check_integer(key, props[key], value, clamp=True)
+        elif key in op.clamped and kind == "number":
+            cleaned[key] = _check_number(key, props[key], value, clamp=True)
         else:
             cleaned[key] = _check_value(key, props[key], value)
     missing = [key for key in required if key not in cleaned]

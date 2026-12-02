@@ -413,6 +413,7 @@ class SingOps:
                     "additionalProperties": False,
                 },
                 self._sing,
+                clamped=frozenset({"tempo_bpm", "times"}),
                 spoken_summary=_summary,
                 prepare=_checked,
                 in_parts=VERSES,

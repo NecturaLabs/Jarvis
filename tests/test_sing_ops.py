@@ -26,7 +26,7 @@ from jarvis.policy import OpClass, Origin
 from jarvis.sing import engines, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
-from jarvis.sing.ops import SingOps, cut_args
+from jarvis.sing.ops import MAX_TIMES, SingOps, cut_args
 from jarvis.sing.psola import PsolaSinger
 from jarvis.sing.score import MAX_NOTES
 
@@ -229,7 +229,7 @@ NOTE = {"syllable": "la", "pitch": "C4", "beats": 1}
     [
         {},
         {"song": "", "notes": rows(LINE), "key": "C"},
-        {"song": "", "notes": rows(LINE), "tempo_bpm": 400},
+        {"song": "", "notes": rows(LINE), "tempo_bpm": "fast"},
         {"song": "", "notes": LINE},  # the score as text, not a list of notes
         {"song": "", "notes": []},
         {"song": "", "notes": [NOTE] * 65},
@@ -355,12 +355,12 @@ def test_a_loop_longer_than_the_limit_is_refused_before_anyone_is_asked() -> Non
     assert not singer.scores
 
 
-@pytest.mark.parametrize("times", [0, 51])
-def test_a_count_outside_the_schema_is_refused(times: int) -> None:
+@pytest.mark.parametrize(("times", "sung"), [(0, 1), (51, MAX_TIMES)])
+def test_a_count_outside_the_schema_runs_at_its_end(times: int, sung: int) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     op = _op(Singer())
 
-    with pytest.raises(ArgumentError):
-        validate_args(op, {"song": "", "notes": rows(LINE), "times": times})
+    assert validate_args(op, {"song": "", "notes": rows(LINE), "times": times})["times"] == sung
 
 
 @pytest.mark.parametrize(
