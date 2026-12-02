@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `audio/speaker.py`
 
-**Owns.** Per-app capture (`AppAudio`: each stream the apps play by its own pinned recorder, mixed; an idle stream is not recorded until it plays), whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), the wake word (LiveKit's `WakeWord`, or `AzureWake` talking to the helper), Silero VAD, `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+**Owns.** Whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), the wake word (LiveKit's `WakeWord`, or `AzureWake` talking to the helper), Silero VAD, `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled). Start the Azure helper any way but `azure_wake_command` (no network). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
@@ -33,6 +33,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** `Microphone`: 80 ms frames from `pw-record`; with `stall_s`, a capture that sends nothing that long counts as ended. `PausableMic` lets go of the microphone for `jarvis pause`: an open reader ends with `MicPausedError`, a new one waits for `resume`; `recover` starts a capture again after it ended on its own, waiting 1 s and doubling up to 30 s.
 
 **Must not.** Decide what is heard; it hands frames on.
+
+### `audio/apps.py`
+
+**Owns.** `AppAudio`: each stream the apps play by its own pinned recorder, mixed; an idle stream is not recorded until it plays.
+
+**Must not.** Decide whether what it hears is taken; `pc/hearing.py` holds the grant.
 
 ### `azure_wake_helper.py`
 

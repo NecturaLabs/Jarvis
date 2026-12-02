@@ -5,6 +5,9 @@ through Voxtype's documented `voxtype transcribe FILE` contract (path B in docs/
 Jarvis never touches Voxtype's daemon, config or the owner's recordings.
 """
 
+from jarvis.audio.apps import GRAPH_IDLE_S as GRAPH_IDLE_S
+from jarvis.audio.apps import VERIFY_S as VERIFY_S
+from jarvis.audio.apps import AppAudio as AppAudio
 from jarvis.audio.base import FRAME as FRAME
 from jarvis.audio.base import RATE as RATE
 from jarvis.audio.base import RESAMPLE_BETA as RESAMPLE_BETA
@@ -59,7 +62,6 @@ from jarvis.audio.speaker import CUE_RATE as CUE_RATE
 from jarvis.audio.speaker import CUES as CUES
 from jarvis.audio.speaker import DEFAULT_CUE_LEVEL as DEFAULT_CUE_LEVEL
 from jarvis.audio.speaker import FILE_ENGINES as FILE_ENGINES
-from jarvis.audio.speaker import GRAPH_IDLE_S as GRAPH_IDLE_S
 from jarvis.audio.speaker import GUARD_TAIL_S as GUARD_TAIL_S
 from jarvis.audio.speaker import KOKORO_PREFIX as KOKORO_PREFIX
 from jarvis.audio.speaker import LEAD_KEEP_S as LEAD_KEEP_S
@@ -77,14 +79,12 @@ from jarvis.audio.speaker import SONG_OVERLAP_S as SONG_OVERLAP_S
 from jarvis.audio.speaker import TAIL_KEEP_S as TAIL_KEEP_S
 from jarvis.audio.speaker import VAD_CHUNK as VAD_CHUNK
 from jarvis.audio.speaker import VAD_CONTEXT as VAD_CONTEXT
-from jarvis.audio.speaker import VERIFY_S as VERIFY_S
 from jarvis.audio.speaker import VOXTYPE_FOLLOW as VOXTYPE_FOLLOW
 from jarvis.audio.speaker import VOXTYPE_RETRY_MAX_S as VOXTYPE_RETRY_MAX_S
 from jarvis.audio.speaker import VOXTYPE_RETRY_S as VOXTYPE_RETRY_S
 from jarvis.audio.speaker import VOXTYPE_STOP_S as VOXTYPE_STOP_S
 from jarvis.audio.speaker import WARM_COOL_S as WARM_COOL_S
 from jarvis.audio.speaker import WRITE_STEP as WRITE_STEP
-from jarvis.audio.speaker import AppAudio as AppAudio
 from jarvis.audio.speaker import AudioWorker as AudioWorker
 from jarvis.audio.speaker import AzureWake as AzureWake
 from jarvis.audio.speaker import Converter as Converter

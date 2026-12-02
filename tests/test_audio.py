@@ -59,6 +59,7 @@ from jarvis.audio import (
     voxtype_command,
     voxtype_settings,
 )
+from jarvis.audio import apps as audio_apps
 from jarvis.audio import graph as audio_graph
 from jarvis.audio import mic as audio_mic
 from jarvis.audio import speaker as audio_speaker
@@ -2552,7 +2553,7 @@ def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
         looked.append(1)
         return playing_app_streams(objects, apps)
 
-    monkeypatch.setattr(audio_speaker, "playing_app_streams", counted)
+    monkeypatch.setattr(audio_apps, "playing_app_streams", counted)
     graph = GraphWatch(_graph_script([_stream(1, "Discord", "x", state="idle")]))
     graph.start()
     _until(lambda: graph.objects() is not None)
