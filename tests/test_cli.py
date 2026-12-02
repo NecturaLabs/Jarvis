@@ -652,6 +652,22 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
     assert lines[-1].startswith(f"{total} checks, {failed or 'none'} failed")
 
 
+@pytest.mark.parametrize(
+    ("mib", "said"),
+    [(0, "Strata's own budget"), (3072, "3072 MiB (strata.conversation_cache_mib)")],
+)
+def test_doctor_shows_the_conversation_cache_budget(
+    capsys: pytest.CaptureFixture[str], mib: int, said: str
+) -> None:
+    config.save(config.Config(strata=config.StrataConfig(conversation_cache_mib=mib)))
+    cli.main(["doctor"])
+
+    cache = [line for line in _doctor_output(capsys) if "conversation cache" in line]
+    assert len(cache) == 1
+    assert cache[0].startswith("note ")
+    assert said in cache[0]
+
+
 def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

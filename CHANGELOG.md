@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
+  requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
+  `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
 - `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
   English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
   transcript in a script none of them uses is heard again in the first, and dropped if it still is.

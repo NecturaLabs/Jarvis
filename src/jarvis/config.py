@@ -363,6 +363,10 @@ class StrataConfig(_Section):
     # Context cells kept in VRAM (`--kv-resident`); the whole context then lives in pinned RAM, so
     # `context` can grow past them without more VRAM. 0: all of the context in VRAM.
     kv_resident: KvResident = 0
+    # RAM in MiB for the prompts Strata parks between requests (`--conversation-cache-mib`), so a
+    # prompt that comes back (the chat window's after a spoken request) is not read again from
+    # the start. 0 passes nothing: Strata sizes it, or leaves it off, by its engine.
+    conversation_cache_mib: int = Field(default=0, ge=0, le=65536)
     # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
     # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
     # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
