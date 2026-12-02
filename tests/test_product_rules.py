@@ -42,6 +42,8 @@ HTTPCORE_FILES = {
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
     "cli/entry.py": "systemctl, journalctl, the browser, and `jarvis doctor`'s no-network check",
+    "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "
+    "restart and `reset-failed` the commands ask for",
     "audio.py": "pw-record, pw-play, pw-dump, `voxtype transcribe`, `voxtype status` and "
     "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
     "--extended`), `wpctl` and `playerctl` with the fixed arguments of `pc_volume` and "

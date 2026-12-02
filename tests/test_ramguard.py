@@ -21,6 +21,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import agent, cli, config, modes, paths, ramguard, services, update
 from jarvis import audio as audio_module
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import units as cli_units
 from jarvis.config import Config, StrataConfig
 from jarvis.model import ModelError, ModelMemoryError, StrataModel
 from jarvis.services import STRATA_UNIT
@@ -340,7 +341,9 @@ def _systemctl(monkeypatch: pytest.MonkeyPatch, states: dict[str, str]) -> list[
         return "active" if unit in began else states.get(unit, "inactive")
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_units, "unit_state", state)
     return calls
 
 
@@ -1168,7 +1171,9 @@ def _skipped_start(
         return 0
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", _inactive)
+    monkeypatch.setattr(cli_units, "unit_state", _inactive)
     return calls
 
 
@@ -1190,7 +1195,9 @@ def test_start_does_not_report_success_when_the_server_did_not_start_for_any_rea
     # Memory fits both times: the unit was skipped (or failed) for another reason.
     local(tmp_path)
     monkeypatch.setattr(cli_entry, "systemctl", _systemctl_ok)
+    monkeypatch.setattr(cli_units, "systemctl", _systemctl_ok)
     monkeypatch.setattr(cli_entry, "unit_state", _inactive)
+    monkeypatch.setattr(cli_units, "unit_state", _inactive)
 
     assert cli.main(["start"]) == 1
 
@@ -1210,7 +1217,9 @@ def test_restart_does_not_report_success_when_the_server_did_not_start_for_any_r
         return 0
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", _inactive)
+    monkeypatch.setattr(cli_units, "unit_state", _inactive)
     monkeypatch.setattr(cli_entry, "_started_at", _started(None))
 
     assert cli.main(["restart"]) == 1
@@ -1255,7 +1264,9 @@ def test_a_backends_start_for_another_reason_is_not_success_either(
 ) -> None:
     _backend(tmp_path)
     monkeypatch.setattr(cli_entry, "systemctl", _systemctl_ok)
+    monkeypatch.setattr(cli_units, "systemctl", _systemctl_ok)
     monkeypatch.setattr(cli_entry, "unit_state", _inactive)
+    monkeypatch.setattr(cli_units, "unit_state", _inactive)
 
     assert cli.main(["start"]) == 1
 

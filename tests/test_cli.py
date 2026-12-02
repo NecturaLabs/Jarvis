@@ -52,6 +52,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
 from jarvis.confirmkey import ConfirmKey
 from jarvis.logview import LogView, format_entry
@@ -75,7 +76,7 @@ if TYPE_CHECKING:
     from jarvis.audio import Converter
 
 
-real_systemctl = cli_entry.systemctl
+real_systemctl = cli_units.systemctl
 
 
 @pytest.fixture
@@ -93,7 +94,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return 0
 
     monkeypatch.setattr(cli_entry, "unit_state", inactive)
+    monkeypatch.setattr(cli_units, "unit_state", inactive)
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     return tmp_path
 
 
@@ -1835,14 +1838,14 @@ def test_a_config_command_clears_a_failed_state_before_restarting_jarvis(
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
     def active(_unit: str) -> str:
         return "active"
 
-    monkeypatch.setattr(cli_entry, "unit_state", active)
+    monkeypatch.setattr(cli_units, "unit_state", active)
 
-    cli_entry.restart_if_running()
+    cli_units.restart_if_running()
 
     assert calls == [("reset-failed", "jarvis.service"), ("restart", "jarvis.service")]
 
@@ -2699,7 +2702,7 @@ def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> li
     started or restarted read as running afterwards, as systemd leaves it."""
     calls: list[tuple[str, ...]] = []
     began: set[str] = set()
-    before = cli_entry.unit_state
+    before = cli_units.unit_state
 
     def systemctl(*args: str) -> int:
         calls.append(args)
@@ -2711,7 +2714,9 @@ def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> li
         return "active" if unit in began else before(unit)
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_units, "unit_state", state)
     return calls
 
 
@@ -2893,6 +2898,7 @@ def _states(monkeypatch: pytest.MonkeyPatch, **states: str) -> None:
         return states.get(names[unit], "inactive")
 
     monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_units, "unit_state", state)
 
 
 def test_start_clears_a_failed_state_before_starting_both_units(
@@ -2919,6 +2925,7 @@ def test_start_resets_only_a_unit_that_failed(monkeypatch: pytest.MonkeyPatch) -
         return 0
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     _states(monkeypatch, jarvis="inactive", strata="active")
 
     assert cli.main(["start"]) == 0
@@ -3108,14 +3115,14 @@ def _running_unit(monkeypatch: pytest.MonkeyPatch, *, active: bool = True) -> li
     def state(_unit: str) -> str:
         return "active" if active else "inactive"
 
-    monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_units, "unit_state", state)
     calls: list[tuple[str, ...]] = []
 
     def systemctl(*args: str) -> int:
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     return calls
 
 
@@ -4572,10 +4579,10 @@ def test_a_restart_that_fails_says_the_old_settings_still_hold(
     def systemctl(*args: str) -> int:
         return 1 if args[0] == "restart" else 0
 
-    monkeypatch.setattr(cli_entry, "unit_state", unit_state)
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "unit_state", unit_state)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
-    cli_entry.restart_if_running()
+    cli_units.restart_if_running()
 
     assert "still runs on the old settings" in capsys.readouterr().err
 
@@ -4649,8 +4656,8 @@ def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
     def systemctl(*args: str) -> int:
         return 1 if args[0] == "restart" else 0
 
-    monkeypatch.setattr(cli_entry, "unit_state", unit_state)
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "unit_state", unit_state)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
     with pytest.raises(cli.RestartError, match="still runs on the old settings"):
         cli_entry._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
@@ -4716,7 +4723,9 @@ def test_restart_keeps_mode_switches_out_while_it_writes_and_restarts_strata(
         return "active"
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", running)
+    monkeypatch.setattr(cli_units, "unit_state", running)
     monkeypatch.setattr(cli_entry, "_started_at", started)
 
     assert cli.main(["restart"]) == 0

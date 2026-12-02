@@ -85,6 +85,18 @@ from jarvis.cli.common import (
     terminal_confirm,
     wake_files,
 )
+from jarvis.cli.units import (
+    RESTART_FAILED,
+    RUNNING,
+    SYSTEMCTL_QUERY_S,
+    SYSTEMCTL_S,
+    RestartError,
+    StrataUnits,
+    reset_failed,
+    restart_if_running,
+    systemctl,
+    unit_state,
+)
 from jarvis.confirmkey import ConfirmKey
 from jarvis.files import write_atomic
 from jarvis.model import NOT_PRIVATE, tls_context
@@ -133,8 +145,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 AZURE_CHECK_S = 30.0
-SYSTEMCTL_S = 120.0  # a start or stop; Strata takes up to 45 s to stop (TimeoutStopSec)
-SYSTEMCTL_QUERY_S = 10.0  # is-active, show
 KEY_INPUT_LIMIT = 4096
 _TTY = Path("/dev/tty")
 WAKE_NAME = re.compile(r"\bjarvis\b", re.IGNORECASE)  # what an Azure model also wakes on
@@ -3662,22 +3672,6 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     return checks
 
 
-class StrataUnits:
-    """The model server's unit, for a switch of modes (`modes.Units`)."""
-
-    @staticmethod
-    def active() -> bool:
-        """Return whether the model server runs."""
-        return unit_state(STRATA_UNIT) in {"active", "activating", "reloading"}
-
-    @staticmethod
-    def restart() -> bool:
-        """Reload the units and restart the model server; return whether systemd took it."""
-        systemctl("daemon-reload")
-        reset_failed(STRATA_UNIT)
-        return systemctl("restart", STRATA_UNIT) == 0
-
-
 def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
     """Return the switch of modes for a command or a window, audited as coming from `source`."""
     audit = AuditLog(paths.audit_file(), tags={"via": source}, privacy=cfg.privacy)
@@ -3908,50 +3902,10 @@ def cmd_unload(_args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def systemctl(*args: str) -> int:
-    """Run `systemctl --user` with `args`; a call that hangs is given up after SYSTEMCTL_S."""
-    try:
-        return subprocess.run(
-            ["systemctl", "--user", *args], check=False, timeout=SYSTEMCTL_S
-        ).returncode
-    except subprocess.TimeoutExpired:
-        print(f"jarvis: systemctl {' '.join(args)} did not finish in {SYSTEMCTL_S:.0f} s")
-        return 1
-
-
-def unit_state(unit: str) -> str:
-    """Return a user unit's state from `systemctl --user is-active`; "unknown" when it has none."""
-    try:
-        done = subprocess.run(
-            ["systemctl", "--user", "is-active", unit],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=SYSTEMCTL_QUERY_S,
-        )
-    except subprocess.TimeoutExpired:
-        return "unknown"
-    return done.stdout.strip() or "unknown"
-
-
-def reset_failed(*units: str) -> None:
-    """Clear the failed state (and start limit) of the units that are in it, before a start.
-
-    A unit stopped by its start limit refuses to start until reset. Only a failed unit is reset:
-    systemd unloads a stopped unit that nothing needs, and `reset-failed` on it prints an error.
-    """
-    failed = [unit for unit in units if unit_state(unit) == "failed"]
-    if failed:
-        systemctl("reset-failed", *failed)
-
-
 def cmd_help(_args: argparse.Namespace) -> int:
     """Print the list of commands, as `jarvis --help` does."""
     build_parser().print_help()
     return 0
-
-
-RUNNING = {"active", "activating", "reloading"}
 
 
 def _no_room(cfg: config.Config, where: str) -> bool:
@@ -4234,32 +4188,6 @@ def pc_audio_summary(audio: config.AudioConfig) -> str:
     if granted:
         return f"on ({apps}; authority on: no yes needed until it is turned off)"
     return f"on ({apps}; a yes lasts {audio.pc_audio_grant_s / 60:g} min)"
-
-
-RESTART_FAILED = (
-    "the voice service did not restart, so it still runs on the old settings; see `jarvis logs`"
-)
-
-
-class RestartError(RuntimeError):
-    """The voice service did not restart after a change, so it runs on the old settings."""
-
-
-def restart_if_running(*, no_block: bool = False) -> bool:
-    """Restart the voice service if it runs; return False when that restart failed.
-
-    With `no_block` the call returns once systemd has accepted the restart, which is what the
-    voice service itself needs: the unit's own SIGTERM cannot then read as a failure.
-    """
-    if unit_state(JARVIS_UNIT) != "active":
-        return True
-    # A restart counts against the start limit (5 in 15 min): clear it first, so a few
-    # config changes in a row do not leave the voice service stopped.
-    systemctl("reset-failed", JARVIS_UNIT)
-    if systemctl(*(["--no-block"] if no_block else []), "restart", JARVIS_UNIT) != 0:
-        print(f"jarvis: {RESTART_FAILED}", file=sys.stderr)
-        return False
-    return True
 
 
 def _apply_or_restart(setting: str) -> bool:

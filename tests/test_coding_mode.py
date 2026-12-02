@@ -27,6 +27,7 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import units as cli_units
 from jarvis.config import Config
 from jarvis.model import TODAY
 from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
@@ -628,7 +629,9 @@ def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...
         return state
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", unit_state)
+    monkeypatch.setattr(cli_units, "unit_state", unit_state)
     monkeypatch.setattr(cli_entry, "voice_busy", lambda: False)
     return ran
 
