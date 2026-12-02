@@ -1,5 +1,10 @@
 """The single agent: one model, typed tools, policy before every call, capped steps and time."""
 
+from jarvis.agent.claims import claimed_deeds as claimed_deeds
+from jarvis.agent.claims import claims_action as claims_action
+from jarvis.agent.claims import model_failure as model_failure
+from jarvis.agent.claims import own_words as own_words
+from jarvis.agent.claims import partial_reply as partial_reply
 from jarvis.agent.constants import ACTED_FIRST as ACTED_FIRST
 from jarvis.agent.constants import ACTED_THEN_TOO_LONG as ACTED_THEN_TOO_LONG
 from jarvis.agent.constants import AFTER_ACTION_CALL_S as AFTER_ACTION_CALL_S
@@ -62,10 +67,5 @@ from jarvis.agent.loop import Progress as Progress
 from jarvis.agent.loop import ReplyStream as ReplyStream
 from jarvis.agent.loop import Setup as Setup
 from jarvis.agent.loop import TurnState as TurnState
-from jarvis.agent.loop import claimed_deeds as claimed_deeds
-from jarvis.agent.loop import claims_action as claims_action
 from jarvis.agent.loop import kept_work as kept_work
-from jarvis.agent.loop import model_failure as model_failure
-from jarvis.agent.loop import own_words as own_words
 from jarvis.agent.loop import part_chars as part_chars
-from jarvis.agent.loop import partial_reply as partial_reply

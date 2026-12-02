@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Hold logic, or a line that changes with the request.
 
+### `agent/claims.py`
+
+**Owns.** Reading a reply: whether it claims an action was done (`claims_action`, `claimed_deeds`), its own words without copied notes and wrappers (`own_words`), a reply cut inside a call (`partial_reply`), a tool call written as text, and the small text helpers around them.
+
+**Must not.** Run or call anything; decide policy.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
