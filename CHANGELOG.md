@@ -1428,7 +1428,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   was heard. A question the cut left unheard ("Want me to play that one instead?") was taken as answered by
   the caller's next words, and the song played.
 - Jarvis sings only when asked to: a caller humming "na na na" at it is no request to sing.
-
 - A true reply about something done in an earlier request ("I saved it in memory") was taken for a claim
   that nothing in this request backed, and replaced with "That was not done.". Jarvis telling of
   something it kept or told in an earlier request, said as earlier ("I saved it earlier", "yesterday", "last

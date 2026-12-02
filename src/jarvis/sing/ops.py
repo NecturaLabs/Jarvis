@@ -186,9 +186,9 @@ def _summary(args: dict[str, Any]) -> str:
 
 
 DESCRIPTION = (
-    "Sing only when asked to; humming at you is no request. Write the song as notes. "
-    "For a real song, sing the piano letter notes with lyrics you looked up; with none, "
-    "say the tune is your own. Sing the whole song unless asked for part: a verse "
+    "Sing only when asked to; humming at you is no request. Write it as notes. "
+    "For a real song, first look up its piano letter notes with lyrics and sing those; none "
+    "found, say the tune is yours. Sing the whole song unless asked for part: a verse "
     f"a call, in order, at most {MAX_SECONDS:g} seconds and {MAX_NOTES} notes each. It plays "
     "after your words; then say a few words at most, never the lyrics again. To repeat it, "
     "write it once, set times. Sing in English, every word in Latin letters as it sounds."

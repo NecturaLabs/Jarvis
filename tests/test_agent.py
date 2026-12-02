@@ -8080,5 +8080,5 @@ def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> N
 
     told = json.dumps(model.seen[-1])
     assert "Want me to play that one instead" not in told
-    assert heard in told
+    assert json.dumps(f"{heard} {STOPPED}")[1:-1] in told  # what was heard, and the cut there
     assert "reply_cut" in _events(audit)
