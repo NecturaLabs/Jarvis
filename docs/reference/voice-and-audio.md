@@ -22,6 +22,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Hold behaviour beyond `time_asleep`, or import anything of the loop.
 
+### `voice/parts.py`
+
+**Owns.** What the loop is given and passes around: the protocols of its parts (the wake-word detector, the voice activity detector, what keeps PC audio for a request heard in it, the screen watches and the PC-audio source) and its records: `PcListener` (the second ear on PC audio), `Utterance` (captured speech, or why there is none), `PcRequest`, `MicWake` and `ScreenChecks`.
+
+**Must not.** Hold behaviour: these are shapes, with no logic of the loop's own.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
