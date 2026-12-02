@@ -59,6 +59,7 @@ from jarvis.agent.constants import UNCERTAIN_REMINDER as UNCERTAIN_REMINDER
 from jarvis.agent.constants import UNDONE as UNDONE
 from jarvis.agent.constants import WATCH_CHECK_S as WATCH_CHECK_S
 from jarvis.agent.constants import WORDS_REMINDER as WORDS_REMINDER
+from jarvis.agent.content import part_chars as part_chars
 from jarvis.agent.hooks import ContextUse as ContextUse
 from jarvis.agent.hooks import Hooks as Hooks
 from jarvis.agent.hooks import Progress as Progress
@@ -68,4 +69,3 @@ from jarvis.agent.loop import ReplyStream as ReplyStream
 from jarvis.agent.loop import Setup as Setup
 from jarvis.agent.loop import TurnState as TurnState
 from jarvis.agent.loop import kept_work as kept_work
-from jarvis.agent.loop import part_chars as part_chars
