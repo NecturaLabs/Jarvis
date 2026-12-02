@@ -793,7 +793,7 @@ def test_the_pc_queue_keeps_the_earliest_requests_when_full(
     loop = _loop(Agent(), Mic(), Speaker(), pc=PcAudio())
     waiting = loop._pc_heard  # pyright: ignore[reportPrivateUsage]
     for n in range(voice.MAX_PC_REQUESTS):
-        waiting.put_nowait(voice._PcRequest(SPEECH, float(n), 0))  # pyright: ignore[reportPrivateUsage]
+        waiting.put_nowait(voice.PcRequest(SPEECH, float(n), 0))
 
     listener = PcListener(PcAudio(), Wake(), Vad())
     loop._capture_pc(listener, iter([SPEECH, SPEECH, *[SILENCE] * 16]), 100.0)  # pyright: ignore[reportPrivateUsage]
