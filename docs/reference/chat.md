@@ -34,6 +34,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Show the voice service's own work unless `Services.show_voice` is on.
 
+### `chat/status.py`
+
+**Owns.** `ChatStatus`: what the footer and toolbar read off the window's thread (the voice service's and model's state, the mode, the model, its effort, coding mode's project, the PC's load), and the voice service's announcements shown as dim lines.
+
+**Must not.** Read anything on the window's thread.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.

@@ -694,7 +694,7 @@ def test_an_announcement_of_the_voice_service_is_shown_as_a_line_while_the_windo
 def test_the_window_looks_again_for_the_voice_service_when_it_was_not_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(chat_app, "ANNOUNCEMENTS_RETRY_S", 0.01)
+    monkeypatch.setattr("jarvis.chat.status.ANNOUNCEMENTS_RETRY_S", 0.01)
     first = FakeAnnouncements()
     feeds: list[FakeAnnouncements | None] = [None, first]
     app = _app(services=Services(announcements=lambda: feeds.pop(0) if feeds else None))
