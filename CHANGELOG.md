@@ -11,7 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
   and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
   memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the
-  newest; `memory_forget` deletes one. A new fact is kept without a question; a correction or a deletion asks
+  newest; `memory_forget` deletes one. With each request of your own, Jarvis looks your words up and gives
+  the model the few memories that bear on them (at most three, 600 characters), for that request only: they
+  are not in the system prompt and not kept in the conversation. A new fact is kept without a question; a correction or a deletion asks
   first and names the exact line. A text shaped like a key, a token or a card number is refused, the same fact
   is not kept twice, and one close to a kept memory is shown instead of added. Only your own request reads or
   changes it: not one heard in PC audio, a scheduled one or one Jarvis began itself. After outside text a

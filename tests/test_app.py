@@ -1383,6 +1383,39 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
 
 
+@pytest.mark.parametrize("via", [VOICE_VIA, "chat", "ask", "acp"])
+def test_the_built_agent_recalls_what_bears_on_the_owners_request(
+    monkeypatch: pytest.MonkeyPatch, via: str
+) -> None:
+    ensure_api_key(strata_key_file())
+    fact = "The owner's dentist is Dr. Okafor."
+    MemoryStore(paths.memory_file()).save(fact)
+    jarvis = build(Config(), via=via)
+    model = ScriptedModel([say("Dr. Okafor.")])
+    monkeypatch.setattr(jarvis.agent, "_model", model)
+
+    jarvis.agent.handle("who is my dentist", Hooks(confirm=lambda _q: False))
+
+    asked = str(model.seen[0][-1]["content"])
+    assert asked.startswith("who is my dentist")
+    assert f"{fact}</data>" in asked
+
+
+def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ensure_api_key(strata_key_file())
+    MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
+    config = Config.model_validate({"boundaries": {"classes": {"memory_search": "deny"}}})
+    jarvis = build(config)
+    model = ScriptedModel([say("I don't know.")])
+    monkeypatch.setattr(jarvis.agent, "_model", model)
+
+    jarvis.agent.handle("who is my dentist", Hooks(confirm=lambda _q: False))
+
+    assert model.seen[0][-1]["content"] == "who is my dentist"
+
+
 def test_build_without_spotify_does_not_offer_spotify_tools() -> None:
     ensure_api_key(strata_key_file())
     cfg = Config()

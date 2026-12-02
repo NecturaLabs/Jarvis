@@ -129,6 +129,10 @@ load a second model or run a service for memory; send a memory anywhere.
   raised to 17,300). What that does to tool choice is not measured: the tool benchmark has to be run on the
   owner's model (`eval-gate`) and its baseline recorded, since the request set changed (13 requests added, three
   changed: a fact the owner asks to keep now goes to `memory_save`).
+- **Bad:** what was recalled is not kept in the conversation. A follow-up that names nothing ("and when is
+  that?") gets no memory with it, only the earlier reply, unless the model searches. And where the conversation
+  is kept in full (`memory_detail = "full"`, the chat's default), the request after one with a recall reads that
+  request's tool calls and results again, since the model server's cached copy held the recalled lines.
 - **Bad:** a secret said in plain words has no shape to refuse it by; the tool's description tells the model not
   to save one. A forgotten memory's words stay in the transcript and audit log of the day they were said, for
   `privacy.keep_days`.

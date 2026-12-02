@@ -41,8 +41,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Jarvis read a page or a file it asks you first, even with questions turned off.
 - **Long-term memory:** tell Jarvis a fact to keep, in any words (your dentist's name, where the spare key
   is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 2,000 of
-  them. Ask what it remembers and it searches them; correct or forget one and it asks first, naming the
-  exact line. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
+  them. With each request of yours it looks your words up and has the few facts that bear on them in front
+  of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
+  or forget one and it asks first, naming the exact line. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
   kept twice, and a request heard in PC audio can neither read nor change it
   ([ADR 0040](docs/adr/0040-long-term-memory.md)).
 - **Voice:** Kokoro by default (`kokoro:af_heart`); a Piper voice can be set instead. Ask Jarvis for a voice

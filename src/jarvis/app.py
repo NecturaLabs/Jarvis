@@ -1695,6 +1695,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
         ),
         earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
+        recall=memory.recall,
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)

@@ -1262,7 +1262,7 @@ A table from operation name to a class: `safe` (runs), `confirm` (needs your spo
 `pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
-its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `memory_save` and `memory_forget` (`confirm`; a new fact for long-term memory is kept without a question, a correction or a deletion asks) and `stop_process`
+its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `memory_save` and `memory_forget` (`confirm`; a new fact for long-term memory is kept without a question, a correction or a deletion asks; `memory_search = "deny"` also stops Jarvis looking memory up with each request) and `stop_process`
 (`strong`): `spotify_*`, `time_now`, `weather`, `web_search`, `web_read`, `reddit_search`, `reddit_read`,
 `pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `search_files`, `find_processes`, `open_app`,
 `sing`, `browser_open`, `browser_screenshot`; set one to `deny` to switch it off: it is then
