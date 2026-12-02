@@ -343,6 +343,10 @@ def test_a_uv_option_value_named_like_a_uv_command_does_not_hide_the_run(
         "uvx rm -rf ~",
         "uv tool run --from pip sudo reboot",
         "pipx run --spec pip sudo reboot",
+        "uv run --python-preference only-system rm -rf ~",
+        "uv run --offline rm -rf ~",
+        "uv run -- rm -rf ~",
+        "uv run $CMD",
     ],
 )
 def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
@@ -364,6 +368,15 @@ def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
         "uv pip install run",
         "uvx ruff check src",
         "pipx run black --check .",
+        "uv run pytest tests/test_*.py",
+        "uv run pytest $FILES",
+        "uv run ruff check src/*.py",
+        "uv run python tools/affected_tests.py $(git diff --name-only)",
+        "uv run pytest -k 'sudo or kill'",
+        "uv run pytest -k mount",
+        "uv run --offline pytest tests/*.py",
+        "uv run --with httpx pytest tests/*.py",
+        "uvx ruff check src/*.py",
     ],
 )
 def test_everyday_uv_commands_stay_not_serious(command: str) -> None:

@@ -231,8 +231,11 @@ a script that imports Jarvis, or a copy of the command under another name, is no
 `uv run` runs any command in the project's environment, the system's own included, so `uv run rm -rf build`
 deleted a folder as plain `rm -rf build` does, but was not serious: uv was not read as a wrapper. `uvx`,
 `uv tool run` and `pipx run` do the same when handed a package to lend its environment (`uvx --from pip
-uname -s` runs the PC's own `uname`). Now `uvx` is read as a wrapper, and after `uv` or `pipx` the words
-after the first `run` are, whatever stands before it, so an option's value (`uv --directory build run`)
-cannot hide the command. As after `env` or `timeout`, each word there is judged where a command could start,
-so a test filter or a script argument spelled like a serious command (`uv run pytest -k mount`) is asked
-about too: it fails closed.
+uname -s` runs the PC's own `uname`). Now the words after `uvx`, and after the first `run` of `uv` or `pipx`
+whatever stands before it (so an option's value, `uv --directory build run`, cannot hide it), are read for
+the command they start. A word right after an option written without `=` may be its value or already the
+command, so it is judged as a command and the reading goes on; the first word that can only be the command is
+judged with its arguments, and those are the command's own. So `uv run pytest tests/*.py`, `uv run pytest
+$FILES` and `uv run pytest -k mount` stay what `pytest` with those arguments is, while
+`uv run --python-preference only-system rm -rf ~` is serious. The runners' options known to take no value
+(`_RUNNER_FLAGS`) are passed over without that doubt.

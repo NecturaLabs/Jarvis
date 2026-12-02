@@ -108,6 +108,13 @@ _GIT_BY_ARGUMENTS = frozenset({
 _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
+# Options of `uv run`, `uvx` and `pipx run` with no value: the word after them is the command.
+_RUNNER_FLAGS = frozenset({
+    "--offline", "--no-sync", "--frozen", "--locked", "--isolated", "--no-project", "--active",
+    "--no-dev", "--all-extras", "--all-groups", "--no-cache", "--quiet", "-q", "--verbose", "-v",
+    "--no-config", "--native-tls", "--no-progress", "--exact", "--refresh", "--script", "-s",
+    "--gui-script", "--no-env-file", "--no-editable",
+})  # fmt: skip
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -403,9 +410,8 @@ def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
     if _unreadable(head, name, rest):
         return _UNREADABLE
     texts = [word.text for word in rest]
-    at = 0 if name in _WRAPPERS | {"uvx"} else _after_run(rest) if name in {"uv", "pipx"} else None
-    if at is not None:
-        return _wrapped(name, rest[at:])
+    if (why := _launched(name, rest)) is not None:
+        return why
     if name in _SHELLS:
         return _shell(texts)
     if name == "eval":
@@ -471,12 +477,43 @@ def _after_run(rest: list[_Word]) -> int | None:
 
     `uv run` runs any command in the project's environment, and `uv tool run`, `uvx` and
     `pipx run` run any command too when handed a package to lend its environment
-    (`uvx --from pip uname -s` runs the PC's own `uname`). So the words after `run` are judged
-    as after any wrapper, each where a command could start: an option's value before `run`
-    (`uv --directory build run`) cannot hide it, and a word after it that only looks like a
-    command (`uv run pytest -k mount`) is judged as one, which fails closed.
+    (`uvx --from pip uname -s` runs the PC's own `uname`). The first `run` is taken whatever
+    stands before it, so an option's value (`uv --directory build run`) cannot hide it.
     """
     return next((index + 1 for index, word in enumerate(rest) if word.text == "run"), None)
+
+
+def _launched(name: str, rest: list[_Word]) -> str | None:
+    """Return why the command a wrapper or a Python runner starts is serious; None for neither."""
+    if name in _WRAPPERS:
+        return _wrapped(name, rest)
+    at = 0 if name == "uvx" else _after_run(rest) if name in {"uv", "pipx"} else None
+    return None if at is None else _runner(rest[at:])
+
+
+def _runner(rest: list[_Word]) -> str:
+    """Return why the command a Python runner starts is serious, from the words after its `run`.
+
+    The runner's own options come first. A word right after an option written without `=` may
+    be that option's value or already the command, so it is judged as where the command could
+    start, and the reading goes on; the first word that can only be the command is judged with
+    its arguments, and the reading stops there, so those arguments are the command's own
+    (`uv run pytest tests/*.py`). The options known to take no value (`_RUNNER_FLAGS`) are
+    passed over without that doubt.
+    """
+    after_option = False
+    for index, word in enumerate(rest):
+        if word.text == "--":
+            return _serious_words(rest[index + 1 :], guessed=True)
+        if word.text.startswith("-") and not word.expanded:
+            after_option = "=" not in word.text and word.text not in _RUNNER_FLAGS
+            continue
+        if why := _serious_words(rest[index:], guessed=True):
+            return why
+        if not after_option:
+            return ""
+        after_option = False
+    return ""
 
 
 def _shell(texts: list[str]) -> str:
