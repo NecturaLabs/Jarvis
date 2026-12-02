@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Import Textual or any part of the window.
 
+### `chat/configrows.py`
+
+**Owns.** The chat's own `/config` rows, `SETTINGS` (key, label, values, whether a change takes effect now, what it does), `SECTIONS` (the headings Jarvis's shared settings go under), and the two keys the window treats apart: `BYPASS_CONSENT`, the shared setting the chat's own agent takes too, and `SHARED_ROW`, the start of a shared setting's row id.
+
+**Must not.** Save or apply anything; `ChatApp` does.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.

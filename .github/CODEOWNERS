@@ -40,6 +40,7 @@
 /src/jarvis/chat/clipboard.py    @Nectura
 /src/jarvis/chat/app.py          @Nectura
 /src/jarvis/chat/services.py     @Nectura
+/src/jarvis/chat/configrows.py   @Nectura
 /src/jarvis/chat/archive.py      @Nectura
 /src/jarvis/chat/settings.py     @Nectura
 /src/jarvis/memory.py            @Nectura
