@@ -1431,6 +1431,12 @@ def test_a_browser_override_is_known_even_without_agent_browser(
     assert unknown_overrides(config, []) == []
 
 
+def test_opening_a_page_in_the_owners_browser_cannot_be_set_below_asking() -> None:
+    config = Config(boundaries=BoundariesConfig(classes={"open_url": "safe"}))
+
+    assert overrides_below_floor(config, []) == {"open_url": ["confirm", "strong", "deny"]}
+
+
 def test_acting_in_the_browser_cannot_be_set_below_asking(monkeypatch: pytest.MonkeyPatch) -> None:
     _browser_installed(monkeypatch, installed=True)
     config = Config(boundaries=BoundariesConfig(classes={"browser_act": "safe"}))

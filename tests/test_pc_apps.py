@@ -1,6 +1,7 @@
 """`open_app`: a program opens only when the owner asks, exactly where the owner said."""
 
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -9,16 +10,25 @@ import pytest
 from jarvis.config import AppConfig, Config
 from jarvis.operations import (
     ArgumentError,
+    Operation,
     OperationError,
+    OperationRefusedError,
     Result,
     request_scope,
     validate_args,
 )
 from jarvis.pc import hyprland
-from jarvis.pc.apps import OPEN_WAIT_S, SPECIAL, AppOps, HyprlandCompositor, Placed
+from jarvis.pc.apps import (
+    OPEN_WAIT_S,
+    SPECIAL,
+    AppOps,
+    HyprlandCompositor,
+    PageOps,
+    Placed,
+)
 from jarvis.pc.desktopapps import installed_apps
 from jarvis.pc.spawned import CallerSpawns, WindowId
-from jarvis.policy import Origin
+from jarvis.policy import OpClass, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -635,3 +645,228 @@ def test_hyprland_gives_each_window_its_stable_id(monkeypatch: pytest.MonkeyPatc
 
     assert first.identity == WindowId("0x1", "1f", "kitty", 7)
     assert not second.stable
+
+
+# --- open_url --------------------------------------------------------------------------------
+
+PAGE = "https://kettles.example/descale?step=2"
+
+
+def _address(args: dict[str, object]) -> str:
+    """Stand in for `WebOps.address`: result 1 is PAGE, and any written address is allowed.
+
+    Raises:
+        OperationError: no such result, or neither a result nor an address.
+    """
+    if args.get("result") is not None:
+        if args["result"] != 1:
+            raise OperationError("there is no result 2: the results kept are 1 to 1.")
+        return PAGE
+    if not args.get("url"):
+        raise OperationError("give either result (a number from web_search) or url, not both.")
+    return str(args["url"])
+
+
+def _pages(fake: FakeHyprland) -> PageOps:
+    return PageOps(_address, fake)
+
+
+def _page_op(fake: FakeHyprland) -> Operation:
+    (op,) = _pages(fake).operations()
+    return op
+
+
+def _open_page(fake: FakeHyprland, **args: object) -> Result:
+    """Run `open_url` as the agent does: validate, bind the address, then run the bound call."""
+    op = _page_op(fake)
+    assert op.prepare is not None
+    return op.run(op.prepare(validate_args(op, args)))
+
+
+def test_a_page_opens_in_the_default_browser_through_the_launcher_as_one_argv() -> None:
+    fake = FakeHyprland(opens_on=None)
+
+    with request_scope(foreign=False):
+        result = _open_page(fake, url=PAGE)
+
+    launch = hyprland.lua_string("uwsm-app -- xdg-open 'https://kettles.example/descale?step=2'")
+    assert fake.ran == [f"hl.exec_cmd({launch})"]
+    assert result.ok
+    assert "browser" in result.text
+    assert result.origin is Origin.TOOL_STATUS
+
+
+def test_a_page_address_cannot_add_a_command_to_the_launch() -> None:
+    fake = FakeHyprland(opens_on=None)
+    nasty = "https://kettles.example/a';touch;'`id`\\\"]]&&x|y>z"
+
+    with request_scope(foreign=False):
+        _open_page(fake, url=nasty)
+
+    (ran,) = fake.ran
+    assert ran.startswith('hl.exec_cmd("')
+    assert ran.endswith('")')
+    literal = ran.removeprefix("hl.exec_cmd(").removesuffix(")")
+    assert '"' not in literal[1:-1]  # nothing ends the Lua string early
+    command = re.sub(r"\\(\d{3})", lambda m: chr(int(m[1])), literal[1:-1])
+    assert shlex.split(command) == ["uwsm-app", "--", "xdg-open", nasty]
+
+
+def test_open_url_asks_first_and_the_question_names_the_site() -> None:
+    op = _page_op(FakeHyprland())
+
+    assert op.default_class is OpClass.CONFIRM
+    assert op.lowest_class is OpClass.CONFIRM
+    assert op.spoken_summary is not None
+    assert op.spoken_summary({"url": PAGE}) == "open kettles.example in your browser"
+    assert op.spoken_summary({"url": "https://kettles.example:8443/a"}) == (
+        "open kettles.example port 8443 in your browser"
+    )
+    assert op.preview is not None
+    assert op.preview({"url": PAGE}) == PAGE  # a window shows the whole address under it
+
+
+def test_a_search_result_is_bound_to_its_address_before_the_owner_is_asked() -> None:
+    fake = FakeHyprland(opens_on=None)
+    op = _page_op(fake)
+    assert op.prepare is not None
+
+    with request_scope(foreign=False):
+        bound = op.prepare(validate_args(op, {"result": 1}))
+
+    assert bound == {"url": PAGE}
+    assert fake.ran == []  # nothing opens before the yes
+
+
+def test_an_address_that_may_not_be_opened_is_refused_before_the_question() -> None:
+    fake = FakeHyprland(opens_on=None)
+
+    def refused(_args: dict[str, object]) -> str:
+        raise OperationRefusedError("that address came from neither a search nor the owner")
+
+    (op,) = PageOps(refused, fake).operations()
+    assert op.prepare is not None
+
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError, match="neither"):
+        op.prepare(validate_args(op, {"url": PAGE}))
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError, match="neither"):
+        op.run({"url": PAGE})
+    assert fake.ran == []
+
+
+@pytest.mark.parametrize(
+    ("foreign", "delegated", "scheduled"),
+    [(True, False, False), (True, True, False), (False, False, True)],
+)
+def test_only_the_owners_own_request_opens_a_page(
+    foreign: bool,
+    delegated: bool,
+    scheduled: bool,
+) -> None:
+    fake = FakeHyprland(opens_on=None)
+    op = _page_op(fake)
+    assert op.prepare is not None
+
+    with (
+        request_scope(foreign=foreign, delegated=delegated, scheduled=scheduled),
+        pytest.raises(OperationRefusedError, match="owner"),
+    ):
+        op.prepare(validate_args(op, {"url": PAGE}))
+    with (
+        request_scope(foreign=foreign, delegated=delegated, scheduled=scheduled),
+        pytest.raises(OperationRefusedError, match="owner"),
+    ):
+        op.run({"url": PAGE})
+    assert fake.ran == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://kettles.example/a",
+        "javascript:alert(1)",
+        "kettles.example/descale",
+        "https://",
+        "https://kettles.example/a b",
+        "https://kettles.example/a\nb",
+        "https://user:secret@kettles.example/",
+        "https://kettles.example/?q=${HOME}",
+        "https://kettles.example/$USER",
+        "https://\U0001f4e6kettles.example/a",
+        "https://kettl\u0435s.example/a",
+        "https://[::1]/a",
+        "https://" + "a" * 90 + ".example/",
+    ],
+)
+def test_only_a_plain_web_address_is_opened(url: str) -> None:
+    fake = FakeHyprland(opens_on=None)
+    op = _page_op(fake)
+    assert op.prepare is not None
+
+    with request_scope(foreign=False), pytest.raises(OperationError):
+        op.prepare(validate_args(op, {"url": url}))
+    with request_scope(foreign=False), pytest.raises(OperationError):
+        op.run({"url": url})
+    assert fake.ran == []
+
+
+def test_no_page_opens_while_a_shown_workspace_has_a_fullscreen_window() -> None:
+    fake = FakeHyprland(opens_on=None, shown={"1", "3"})
+    fake.open.append(Placed("0x1", "3", "steam_app_1", "A game", fullscreen=True))
+
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError, match="fullscreen"):
+        _open_page(fake, url=PAGE)
+    assert fake.ran == []
+
+
+def test_a_fullscreen_window_out_of_sight_does_not_stop_a_page() -> None:
+    fake = FakeHyprland(opens_on=None, shown={"1"})
+    fake.open.append(Placed("0x1", "3", "steam_app_1", "A game", fullscreen=True))
+
+    with request_scope(foreign=False):
+        assert _open_page(fake, url=PAGE).ok
+
+
+def test_no_page_opens_when_no_workspace_is_known_to_be_shown() -> None:
+    fake = FakeHyprland(opens_on=None, shown=set())
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="window list"):
+        _open_page(fake, url=PAGE)
+    assert fake.ran == []
+
+
+def test_no_page_opens_when_the_windows_cannot_be_read() -> None:
+    fake = FakeHyprland(opens_on=None, readable=False)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="window list"):
+        _open_page(fake, url=PAGE)
+    assert fake.ran == []
+
+
+def test_a_desktop_that_does_not_take_the_command_is_reported() -> None:
+    fake = FakeHyprland(opens_on=None, takes_commands=False)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="did not take"):
+        _open_page(fake, url=PAGE)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"url": ""},
+        {"url": "https://kettles.example/" + "a" * 2000},
+        {"result": 0},
+        {"url": PAGE, "where": "3"},
+    ],
+)
+def test_open_url_arguments_are_checked(args: dict[str, object]) -> None:
+    op = _page_op(FakeHyprland())
+
+    def bound() -> object:
+        assert op.prepare is not None
+        return op.prepare(validate_args(op, args))
+
+    with request_scope(foreign=False), pytest.raises((ArgumentError, OperationError)):
+        bound()

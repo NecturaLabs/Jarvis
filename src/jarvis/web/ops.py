@@ -710,6 +710,17 @@ class WebOps:
         # Known from now on, like a search result, so a follow-up may read it again.
         self._remember(self._found.urls, url)
 
+    def address(self, args: dict[str, Any]) -> str:
+        """Return the address a call names by `result` or `url`, once `admit` allows it.
+
+        For a tool that opens a page elsewhere (the owner's own browser) under the same rule
+        as a read: a call that gives both or neither, a result no search listed and an address
+        that came from no search and not from the owner are refused (`_named`, `admit`).
+        """
+        url = self._named(args, "url", self._found.listed, "web_search")
+        self.admit(url)
+        return url
+
     def web_read(self, args: dict[str, Any]) -> Result:
         """Read a page a recent search returned, or one the owner wrote, and give its main text.
 

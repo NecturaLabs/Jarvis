@@ -780,6 +780,7 @@ STUBS: dict[str, Stub] = {
     "pc_watch": _say("Watch 1 started."),
     "pc_watches": _say("1 watch running: screen, error dialog."),
     "pc_watch_stop": _say("Watch stopped."),
+    "open_url": _say("The page was handed to your browser."),
     "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where')}."),
     "find_processes": _of(
         lambda a: (

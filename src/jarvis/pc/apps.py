@@ -11,6 +11,11 @@ until a new window of the program's (known by its class) shows, moves it if it l
 looks again a moment later (some programs replace a first window) and says where it is only once
 it saw it there. A window that was open before is never moved, and nothing opens on a workspace
 that has a fullscreen window: a game there can crash when a window joins it.
+
+`open_url` hands one web address to the owner's default browser (`xdg-open`, started the same
+way). It asks first, runs only in the owner's own request, opens only an address the web tools
+would read (`WebOps.address`: one a search returned or the owner wrote), and opens nothing while
+a workspace in sight has a fullscreen window, as the browser's window could open there.
 """
 
 import difflib
@@ -19,6 +24,7 @@ import shlex
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlsplit
 
 from jarvis import wording
 from jarvis.jsonutil import obj
@@ -48,6 +54,10 @@ POLL_S = 0.25
 SURE_MATCH = 0.85  # a lone close name this alike is the one meant ("firefx" is Firefox)
 UNREADABLE = f"the window list could not be read, so nothing was opened. {wording.TELL_OWNER}"
 MAX_CLASS = 40
+MAX_URL = 2000
+MAX_HOST = 80  # characters of a site's name, which the question to the owner says
+PAGE_LAUNCHER = ("uwsm-app", "--", "xdg-open")
+_SITE = re.compile(r"[a-z0-9.-]+")  # a site's name as the question can say it, letter for letter
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,3 +416,132 @@ class AppOps:
                 ),
             ),
         ]
+
+
+def _web_address(url: str) -> str:
+    """Return the site of `url` when it is a plain http or https address, for the question.
+
+    The site's name is plain letters, digits, dots and hyphens only: any other character a
+    browser may read as a different site than the question says. A `$` is refused because the
+    launcher (systemd, behind `uwsm-app`) would put an environment variable's value in its place.
+
+    Raises:
+        OperationRefusedError: it is no web address, holds a space, a control character or a
+            `$`, carries a sign-in, or its site cannot be named as written or is too long.
+    """
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        signed_in = parts.username is not None or parts.password is not None
+    except ValueError:
+        host, signed_in, parts = "", False, None
+    plain = url.isprintable() and not any(ch.isspace() for ch in url)
+    if parts is None or parts.scheme not in {"http", "https"} or not host or not plain:
+        msg = "only an http or https web address can be opened in the browser."
+        raise OperationRefusedError(msg)
+    if "$" in url:
+        msg = "an address with a $ in it is not opened in the browser."
+        raise OperationRefusedError(msg)
+    if not _SITE.fullmatch(host):
+        msg = (
+            "the address's site has characters the question to the owner could not name "
+            "exactly, so it is not opened in the browser."
+        )
+        raise OperationRefusedError(msg)
+    if signed_in:
+        msg = "an address that carries a sign-in is not opened in the browser."
+        raise OperationRefusedError(msg)
+    if len(host) > MAX_HOST:
+        msg = "the address's site is too long to name in the question to the owner."
+        raise OperationRefusedError(msg)
+    return host
+
+
+class PageOps:
+    """Builds `open_url`: one web address handed to the owner's default browser."""
+
+    def __init__(
+        self, address: Callable[[dict[str, Any]], str], compositor: Compositor | None = None
+    ) -> None:
+        """Open what `address` returns for a call's arguments, through `compositor`.
+
+        `address` is the web tools' rule (`WebOps.address`): it returns the address a result's
+        number or `url` names, and raises for one that came from no search and not the owner.
+        """
+        super().__init__()
+        self._address = address
+        self._compositor = compositor or HyprlandCompositor()
+
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Bind the call to its exact address before the owner is asked; nothing opens here.
+
+        A request that is not the owner's own, an address that may not be opened and a result
+        no search listed are refused here (`refuse_unless_owner`, `WebOps.address`), so no
+        question is asked about them.
+        """
+        refuse_unless_owner(current_request(), "open a page in your browser")
+        url = self._address(args)
+        _web_address(url)
+        return {"url": url}
+
+    def open_url(self, args: dict[str, Any]) -> Result:
+        """Hand the address to the default browser, unless a fullscreen window is in sight.
+
+        A request that is not the owner's own, an address that may not be opened and a
+        workspace in sight with a fullscreen window refuse it; so does a window list Hyprland
+        does not give.
+
+        Raises:
+            OperationError: the desktop did not take the command.
+        """
+        refuse_unless_owner(current_request(), "open a page in your browser")
+        url = self._address(args)
+        _web_address(url)
+        windows = self._compositor.windows()
+        showing = self._compositor.showing()
+        if not showing:
+            raise OperationError(UNREADABLE.replace("nothing", "the page"))
+        # The browser picks where its window opens: often where the owner is looking.
+        for shown in sorted(showing):
+            _spare_fullscreen(windows, shown, "the page was not opened, as it could open there")
+        launch = hyprland.lua_string(shlex.join([*PAGE_LAUNCHER, url]))
+        if not self._compositor.run(f"hl.exec_cmd({launch})"):
+            msg = "the desktop did not take the command, so the page was not opened."
+            raise OperationError(msg, note=wording.TELL_OWNER)
+        text = "The page was handed to your browser."
+        return Result(text, Origin.TOOL_STATUS, spoken=text)
+
+    def operations(self) -> list[Operation]:
+        """Return `open_url`."""
+        return [
+            Operation(
+                "open_url",
+                "Open a web page in the owner's own browser, only when they ask for that: a "
+                "web_search result by its number, or an address the owner wrote.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "result": {"type": "integer", "minimum": 1},
+                        "url": {"type": "string", "minLength": 1, "maxLength": MAX_URL},
+                    },
+                    "additionalProperties": False,
+                },
+                self.open_url,
+                default_class=OpClass.CONFIRM,
+                lowest_class=OpClass.CONFIRM,
+                prepare=self.bind,
+                spoken_summary=_page_summary,
+                preview=lambda a: str(a.get("url", "")),
+            ),
+        ]
+
+
+def _page_summary(args: dict[str, Any]) -> str:
+    """Return the question's words for a page: its site (and port), as the call was bound."""
+    try:
+        parts = urlsplit(str(args.get("url", "")))
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host, port = None, None
+    site = f"{host} port {port}" if host and port else host
+    return f"open {site or 'a page'} in your browser"
