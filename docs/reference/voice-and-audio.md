@@ -82,6 +82,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due.
 
+### `voice/screens.py`
+
+**Owns.** `VoiceScreens`: the screen watches' checks (`pc/watch.py`), made one at a time on a thread of their own only while the loop is idle (nothing said or heard, not dictating, in a meeting, locked or paused, and not within a few seconds of anything else), dropped as soon as the loop is not idle, and the lines they make, said between requests after a chime and shown by a text front end too (`announce.WATCH`).
+
+**Must not.** Run a check while a request runs, or ask whether the screen is locked more often than every few seconds.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
