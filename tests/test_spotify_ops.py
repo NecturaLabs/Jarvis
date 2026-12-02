@@ -493,16 +493,102 @@ def test_the_requested_artist_decides_between_equal_titles(tmp_path: Path) -> No
     assert fake.played == [{"uris": ["spotify:track:lowtide"]}]
 
 
-def test_a_well_matched_title_by_another_artist_is_still_played(tmp_path: Path) -> None:
-    # The artist may be misheard beyond recognition; the title matched, so play it.
+def test_a_title_found_only_by_another_artist_is_not_played_and_is_named(tmp_path: Path) -> None:
+    # The owner's rule (2026-12-02): when nothing matches, widen the search, and if it still
+    # finds nothing, do not play something else. The closest hit is named, so the owner can be
+    # asked about it.
     fake = FakeSpotify(search={"track": [_track("Low Tide", "Cover Band", "spotify:track:cover")]})
 
     result = build_ops(fake, tmp_path).play(
         {"query": "Low Tide", "kind": "track", "artist": "Night Circuit"}
     )
 
-    assert result.ok
-    assert fake.played == [{"uris": ["spotify:track:cover"]}]
+    assert not result.ok
+    assert fake.played == []
+    assert "Low Tide by Cover Band" in result.text
+    assert result.origin is Origin.SPOTIFY  # the closest hit's name is Spotify's text
+    assert len(fake.searches) > 1  # it looked wider before giving up
+
+
+def test_a_slightly_misheard_artist_still_plays_the_title(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]}
+    )
+
+    build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track", "artist": "Nite Circuit"})
+
+    assert fake.played == [{"uris": ["spotify:track:night"]}]
+
+
+def test_the_named_artists_song_found_by_the_title_alone_is_played(tmp_path: Path) -> None:
+    other = _track("Low Tide", "Cover Band", "spotify:track:cover")
+    right = _track("Low Tide", "Night Circuit", "spotify:track:night")
+    fake = FakeSpotify(
+        by_query={
+            ('track:"Low Tide" artist:"Night Circuit"', "track"): [],
+            ("Low Tide Night Circuit", "track"): [other],
+            ("Low Tide", "track"): [other, right],
+        }
+    )
+
+    build_ops(fake, tmp_path).play(
+        {"query": "Low Tide", "kind": "track", "artist": "Night Circuit"}
+    )
+
+    assert fake.played == [{"uris": ["spotify:track:night"]}]
+
+
+def test_a_title_beyond_the_first_page_of_hits_is_played(tmp_path: Path) -> None:
+    others = [_track(f"Tidal Song {n}", "Someone", f"spotify:track:o{n}") for n in range(12)]
+    right = _track("Low Tide", "Night Circuit", "spotify:track:night")
+    fake = FakeSpotify(search={"track": [*others, right]})
+
+    build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert fake.played == [{"uris": ["spotify:track:night"]}]
+
+
+def test_nothing_like_the_request_plays_nothing(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": [_track("Completely Different", "Someone", "spotify:track:x")]}
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert not result.ok
+    assert fake.played == []
+
+
+def test_an_artist_unlike_the_name_asked_is_not_played(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"artist": [{"type": "artist", "name": "Bar Tzabary", "uri": "spotify:artist:bt"}]}
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Tabu Tabu Lrasa", "kind": "artist"})
+
+    assert not result.ok
+    assert fake.played == []
+
+
+def test_the_title_and_artist_said_together_as_the_query_still_play(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": [_track("Low Tide", "Night Circuit", "spotify:track:night")]}
+    )
+
+    build_ops(fake, tmp_path).play({"query": "Low Tide Night Circuit", "kind": "track"})
+
+    assert fake.played == [{"uris": ["spotify:track:night"]}]
+
+
+def test_a_single_song_unlike_the_request_is_not_queued(tmp_path: Path) -> None:
+    fake = FakeSpotify(
+        search={"track": [_track("Completely Different", "Someone", "spotify:track:x")]}
+    )
+
+    result = build_ops(fake, tmp_path).queue({"query": "Low Tide", "count": 1})
+
+    assert not result.ok
+    assert fake.queued == []
 
 
 def test_a_remastered_version_still_counts_as_the_title(tmp_path: Path) -> None:
