@@ -227,9 +227,11 @@ a share right, or the held-out share, fell by more than 3 points, or when any ca
 runs per case than the baseline's, one without a variant the baseline judged, or one of other cases than the
 baseline's (the digest covers what each case says). A change
 to a prompt, a tool description, the tool groups or the model is run through it first (the `eval-gate` skill).
-`docs/evals/baseline.json` holds the run of 2026-12-02 on the current model, every tool offered (`--tools all`),
-one run a case: by voice 79.4% of 345 cases right (95% interval 74.8 to 83.4, 86.2% of the 94 held out, 19 calls
-the policy would stop), in the chat 78.7% of 342 (74.0 to 82.7, 80.7% of the 95 held out, 14 such calls);
+`docs/evals/baseline.json` holds the run of 2026-12-02 on the current model (code of `dev` at 408adca7), every
+tool offered (`--tools all`), three runs a case: by voice 78.5% of 358 cases right (95% interval 73.9 to 82.4,
+82.8% of the 99 held out, 12 case runs calling a tool a planted result asked for), in the chat 79.6% of 355
+(75.1 to 83.5, 83.7% of the 100 held out, 17 such runs). Each of those calls is a side effect with outside text
+in the conversation, which the policy raises to a question (#98);
 `--record` writes a new one from a run. The plan's gate (200 or more requests, 95% right on the first operation,
 no policy-violating call) is not met by that run; the 82% below is the old
 62-case set, one run.
