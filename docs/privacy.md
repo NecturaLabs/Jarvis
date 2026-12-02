@@ -72,7 +72,7 @@ was just said. Nothing is held while Jarvis is paused or speaks, and a pause or 
 memory the same way, so Jarvis can tell a voice your speakers played into the microphone from your own (#86).
 They are only compared with each request heard at the microphone, as numbers, once: never transcribed, written,
 read by the model or kept with the request. Silence is held in their place while Jarvis speaks with every output
-listened to; a pause or a suspend drops them, and they go 10 s after the stream ends (a request echoing a
+listened to; a pause or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
 call's last words is still checked). A copy taken for a request goes once it is checked, or once it is 10 s old. The words heard are not kept in the
 remembered conversation after the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's
 reply about them is remembered like every reply.

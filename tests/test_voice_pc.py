@@ -10,6 +10,7 @@ import pytest
 from jarvis import voice
 from jarvis.audio import FRAME, Detection
 from jarvis.config import AudioConfig
+from jarvis.echo import PcEcho
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
 from jarvis.wakeclips import WakeClips
@@ -514,6 +515,22 @@ def test_a_failed_echo_check_marks_the_request_as_beside_pc_audio(
     agent, _ = _mic_request(np.zeros(8 * 16000), _speech(3, seed=9))
 
     assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
+
+
+def test_the_microphone_loop_lets_others_audio_expire(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without it the ring would outlive its stream for good (`PcEcho.expire`, ADR 0015).
+    calls: list[bool] = []
+    expire = PcEcho.expire
+
+    def counted(self: PcEcho) -> None:
+        calls.append(True)
+        expire(self)
+
+    monkeypatch.setattr(PcEcho, "expire", counted)
+
+    _mic_request(PC_SPEECH, _speech(3, seed=9))
+
+    assert len(calls) > 1  # each idle microphone frame, not only the request's capture
 
 
 def test_the_pc_audio_kept_for_a_request_is_dropped_once_checked() -> None:

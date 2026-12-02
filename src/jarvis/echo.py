@@ -226,6 +226,7 @@ class PcEcho:
 
     def keep_for(self, request: NDArray[np.int16]) -> None:
         """Copy what is kept now for `request`, a microphone capture that just ended."""
+        self.expire()
         copy = self.snapshot()
         now = self._clock()
         with self._lock:

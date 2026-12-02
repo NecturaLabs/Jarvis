@@ -90,5 +90,5 @@ rolling hold option 3 rejected, kept for one use only: each microphone request i
 numbers, once. It is never transcribed, written, given to the model or to `pc_audio_listen`, which
 still hears only what `audio.pc_audio_recall_s` and a listen allow. It holds silence while Jarvis
 speaks with every output listened to; a pause and a suspend drop it. It outlives the end of the
-stream by its own 10 s, so a microphone request that echoes a call's last words is still checked,
+stream by its own 10 s or a little more, so a microphone request that echoes a call's last words is still checked,
 then goes. The copy taken for a request goes once that request is checked, or once it is 10 s old.

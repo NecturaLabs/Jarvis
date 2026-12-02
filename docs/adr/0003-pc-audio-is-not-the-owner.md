@@ -150,7 +150,7 @@ actions during a call and for 10 s after its last sound are asked about. Apps ou
 stay unchecked. A gap in the PC stream or a clock drift between it and the microphone (500 ppm in a
 synthetic test), PC audio quieter than −40 dBFS that the room still carries to the microphone, and a
 stretch played while Jarvis speaks with every output listened to (the ring holds silence then) can
-defeat the check; a spoken yes or no to a question is not checked. Other operations that act only for
+defeat the check; a spoken yes or no to a question is not checked, and a request that ends more than 10 s after the stream is compared with only the part still in the ring. Other operations that act only for
 the owner still take a `pc_overlap` request as the owner's unless they ask first. The ring holds 10 s
 of others' audio while PC audio is listened to, and 10 s after the stream ends (see the amendment of
 the same date in [ADR 0015](0015-listen-to-pc-audio.md)).
