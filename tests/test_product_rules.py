@@ -45,6 +45,8 @@ SUBPROCESS_FILES = {
     "cli/doctor.py": "`jarvis doctor`'s checks (the user manager's memlock limit from "
     "`systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
     "`jarvis update` and `jarvis plugins` start (git, uv, systemctl, the updated Jarvis)",
+    "cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, and "
+    "`systemctl --user show` for when a unit started",
     "cli/setup.py": "`systemctl --user` to enable and start the units `jarvis setup` wrote, and "
     "`xdg-open` for the Spotify login link",
     "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "

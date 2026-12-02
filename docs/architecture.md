@@ -145,6 +145,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `cli/parser.py` | The commands, their help and arguments. | Read the config. |
 | `cli/setup.py` | `jarvis setup` and `spotify-login`. | Save a config that fails its checks. |
 | `cli/doctor.py` | `jarvis doctor`'s checks; `jarvis update`'s launcher. | Load the model. |
+| `cli/lifecycle.py` | `start`, `stop`, `restart`, `logs`; the load bar. | Start a model that does not fit. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |

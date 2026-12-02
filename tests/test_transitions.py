@@ -23,6 +23,7 @@ from jarvis.agent import MODEL_DOWN, MODEL_MISSING, Agent, Hooks
 from jarvis.app import no_action_operation, strata_model
 from jarvis.audit import AuditLog
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.config import Config, ModelConfig, StrataConfig
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
@@ -353,12 +354,12 @@ def _systemctl_calls(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[tup
         calls.append(args)
         return code
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
 
     def inactive(_unit: str) -> str:
         return "inactive"
 
-    monkeypatch.setattr(cli_entry, "unit_state", inactive)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", inactive)
     return calls
 
 

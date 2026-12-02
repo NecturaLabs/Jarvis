@@ -52,6 +52,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
 from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
@@ -97,8 +98,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return 0
 
     monkeypatch.setattr(cli_entry, "unit_state", inactive)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", inactive)
     monkeypatch.setattr(cli_units, "unit_state", inactive)
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
     return tmp_path
 
@@ -2716,9 +2718,9 @@ def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> li
     def state(unit: str) -> str:
         return "active" if unit in began else before(unit)
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", state)
     monkeypatch.setattr(cli_units, "unit_state", state)
     return calls
 
@@ -2731,7 +2733,7 @@ def _restart_calls(
     def started(_unit: str) -> float | None:
         return started_at
 
-    monkeypatch.setattr(cli_entry, "_started_at", started)
+    monkeypatch.setattr(cli_lifecycle, "_started_at", started)
     assert cli.main(["restart"]) == 0
     return calls
 
@@ -2773,7 +2775,7 @@ def test_restart_writes_a_context_changed_in_the_config_to_strata_and_restarts_i
         strata=config.StrataConfig(run_config=run, context=24576, vram_reserve_mib=12000)
     )
     services.write_strata_profile(cfg)
-    services.write_units(cfg, cli_entry.strata_key_file())
+    services.write_units(cfg, paths.strata_key_file())
     written = strata_profile_file().stat().st_mtime
     config.save(cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"context": 49152})}))
 
@@ -2793,7 +2795,7 @@ def test_restart_leaves_strata_loaded_when_the_config_holds_what_it_runs(
     cfg = config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=12000))
     config.save(cfg)
     services.write_strata_profile(cfg)
-    services.write_units(cfg, cli_entry.strata_key_file())
+    services.write_units(cfg, paths.strata_key_file())
 
     calls = _restart_calls(monkeypatch, time.time() + 1)
 
@@ -2844,7 +2846,7 @@ def test_restart_leaves_the_voice_unit_pointing_where_setup_put_it(
     install_engine(home / "data")
     cfg = config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=12000))
     config.save(cfg)
-    services.write_units(cfg, cli_entry.strata_key_file())
+    services.write_units(cfg, paths.strata_key_file())
     voice = services.unit_dir() / "jarvis.service"
     voice.write_text("[Service]\nExecStart=/the/owners/checkout/jarvis run\n", encoding="utf-8")
 
@@ -2874,7 +2876,7 @@ def test_restart_that_cannot_write_strata_files_says_so_and_still_restarts_jarvi
     install_engine(home / "data")
     cfg = config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=12000))
     config.save(cfg)
-    services.write_units(cfg, cli_entry.strata_key_file())
+    services.write_units(cfg, paths.strata_key_file())
 
     def full(_cfg: config.Config) -> Path:
         raise OSError(28, "No space left on device")
@@ -2900,7 +2902,7 @@ def _states(monkeypatch: pytest.MonkeyPatch, **states: str) -> None:
     def state(unit: str) -> str:
         return states.get(names[unit], "inactive")
 
-    monkeypatch.setattr(cli_entry, "unit_state", state)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", state)
     monkeypatch.setattr(cli_units, "unit_state", state)
 
 
@@ -2927,7 +2929,7 @@ def test_start_resets_only_a_unit_that_failed(monkeypatch: pytest.MonkeyPatch) -
         calls.append(args)
         return 0
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
     _states(monkeypatch, jarvis="inactive", strata="active")
 
@@ -4725,11 +4727,11 @@ def test_restart_keeps_mode_switches_out_while_it_writes_and_restarts_strata(
     def running(_unit: str) -> str:
         return "active"
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_entry, "unit_state", running)
+    monkeypatch.setattr(cli_lifecycle, "unit_state", running)
     monkeypatch.setattr(cli_units, "unit_state", running)
-    monkeypatch.setattr(cli_entry, "_started_at", started)
+    monkeypatch.setattr(cli_lifecycle, "_started_at", started)
 
     assert cli.main(["restart"]) == 0
 

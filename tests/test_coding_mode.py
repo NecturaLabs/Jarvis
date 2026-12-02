@@ -27,6 +27,7 @@ from jarvis.app import (
 from jarvis.audit import AuditLog
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import lifecycle as cli_lifecycle
 from jarvis.cli import main
 from jarvis.cli import shared as cli_shared
 from jarvis.cli import units as cli_units
@@ -630,7 +631,7 @@ def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...
     def unit_state(_unit: str) -> str:
         return state
 
-    monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
     monkeypatch.setattr(cli_entry, "unit_state", unit_state)
     monkeypatch.setattr(cli_units, "unit_state", unit_state)
@@ -766,7 +767,7 @@ def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Con
     assert main(["model", "coding"]) == 0
     services.strata_profile_file().unlink()
 
-    cli_entry._refresh_strata()  # pyright: ignore[reportPrivateUsage] - what `jarvis restart` runs first
+    cli_lifecycle._refresh_strata()  # pyright: ignore[reportPrivateUsage] - what `jarvis restart` runs first
 
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     assert (
