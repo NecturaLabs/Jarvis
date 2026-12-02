@@ -1692,6 +1692,7 @@ class _Turn:
     estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer
     declined: bool = False
+    no_reason: NoReason | None = None  # why the last question ended as no, when it did
     played: bool = False  # a sound an operation made (a song) was queued to be heard
     tried: bool = False  # a call that could change something: an action, or a tool not offered
     succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
@@ -1805,6 +1806,13 @@ _NO_KEY = Result(
 )
 _DECLINED = Result(
     "The owner did not confirm, so nothing was done.", ok=False, spoken="Okay, I'll leave it."
+)
+_PC_SPOKE_OVER = Result(
+    "Not done: PC audio spoke while the owner answered, so their answer could not be told from "
+    "it. Do not try it again yourself; say so, and that they can ask again once it is quiet, or "
+    "in the chat window.",
+    ok=False,
+    spoken="Something on your PC spoke over your answer, so I left it.",
 )
 _SERIOUS_DECLINED = Result(
     "The owner did not confirm, so nothing was done. Take the safest course: do not try it again "
@@ -4578,6 +4586,8 @@ class Agent:
         if stopped is not None:
             return stopped
         if not self._allowed(decision.verdict, op, args, digest, (hooks, turn)):
+            if turn.no_reason is NoReason.PC_SPEECH:
+                return _PC_SPOKE_OVER
             return _SERIOUS_DECLINED if serious else _DECLINED
         return _Ready(op, args, digest)
 
@@ -4812,6 +4822,7 @@ class Agent:
         why = {} if approved else {"reason": _no_reason(answer)}
         self._audit.record("confirmation", op=op.name, action=digest, approved=approved, **why)
         turn.declined = not approved
+        turn.no_reason = None if approved else _no_reason(answer)
         return approved
 
     def _allowed(

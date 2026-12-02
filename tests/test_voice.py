@@ -9,6 +9,7 @@ import signal
 import stat
 import threading
 import time
+import types
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -993,14 +994,43 @@ def test_the_confirmation_question_is_spoken_with_nothing_dropped() -> None:
     assert not set("[]()*") & set(question)
 
 
-@pytest.mark.parametrize(("blocks", "approved"), [(True, False), (False, True)])
-def test_speech_in_pc_audio_during_the_answer_window_blocks_the_yes(
-    *, blocks: bool, approved: bool
+@pytest.fixture
+def answer_is_pc_echo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer heard while PC audio spoke is that audio played back through the speakers."""
+
+    def never(_self: VoiceLoop, _samples: object) -> bool:
+        return False
+
+    monkeypatch.setattr(VoiceLoop, "_own_voice", never)
+
+
+@pytest.mark.parametrize(
+    ("blocks", "check", "approved"),
+    [
+        (True, "echo", False),  # the yes was PC audio played through the speakers
+        (True, "broken", False),  # a check that did not run cannot clear it
+        (True, "none", True),  # the owner's own voice counts, whatever PC audio did meanwhile
+        (False, "echo", True),
+    ],
+)
+def test_speech_in_pc_audio_during_the_answer_window_blocks_only_its_own_echo(
+    monkeypatch: pytest.MonkeyPatch, *, blocks: bool, check: str, approved: bool
 ) -> None:
+    # Changed on purpose (owner, 2026-12-02): the owner's answer wins over a call talking beside it.
+    holder: list[VoiceLoop] = []
+
+    def checked(*_args: object) -> object:
+        if not holder or holder[0].state is not State.CONFIRM:  # the request's own check
+            return types.SimpleNamespace(echo=False, peak=0.0, share=0.0, lag_s=0.0)
+        if check == "broken":
+            msg = "no FFT today"
+            raise RuntimeError(msg)
+        return types.SimpleNamespace(echo=check == "echo", peak=0.0, share=0.0, lag_s=0.0)
+
+    monkeypatch.setattr(voice, "echo_of", checked)
     pc_spoke = threading.Event()
     agent = Agent(_asking("Should I?"))
     speaker = Speaker()
-    holder: list[VoiceLoop] = []
     pc = PcAudio(
         until(lambda: bool(holder) and holder[0].state is State.CONFIRM),
         SPEECH,
@@ -1020,7 +1050,7 @@ def test_speech_in_pc_audio_during_the_answer_window_blocks_the_yes(
     _run(loop)
 
     assert speaker.said[-1] == ("approved" if approved else "declined")
-    assert any("I heard speech from discord" in line for line in speaker.said) is blocks
+    assert any("I heard speech from discord" in line for line in speaker.said) is not approved
 
 
 def test_a_wake_heard_in_pc_audio_while_capturing_makes_the_request_pc_audio() -> None:
@@ -1320,6 +1350,7 @@ def test_the_wake_chime_plays_while_the_request_is_already_being_heard() -> None
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
 
 
+@pytest.mark.usefixtures("answer_is_pc_echo")
 def test_pc_speech_blocks_the_owners_yes_while_a_pc_capture_was_running() -> None:
     """PC audio says the wake word and keeps talking; the owner's confirm window opens 3 s later."""
     clock = Clock()
@@ -1354,6 +1385,7 @@ def test_pc_speech_blocks_the_owners_yes_while_a_pc_capture_was_running() -> Non
     assert any("I heard speech from discord" in line for line in speaker.said)
 
 
+@pytest.mark.usefixtures("answer_is_pc_echo")
 def test_pc_audio_cannot_approve_its_own_request_after_a_wake_while_it_is_answered() -> None:
     """PC audio asks, says the wake word while its request is answered, then answers its own
     question. (A PC request played a chime until 2026-11-28; the wake came during it.)"""
@@ -4360,6 +4392,7 @@ def test_a_spoken_no_says_why(
     assert answers == [Declined(reason)]
 
 
+@pytest.mark.usefixtures("answer_is_pc_echo")
 def test_a_yes_blocked_by_pc_speech_twice_says_why() -> None:
     pc_spoke = [threading.Event(), threading.Event()]
     answers: list[bool | Declined] = []
@@ -4394,6 +4427,7 @@ def test_a_yes_blocked_by_pc_speech_twice_says_why() -> None:
     ]
 
 
+@pytest.mark.usefixtures("answer_is_pc_echo")
 def test_words_that_are_no_yes_under_pc_speech_are_lost_too_and_asked_for_again() -> None:
     # Review: PC speech can be in the transcript, so a yes it garbled read as a plain no.
     pc_spoke = threading.Event()
@@ -4421,6 +4455,7 @@ def _questions(speaker: Speaker) -> int:
     return sum(1 for words in speaker.said if words.endswith("Should I?"))
 
 
+@pytest.mark.usefixtures("answer_is_pc_echo")
 def test_a_yes_lost_under_pc_speech_counts_when_it_is_asked_for_again() -> None:
     # The owner's report: with PC audio talking over the answer, the action never ran.
     pc_spoke = threading.Event()

@@ -154,3 +154,13 @@ defeat the check; a spoken yes or no to a question is not checked, and a request
 the owner still take a `pc_overlap` request as the owner's unless they ask first. The ring holds 10 s
 of others' audio while PC audio is listened to, and 10 s after the stream ends (see the amendment of
 the same date in [ADR 0015](0015-listen-to-pc-audio.md)).
+
+## Amendment (2026-12-02): the owner's answer wins over a call beside it
+
+The owner's decision: Jarvis always takes the owner's answer, setting PC audio aside, and PC-audio
+requests wait until it is done. A spoken answer heard while PC audio held speech is now compared with
+that audio (`echo_of`, the same check as for requests, `VoiceLoop._own_voice`). It counts unless it is
+PC audio played through the speakers, or the check could not run; only then is it lost as before.
+PC-audio requests heard meanwhile already wait in their queue until the loop is idle. The risk this
+takes: a voice on the call that the echo check misses (see the limits above) could answer for the
+owner. When the answer is lost, the model is told PC audio spoke over it, not that the owner said no.
