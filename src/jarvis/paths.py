@@ -156,6 +156,11 @@ def notes_file() -> Path:
     return state_dir() / "notes.json"
 
 
+def memory_file() -> Path:
+    """Return the file of long-term memory: the facts the owner asked to keep (ADR 0040)."""
+    return state_dir() / "memory.sqlite"
+
+
 def persona_file() -> Path:
     """Return the file that keeps the style the owner asked Jarvis to talk in (`set_persona`)."""
     return state_dir() / "persona.json"

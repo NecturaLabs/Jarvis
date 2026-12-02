@@ -26,6 +26,7 @@ from jarvis import shortcuts, wording
 from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
+from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import (
     ANSWERED,
     CHARS_PER_TOKEN,
@@ -95,6 +96,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.config import AgentConfig
+    from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
     from jarvis.session import Session
@@ -1825,6 +1827,7 @@ class Agent:
         transcript: Transcript | None = None,
         wall: Callable[[], float] = time.time,
         earlier: Callable[[str], Index] = lambda _skip: Index(),
+        recall: Callable[[str], Recalled] | None = None,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1849,6 +1852,8 @@ class Agent:
         session's transcript as it happens (ADR 0036). `wall` is the wall clock turns are dated by.
         `earlier` gives the index of earlier sessions but the one named (ADR 0037): it goes into
         the owner's own requests' prompt only, worked out once a conversation (`_follow_index`).
+        `recall` looks the owner's own words up in long-term memory (ADR 0040): what it finds
+        follows them in that request alone (`_recall`).
         """
         super().__init__()
         self._model = model
@@ -1866,7 +1871,15 @@ class Agent:
         # language replies are in ("" for English).
         self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
-        self._today, self._transcript, self._wall, self._earlier = today, transcript, wall, earlier
+        # The last two: the index of earlier sessions, and long-term memory's lookup for a
+        # request's words.
+        self._today, self._transcript, self._wall, self._earlier, self._look_up = (
+            today,
+            transcript,
+            wall,
+            earlier,
+            recall,
+        )
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
@@ -2847,6 +2860,7 @@ class Agent:
             turn.public = turn.public or (
                 bool(remembered) and self._given(call=foreign).holds_outside_text
             )
+            self._recall(turn, request)
             reply = self._converse(hooks, turn)
         if turn.switch:
             # The request starts again in the new mode: its prompt, tools, limits and time.
@@ -2855,6 +2869,43 @@ class Agent:
         return self._finish(
             _with_pictures(words if outside or foreign else text, pictures), reply, turn, hooks
         )
+
+    def _recall(self, turn: _Turn, request: Request) -> None:
+        """Add what long-term memory holds on the owner's own words to the request (ADR 0040).
+
+        Only for the owner's own request, never one heard in PC audio (granted or not), a
+        scheduled one or one Jarvis began itself, and only while `memory_search` is offered: with
+        the tool switched off, memory is off. Only the owner's own words are looked up, never a
+        paste. What is found follows the request for this request alone, as data under a note of
+        Jarvis's own: the conversation and the transcript keep the request without it, and the
+        audit log the memories' numbers. A memory saved beside outside text makes the request
+        hold outside text again, private as transcript text is. A lookup that fails is logged
+        and the request goes on without it.
+        """
+        if self._look_up is None or not request.owner_asked or request.scheduled:
+            return
+        if not request.words.strip() or self._registry.get(MEMORY_SEARCH) is None:
+            return
+        try:
+            found = self._look_up(request.words)
+        except Exception:  # memory never fails a request
+            log.exception("the lookup in long-term memory failed")
+            return
+        if not found.text:
+            return
+        asked = turn.messages[turn.first]
+        parts = objs(asked.get("content"))
+        if parts:  # with pictures: the words are the last part
+            last = {**parts[-1], "text": f"{parts[-1].get('text', '')}{found.text}"}
+            asked["content"] = [*parts[:-1], last]
+        else:
+            asked["content"] = f"{asked.get('content', '')}{found.text}"
+        flag = {"outside": True} if found.outside else {}
+        self._audit.record("memory_recall", ids=list(found.ids), **flag)
+        if found.outside:
+            turn.untrusted = turn.public = turn.private = True
+            turn.outside = turn.outside or Origin.TRANSCRIPT.value
+            request.saw(Origin.TRANSCRIPT.value)
 
     def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
         """Remember the request, condense the conversation while the reply plays, then settle it."""
@@ -4391,6 +4442,7 @@ class Agent:
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
+            asks=self._asks(op, args),
         )
         if (
             audio_needs_consent
@@ -4429,6 +4481,7 @@ class Agent:
             verdict=decision.verdict.value,
             reason=decision.reason,
             **consent,
+            **({"raised": decision.raised} if decision.raised else {}),
             **({"refused": "no confirm key here"} if stopped is _NO_KEY else {}),
         )
         stopped = stopped or self._over_limit(op, digest)
@@ -4545,6 +4598,20 @@ class Agent:
             return ""
 
     @staticmethod
+    def _asks(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call needs a yes for the operation's own sake (`Operation.asks`), or "".
+
+        A check that fails is a reason to ask, never a reason to run.
+        """
+        if op.asks is None:
+            return ""
+        try:
+            return op.asks(args)
+        except Exception:
+            log.exception("%s could not tell whether to ask; it will ask", op.name)
+            return "its check failed"
+
+    @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
         """Return why this call is serious (`Operation.serious`), or "".
 
@@ -4586,7 +4653,10 @@ class Agent:
         if floor:
             return decision, {"consent": "kept by the floor"}
         bypassed = Decision(
-            Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
+            Verdict.RUN,
+            f"{decision.reason}; not asked: consent is bypassed",
+            decision.op_class,
+            raised=decision.raised,
         )
         return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value}
 

@@ -3,8 +3,12 @@
 With consent bypassed, `run_command` and `pc_shell` run unasked. A command that could do harm
 the owner would want to stop first is serious: it raises rights, powers off or restarts the PC,
 ends a login session, deletes or overwrites widely, publishes or pushes off the PC, ends other
-programs, changes git's own configuration or hooks, runs code it was handed, or runs a download
-as a script. This is read from the command's words as bash reads them (quotes, escapes, a
+programs, changes git's own configuration or hooks, runs code it was handed, runs a download
+as a script, or runs Jarvis's own command for more than a report (`jarvis memory`, `jarvis
+forget`, `jarvis ask`, a setting: it would act as the owner with no request behind it, so a
+caller heard in PC audio could read or change what Jarvis keeps).
+
+This is read from the command's words as bash reads them (quotes, escapes, a
 backslash-newline, `#` only at the start of a word): every simple command in it is judged, in a
 pipeline or a list, in `$( )` and backticks, inside `if`, `for` and `{ }` blocks, after a wrapper
 (`env`, `timeout`, `xargs`…) and its options, in a wrapper's command string (`watch '…'`,
@@ -99,6 +103,11 @@ _GIT_BY_ARGUMENTS = frozenset({
     "push", "clean", "reset", "checkout", "restore", "switch", "stash", "branch", "config", "init",
     "clone",
 })  # fmt: skip
+# Jarvis's own command: these only report. Every other one reads or changes what Jarvis keeps
+# for the owner, starts a request of the owner's own, or changes a setting.
+_JARVIS = "jarvis"
+_JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
+_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -108,7 +117,7 @@ _BY_ARGUMENTS = (
     | _BUSES
     | {
         "eval", "source", ".", "systemctl", "loginctl", "uwsm", "hyprctl", "rm", "find", "chmod",
-        "chown", "fuser", "gh",
+        "chown", "fuser", "gh", _JARVIS,
     }
 )  # fmt: skip
 _UNREADABLE = "it could not be read for certain"
@@ -379,8 +388,12 @@ def _git_files(tokens: list[_Token]) -> str:
     return ""
 
 
-def _serious_words(words: list[_Word]) -> str:
-    """Return why one simple command, as its words, is serious, or ""."""
+def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
+    """Return why one simple command, as its words, is serious, or "".
+
+    `guessed` says the words are only where a command could start (after a wrapper), so the
+    first may be an argument.
+    """
     while words and _ASSIGNMENT.match(words[0].text):
         words = words[1:]
     if not words:
@@ -396,7 +409,12 @@ def _serious_words(words: list[_Word]) -> str:
         return _shell(texts)
     if name == "eval":
         return serious_command(" ".join(texts))
-    return _code(name, texts) or (name == "find" and _find(rest)) or _by_name(name, rest)
+    return (
+        _code(name, texts)
+        or (name == "find" and _find(rest))
+        or _by_name(name, rest)
+        or _jarvis(head.text, texts, guessed=guessed)
+    )
 
 
 def _unreadable(head: _Word, name: str, rest: list[_Word]) -> bool:
@@ -434,7 +452,9 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     """
     for index, word in enumerate(rest):
         line = any(char in word.text for char in " \t\n;|&")
-        if why := (line and serious_command(word.text)) or _serious_words(rest[index:]):
+        if why := (line and serious_command(word.text)) or _serious_words(
+            rest[index:], guessed=True
+        ):
             return why
     if name == "xargs":
         names = {_name(word.text) for word in rest}
@@ -505,6 +525,38 @@ def _by_name(name: str, rest: list[_Word]) -> str:
     """Return why the program `name` with arguments `rest` is serious, or ""."""
     texts = [word.text for word in rest]
     return _system(name, texts) or _files(name, rest) or _off_the_pc(name, texts)
+
+
+def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
+    """Return why a run of Jarvis's own command is serious: it does more than report.
+
+    `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
+    request of the owner's own, and a setting (`consent`, `tools`) decides what is asked about.
+    Only the commands that report are let through, and `jarvis` with no command. The command is
+    the head word under that name, wherever its file is, or a word after a program that starts
+    it (`uv run jarvis`, `python .venv/bin/jarvis`). There, and where the head is only `guessed`
+    to start a command, the word may be an argument, so a path counts only in a `bin` folder.
+    """
+    if re.sub(r"[\d.]+$", "", _name(head)) in _JARVIS_STARTERS:
+        at = next((i for i, word in enumerate(rest) if _runs_jarvis(word)), None)
+        if at is None:
+            return ""
+        rest = rest[at + 1 :]
+    elif _name(head) != _JARVIS or (guessed and not _runs_jarvis(head)):
+        return ""
+    verb = next((word for word in rest if not word.startswith("-")), "")
+    if not verb or verb in _JARVIS_REPORTS:
+        return ""
+    return "it runs Jarvis's own command, which acts as the owner"
+
+
+def _runs_jarvis(word: str) -> bool:
+    """Whether a word that may be an argument is Jarvis's command: its name, or its file in a `bin`.
+
+    A folder of its name (`src/jarvis`) is not: a command that only reads the source is no run.
+    """
+    path = PurePosixPath(word)
+    return path.name == _JARVIS and (len(path.parts) == 1 or path.parent.name in {"bin", ""})
 
 
 def _system(name: str, rest: list[str]) -> str:

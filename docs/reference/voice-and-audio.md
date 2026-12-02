@@ -208,7 +208,10 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    layout (`Result.written`) when it has one. Anything else goes to
    `StrataModel.chat` with the system prompt, the remembered conversation (its newest turns that fit,
    when it is over its budget; it is summarized after the reply, not inside the request) and the tool
-   schemas.
+   schemas. Before that call `Agent._recall` looks the owner's own words up in long-term memory
+   (`longterm/`, [ADR 0040](../adr/0040-long-term-memory.md)) and adds the few memories that bear on
+   them after the request, as data, for that request only; never for a request heard in PC audio, a
+   scheduled one or one Jarvis began itself.
 5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `_attempt`):
    - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
      argument is refused and audited.
