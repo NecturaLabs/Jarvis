@@ -1353,6 +1353,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Forgetting the conversation in the chat or by voice now also drops what the other one's tools kept from
+  it: the addresses and result numbers its searches returned can no longer be read afterwards. The same
+  holds when one of them resumes an older conversation (#104).
 - A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
   the result says not to try it again in this request, gives what the search said of that page and up to
   three results of the same search not read yet, by number, so the model can answer from a snippet or read

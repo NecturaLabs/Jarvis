@@ -2345,11 +2345,17 @@ class Agent:
             self._pulled = {id(turn): turn for turn in theirs.turns}
             return
         unwritten = self._unwritten()  # a write that failed: they go after the other side's
+        # Another conversation: the other side forgot this one or resumed an older one.
+        replaced = theirs.era != self._memory.era
         self._pulled = {id(turn): turn for turn in theirs.turns}
         for turn in unwritten:
             theirs.add(turn)
         self._memory = theirs
         self._set_budgets()
+        if replaced:
+            # What this side's operations kept (the addresses its searches found) belonged to
+            # the conversation that is gone, as when this side forgets it itself.
+            self._reset_operations()
         self._audit.record("conversation_read", turns=len(theirs.turns))
 
     def _unwritten(self) -> list[Turn]:
@@ -2506,8 +2512,11 @@ class Agent:
         self._pulled = {id(turn): turn for turn in written.turns}
         if written is self._memory:
             return True
+        replaced = written.era != self._memory.era  # forgotten or resumed by the other side
         self._memory = written
         self._set_budgets()
+        if replaced:
+            self._reset_operations()
         self._audit.record("conversation_merged", turns=len(new))
         return False
 
