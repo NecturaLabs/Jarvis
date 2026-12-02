@@ -1283,7 +1283,7 @@ class WebOps:
             Operation(
                 "web_read",
                 "Read the main text of a page: a web_search result by its number, or an address "
-                "the owner wrote.",
+                "exactly as web_search printed it or the owner wrote it, never retyped or built.",
                 {
                     "type": "object",
                     "properties": {

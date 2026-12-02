@@ -1509,6 +1509,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   three results of the same search not read yet, by number, so the model can answer from a snippet or read
   another page. A site that answered 403 is not asked again for any of its pages until the conversation is
   forgotten. Both come as outside text (#88).
+- `web_read`'s description now says to pass an address exactly as `web_search` printed it, or
+  as the owner wrote it, never retyped or built, so fewer reads are refused for an address the model made up.
+  The Reddit archive's 429 is now waited for once when it frees up within 3 seconds (was 2); a longer wait
+  is still reported as busy, without a second request (#88).
 - A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
   is read when a search returned its post id: the thread comes from the archive by that id and nothing is
   requested from the address. A post id no search returned is still refused (#88).

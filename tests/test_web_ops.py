@@ -33,7 +33,7 @@ from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.shortcuts import match
 from jarvis.web import ops as web_ops
-from jarvis.web.arctic import ArcticShift
+from jarvis.web.arctic import ArcticShift, RedditBusyError
 from jarvis.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis.web.ops import (
     MAX_RESULTS,
@@ -2183,3 +2183,43 @@ def test_an_address_the_owner_wrote_can_be_opened_in_their_browser() -> None:
         pytest.raises(OperationError, match="Search for"),
     ):
         ops.address({"url": "https://kettles.example/other"})
+
+
+def test_the_read_descriptions_say_to_pass_an_address_exactly_as_a_search_printed_it() -> None:
+    ops = _ops(Net()).operations()
+    read = next(op for op in ops if op.name == "web_read")
+
+    assert "exactly as" in read.description
+    assert "never retyped or built" in read.description
+
+
+def test_an_archive_asked_to_wait_three_seconds_is_waited_for_once() -> None:
+    answers = [429, 200]
+    waits: list[float] = []
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        if answers.pop(0) == 429:
+            return httpx.Response(429, headers={"retry-after": "3"})
+        return httpx.Response(200, json=POSTS)
+
+    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
+
+    assert "abc123" in archive.posts(["abc123"])
+    assert waits == [3.0]
+
+
+def test_an_archive_asked_to_wait_longer_than_three_seconds_is_not_waited_for() -> None:
+    answers = [429, 200]
+    waits: list[float] = []
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        if answers.pop(0) == 429:
+            return httpx.Response(429, headers={"retry-after": "4"})
+        return httpx.Response(200, json=POSTS)
+
+    archive = ArcticShift(httpx.Client(transport=httpx.MockTransport(handle)), sleep=waits.append)
+
+    with pytest.raises(RedditBusyError):
+        archive.posts(["abc123"])
+    assert waits == []
+    assert answers == [200]
