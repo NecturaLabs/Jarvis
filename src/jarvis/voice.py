@@ -776,6 +776,7 @@ class VoiceLoop:
     _greeted = ""  # the last greeting a bare wake word got
     _pc_wake_at: float | None = None  # when PC audio last held the wake word
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
+    _state = State.IDLE
     _outcome: Outcome | None = None  # how the agent said the last request ended
     # A request heard over Jarvis's held speech, and how long hearing it took.
     _barged_request: tuple[NDArray[np.int16], float] | None = None
@@ -919,6 +920,28 @@ class VoiceLoop:
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
         self._progress_on = False  # this request may say working lines at all
         self.state = State.IDLE
+
+    @property
+    def state(self) -> State:
+        """Where the loop is."""
+        return self._state
+
+    @state.setter
+    def state(self, state: State) -> None:
+        """Move the loop to `state`, and audit the move (`voice_state`), never any words.
+
+        The chat follows the whole spoken process from these: the wake word heard, the words
+        being made out, the answer, a question, speech, the follow-up window, and back to idle,
+        which ends it however the request ended.
+        """
+        if state is self._state:
+            return
+        self._state = state
+        if self._audit is not None:
+            origin = self._reply_origin
+            self._audit.record(
+                "voice_state", state=state.value, **({"origin": origin.value} if origin else {})
+            )
 
     def _chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
         try:
@@ -2007,11 +2030,6 @@ class VoiceLoop:
         finally:
             self._reply_origin = None
 
-    def _record_transcribing(self, origin: Origin) -> None:
-        """Audit that speech is being made out, with no words: the chat shows work from here."""
-        if self._audit is not None:
-            self._audit.record("transcribing", origin=origin.value)
-
     def _reply(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
@@ -2022,8 +2040,6 @@ class VoiceLoop:
         follow_up: bool = False,
         commands: Reach = Reach.NONE,
     ) -> None:
-        self.state = State.TRANSCRIBE
-        self._record_transcribing(origin)
         echoed = wake_at is not None and self._heard_on_pc(wake_at)
         if origin is Origin.OWNER_SPEECH and self._cfg.heard_cue and not follow_up and not echoed:
             # Taken: a soft falling chime while the request is made out and answered, so the
@@ -2034,6 +2050,7 @@ class VoiceLoop:
                 target=self._chime, args=("heard",), name="jarvis-chime", daemon=True
             )
             self._chiming.start()
+        self.state = State.TRANSCRIBE  # after the chime starts: the move is written to the log
         log.debug("levels: %s", levels(samples).summary())
         started = heard_at = time.perf_counter()
         heard_mono = time.monotonic()

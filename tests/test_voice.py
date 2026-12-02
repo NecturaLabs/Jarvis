@@ -3301,7 +3301,9 @@ def test_a_wake_word_said_while_the_owner_dictates_starts_no_request() -> None:
     assert agent.calls == []
     assert speaker.chimes == 0
     assert speaker.said == []
-    assert [(e["event"], e["reason"]) for e in audit.events] == [("wake_ignored", "dictating")]
+    assert [(e["event"], e["reason"]) for e in audit.events if e["event"] != "voice_state"] == [
+        ("wake_ignored", "dictating")
+    ]
 
 
 def test_dictation_that_starts_mid_request_drops_it_without_a_word() -> None:
@@ -3331,7 +3333,7 @@ def test_dictation_that_starts_mid_request_drops_it_without_a_word() -> None:
 
     assert agent.calls == []
     assert speaker.said == []
-    assert [(e["event"], e["reason"]) for e in audit.events] == [
+    assert [(e["event"], e["reason"]) for e in audit.events if e["event"] != "voice_state"] == [
         ("wake_ignored", "dictation started mid-request")
     ]
 
@@ -3400,11 +3402,7 @@ def test_a_request_is_taken_again_after_dictation_that_cut_one_short() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
-    assert [event["event"] for event in audit.events] == [
-        "wake_ignored",
-        "transcribing",  # the one request taken
-        "voice_timing",
-    ]
+    assert _events_but_moves(audit) == ["wake_ignored", "voice_timing"]
 
 
 def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
@@ -3416,11 +3414,7 @@ def test_a_wake_word_is_taken_again_once_the_dictation_is_over() -> None:
     _run(_loop(agent, mic, Speaker(), dictating=lambda: dictating[0], audit=audit))
 
     assert len(agent.calls) == 1
-    assert [event["event"] for event in audit.events] == [
-        "wake_ignored",
-        "transcribing",  # the one request taken
-        "voice_timing",
-    ]
+    assert _events_but_moves(audit) == ["wake_ignored", "voice_timing"]
 
 
 def test_a_wake_word_is_taken_while_the_status_is_unknown() -> None:
@@ -3450,11 +3444,7 @@ def test_a_wake_word_said_over_jarvis_while_the_owner_dictates_starts_no_request
     _run(_loop(agent, mic, speaker, dictating=lambda: bool(agent.calls), audit=audit))
 
     assert len(agent.calls) == 1
-    assert [event["event"] for event in audit.events] == [
-        "transcribing",  # the one request taken, before the wake word said over its answer
-        "wake_ignored",
-        "voice_timing",
-    ]
+    assert _events_but_moves(audit) == ["wake_ignored", "voice_timing"]
 
 
 def test_no_window_opens_while_a_meeting_runs() -> None:
@@ -4579,9 +4569,9 @@ def test_a_due_reminder_is_said_after_a_chime_and_audited() -> None:
     assert speaker.chimes == 1
     assert speaker.said == ["Reminder: take the bread out"]
     assert agent.calls == []
-    assert [(e["event"], e["id"], e["action"]) for e in audit.events] == [
-        ("schedule_due", 3, "remind")
-    ]
+    assert [
+        (e["event"], e["id"], e["action"]) for e in audit.events if e["event"] != "voice_state"
+    ] == [("schedule_due", 3, "remind")]
 
 
 def test_a_due_reminder_is_published_for_text_front_ends_as_well_as_said(
@@ -4814,7 +4804,9 @@ def test_a_job_that_came_too_late_is_not_done_but_audited_as_missed() -> None:
     assert speaker.said == [
         "A scheduled request came too late to run, so it was not done: pause the music"
     ]
-    assert [(e["event"], e["id"], e["late_s"]) for e in audit.events] == [
+    assert [
+        (e["event"], e["id"], e["late_s"]) for e in audit.events if e["event"] != "voice_state"
+    ] == [
         ("schedule_missed", 4, 3600),
         ("schedule_missed", 5, 7 * 3600),
     ]
@@ -4855,7 +4847,9 @@ def test_a_request_held_back_by_dictation_for_too_long_is_missed() -> None:
     )
 
     assert agent.calls == []
-    assert [(e["event"], e["late_s"]) for e in audit.events] == [("schedule_missed", 16 * 60)]
+    assert [(e["event"], e["late_s"]) for e in audit.events if e["event"] != "voice_state"] == [
+        ("schedule_missed", 16 * 60)
+    ]
 
 
 def _no_word_yet(speaker: Speaker) -> None:
@@ -6079,21 +6073,39 @@ def test_each_spoken_request_records_its_timing_as_numbers_only() -> None:
     assert 0 <= cast("float", fields["first_words_s"]) <= cast("float", fields["spoken_s"])
 
 
-def test_a_spoken_request_says_it_is_being_made_out_before_its_words_are_known() -> None:
-    """The chat shows work from here, not only once the words come seconds later."""
+def _events_but_moves(audit: AuditLog) -> list[object]:
+    """The events other than the loop's moves (`voice_state`), which every request makes."""
+    return [event["event"] for event in audit.events if event["event"] != "voice_state"]
+
+
+def test_each_move_of_the_loop_is_audited_without_words() -> None:
+    """The chat shows the whole spoken process from these, from the wake word back to idle."""
     audit = AuditLog(None)
-    before: list[list[dict[str, object]]] = []
+    before: list[list[object]] = []
 
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
-        before.append(list(audit.events))
+        before.append([e["state"] for e in audit.events if e["event"] == "voice_state"])
         return "Done."
 
     _run(_loop(Agent(reply), Mic(*REQUEST), Speaker(), audit=audit))
 
-    (seen,) = before
-    (transcribing,) = (e for e in seen if e["event"] == "transcribing")
-    assert {k for k in transcribing if k not in {"event", "ts"}} == {"origin"}  # no words
-    assert transcribing["origin"] == Origin.OWNER_SPEECH.value
+    assert before == [["capture", "transcribe", "think"]]  # all before the words are answered
+    moves = [e for e in audit.events if e["event"] == "voice_state"]
+    assert moves[-1]["state"] == "idle"
+    assert "speak" in [e["state"] for e in moves]
+    assert all(set(e) <= {"event", "ts", "state", "origin"} for e in moves)  # never words
+    taken = next(e for e in moves if e["state"] == "transcribe")
+    assert taken["origin"] == Origin.OWNER_SPEECH.value
+
+
+def test_a_wake_word_with_no_request_moves_back_to_idle() -> None:
+    audit = AuditLog(None)
+
+    _run(_loop(Agent(), Mic(WAKE, SILENCE), Speaker(), audit=audit))
+
+    moves = [e["state"] for e in audit.events if e["event"] == "voice_state"]
+    assert moves[0] == "capture"
+    assert moves[-1] == "idle"
 
 
 def test_a_request_heard_in_pc_audio_records_no_voice_timing() -> None:

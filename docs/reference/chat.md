@@ -30,7 +30,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `chat/feed.py`
 
-**Owns.** `ChatFeed`: the audit log read every `POLL_S` (events of other Jarvis processes, chained steps, pictures Jarvis showed; with the voice shown, a spoken request's working line from when its speech starts being made out (`transcribing`) to its reply, relabelled as it works, without "esc to interrupt", and dropped when the log is quiet of it for `HEARD_QUIET_S`, or `TRANSCRIBING_QUIET_S` for speech never made out, while the window has no request of its own) and the remembered turns the window opens on, with the owner's words and Jarvis's notes told apart.
+**Owns.** `ChatFeed`: the audit log read every `POLL_S` (events of other Jarvis processes, chained steps, pictures Jarvis showed; with the voice shown, the voice's process on the working line from its `voice_state` events (`VOICE_STATES`: the wake word heard, the words being made out, thinking, relabelled by its tool calls, waiting for an answer, speaking, the follow-up window), ended by its move back to idle, without "esc to interrupt", dropped after `HEARD_QUIET_S` with nothing from the voice, and shown only while the window has no request of its own) and the remembered turns the window opens on, with the owner's words and Jarvis's notes told apart.
 
 **Must not.** Show the voice service's own work unless `Services.show_voice` is on.
 

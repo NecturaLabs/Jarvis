@@ -127,12 +127,12 @@ class Work:
 
 @dataclass(slots=True)
 class Heard:
-    """A request another Jarvis process runs (the voice's), seen in the audit log while it runs.
+    """The voice's process (`voice_state`), seen in the audit log while it runs.
 
     The window cannot stop it, so its working line says what it does and how long, nothing more.
     """
 
-    session: object
+    state: str  # the voice loop's state
     started: float
     seen: float  # when the log last said anything of it
     label: str = "Thinking"
