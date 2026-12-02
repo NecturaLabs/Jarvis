@@ -1399,6 +1399,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A command started with `uv run`, `uvx`, `uv tool run` or `pipx run` is judged as the command itself, so
+  `uv run rm -rf build` is serious like `rm -rf build`
+  ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md)).
+- Long-term memory checks its folder at every call, making it private again if it was widened, and refuses a
+  memory file replaced between its check and SQLite's open ([ADR 0040](docs/adr/0040-long-term-memory.md)).
+- The configuration guide says long-term memory is recalled by shared words only, and what that means for
+  languages written without spaces.
 - `calculate` no longer runs a sum on numbers the model made up: after a request for the time it worked out a
   product of two numbers nobody had said (#89). A number with 3 or more significant digits (365, 1024, 12345;
   not 100, 250, 3600 or 0.5) must be in your words of the request, in text you pasted or attached, in a result

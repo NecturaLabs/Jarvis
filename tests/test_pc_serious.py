@@ -309,6 +309,100 @@ def test_jarvis_run_from_its_own_shell_is_serious(command: str) -> None:
 @pytest.mark.parametrize(
     "command",
     [
+        "rm -rf build",
+        "python -c 'import os'",
+        "sudo reboot",
+        "bash -c 'rm -rf ~'",
+        "git push --force",
+        "$X memory forget 1",
+    ],
+)
+def test_a_command_uv_run_starts_is_judged_as_the_command_itself(command: str) -> None:
+    # `uv run` runs any command in the project's environment, the system's own included.
+    assert serious_command(command)
+    assert serious_command(f"uv run {command}")
+    assert serious_command(f"uv run --with httpx {command}")
+    assert serious_command(f"uv --directory app run {command}")
+    assert serious_command(f"uv --offline -p 3.14 run {command}")
+
+
+@pytest.mark.parametrize("value", ["app", "build", "sync", "cache", "python", "version", "init"])
+@pytest.mark.parametrize("option", ["--directory", "--project", "--config-file", "--cache-dir"])
+def test_a_uv_option_value_named_like_a_uv_command_does_not_hide_the_run(
+    option: str, value: str
+) -> None:
+    assert serious_command(f"uv {option} {value} run rm -rf ~")
+    assert serious_command(f"uv --no-cache {option} {value} run sudo reboot")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uvx --from pip rm -rf ~",
+        "uvx --with httpx sudo reboot",
+        "uvx rm -rf ~",
+        "uv tool run --from pip sudo reboot",
+        "pipx run --spec pip sudo reboot",
+        "uv run --python-preference only-system rm -rf ~",
+        "uv run --offline rm -rf ~",
+        "uv run -- rm -rf ~",
+        "uv run $CMD",
+        "uv --directory run run rm -rf ~",
+        "uv --project run run sudo reboot",
+        "uv --config-file run run sudo reboot",
+        "uv run --directory x run rm -rf ~",
+        "uv --directory x $v sudo reboot",
+        "uv -p 3.14 $v sudo reboot",
+        "uv --directory x ru$y sudo reboot",
+        "uv --directory x r?n sudo reboot",
+        "pipx $v sudo reboot",
+        "uv --directory run tool run --from pip rm -rf ~",
+        "uv --project run tool run --with pip rm -rf ~",
+        "uv --directory run tool --offline run --from pip rm -rf ~",
+    ],
+)
+def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
+    command: str,
+) -> None:
+    # `uvx --from pip uname -s` runs the PC's own `uname`: the package only lends an environment.
+    assert serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv run pytest -q",
+        "uv run ruff check src tests",
+        "uv sync",
+        "uv lock --upgrade",
+        "uv --version",
+        "uv tool run ruff check",
+        "uv pip install run",
+        "uvx ruff check src",
+        "pipx run black --check .",
+        "uv run pytest tests/test_*.py",
+        "uv run pytest $FILES",
+        "uv run ruff check src/*.py",
+        "uv run python tools/affected_tests.py $(git diff --name-only)",
+        "uv run pytest -k 'sudo or kill'",
+        "uv run pytest -k mount",
+        "uv run --offline pytest tests/*.py",
+        "uv run --with httpx pytest tests/*.py",
+        "uvx ruff check src/*.py",
+        "uv run make run",
+        "uv run --reinstall pytest tests/*.py",
+        "uv run -U --no-install-project pytest tests/*.py",
+        "uv run -m pytest tests/*.py",
+        "uv run pytest -k run tests/*.py",
+    ],
+)
+def test_everyday_uv_commands_stay_not_serious(command: str) -> None:
+    assert not serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "jarvis --version",
         "jarvis --help",
         "jarvis",
