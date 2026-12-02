@@ -139,7 +139,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
 | `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |
 | `_Screens.lock` | The lines the screen checks found, waiting to be said. |
-| `Speaker._lock` (`audio.py`, `Condition`) | The speech queue, what is playing or held, the failure to report, the player and the synthesizer; `wait` and the speech thread wait on it. |
+| `Speaker._lock` (`audio/speaker.py`, `Condition`) | The speech queue, what is playing or held, the failure to report, the player and the synthesizer; `wait` and the speech thread wait on it. |
 | `GraphWatch._changed` (`Condition`) | PipeWire's objects and their version; `wait_changed` waits on it. |
 | `PausableMic._lock` | Pause, resume, stop and reopen of the microphone. |
 | `Microphone._stop_lock` | A capture's process, reader thread and end mark, changed together. |

@@ -1,6 +1,6 @@
 ---
 name: split-module
-description: How to split one of Jarvis's oversized modules (agent.py, voice.py, audio.py, cli.py and the like) into smaller ones without changing behaviour - one seam per commit, moves only, the old import path kept by re-export, and CODEOWNERS, the product-rule allow-lists and the architecture table updated in the same commit. Use when an issue or the owner asks to break up a module, and before moving any code between files.
+description: How to split one of Jarvis's oversized modules (agent.py, voice.py and the like) into smaller ones without changing behaviour - one seam per commit, moves only, the old import path kept by re-export, and CODEOWNERS, the product-rule allow-lists and the architecture table updated in the same commit. Use when an issue or the owner asks to break up a module, and before moving any code between files.
 ---
 
 # Split a module

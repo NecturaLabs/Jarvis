@@ -1387,9 +1387,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The default Strata context window is 24,576 tokens (was 8,192), about 8.1 GiB of VRAM with the default model, and the model sees up to 3,000 characters
   of each tool result (was 1,500), so a search and two page reads fit in one request. A saved
   `strata.context` keeps its value; to change it, edit it and run `jarvis setup`.
-- A log line from the command line's code names the module that wrote it (`jarvis.cli.run`,
-  `jarvis.cli.doctor` and so on, shown by `jarvis logs` as `[cli.run]`) instead of `jarvis.cli`: the
-  command line's code is now a package of small modules (#95). `jarvis.cli` stays the import path.
+- A log line from the command line's or the audio code names the module that wrote it (`jarvis.cli.run`,
+  `jarvis.audio.wake` and so on, shown by `jarvis logs` as `[cli.run]`, `[audio.wake]`) instead of
+  `jarvis.cli` or `jarvis.audio`: each is now a package of small modules (#95). `jarvis.cli` and
+  `jarvis.audio` stay the import paths.
 
 ### Fixed
 

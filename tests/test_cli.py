@@ -5247,14 +5247,14 @@ def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_sa
 def test_the_speech_model_is_pinned_only_when_asked_and_known(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from jarvis import audio as audio_module  # ruff: ignore[import-outside-top-level] - loads numpy
+    from jarvis.audio import warm as audio_warm  # ruff: ignore[import-outside-top-level] - loads numpy
 
     pinned: list[Path] = []
 
     def pin_into_memory(path: Path) -> None:
         pinned.append(path)
 
-    monkeypatch.setattr(audio_module, "pin_into_memory", pin_into_memory)
+    monkeypatch.setattr(audio_warm, "pin_into_memory", pin_into_memory)
     model = tmp_path / "model.bin"
     pin = cli_run._pin_speech_model  # pyright: ignore[reportPrivateUsage] - the run's own step
 
