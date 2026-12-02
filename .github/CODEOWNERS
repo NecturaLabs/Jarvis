@@ -18,6 +18,7 @@
 /src/jarvis/operations.py        @Nectura
 /src/jarvis/agent/__init__.py    @Nectura
 /src/jarvis/agent/loop.py        @Nectura
+/src/jarvis/agent/limits.py      @Nectura
 /src/jarvis/agent/content.py     @Nectura
 /src/jarvis/agent/hooks.py       @Nectura
 /src/jarvis/agent/claims.py      @Nectura

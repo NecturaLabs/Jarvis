@@ -63,9 +63,9 @@ from jarvis.agent.content import part_chars as part_chars
 from jarvis.agent.hooks import ContextUse as ContextUse
 from jarvis.agent.hooks import Hooks as Hooks
 from jarvis.agent.hooks import Progress as Progress
+from jarvis.agent.limits import Limits as Limits
+from jarvis.agent.limits import Setup as Setup
 from jarvis.agent.loop import Agent as Agent
-from jarvis.agent.loop import Limits as Limits
 from jarvis.agent.loop import ReplyStream as ReplyStream
-from jarvis.agent.loop import Setup as Setup
 from jarvis.agent.loop import TurnState as TurnState
 from jarvis.agent.loop import kept_work as kept_work
