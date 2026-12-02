@@ -58,6 +58,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Claim an action that did not succeed.
 
+### `agent/base.py`
+
+**Owns.** `AgentBase`, the bottom layer of `Agent`: its wiring (`__init__`), limits and token budgets, the system prompt and its digest, the thinking effort, and which tools a request is offered.
+
+**Must not.** Run a request or call the model.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
