@@ -46,6 +46,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Speak a claim before the claim check passed it, or anything after a tool call follows.
 
+### `agent/turn.py`
+
+**Owns.** `TurnState`, one request's progress, and the outside text it was handed counted in it; `Cues`, the lines said while the model loads; `ApprovedCall`; and what a remembered turn keeps of its work (`kept_work`).
+
+**Must not.** Keep what was heard in PC audio after its request.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.

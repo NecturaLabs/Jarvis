@@ -6,7 +6,6 @@ call the model writes (validation, policy, audit) without waiting for the model.
 
 import contextlib
 import contextvars
-import copy
 import hashlib
 import itertools
 import json
@@ -15,7 +14,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, cast
 
@@ -63,7 +62,6 @@ from jarvis.agent.constants import (
     MAX_DONE_SHOWN,
     MAX_LOOK_UPS_KEPT,
     MAX_LOOKED,
-    MAX_SECONDS,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
     MAX_STREAMED_CHARS,
@@ -122,12 +120,12 @@ from jarvis.agent.content import (
     picture_content,
     uncertain_note,
     with_pictures,
-    without_pictures,
     wrapped_data,
 )
 from jarvis.agent.hooks import ContextUse, Hooks, Outcome, audit_args
 from jarvis.agent.limits import Limits, Modes, Setup, call_name, tell_owner
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
+from jarvis.agent.turn import REPEATED, ApprovedCall, Cues, TurnState, count_steered, kept_work
 from jarvis.clock import boot_clock
 from jarvis.config import PC_SPEAKERS
 from jarvis.jsonutil import obj, objs
@@ -139,7 +137,6 @@ from jarvis.memory import (
     STEERED,
     Conversation,
     Turn,
-    answered_calls,
     fold_view,
     shared_budget,
     tokens,
@@ -167,7 +164,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pictures import Picture
 from jarvis.policy import (
     ON_THE_PC,
     TRUSTED_ORIGINS,
@@ -196,6 +192,7 @@ if TYPE_CHECKING:
     from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Operation, Registry, Request
+    from jarvis.pictures import Picture
     from jarvis.session import Session
 
 log = logging.getLogger(__name__)
@@ -322,19 +319,6 @@ def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, li
     }
 
 
-def count_steered(turn: TurnState, steered_by: frozenset[str]) -> None:
-    """Count the outside text a request was handed over with as in its conversation from the start.
-
-    Any origin counts, "memory" too (outside text the conversation remembered then).
-    """
-    carried = sorted(steered_by)
-    if not carried:
-        return
-    turn.outside = turn.outside or carried[0]
-    private = {origin.value for origin in PRIVATE_ORIGINS} | {REMEMBERED_PRIVATE}
-    turn.private = turn.private or any(origin in private for origin in carried)
-
-
 class _OneMode:
     """The modes of an agent that has only the one it was made with."""
 
@@ -383,34 +367,6 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
         turn.noted.append(note)
 
 
-_HEARD = f'<data origin="{Origin.PC_AUDIO.value}">'
-HEARD_NOT_KEPT = "(What was heard is not kept after the request that heard it.)"
-
-
-def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Return what the conversation keeps of a request's work: its messages after the request.
-
-    They end after the last call whose results all came back (a request stopped while a call
-    ran leaves no call without its result). A lone `no_action` call at the end is left out with
-    its result: its words are the reply the turn keeps anyway. What was heard in PC audio is
-    held no longer than its request (ADR 0015): its result is kept as a note, still marked as
-    PC audio, without the words.
-    """
-    work = answered_calls([copy.deepcopy(dict(message)) for message in messages])
-    work = [without_pictures(message) for message in work]
-    for message in work:
-        if message.get("role") == "tool" and str(message.get("content")).startswith(_HEARD):
-            message["content"] = f"{_HEARD}{HEARD_NOT_KEPT}</data>"
-    calls = [index for index, message in enumerate(work) if message.get("tool_calls")]
-    if calls and all(m.get("role") == "tool" for m in work[calls[-1] + 1 :]):
-        names = {
-            str(obj(c.get("function")).get("name")) for c in objs(work[calls[-1]]["tool_calls"])
-        }
-        if names == {NO_ACTION}:
-            del work[calls[-1] :]
-    return work
-
-
 def _requests(count: int, which: str) -> str:
     """Return "the oldest request" or "the oldest 3 requests"."""
     return f"{which} request" if count == 1 else f"{which} {count} requests"
@@ -426,126 +382,6 @@ def _span(seconds: float) -> str:
     return f"{count} second{'' if count == 1 else 's'}"
 
 
-class Cues:
-    """The lines spoken while the model loads, kept from talking over what comes next."""
-
-    def __init__(self, hooks: Hooks, still_waiting_s: float) -> None:
-        """Say `hooks.waking` at once and `hooks.still_waiting` after `still_waiting_s`."""
-        super().__init__()
-        self._hooks = hooks
-        self._still_waiting_s = still_waiting_s
-        self._waking: threading.Thread | None = None
-        self._timer: threading.Timer | None = None
-
-    @staticmethod
-    def _say(line: Callable[[], None]) -> None:
-        try:
-            line()
-        except Exception:
-            log.exception("a waiting line could not be spoken")
-
-    def start(self) -> None:
-        """Start the lines spoken while the model loads."""
-        self._waking = threading.Thread(
-            target=self._say, args=(self._hooks.waking,), name="jarvis-waking", daemon=True
-        )
-        self._waking.start()
-        self._timer = threading.Timer(
-            self._still_waiting_s, self._say, args=(self._hooks.still_waiting,)
-        )
-        self._timer.name = "jarvis-still-waiting"
-        self._timer.daemon = True
-        self._timer.start()
-
-    def settle(self) -> None:
-        """Cancel the line not yet due and wait for one being spoken."""
-        timer, self._timer = self._timer, None
-        if timer is not None:
-            timer.cancel()
-            timer.join()
-        waking, self._waking = self._waking, None
-        if waking is not None:
-            waking.join()
-
-
-@dataclass(slots=True)
-class TurnState:
-    """One request's progress: its messages, steps, calls and what they did."""
-
-    messages: list[dict[str, Any]]
-    started: float
-    cues: Cues
-    limit_s: float = MAX_SECONDS
-    first: int = 0  # where this request's own messages begin, after the remembered ones
-    foreign: bool = False
-    request: Request | None = None
-    session: str = ""  # the transcript session its records go to (`Agent._bind_session`)
-    when: float = 0.0  # on the wall clock, when the request began: what the turn is dated
-    outside: str = ""  # where the first outside text this request read came from
-    private: bool = False  # the owner's own data (a file, a command's output) is in it
-    nudged: bool = False
-    wordless: bool = False  # the model answered without words once, and was asked again
-    open_tasks: int = 0  # the tasks its todo list leaves open, as the last `todo_write` set them
-    carried_on: int = 0  # how often it answered in words with tasks open and was sent back
-    carrying_on: bool = False  # sent back, and no tool call since: another answer in words stands
-    call_cut: bool = False  # the length cap cut off a call once, and the model was told
-    part: dict[str, Any] | None = None  # the whole part of a cut call, run in its place
-    stuck: bool = False
-    cold: bool = False  # the model must load first: the next model call may wait for that too
-    answered: bool = False  # a model call returned: the model is in and working
-    wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
-    stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
-    failed: bool = False  # the model did not answer, or time ran out before any action succeeded
-    estimate: int = 0  # the tokens the last model call was estimated to send
-    last: bool = False  # the request's last step: the model may only answer
-    played: bool = False  # a sound an operation made (a song) was queued to be heard
-    tried: bool = False  # a call that could change something: an action, or a tool not offered
-    succeeded: bool = False  # an action succeeded; a look-up alone changes nothing
-    clean: bool = False  # an action's result was `ok` and no tried action failed or was unsure
-    spoiled: bool = False  # a tried action did not succeed: `clean` stays false from then on
-    uncertain: bool = False  # an action may or may not have gone through (`Result.uncertain`)
-    wins: int = 0  # how many action calls succeeded: the deeds a reply may say were done
-    won: set[str] = field(default_factory=set[str])  # the actions that succeeded, by name
-    lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
-    done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
-    calls: int = 0
-    earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
-    step_began: float = 0.0  # when the step in flight asked the model
-    seen: set[str] = field(default_factory=set[str])
-    # The look-ups among `seen`: an action may change what they read, so it frees them to be
-    # made again (`_note_tried`).
-    reads: set[str] = field(default_factory=set[str])
-    acted: int = 0  # how many actions ran so far in the request
-    # Each action call by its hash: how many actions will have run once it has. A repeat of it is
-    # an action like any other once another one ran since (run the tests, edit, run them again).
-    acted_by: dict[str, int] = field(default_factory=dict[str, int])
-    unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
-    actions: list[str] = field(default_factory=list[str])
-    looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
-    lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
-    # The calls made in the mode the request was switched out of, remembered with its own.
-    earlier: list[str] = field(default_factory=list[str])
-    steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
-    noted: list[str] = field(default_factory=list[str])  # Jarvis's own notes that joined it
-    stream: ReplyStream | None = None  # the last model call's, when the reply is spoken
-    thinking: Thinking | None = None  # how the next model call thinks; the model may raise it
-    loaded: tuple[str, ...] = ()  # tool groups the model asked for (`use_tools`), in that order
-    offered: tuple[str, ...] = ()  # ... of which the last model call was offered the tools
-    plain: bool = False  # a plain command runs (`_shortcut`): the owner's own words, no model call
-    refused: int = 0  # calls to tools the model was not offered: no actions, but tries all the same
-    hidden: set[int] = field(default_factory=set[int])  # id() of calls refused as not offered now
-    switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
-    looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
-
-    def unbind(self, key: str, *, nudge: bool) -> None:
-        """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""
-        if not nudge:
-            if key in self.unbound:
-                return
-            self.unbound.add(key)
-        self.seen.discard(key)
-
-
 @dataclass(frozen=True, slots=True)
 class _Failed:
     """An operation step that did not finish, as the result to report for it.
@@ -555,15 +391,6 @@ class _Failed:
 
     result: Result
     nudge: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ApprovedCall:
-    """A call the policy allowed and the owner approved where asked: only its run is left."""
-
-    op: Operation
-    args: dict[str, Any]
-    digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,9 +454,6 @@ _HEARD_UNGRANTED = Result(
     "there. Say that only the owner can ask for this.",
     ok=False,
     spoken="Only the owner can ask me for that.",
-)
-REPEATED = Result(
-    "Not run: this exact call was already made in this request. Use its result above.", ok=False
 )
 
 
