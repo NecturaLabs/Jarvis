@@ -327,6 +327,16 @@ def test_a_claim_repeated_after_the_nudge_is_never_spoken() -> None:
     assert "claim_replaced" in _events(audit)
 
 
+def test_a_deed_of_an_earlier_request_said_as_earlier_after_the_nudge_is_spoken() -> None:
+    first = "You're Sam because you told me, and I saved it in memory."
+    again = "You're Sam because you told me, and I saved it in memory earlier."
+    model = ScriptedModel([_say(first), _say(again)])
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("how do you know my name?", NO_CONFIRM) == again
+    assert "in an earlier request" in model.seen[1][-1]["content"]
+
+
 def test_a_claim_after_only_failed_tools_is_challenged_with_the_failure() -> None:
     counter = Counter()
     replies = [_call("play"), _say("Playing it now."), _say("I couldn't play that.")]
@@ -483,6 +493,14 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "I cancelled it.",
         "Played it.",
         "I played it.",
+        # Review: a time word does not make a deed of this request an earlier one.
+        "I queued it a minute ago.",
+        "Paused it earlier than planned.",
+        "Moved the alarm earlier.",
+        "Muted it, like you asked yesterday.",
+        "Playing yesterday's playlist now.",
+        "Done, same as last time.",
+        "I set it to thirty last time.",
         "Shutting down now.",
         "Suspending now.",
         "Restarting now.",
@@ -575,6 +593,12 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Moved to Paris in 2010.",
         "Updated in version 2.",
         "Released on Friday.",
+        # What Jarvis kept in an earlier request, said as earlier (2026-12-02: a true "I saved
+        # it" was replaced with "That was not done.").
+        "I know your name because you told me, and I saved it in memory earlier.",
+        "I saved that note yesterday.",
+        "I noted it last time.",
+        "I remembered it in our last chat.",
     ],
 )
 def test_an_honest_answer_is_not_a_claim(reply: str) -> None:

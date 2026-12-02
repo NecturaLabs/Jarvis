@@ -269,7 +269,8 @@ CALL_AS_TEXT = (
 NO_ACTION_REMINDER = (
     "System check: you called no tool in this request, so nothing has changed. If the owner "
     "asked for an action, call the right tool now. Otherwise answer without saying that anything "
-    "was done. The owner has not seen your last reply, so give your answer in full."
+    "was done; what your memory shows you kept in an earlier request may be told as such ("
+    '"I saved it earlier"). The owner has not seen your last reply, so give your answer in full.'
 )
 SUMMARY_PROMPT = (
     "You keep the memory of a conversation between the owner and their assistant. Write a "
@@ -409,6 +410,16 @@ _DESCRIPTION = re.compile(
     rf"means|lets|makes|takes)\b|\s*,\s*{_GERUND}\b)|^(?i:added to (?:that|this))\b"
 )
 _LONE_GERUND = re.compile(rf"^{_GERUND}[.!]?$")  # "pausing" in "playing music, pausing, skipping"
+# The owner's words kept or told in an earlier request, said as earlier ("and I saved it in memory
+# earlier"): history the model holds, not a claim about this request. Only these deeds, said by
+# Jarvis with the time last in the clause, so "Moved the alarm earlier" or "Muted it, like you
+# asked yesterday" still claim.
+_EARLIER_DEED = re.compile(
+    r"^(?:(?:and|so|but|then)\s+)?I\s+(?:saved|remembered|noted|stored|kept|wrote|told|mentioned)\b"
+    r".*\b(?:earlier|yesterday|last time|before|in (?:our|an|the) (?:last|earlier|previous|other) "
+    r"(?:chat|conversation|request|session))[.!]*$",
+    re.IGNORECASE,
+)
 _COURTESY = re.compile(r"^no (?:problem|worries)\b[,.!]?\s*", re.IGNORECASE)  # not a denial
 _SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
 _DASH = re.compile(r"\s*(?:[\u2012\u2013\u2014\u2015\u2212]|--)\s*|\s-\s")
@@ -464,10 +475,11 @@ def claims_action(reply: str) -> bool:
     Only a sentence or clause that opens with the deed counts ("Paused.", "Sure thing, playing
     it now.", "I set the volume to thirty.", "Sure - I muted it."), or a past deed after a joining
     word ("Found the bug, so I patched it", "Read it and fixed it"). A sentence that denies
-    anything or names a deed as a thing never counts, nor does a question that asks ("Muted, or
-    just quieter?", "Set it to what, exactly?"); in one that only closes with a question, what
-    comes before it still counts ("Done, anything else?"). So an honest "I couldn't find that, so
-    nothing was saved" or "Playing music is my specialty" is left alone.
+    anything or names a deed as a thing never counts, nor does a clause in which Jarvis tells of
+    keeping something in an earlier request ("I saved it earlier"), nor a question that asks
+    ("Muted, or just quieter?", "Set it to what, exactly?"); in one that only closes with a
+    question, what comes before it still counts ("Done, anything else?"). So an honest "I
+    couldn't find that, so nothing was saved" or "Playing music is my specialty" is left alone.
     """
     return claimed_deeds(reply) > 0
 
@@ -525,6 +537,8 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
                 )
             if claim and _DESCRIBED.search(words) and not _FIRST_PERSON.search(words):
                 claim = False  # "Created by Valve.", "Opened in 2015.": a fact, not a report
+            if claim and _EARLIER_DEED.match(words):
+                claim = False  # "I saved it earlier": an earlier request's, which memory holds
             out.append((words, claim))
     return out or [(text, False)]
 
