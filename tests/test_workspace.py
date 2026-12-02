@@ -15,6 +15,7 @@ from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import files_boundary, no_action_operation, system_prompt
 from jarvis.audit import AuditLog
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import setup as cli_setup
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
 from jarvis.operations import (
     UNASKED_ARG,
@@ -559,7 +560,7 @@ def test_doctor_checks_the_workspace(home: Path) -> None:
 def test_setup_makes_the_workspace_and_says_where(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cli_entry._setup_workspace(Config())  # pyright: ignore[reportPrivateUsage] - the setup step itself
+    cli_setup._setup_workspace(Config())  # pyright: ignore[reportPrivateUsage] - the setup step itself
 
     assert (home / "Documents" / "Jarvis").is_dir()
     assert f"workspace: {home / 'Documents' / 'Jarvis'}" in capsys.readouterr().out

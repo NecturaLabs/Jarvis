@@ -19,6 +19,7 @@ from strata_fixture import engine_run_config, install_engine
 from jarvis import app, audio, cli, config, modes, paths, services
 from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import setup as cli_setup
 from jarvis.cli import units as cli_units
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
@@ -39,8 +40,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return 0
 
     monkeypatch.setattr(cli_entry, "unit_state", running)
+    monkeypatch.setattr(cli_setup, "unit_state", running)
     monkeypatch.setattr(cli_units, "unit_state", running)
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
     return tmp_path
 
@@ -65,6 +68,7 @@ def _stub_systemctl(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> 
         return 0
 
     monkeypatch.setattr(cli_entry, "systemctl", systemctl)
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
 

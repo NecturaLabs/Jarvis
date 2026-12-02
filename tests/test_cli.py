@@ -52,6 +52,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
 from jarvis.cli import main
+from jarvis.cli import setup as cli_setup
 from jarvis.cli import shared as cli_shared
 from jarvis.cli import units as cli_units
 from jarvis.cliout import strip
@@ -3030,7 +3031,7 @@ def test_a_first_setup_on_a_terminal_asks_once_whether_to_act_without_asking(
 ) -> None:
     monkeypatch.setattr(sys, "stdin", _Tty(typed))
 
-    assert cli_entry._setup_consent(None, current=False) is bypass  # pyright: ignore[reportPrivateUsage]
+    assert cli_setup._setup_consent(None, current=False) is bypass  # pyright: ignore[reportPrivateUsage]
     assert cli.SETUP_CONSENT_QUESTION in capsys.readouterr().out
 
 
@@ -3038,13 +3039,13 @@ def test_setup_keeps_the_consent_of_an_install_it_finds(monkeypatch: pytest.Monk
     config.save(config.Config())
     monkeypatch.setattr(sys, "stdin", _Tty("y\n"))
 
-    assert cli_entry._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
+    assert cli_setup._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
 
 
 def test_setup_without_a_terminal_asks_first(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
 
-    assert cli_entry._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
+    assert cli_setup._setup_consent(None, current=False) is False  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize(("chosen", "bypass"), [("ask", False), ("bypass", True)])
@@ -3053,7 +3054,7 @@ def test_setup_consent_flag_answers_the_question(
 ) -> None:
     monkeypatch.setattr(sys, "stdin", _Tty(""))  # nothing to read: asking would decline
 
-    assert cli_entry._setup_consent(chosen, current=not bypass) is bypass  # pyright: ignore[reportPrivateUsage]
+    assert cli_setup._setup_consent(chosen, current=not bypass) is bypass  # pyright: ignore[reportPrivateUsage]
 
 
 def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:

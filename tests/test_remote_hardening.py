@@ -31,6 +31,7 @@ from jarvis.about import facts
 from jarvis.agent import Limits
 from jarvis.cli import common as cli_common
 from jarvis.cli import entry as cli_entry
+from jarvis.cli import setup as cli_setup
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
 
@@ -102,7 +103,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(cli_entry, "unit_state", _inactive)
-    monkeypatch.setattr(cli_entry, "systemctl", _no_systemctl)
+    monkeypatch.setattr(cli_setup, "unit_state", _inactive)
+    monkeypatch.setattr(cli_setup, "systemctl", _no_systemctl)
     return tmp_path
 
 
@@ -677,7 +679,7 @@ class _Terminal:
 def _pty(monkeypatch: pytest.MonkeyPatch, typed: bytes) -> tuple[int, int]:
     """Stand in for /dev/tty with a pseudo-terminal; `typed` arrives once the prompt is shown."""
     master, slave = os.openpty()
-    monkeypatch.setattr(cli_entry, "_TTY", Path(os.ttyname(slave)))
+    monkeypatch.setattr(cli_setup, "_TTY", Path(os.ttyname(slave)))
     monkeypatch.setattr(sys, "stdin", _Terminal())
 
     def type_when_asked() -> None:
@@ -696,7 +698,7 @@ def test_the_tty_prompt_reads_the_key_unechoed_and_restores_echo(
 ) -> None:
     master, slave = _pty(monkeypatch, f"{KEY}\n".encode())
     try:
-        assert cli_entry._read_remote_key() == KEY  # pyright: ignore[reportPrivateUsage]
+        assert cli_setup._read_remote_key() == KEY  # pyright: ignore[reportPrivateUsage]
         assert termios.tcgetattr(slave)[3] & termios.ECHO
         os.set_blocking(master, False)
         echoed = b""
@@ -714,7 +716,7 @@ def test_the_tty_prompt_restores_echo_when_the_read_fails(
     master, slave = _pty(monkeypatch, b"\x04")  # end of input: nothing typed
     try:
         with pytest.raises(config.ConfigError):
-            cli_entry._read_remote_key()  # pyright: ignore[reportPrivateUsage]
+            cli_setup._read_remote_key()  # pyright: ignore[reportPrivateUsage]
         assert termios.tcgetattr(slave)[3] & termios.ECHO
     finally:
         os.close(master)

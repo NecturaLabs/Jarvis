@@ -15,13 +15,11 @@ from jarvis.cli.entry import COMMANDS as COMMANDS
 from jarvis.cli.entry import CONSENT_SAID as CONSENT_SAID
 from jarvis.cli.entry import FETCH_MODELS as FETCH_MODELS
 from jarvis.cli.entry import INTERACTIVE as INTERACTIVE
-from jarvis.cli.entry import KEY_INPUT_LIMIT as KEY_INPUT_LIMIT
 from jarvis.cli.entry import LISTEN_WAIT_S as LISTEN_WAIT_S
 from jarvis.cli.entry import MODE_CHECK_S as MODE_CHECK_S
 from jarvis.cli.entry import PENDING_CHECK_S as PENDING_CHECK_S
 from jarvis.cli.entry import RENEW_WARNING_DAYS as RENEW_WARNING_DAYS
 from jarvis.cli.entry import RESTART_WAIT_S as RESTART_WAIT_S
-from jarvis.cli.entry import SETUP_CONSENT_QUESTION as SETUP_CONSENT_QUESTION
 from jarvis.cli.entry import START_PHASES as START_PHASES
 from jarvis.cli.entry import START_POLL_S as START_POLL_S
 from jarvis.cli.entry import START_WAIT_S as START_WAIT_S
@@ -47,10 +45,8 @@ from jarvis.cli.entry import cmd_pc_audio as cmd_pc_audio
 from jarvis.cli.entry import cmd_restart as cmd_restart
 from jarvis.cli.entry import cmd_resume as cmd_resume
 from jarvis.cli.entry import cmd_run as cmd_run
-from jarvis.cli.entry import cmd_setup as cmd_setup
 from jarvis.cli.entry import cmd_speech_test as cmd_speech_test
 from jarvis.cli.entry import cmd_speed as cmd_speed
-from jarvis.cli.entry import cmd_spotify_login as cmd_spotify_login
 from jarvis.cli.entry import cmd_start as cmd_start
 from jarvis.cli.entry import cmd_status as cmd_status
 from jarvis.cli.entry import cmd_stop as cmd_stop
@@ -78,6 +74,10 @@ from jarvis.cli.parser import HELP_WIDTH as HELP_WIDTH
 from jarvis.cli.parser import SPEEDS as SPEEDS
 from jarvis.cli.parser import build_parser as build_parser
 from jarvis.cli.parser import cmd_help as cmd_help
+from jarvis.cli.setup import KEY_INPUT_LIMIT as KEY_INPUT_LIMIT
+from jarvis.cli.setup import SETUP_CONSENT_QUESTION as SETUP_CONSENT_QUESTION
+from jarvis.cli.setup import cmd_setup as cmd_setup
+from jarvis.cli.setup import cmd_spotify_login as cmd_spotify_login
 from jarvis.cli.shared import PERSONA as PERSONA
 from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR
