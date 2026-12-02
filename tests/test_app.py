@@ -56,6 +56,7 @@ from jarvis.config import (
     SpotifyConfig,
     StrataConfig,
 )
+from jarvis.longterm.store import MemoryStore
 from jarvis.notes import NotesStore
 from jarvis.operations import (
     Operation,
@@ -1361,6 +1362,27 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     assert channel_registry(config, [], limits, channel).get("remember") is not None
 
 
+@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
+def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
+    monkeypatch: pytest.MonkeyPatch, via: str
+) -> None:
+    ensure_api_key(strata_key_file())
+    jarvis = build(Config(), via=via)
+    fact = "The owner's dentist is Dr. Okafor."
+    model = ScriptedModel(
+        [call("memory_save", {"text": fact}), say("Kept."), call("memory_search"), say("One.")]
+    )
+    monkeypatch.setattr(jarvis.agent, "_model", model)
+
+    jarvis.agent.handle("note that my dentist is Dr. Okafor", Hooks(confirm=lambda _q: False))
+    jarvis.agent.handle("list everything in your long-term memory", Hooks(confirm=lambda _q: False))
+
+    assert [m.text for m in MemoryStore(paths.memory_file()).newest()] == [fact]
+    assert paths.memory_file().parent == paths.state_dir()
+    listed = str(model.seen[-1][-1]["content"])
+    assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
+
+
 def test_build_without_spotify_does_not_offer_spotify_tools() -> None:
     ensure_api_key(strata_key_file())
     cfg = Config()
@@ -1598,12 +1620,14 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int
 ) -> None:
     # Every request reads all of it (G6): growth here costs each request's time to first word.
+    # The schemas' room grew from 26,000 for long-term memory's three tools (ADR 0040): 1,755
+    # characters, measured 27,155 on the voice.
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
 
     assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
-    assert len(json.dumps(schemas)) <= 26_000
+    assert len(json.dumps(schemas)) <= 27_300
 
 
 def test_starting_deletes_what_is_older_than_the_days_kept() -> None:

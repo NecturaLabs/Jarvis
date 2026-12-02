@@ -199,6 +199,7 @@ def _kept_state() -> dict[str, Path]:
         "old recording": _file(paths.recordings_dir() / "output-1.wav", 40),
         "new recording": _file(paths.recordings_dir() / "output-2.wav", 10),
         "notes": _file(paths.notes_file(), 400),
+        "memory": _file(paths.memory_file(), 400),
         "schedule": _file(paths.schedule_file(), 400),
         "persona": _file(paths.persona_file(), 400),
         "token": _file(paths.spotify_token_file(), 400),
@@ -231,7 +232,7 @@ def test_notes_reminders_the_persona_and_logins_are_never_expired() -> None:
 
     privacy.expire_kept(PrivacyConfig(keep_days=1), now=NOW)
 
-    for name in ("notes", "schedule", "persona", "token", "key"):
+    for name in ("notes", "memory", "schedule", "persona", "token", "key"):
         assert made[name].exists(), name
 
 
@@ -360,6 +361,8 @@ def _everything_kept() -> dict[str, Path]:
         "picture": _file(paths.chat_pictures_dir() / "a.png", 1),
         "recording": _file(paths.recordings_dir() / "output-1.wav", 1),
         "notes": _file(paths.notes_file(), 1),
+        "memory": _file(paths.memory_file(), 1),
+        "memory journal": _file(state / "memory.sqlite-journal", 1),
         "schedule": _file(paths.schedule_file(), 1),
         "persona": _file(paths.persona_file(), 1),
         "ledger": _file(paths.workspace_ledger_file(), 1),

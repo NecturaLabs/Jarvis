@@ -1,7 +1,8 @@
 # ADR: Memory across sessions from the transcripts, by progressive disclosure
 
 **Status:** accepted (2026-12-01); amended 2026-12-01 (below): the owner's own requests only, their own
-words only, fixed for a conversation; one session's exchanges by its tag
+words only, fixed for a conversation; one session's exchanges by its tag; amended by
+[ADR 0040](0040-long-term-memory.md): facts go to a searchable long-term store, the notes stay for instructions
 **Date:** 2026-12-01
 
 ## Context and problem statement

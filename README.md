@@ -34,11 +34,17 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Your details:** your name, pronouns, birthday and a line about you are settings (`[owner]` in your own
   config file, never in the repository). Tell Jarvis in any words and it saves them there; it reads them with
   every request. Only your own request can change them.
-- **Notes:** tell Jarvis something to keep for good, in any words: a preference, or a standing
+- **Notes:** tell Jarvis how to act from now on, in any words: a preference, or a standing
   instruction such as never taking song requests from a call. It keeps a short note in a private file and
   reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
   summary and a restart. Ask it to forget one and it goes. Only your own request can change them, and after
   Jarvis read a page or a file it asks you first, even with questions turned off.
+- **Long-term memory:** tell Jarvis a fact to keep, in any words (your dentist's name, where the spare key
+  is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 2,000 of
+  them. Ask what it remembers and it searches them; correct or forget one and it asks first, naming the
+  exact line. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
+  kept twice, and a request heard in PC audio can neither read nor change it
+  ([ADR 0040](docs/adr/0040-long-term-memory.md)).
 - **Voice:** Kokoro by default (`kokoro:af_heart`); a Piper voice can be set instead. Ask Jarvis for a voice
   by name or describe how it should sound. The voice service uses the selected voice for its next sentence.
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
@@ -265,7 +271,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
 | `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
-| `jarvis forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
+| `jarvis forget --everything` | Delete everything Jarvis kept about you (logs, conversations, notes, long-term memory, recordings, your Spotify login) after you type `forget everything`; refused while Jarvis or a chat window runs. It leaves your config and the model files. |
 | `jarvis --version` | Print the version. |
 
 ### Using Jarvis in T3 Code

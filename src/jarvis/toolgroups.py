@@ -49,7 +49,8 @@ class ToolGroup:
 CORE = ToolGroup(
     CORE_NAME,
     "How you answer and go on: answer without a tool, stay quiet, change how you talk, remember "
-    "something for good, set the owner's details, search earlier sessions, forget the "
+    "an instruction for good, keep and find facts in long-term memory, set the owner's details, "
+    "search earlier sessions, forget the "
     "conversation, hand off to the chat, keep todos, ask the owner, think harder, switch modes, "
     "read a skill, grant authority to an audio source, load more tools.",
     (
@@ -57,6 +58,9 @@ CORE = ToolGroup(
         "stay_quiet",
         "set_persona",
         "remember",
+        "memory_save",
+        "memory_search",
+        "memory_forget",
         "set_owner_details",
         "search_transcripts",
         "forget_conversation",

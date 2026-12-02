@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
+  and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
+  memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the
+  newest; `memory_forget` deletes one. A new fact is kept without a question; a correction or a deletion asks
+  first and names the exact line. A text shaped like a key, a token or a card number is refused, the same fact
+  is not kept twice, and one close to a kept memory is shown instead of added. Only your own request reads or
+  changes it: not one heard in PC audio, a scheduled one or one Jarvis began itself. After outside text a
+  change is asked about even with consent bypassed, and that memory counts as outside text when it comes back.
+  `jarvis forget --everything` deletes the file. No embedding model, second agent or new dependency:
+  claude-mem was read again and is not used.
 - In coding mode `run_command` can keep a command running in the background, such as a dev server started
   with bun: it gets a free port, Jarvis gives you its link while it works, and it is ended by its own systemd
   scope when stopped (`stop_command`), after `[coding.shell] background_max_s`, when the conversation is cleared
@@ -834,6 +844,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   recipes and agents for coding agents (`.claude/`, `.codex/`, `.agents/`).
 
 ### Changed
+
+- `remember` is for standing instructions and preferences (how Jarvis should act from now on); a fact you ask
+  it to keep now goes to long-term memory (`memory_save`) instead of the notes in every prompt. Notes already
+  kept stay as they are. The tool schemas in every request grew by an estimated 618 tokens for the three
+  memory tools.
 
 - A confirmation answer that is lost is asked for once more before it counts as no: nothing heard, too
   little speech, an answer that could not be made out, or PC audio speaking while it was awaited. A plain no

@@ -51,6 +51,9 @@ CORE_BY_NAME = frozenset(
     {
         "set_persona",
         "remember",
+        "memory_save",
+        "memory_search",
+        "memory_forget",
         "forget_conversation",
         "think_harder",
         "stay_quiet",
@@ -511,8 +514,9 @@ def test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it(
     assert result.loaded == ["music"]
     assert [len(t.model_calls) for t in result.turns] == [3]
     first, second = model.tools_offered[:2]
-    # The core tools (ten on the voice with `set_owner_details`), then those and the music tools.
-    assert first <= 10 < second
+    # The core tools (thirteen on the voice with long-term memory's three), then those and the
+    # music tools.
+    assert first <= 13 < second
     assert [c.tool for c in result.calls] == ["use_tools", "spotify_play"]
 
 

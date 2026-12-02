@@ -29,6 +29,8 @@ from jarvis.about import AboutOps
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.askowner import Questions
 from jarvis.audit import AuditLog
+from jarvis.longterm.ops import MemoryOps
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
 from jarvis.notes import NotesStore
 from jarvis.operations import (
@@ -1036,6 +1038,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
     forgetter: Forgetter | None = None,
     transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
+    memory: MemoryOps | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
     off: Collection[str] = (),
@@ -1059,7 +1062,9 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
     agent's `use_tools` offers, and its toolbox lists, only groups that still have a tool.
     The screen watch tools (`pc_watch` and two more) are offered only with `watching`, the voice
     service's: a watch lives in that process. The chat channel also has `todo_write` and
-    `ask_owner`, over the window's `todos` and `questions` (fresh ones when not given).
+    `ask_owner`, over the window's `todos` and `questions` (fresh ones when not given). The
+    long-term memory tools work on `memory`, the agent's own, so the lookup it makes for each
+    request reads the same store (the one in the state folder when not given).
     """
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
@@ -1137,6 +1142,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
         *([voice_control.operation()] if voice_control is not None else []),
         (persona or PersonaStore(paths.persona_file())).operation(),
         NotesStore(paths.notes_file()).operation(),
+        *(memory or MemoryOps(MemoryStore(paths.memory_file()))).operations(),
         OwnerDetails().operation(),
         (forgetter or Forgetter()).operation(),
         *(
@@ -1402,6 +1408,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
     forgetter: Forgetter | None = None,
     transcripts: TranscriptSearch | None = None,
     persona: PersonaStore | None = None,
+    memory: MemoryOps | None = None,
     browsers: dict[str, browser.Browser] | None = None,
     found: Found | None = None,
     watching: ScreenWatch | None = None,
@@ -1442,6 +1449,7 @@ def offered_registry(  # ruff: ignore[too-many-arguments] - what a mode offers; 
         forgetter=forgetter,
         transcripts=transcripts,
         persona=persona,
+        memory=memory,
         browsers=browsers,
         found=found,
         watching=watching,
@@ -1579,7 +1587,12 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     # Made before the agent, which is made below, after the operations.
     forgetter, transcripts = Forgetter(), TranscriptSearch(transcripts_dir())
     persona = PersonaStore(paths.persona_file())  # one style for every front end
-    notes = NotesStore(paths.notes_file())  # one set of notes for every front end
+    # One set of notes and one long-term memory for every front end; the memory's ranking follows
+    # the language replies are in.
+    notes, memory = (
+        NotesStore(paths.notes_file()),
+        MemoryOps(MemoryStore(paths.memory_file(), language=persona.language)),
+    )
     owner = OwnerDetails()  # the owner's details, read again from the config file once changed
 
     audio_authority = (
@@ -1619,6 +1632,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
             forgetter=forgetter,
             transcripts=transcripts,
             persona=persona,
+            memory=memory,
             browsers=browsers,
             found=found,
             watching=watch,
