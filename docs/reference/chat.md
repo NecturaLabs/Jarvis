@@ -46,6 +46,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Save Jarvis's own settings itself; `Services.set_shared` does.
 
+### `chat/asking.py`
+
+**Owns.** `ChatAsking`: the yes-or-no before an action (`ActionQuestion`) and the picker for the model's own questions (`AskList`, answers to `Questions`); a yes or a pick sooner than `ARM_S` after the question appears was meant for something else and is not taken.
+
+**Must not.** Count anything but a chosen yes as a yes.
+
 ### `chat/commands.py`
 
 **Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
