@@ -57,6 +57,11 @@ _ACCEPT_PICTURE = "image/png,image/jpeg,image/webp,image/gif,image/bmp"
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
+# What a read says when it is refused because its site answered 403 earlier; Jarvis's own words,
+# never the site's name (that is outside text).
+REFUSED_EARLIER = "that site refused to be read earlier in this conversation"
+
+
 class PageError(Exception):
     """The page could not be read; the message says why in plain words.
 
@@ -465,15 +470,18 @@ class PageReader:
         self._clock = clock
         self._lock = threading.Lock()
 
-    def read(self, url: str) -> Page:
+    def read(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> Page:
         """Return the page at `url`, following at most `MAX_REDIRECTS` redirects.
+
+        A redirect to an address `refuse` is true for is not followed: nothing is sent to it, and
+        the error is a 403 from that address (`REFUSED_EARLIER`).
 
         A `PageError` says the address or a redirect is refused, the page failed, or is not text.
 
         Raises:
             NoTextError: the page has no readable text (a `PageError`).
         """
-        body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False)
+        body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False, refuse=refuse)
         text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
         if body.kind == "text/plain":
             return Page(body.url, "", " ".join(text.split()))
@@ -496,7 +504,15 @@ class PageReader:
             raise PageError(msg)
         return body.data
 
-    def _follow(self, url: str, kinds: frozenset[str], limit: int, *, picture: bool) -> _Body:
+    def _follow(
+        self,
+        url: str,
+        kinds: frozenset[str],
+        limit: int,
+        *,
+        picture: bool,
+        refuse: Callable[[str], bool] | None = None,
+    ) -> _Body:
         """Return what `url` answers in the end, one checked redirect hop at a time.
 
         A picture's body is read to one byte past `limit`, so one over it can be told apart.
@@ -519,6 +535,8 @@ class PageReader:
                     msg = "the page redirected nowhere"
                     raise PageError(msg)
                 current = check_url(urljoin(current, location))
+                if refuse is not None and refuse(current):
+                    raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
                 continue
             if status != HTTPStatus.OK:
                 msg = f"the page answered {status}"
@@ -594,8 +612,11 @@ class PageReader:
         if resp.status_code in _REDIRECTS:
             empty = _Body("", b"", "", "")
             return empty, resp.headers.get("location", ""), resp.status_code
+        if resp.status_code != HTTPStatus.OK:
+            # An error's body is never used, and one that cannot be read must not hide its status.
+            return _Body(str(resp.url), b"", "", ""), "", resp.status_code
         kind = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if resp.status_code == HTTPStatus.OK and kind not in kinds:
+        if kind not in kinds:
             msg = (
                 "that address is not a picture"
                 if kinds is _PICTURE_TYPES

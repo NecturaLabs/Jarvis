@@ -1513,6 +1513,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   as the owner wrote it, never retyped or built, so fewer reads are refused for an address the model made up.
   The Reddit archive's 429 is now waited for once when it frees up within 3 seconds (was 2); a longer wait
   is still reported as busy, without a second request (#88).
+- A page that answers 403 is recorded as a 403 even when its error body cannot be read (broken compression,
+  a cut connection), so the site is not asked again and the result says not to retry. A redirect into a site
+  that already answered 403 in the conversation is no longer followed, and an address two searches returned
+  is offered with the other results of the search the read named, not always the newer one (#88).
 - A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
   is read when a search returned its post id: the thread comes from the archive by that id and nothing is
   requested from the address. A post id no search returned is still refused (#88).

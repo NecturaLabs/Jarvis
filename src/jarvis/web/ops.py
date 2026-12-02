@@ -39,7 +39,7 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
 from jarvis.web.openmeteo import Day, Forecast, OpenMeteo, Place, WeatherUnavailableError
-from jarvis.web.page import NoTextError, Page, PageError, PageReader
+from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
@@ -439,6 +439,7 @@ class Listing:
 
     search: int
     number: int
+    url: str
     title: str
     snippet: str
 
@@ -465,8 +466,8 @@ class Found:
     # name a result by its number instead of writing the address.
     listed: Numbered = field(default_factory=Numbered)
     listed_posts: Numbered = field(default_factory=Numbered)
-    # What each listed address's search said of it, for a page that cannot be read.
-    listings: dict[str, Listing] = field(default_factory=dict[str, Listing])
+    # What each listed result's search said of it, by its number, for a page that cannot be read.
+    listings: dict[int, Listing] = field(default_factory=dict[int, Listing])
     # Sites that answered 403 to a read, and the addresses that gave a 403 or no text: neither is
     # tried again in the conversation, and a page that failed is not offered in place of another.
     blocked: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
@@ -553,11 +554,10 @@ class WebOps:
                 return kept[1]
             if host in self._found.blocked:
                 # Not the site's name: that is outside text, and this message is Jarvis's own.
-                msg = "that site refused to be read earlier in this conversation"
-                raise PageError(msg, status=HTTPStatus.FORBIDDEN)
+                raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN)
             conversation = self._found.conversation
         try:
-            page = self._pages.read(url)
+            page = self._pages.read(url, refuse=self._refused)
         except PageError as exc:
             self._note_unreadable(url, host, exc, conversation)
             raise
@@ -568,6 +568,11 @@ class WebOps:
             while len(self._found.read) > PAGES_KEPT:
                 self._found.read.popitem(last=False)
         return page
+
+    def _refused(self, url: str) -> bool:
+        """Return whether the site of `url` answered 403 earlier in this conversation."""
+        with self._found.lock:
+            return _hostname(url) in self._found.blocked
 
     def _note_unreadable(self, url: str, host: str, exc: PageError, conversation: int) -> None:
         """Remember a site that refused to be read (403), and a page that had no text or a 403.
@@ -791,8 +796,7 @@ class WebOps:
         """Keep what a search said of each result, the newest `REMEMBERED`; the lock is held."""
         listings = self._found.listings
         for number, hit in enumerate(hits, first):
-            listings.pop(hit.url, None)
-            listings[hit.url] = Listing(first, number, hit.title, hit.snippet)
+            listings[number] = Listing(first, number, hit.url, hit.title, hit.snippet)
         while len(listings) > REMEMBERED:
             del listings[next(iter(listings))]
 
@@ -863,10 +867,13 @@ class WebOps:
         )
         host = _hostname(url)
         with self._found.lock:
-            same = [seen for seen in self._found.listings if host and _hostname(seen) == host]
+            returned = [item.url for item in self._found.listings.values()]
+        # Newest first, an address two searches returned once.
+        same = list(dict.fromkeys(a for a in reversed(returned) if host and _hostname(a) == host))
+        same.reverse()
         if not same:
             return msg, {}
-        listed = "\n".join(f"- {seen}" for seen in same[-MAX_SAME_HOST:])
+        listed = "\n".join(f"- {address}" for address in same[-MAX_SAME_HOST:])
         note = "Read one of the addresses listed, exactly as written, or by its result number."
         text = f"{msg}\nAddresses a search returned on {host}:\n{listed}"
         return text, {"origin": Origin.WEB, "note": note}
@@ -902,7 +909,7 @@ class WebOps:
         try:
             page = self._page(url)
         except PageError as exc:
-            message, fields = self._unreadable(url, exc)
+            message, fields = self._unreadable(url, exc, args.get("result"))
             raise OperationError(message, **fields) from exc
         host = urlsplit(page.url).hostname or ""
         title = f"{page.title} " if page.title else ""
@@ -914,19 +921,23 @@ class WebOps:
         body = cut_inert(page.text, self._research.page_chars)
         return Result(f"{head}\n{body}", Origin.WEB)
 
-    def _unreadable(self, url: str, exc: PageError) -> tuple[str, dict[str, Any]]:
+    def _unreadable(
+        self, url: str, exc: PageError, number: object = None
+    ) -> tuple[str, dict[str, Any]]:
         """Return the message and `OperationError` fields of a page that could not be read.
 
         A site that refused (403) or a page with no text is not tried again, and the model is
         given what the search said of that page and of up to `MAX_OFFERED` results of the same
         search not read yet, by number: a snippet answers a question more often than another try
-        of the same page. Those are outside text, so the failure has the web origin.
+        of the same page. Those are outside text, so the failure has the web origin. The search is
+        the one that listed result `number` when the read named one, else the newest that listed
+        `url`: two searches may return one address.
         """
         msg = f"the page could not be read: {exc}"
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return msg, {}
         with self._found.lock:
-            own = self._found.listings.get(url)
+            own = self._listing_of(url, number)
             offered = [] if own is None else self._unread_of(own.search, url)
         lines: list[str] = []
         if own is not None and own.snippet.strip():
@@ -944,6 +955,17 @@ class WebOps:
         note += ", or read one of the others by its result number." if offered else "."
         return "\n".join([f"{msg}.", *lines]), {"origin": Origin.WEB, "note": note}
 
+    def _listing_of(self, url: str, number: object) -> Listing | None:
+        """Return what the search that listed result `number` said of `url`, else the newest.
+
+        The caller holds the lock.
+        """
+        listings = self._found.listings
+        named = listings.get(number) if isinstance(number, int) else None
+        if named is not None and named.url == url:
+            return named
+        return next((item for item in reversed(listings.values()) if item.url == url), None)
+
     def _unread_of(self, search: int, url: str) -> list[tuple[str, Listing]]:
         """Return the first `MAX_OFFERED` results of `search` not read or failed, by number.
 
@@ -951,14 +973,14 @@ class WebOps:
         """
         found = self._found
         unread = [
-            (address, item)
-            for address, item in found.listings.items()
+            (item.url, item)
+            for item in found.listings.values()
             if item.search == search
-            and address != url
-            and address not in found.read
-            and address not in found.unreadable
-            and _hostname(address) not in found.blocked
-            and found.listed.items.get(item.number) == address
+            and item.url != url
+            and item.url not in found.read
+            and item.url not in found.unreadable
+            and _hostname(item.url) not in found.blocked
+            and found.listed.items.get(item.number) == item.url
         ]
         return sorted(unread, key=lambda pair: pair[1].number)[:MAX_OFFERED]
 

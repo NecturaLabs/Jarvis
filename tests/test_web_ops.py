@@ -175,6 +175,7 @@ class Net:
         self.statuses: dict[str, int] = {}  # page hosts that answer with an error status
         self.bodies: dict[str, bytes] = {}  # page hosts that answer with a page of their own
         self.moved: dict[str, str] = {}  # page hosts that redirect, and the address they give
+        self.garbled: set[str] = set()  # page hosts whose 403 comes with a body that cannot be read
         self.engines: list[list[str]] = []  # SearXNG's `unresponsive_engines`, when set: no results
         self.nothing = False  # SearXNG finds nothing and says nothing is wrong
         # Archive paths that answer 429 Too Many Requests, with the seconds until they free up.
@@ -211,6 +212,12 @@ class Net:
         """Return a page host's answer: a redirect, an error status, or its page."""
         if host in self.moved:
             return httpx.Response(302, headers={"location": self.moved[host]})
+        if host in self.garbled:
+            return httpx.Response(
+                403,
+                stream=httpx.ByteStream(b"not gzip at all"),
+                headers={"content-type": "text/html", "content-encoding": "gzip"},
+            )
         if host in self.statuses:
             return httpx.Response(
                 self.statuses[host],
@@ -2223,3 +2230,68 @@ def test_an_archive_asked_to_wait_longer_than_three_seconds_is_not_waited_for() 
         archive.posts(["abc123"])
     assert waits == []
     assert answers == [200]
+
+
+def test_a_403_whose_body_cannot_be_read_is_still_a_403() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "b.example", "c.example")
+    net.garbled.add("blocked.example")
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+    asked = net.hosts().count("blocked.example")
+    again = _unreadable(ops, url="https://blocked.example/page")
+
+    assert wording.NO_RETRY in failed.note
+    assert "Snippet of blocked.example." in str(failed)
+    assert net.hosts().count("blocked.example") == asked  # the site is remembered as blocked
+    assert "refused to be read earlier" in str(again)
+
+
+def test_a_redirect_into_a_site_known_to_refuse_is_not_followed() -> None:
+    net = Net()
+    net.results = _listing(
+        "https://short.example/a", "https://blocked.example/c", "https://ok.example/d"
+    )
+    net.statuses["blocked.example"] = 403
+    net.moved["short.example"] = "https://blocked.example/landing"
+    ops = _ops(net)
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=2)
+    asked = net.hosts().count("blocked.example")
+
+    failed = _unreadable(ops, result=1)
+
+    assert net.hosts().count("blocked.example") == asked  # the redirect was not followed
+    assert "refused to be read earlier" in str(failed)
+    assert wording.NO_RETRY in failed.note
+
+
+def test_two_searches_returning_one_address_each_offer_their_own_other_results() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "a1.example", "a2.example")
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net)
+    _run(ops, "web_search", query="first")
+    net.results = _snippets("blocked.example", "b1.example", "b2.example")
+    _run(ops, "web_search", query="second")
+
+    from_first = _unreadable(ops, result=1)
+    from_second = _unreadable(ops, result=4)
+
+    assert re.findall(r"^(\d+)\. Title of", str(from_first), re.MULTILINE) == ["2", "3"]
+    assert re.findall(r"^(\d+)\. Title of", str(from_second), re.MULTILINE) == ["5", "6"]
+
+
+def test_a_refusal_lists_an_address_two_searches_returned_once() -> None:
+    net = Net()
+    net.results = _snippets("site.example")
+    ops = _ops(net)
+    _run(ops, "web_search", query="first")
+    _run(ops, "web_search", query="second")
+
+    with pytest.raises(OperationError) as refused:
+        _run(ops, "web_read", url="https://site.example/other")
+
+    assert str(refused.value).count("https://site.example/page") == 1
