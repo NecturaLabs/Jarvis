@@ -76,6 +76,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
 
+### `voice/due.py`
+
+**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, a repeating job once at its latest time, how late each is counted up to when it runs), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`), and the service's own notices, held the same way.
+
+**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due.
+
 ### `audio/speaker.py`
 
 **Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
