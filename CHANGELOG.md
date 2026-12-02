@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
+  English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
+  transcript in a script none of them uses is heard again in the first, and dropped if it still is.
 - `read_file` shows Jarvis a picture file (PNG, JPEG, WebP, GIF, BMP) without opening a window, so it can
   describe a picture on the PC instead of guessing from a screenshot of the screen.
 - A picture's name in the note beside it is quoted on one line and cut short, so a file's name cannot

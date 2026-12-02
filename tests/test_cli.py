@@ -2079,7 +2079,43 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     settings = paths.config_dir() / "voxtype.toml"
     assert [hint for hint, _ in heard] == ["Jarvis. play, pause.", ""]
     assert {used for _, used in heard} == {settings}
-    assert settings.read_text() == audio_module.voxtype_settings(8, short_window=True)
+    assert settings.read_text() == audio_module.voxtype_settings(
+        8, short_window=True, languages=["en"]
+    )
+
+
+def test_a_transcript_in_a_language_not_configured_is_not_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """English heard as Chinese is dropped, not answered, with English the only language."""
+    _transcribed(monkeypatch, "\u4f60\u597d")
+    request, answer = cli_run.transcribers(config.Config(), lambda: "")
+
+    assert not request(SAMPLES)
+    assert not answer(SAMPLES)
+
+
+def test_with_several_languages_a_foreign_transcript_is_heard_again_in_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said = iter(["\u4f60\u597d", "hello there"])
+    used: list[Path | None] = []
+
+    def transcribe(
+        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+    ) -> str:
+        used.append(settings)
+        return next(said)
+
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    audio = config.AudioConfig(transcribe_languages=["en", "fr"])
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "")
+
+    assert request(SAMPLES) == "hello there"
+    pinned = used[1]
+    assert pinned is not None
+    assert pinned != used[0]
+    assert 'language = "en"' in pinned.read_text()
 
 
 def test_the_settings_written_for_voxtype_are_private_in_a_private_folder(
@@ -2109,7 +2145,7 @@ def test_a_gguf_engine_gets_its_model_in_jarvis_settings_and_no_hint(
     assert not heard[0][0]
     settings = (paths.config_dir() / "voxtype.toml").read_text()
     assert settings == audio_module.voxtype_settings(
-        8, short_window=True, engine="parakeet", model="/m/p.gguf"
+        8, short_window=True, engine="parakeet", model="/m/p.gguf", languages=["en"]
     )
 
 
@@ -2124,7 +2160,7 @@ def test_the_gguf_backend_setting_reaches_jarvis_settings(monkeypatch: pytest.Mo
 
     settings = (paths.config_dir() / "voxtype.toml").read_text()
     assert settings == audio_module.voxtype_settings(
-        8, short_window=True, engine="gguf", model="/m/q.gguf", backend="cpu"
+        8, short_window=True, engine="gguf", model="/m/q.gguf", backend="cpu", languages=["en"]
     )
 
 

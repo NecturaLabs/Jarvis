@@ -198,8 +198,14 @@ def model_in_settings(engine: str, model: str) -> bool:
     return engine in FILE_ENGINES and model.startswith("/")
 
 
-def voxtype_settings(
-    threads: int, *, short_window: bool, engine: str = "", model: str = "", backend: str = ""
+def voxtype_settings(  # ruff: ignore[too-many-arguments] - Voxtype's own settings, by name
+    threads: int,
+    *,
+    short_window: bool,
+    engine: str = "",
+    model: str = "",
+    backend: str = "",
+    languages: Sequence[str] = (),
 ) -> str:
     """Return Jarvis's own Voxtype config (TOML), read in place of the owner's for its runs.
 
@@ -216,6 +222,10 @@ def voxtype_settings(
     the GGUF engine runs (its `gguf_backend`): on Voxtype's GPU build, "cpu" keeps it off the
     graphics card (measured 2026-11-25: no VRAM instead of about 3 GB per request, 7 to 8
     CPU-seconds instead of 0.35, the same transcript).
+    `languages` are the only ones speech is heard in (`audio.transcribe_languages`): Whisper takes
+    them as its allowlist; the GGUF engine takes one language only (checked 2026-12-02 on Voxtype
+    1.3.0: a list there loses its whole section), so it is pinned to a single one and otherwise
+    left detecting, with `foreign_script` catching what it gets wrong.
     """
     text = (
         "[audio]\n"
@@ -225,6 +235,12 @@ def voxtype_settings(
         f"threads = {int(threads)}\n"
         f"context_window_optimization = {'true' if short_window else 'false'}\n"
     )
+    if languages:
+        listed = ", ".join(_toml_string(code) for code in languages)
+        text += (
+            f"language = {_toml_string(languages[0]) if len(languages) == 1 else f'[{listed}]'}\n"
+        )
+    pinned = f"language = {_toml_string(languages[0])}\n" if len(languages) == 1 else ""
     if model_in_settings(engine, model):
         text += f"\n[{engine}]\nmodel = {_toml_string(model)}\n"
         architecture = gguf_architecture(Path(model)) if engine == "gguf" else ""
@@ -236,12 +252,33 @@ def voxtype_settings(
                 model,
             )
         if engine == "gguf":
-            text += f"threads = {int(threads)}\n"
+            text += f"threads = {int(threads)}\n" + pinned
+    elif engine == "gguf" and (backend or pinned):
+        text += "\n[gguf]\n" + pinned
     if engine == "gguf" and backend:
-        if not model_in_settings(engine, model):
-            text += "\n[gguf]\n"
         text += f"gguf_backend = {_toml_string(backend)}\n"
     return text
+
+
+# Scripts that only some languages are written in, and those languages (Voxtype's codes). Latin
+# letters are left out: every Latin-written language shares them.
+_SCRIPTS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"), frozenset({"zh", "yue", "ja"})),
+    (re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]"), frozenset({"ja"})),
+    (re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]"), frozenset({"ko"})),
+    (re.compile(r"[\u0400-\u04ff]"), frozenset({"ru", "uk", "bg", "sr", "mk", "be", "kk"})),
+    (re.compile(r"[\u0600-\u06ff]"), frozenset({"ar", "fa", "ur"})),
+    (re.compile(r"[\u0900-\u097f]"), frozenset({"hi", "mr", "ne"})),
+    (re.compile(r"[\u0e00-\u0e7f]"), frozenset({"th"})),
+    (re.compile(r"[\u0370-\u03ff]"), frozenset({"el"})),
+    (re.compile(r"[\u0590-\u05ff]"), frozenset({"he", "yi"})),
+)
+
+
+def foreign_script(text: str, languages: Sequence[str]) -> bool:
+    """Whether `text` holds a script that none of `languages` is written in (English as Chinese)."""
+    allowed = set(languages)
+    return any(script.search(text) and not codes & allowed for script, codes in _SCRIPTS)
 
 
 def voxtype_command(

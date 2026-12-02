@@ -465,6 +465,7 @@ WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 RVC_PREFIX = "rvc:"
 RVC_VOICE_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
 RvcVoiceName = Annotated[str, StringConstraints(pattern=RVC_VOICE_PATTERN)]
+SpeechLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}$")]
 
 
 class RvcVoiceConfig(_Section):
@@ -587,6 +588,11 @@ class AudioConfig(_Section):
     transcribe_threads: int = Field(default=8, ge=1, le=256)
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
+    # The only languages speech is heard in (Voxtype's codes, the first one preferred); a
+    # transcript in a script none of them is written in is not taken (English heard as Chinese).
+    transcribe_languages: list[SpeechLanguage] = Field(
+        default_factory=lambda: ["en"], min_length=1, max_length=10
+    )
     transcribe_short_window: bool = True  # size Whisper's window to the clip: ~5x faster
     # Transcribe at the first pause in a request, while the end of speech is still waited for.
     transcribe_early: bool = True
