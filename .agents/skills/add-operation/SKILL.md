@@ -32,8 +32,9 @@ agent before merging.
     a yes;
   - `hashed` for arguments the audit log must keep only as a SHA-256 and a length, and `audit_text=False` when a
     result can hold anything the owner can read (a shell command's output);
-  - `lowest_class` when the owner's `boundaries.classes` must not set it below a floor, and `preview` when a
-    confirmed call writes text the question should show the start of;
+  - `lowest_class` when the owner's `boundaries.classes` must not set it below a floor, `asks` when only some
+    calls need the owner's yes whatever class is set (a fixed reason; it raises that call to `confirm`), and
+    `preview` when a confirmed call writes text the question should show the start of;
   - `spoken_summary`: the words of the confirmation question, naming the exact target;
   - `prepare` when the call acts on "whatever is current" (the current song, the active device): it binds the exact
     target before the question, so the yes is for that target and not for what is current later.

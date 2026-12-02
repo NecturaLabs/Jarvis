@@ -8,6 +8,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
+  and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
+  memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the
+  newest; `memory_forget` deletes one. With each request of your own, Jarvis looks your words up and gives
+  the model the few memories that bear on them (at most three, 600 characters), for that request only: they
+  are not in the system prompt and not kept in the conversation. A new fact is kept without a question; a correction or a deletion asks
+  first and names the exact line, and cannot be set to `safe` in `boundaries.classes` (with consent bypassed
+  it runs unasked, as every `confirm` does). A text shaped like a key, a token or a card number is refused, the same fact
+  is not kept twice, and one close to a kept memory is shown instead of added. Only your own request reads or
+  changes it: not one heard in PC audio, a scheduled one or one Jarvis began itself. After outside text a
+  change is asked about even with consent bypassed, and that memory counts as outside text when it comes back;
+  a correction keeps that mark while the old words or any old topic stay.
+  `jarvis memory` lists, searches, corrects and forgets memories at your terminal (`--unused DAYS` lists what
+  was not used for that long, `correct --topics` replaces the words a memory is found by), and
+  `jarvis forget --everything` deletes the file. No embedding model, second
+  agent or new dependency: claude-mem was read again and is not used.
 - `open_url`: ask Jarvis to open a web page in your own browser. It opens a result of a search it ran or an
   address you wrote, in your default browser, and asks first; it cannot be set to `safe`. It works only in your own request
   (never one heard in PC audio or run by a reminder), takes only http and https addresses, and opens nothing
@@ -839,6 +855,25 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- A shell command that runs Jarvis's own command (`pc_shell`, `run_command`) is serious unless it only reports
+  (`jarvis status`, `jarvis doctor`, `--version`, `--help`): `jarvis memory`, `jarvis forget`, `jarvis ask`
+  and the settings are asked about whatever the consent setting and refused for a request heard in PC audio
+  ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended).
+- `remember` is for standing instructions and preferences (how Jarvis should act from now on); a fact you ask
+  it to keep now goes to long-term memory (`memory_save`) instead of the notes in every prompt. Notes already
+  kept stay as they are. The tool schemas in every request grew by an estimated 585 tokens for the three
+  memory tools.
+- Singing keeps time: a sung syllable's vowel now starts on its beat, with the consonants before it sung just
+  ahead of the beat, and the voice reaches each note's pitch by its beat. Before, every syllable started its
+  consonants on the beat, so the words trailed the rhythm.
+- Asked for a song, Jarvis sings all of it: each verse played earns the request room for the next one (up to
+  16 verses, about five minutes), where a request used to end after one to five verses, and the model is told
+  to go on to the next verse until the song ends and to sing the song's own words and notes from the page it
+  looked up.
+- Songs that were refused and written again are now sung: one a little over 30 seconds is sung up to its
+  last whole word that fits and the rest follows as the next part, a `~` after a rest or at the start is sung
+  on "la", and a song written above or below the singing range is moved into it by whole octaves.
+- A tool's list argument sent as the JSON text of a list is read as the list and checked like any other.
 - A confirmation answer that is lost is asked for once more before it counts as no: nothing heard, too
   little speech, an answer that could not be made out, or PC audio speaking while it was awaited. A plain no
   is not asked about again, unless PC audio spoke over it.
@@ -1359,6 +1394,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   but came within 10 s of PC audio is still asked about with consent bypassed. The `request` audit event says
   which (`pc_overlap`, `pc_wake_gap_s`, `pc_echo`). The 10 s are only compared, never transcribed or written
   (#86).
+- Forgetting the conversation in the chat or by voice now also drops what the other one's tools kept from
+  it: the addresses and result numbers its searches returned can no longer be read afterwards. The same
+  holds when one of them resumes an older conversation (#104).
 - A page that answers 403 or has no readable text (a video, a page built by scripts) is no longer retried:
   the result says not to try it again in this request, gives what the search said of that page and up to
   three results of the same search not read yet, by number, so the model can answer from a snippet or read

@@ -43,6 +43,7 @@
 /src/jarvis/chat/archive.py      @Nectura
 /src/jarvis/chat/settings.py     @Nectura
 /src/jarvis/memory.py            @Nectura
+/src/jarvis/longterm/            @Nectura
 /src/jarvis/transcript.py        @Nectura
 /src/jarvis/wakeclips.py         @Nectura
 /src/jarvis/privacy.py           @Nectura

@@ -1,0 +1,188 @@
+# ADR: Long-term memory is Jarvis's own searchable store of facts, recalled with each request
+
+**Status:** accepted (2026-12-02)
+**Date:** 2026-12-02
+**Amends:** [ADR 0037](0037-memory-across-sessions.md)
+
+## Context and problem statement
+
+On 2026-11-22 the owner asked for long-term searchable memory with "context and memory hygiene practices", and on
+2026-12-01 to look at claude-mem (github.com/thedotmack/claude-mem): use it as is, or build Jarvis's own inspired
+by it. [ADR 0037](0037-memory-across-sessions.md) answered the second request the same day with an index of
+earlier sessions and a search over the transcripts, and left "what the owner asks to keep for good" to the notes
+(`remember`): at most 40 lines, all of them in every prompt, the oldest dropped at the limit, no search, no check
+for a duplicate or a secret, no way to list or forget one outside a conversation. The owner did not count that as
+a memory system. This record reads claude-mem again, from its source, and settles the part 0037 left.
+
+**claude-mem 17.2.0** (Apache-2.0, source read 2026-12-02 at commit `cbe257694dbd`):
+
+- **Capture.** Hooks of a coding agent (session start, prompt, each tool use, stop) send the activity to a local
+  worker, an HTTP service on Node and Bun that stays up (idle exit is opt-in, off by default).
+- **Compression.** A second agent, the "observer", turns each tool use into observations (type, title, facts,
+  narrative, concepts, files) and writes a session summary. Its model is Claude by default; Gemini, OpenRouter,
+  Codex or any OpenAI-compatible endpoint, a local one included, can be set. ADR 0037 called this a hosted model:
+  that is the default, not a requirement.
+- **Storage.** SQLite with FTS5 in `~/.claude-mem`, and Chroma for search by meaning, with a sentence-embedding
+  model (all-MiniLM-L6-v2 by default) run through `uvx chroma-mcp` or in process.
+- **Retrieval.** A new session starts with a compact index of recent observations; the agent opens details in
+  layers through MCP tools (`search`, `timeline`, `get_observations`). An opt-in ranking favours observations
+  used again lately (a power-law decay over the days of use).
+- **Hygiene.** The same title is merged; a near-duplicate (IDF-weighted cosine, vetoed by a rare word on one side
+  only) is kept as a candidate, never merged unasked. `<private>` blocks are never stored. `save_memory` keeps a
+  note on purpose, without the observer.
+- **Network.** Anonymous usage analytics are on by default; cloud sync and an account are optional.
+
+**Jarvis's rules it meets** (`AGENTS.md`): Jarvis loads no coding-agent plugin, hook or MCP server; one agent does
+all the work; local and free; the one local model serves Jarvis and uses no GPU or CPU while idle; boundaries are
+enforced in code, with provenance; no spoken phrasing is hardcoded.
+
+**What the PC offers** (checked 2026-12-02): the system Python 3.14.8 has SQLite 3.54.0 with FTS5 and
+`SECURE_DELETE`. The installed Strata (control 0.1.70, engine 0.1.69) serves chat, messages and responses and has
+no `/v1/embeddings` route; the upstream request for one, served by a second model, is still open.
+
+## Considered options
+
+1. **Jarvis's own store of facts**: SQLite with FTS5 from the standard library, written only when the owner asks,
+   looked up in code for each request, with its hygiene in the store.
+2. **claude-mem as is**, with its observer pointed at Strata.
+3. **Jarvis's own observer**: the local model condenses every session into observations after it ends.
+4. **Search by meaning**: an embedding model beside the store.
+5. **Grow the notes**: lift the limit of 40 and keep them all in the prompt.
+
+## Decision outcome
+
+Chosen option: 1. It is the part of claude-mem that fits Jarvis: a searchable store in SQLite, a small amount of
+relevant memory given at the start, more on request, a note saved on purpose, duplicates caught and use counted.
+The capture and the observer are what do not fit.
+
+- **Not 2.** It reaches a coding agent through hooks and MCP tools, which Jarvis does not load, so Jarvis would
+  need an adapter that feeds a second agent anyway. The observer is a second agent. Pointed at Strata it would
+  generate tokens after every tool call, on the one model a spoken request is waiting for, and after the owner
+  stopped talking. It adds a resident Node and Bun service, a second (embedding) model and analytics that are on
+  until switched off.
+- **Not 3, for now.** Writing memory from what a session read is the path every published memory-poisoning attack
+  uses (issue #35 lists them): a page read on Monday becomes a "fact" on Tuesday. The transcripts already keep
+  every session whole and searchable (ADR 0036, 0037), so nothing is lost by not condensing them.
+- **Not 4, for now.** It needs a second model loaded beside the one Jarvis keeps in memory. The model writes
+  `topics` with a memory instead (the words the owner might use for it), which is claude-mem's "concepts" done by
+  the one agent at the moment it is running anyway.
+- **Not 5.** Forty notes already take up to 8,000 characters of every request's prompt.
+
+What changes:
+
+- **Two kinds of memory, apart.** The notes (`remember`) stay as ADR 0037 left them and are for standing
+  instructions and preferences: how Jarvis should act, in every request. **Long-term memory** is for facts: the
+  owner, their people, things, plans and decisions. It is never in the system prompt.
+- **The store** (`src/jarvis/longterm/store.py`, `MemoryStore`): `memory.sqlite` in the state folder, 0600 in a
+  0700 folder, opened for one call and closed. A memory is one printable line of at most 300 characters, with the
+  day it was saved and changed, whether outside text was in the request that saved it, and the last ten days it
+  was used. At most 2,000 are kept; one more is refused and the owner told, never an older one dropped. The
+  file is held to SQLite's rollback journal, which is gone once a change is written: a file found in another
+  journal mode is put back, or refused while another program holds it.
+- **Finding** is by shared words through an FTS5 index, a word few memories hold weighing more than one most
+  hold, grammar words left out (`longterm/words.py`), a plural or other short ending read as the same word.
+  `search` returns what shares a word, best first. `recall` returns at most three memories, 600 characters, and
+  only those that clearly bear on the words: the shared words must weigh enough and be at least three in ten of
+  the request's own words. Among equals the memory used most lately comes first. The lookup is bounded: the
+  first 2,000 characters of the request are read and its 40 longest words looked up, noting the day of use
+  never waits for the other front end, and a memory corrected while it was ranked is left out.
+- **Recall with each request.** Before the model reads the owner's own request, the agent looks its words up
+  (`Agent._recall`, `MemoryOps.recall`) and adds what was found after them, as data lines under a note of
+  Jarvis's own. It is for that request only: not kept in the conversation, the summary or the system prompt, so
+  the cached prompt is untouched. A model rarely thinks to search its memory unprompted, so the lookup is code.
+- **Three tools** (`src/jarvis/longterm/ops.py`): `memory_save` (a fact, optional `topics`, `replaces` to correct
+  one, `separate` to keep a close one), `memory_search` (words, or none for the newest, in pages) and
+  `memory_forget`. Nothing else writes the store: not the summary, a tool result, a transcript or a schedule.
+- **Boundaries, in code.**
+  - Only the owner's own request reads or writes it: not PC audio, granted or not, not a scheduled request, not
+    one Jarvis began itself. Recall follows the same rule.
+  - A new fact needs no question (`memory_save` is `safe`). A correction or a deletion is `confirm` and cannot
+    be set lower in `boundaries.classes`: `memory_forget` by its `lowest_class`, a `memory_save` that replaces
+    by `Operation.asks`, a rule this record adds to the policy (`decide(..., asks=...)`): an operation names
+    the calls that need a yes, which raises that call to `confirm` after every lowering and never lowers one.
+    The question names the exact text taken away, the new text and the topics it is found by afterwards (new
+    ones, or the ones it keeps), and the call runs only on the memory that was asked about: the same number,
+    revision, words, topics and times. Like every `confirm`, it is not asked
+    while the owner has consent bypassed (`boundaries.bypass_consent`), and `jarvis ask --yes` answers it.
+  - With outside text in the request or the conversation it remembers, any change is serious
+    ([ADR 0033](0033-serious-actions-and-coding-commands.md)): asked about even with consent bypassed. The
+    memory is marked as saved beside outside text, and whenever its words come back (recalled, searched, or
+    shown because a new fact is close to it) the request counts as holding outside text, so later actions need
+    the owner's yes as after any page. A correction keeps the mark while anything of the old memory stays: the
+    same words, or any of its topics. It goes only when a request without outside text, or the owner at the
+    terminal, gives new words and, where the memory had topics, none of the old ones.
+  - What comes back is data inside a wrapper, each memory one line with its angle brackets spelled out. A
+    memory saved in the owner's own request does not mark the request private: like the notes, it is what the
+    owner chose to tell Jarvis. One saved beside outside text comes back as transcript text does (`transcript`:
+    outside and private at once), since a page's or a file's words may be in it; the wrapper the model reads
+    says `transcript` too. A fact already kept is answered by its number alone.
+  - The audit log keeps a memory's text, its topics and a search's words only as a digest and a length, and a
+    recall as the numbers given.
+  - Jarvis's own command run from its optional shell is serious unless it only reports (`status`, `doctor`):
+    `jarvis memory`, `jarvis forget`, `jarvis ask` and the settings would act as the owner with no request
+    behind them ([ADR 0033](0033-serious-actions-and-coding-commands.md), amended).
+- **Hygiene, in the store.** A text that looks like a key, a token, a password inside an address, a long code or
+  a card number is refused. The same fact is not kept twice. A fact close to a kept one is shown and not added,
+  so the model corrects the old one or keeps both on purpose. A forgotten or corrected memory's words are wiped
+  from the file, in the table and the index. The owner lists, searches, corrects and forgets with
+  `jarvis memory` at the terminal (`src/jarvis/longterm/cli.py`), which also lists what was not used for a
+  while; `jarvis forget --everything` deletes the file and what SQLite may have left beside it. Nothing is
+  dropped for being old: a full memory refuses the next fact and names that listing.
+
+What Jarvis will not do: write a memory the owner did not ask for; keep a memory from a request heard in PC audio;
+load a second model or run a service for memory; send a memory to any service of its own accord. A recalled or
+searched memory is part of the request the model reads, so it goes where the model runs: with
+[a model on another machine](../configuration.md#model-on-another-machine) of the owner's, to that machine.
+
+## Consequences
+
+- **Good:** facts no longer take prompt room or fall off a list of forty; what bears on a request is in front of
+  the model without a tool call; a poisoned page cannot write memory unseen, and what it did write with the
+  owner's yes keeps its mark; no new dependency, process or model; a lookup at the limit of 2,000 memories took
+  under 7 ms on this PC (2026-12-02).
+- **Bad:** finding is by words. On the invented set in `tests/fixtures/longterm/recall.json` (50 memories, 79
+  requests, constants chosen on that same set, so no figure here is held out): 43 of 43 requests that name what a
+  memory is about got it, 10 of 12 that say it another way, and 21 of 24 requests about something else got
+  nothing. "What do I do for a living" does not find "works as a structural engineer" unless a topic says so.
+  The index splits words at spaces and punctuation: Chinese and Japanese are not searchable, and Hindi poorly.
+  The grammar-word lists cover English and, with the reply language, Spanish, French, Italian and Portuguese.
+- **Bad:** the model must choose between `remember` and `memory_save`, and three tools join every request: 585
+  estimated tokens on the voice's first call (16,823 to 17,408, measured before a singing change added 5 more;
+  the ceiling in `tests/test_prompt_size.py` was raised to 17,450). What that does to tool choice is not
+  measured: the tool benchmark has to be run on the owner's model (`eval-gate`) and its baseline recorded, since
+  the request set changed (13 requests added, three changed: a fact the owner asks to keep now goes to
+  `memory_save`).
+- **Bad:** what was recalled is not kept in the conversation. A follow-up that names nothing ("and when is
+  that?") gets no memory with it, only the earlier reply, unless the model searches. And where the conversation
+  is kept in full (`memory_detail = "full"`, the chat's default), the request after one with a recall reads that
+  request's tool calls and results again, since the model server's cached copy held the recalled lines.
+- **Bad:** the secret check goes by shape. A secret said in plain words, a short one, a recovery phrase, one
+  split between the text and a topic, or a card number written with other separators has no shape to refuse it
+  by; the tool's description tells the model not to save one. A refused text was still an argument of the
+  call, so it is in that day's transcript. A forgotten memory's words stay in the transcript and audit log of
+  the day they were said, for `privacy.keep_days`.
+- **Risk, not new here:** whether the model saves only what the owner asked to keep is the model's judgement.
+  Text the owner pastes counts as their own words while consent is bypassed, and a short paste always does
+  (`MAX_TRUSTED_PASTE`), so a fact a pasted passage steers the model to save is kept unmarked and unasked.
+  That is how the agent reads a request, before memory: memory takes for the owner's own whatever the agent
+  does.
+- **Risk, inherent:** a fact the model repeats in its answer is part of the conversation from then on, like
+  anything it said: in the transcript, in the audit log where that keeps replies, and in what a later request
+  reads, a scheduled one included, though that request looks nothing up itself.
+- **Risk:** the 0700 folder is made so and a file others can read is refused, but the folder is not checked
+  again at every call, and the file is checked by its path before SQLite opens it.
+- **Unmeasured:** how often the local model saves a fact unasked, fills `topics`, or picks `replaces` when shown
+  a close memory; recall on real use (the audit log's `memory_recall` events count it).
+
+## Related
+
+- [ADR 0037](0037-memory-across-sessions.md): the index of earlier sessions and the transcript search stay; this
+  adds the store it left to the notes. [ADR 0036](0036-session-transcripts.md): the transcripts.
+- [ADR 0033](0033-serious-actions-and-coding-commands.md): serious calls. [ADR 0013](0013-free-speech-no-new-shortcuts.md):
+  the grammar-word lists weigh words in a ranking and decide nothing about what a request means.
+- Issue #35: the earlier design this builds on; it differs in asking no question for a new fact's read-back, in
+  not marking recalled memory private, and in adding `topics`.
+- `src/jarvis/longterm/`, `src/jarvis/agent.py` (`Agent._recall`), `src/jarvis/app.py`, `src/jarvis/privacy.py`,
+  `src/jarvis/policy.py` (`decide`, `asks`), `src/jarvis/pc/serious.py`, `tests/test_longterm_store.py`,
+  `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`, `tests/test_agent_recall.py`,
+  `tests/test_agent_memory.py`, `tests/test_longterm_cli.py`

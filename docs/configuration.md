@@ -219,7 +219,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. |
+| `max_steps` | `8` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `3` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvis ask` and coding mode by voice use `[agent]`'s. |
 | `max_tool_calls` | `12` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
 | `max_seconds` | `90.0` | 10 to 3600 | Longest one request may take (180 s more when the model must load first). Time spent asking you and waiting for your yes or the confirm key does not count. Once an action has run, the model still gets at least 15 s to say how it went, and a request that runs out of time after one says what it did. |
@@ -233,7 +233,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. A request that comes with a picture, or takes a screenshot, is read at this effort from then on without the model asking: small text in a picture was misread with confidence at less, so a picture question takes longer. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
 | `thinking_raised_tokens` | `768` | 32 to 8192 | The most the model thinks before each answer once it raised its effort: about 12 s at most for speech. A raised call never gets less than `thinking_tokens` when a request starts above `none`. The context keeps room for the larger of the two. |
 | `browser` | `false` | `true`, `false` | Offer the headless browser tools (`browser_open`, `browser_act`; see [`[browser]`](#browser-the-headless-browser)) to spoken requests and `jarvis ask`, when agent-browser is installed. Off by default: speech is for quick commands, and clicking or typing on a page always waits for your spoken yes. |
-| `tools` | `all` | `all`, `routed` | Which tools each model call offers. `all`: every tool, every call. `routed`: a request starts with only the core tools (`no_action`, `stay_quiet`, `set_persona`, `remember`, `forget_conversation`, `chat_hand_off` (refused while no chat window is open), `todo_write` in the chat window and `jarvis acp`, `ask_owner` in the chat window, `think_harder`, `switch_model`, `read_skill` when skills are listed, `pc_audio_authority` by voice with PC audio on, `use_tools`), the system prompt holds a toolbox of the tool groups, and the model calls `use_tools` with the groups the request needs; their tools are offered from its next call on, for the rest of the conversation (a follow-up starts with them; a new or forgotten conversation, and a request heard from PC audio, start with the core again), and a tool of a group it has not asked for is not run. It sends about 6,600 fewer tokens a call, and the model server re-reads the prompt after the system text when the tools change, so it is an experiment ([ADR 0022](adr/0022-tool-router.md)). `use_tools` is a `safe` tool like any other and cannot be switched off while `routed`. Also valid in `[chat]`. |
+| `tools` | `all` | `all`, `routed` | Which tools each model call offers. `all`: every tool, every call. `routed`: a request starts with only the core tools (`no_action`, `stay_quiet`, `set_persona`, `remember`, `memory_save`, `memory_search`, `memory_forget`, `forget_conversation`, `chat_hand_off` (refused while no chat window is open), `todo_write` in the chat window and `jarvis acp`, `ask_owner` in the chat window, `think_harder`, `switch_model`, `read_skill` when skills are listed, `pc_audio_authority` by voice with PC audio on, `use_tools`), the system prompt holds a toolbox of the tool groups, and the model calls `use_tools` with the groups the request needs; their tools are offered from its next call on, for the rest of the conversation (a follow-up starts with them; a new or forgotten conversation, and a request heard from PC audio, start with the core again), and a tool of a group it has not asked for is not run. It sends about 6,600 fewer tokens a call, and the model server re-reads the prompt after the system text when the tools change, so it is an experiment ([ADR 0022](adr/0022-tool-router.md)). `use_tools` is a `safe` tool like any other and cannot be switched off while `routed`. Also valid in `[chat]`. |
 
 A spoken reply that drew on outside text (a web page, a song name) is remembered as data, as in the chat: a
 follow-up such as "what was the second one?" has it, and while it is remembered an action the model chooses
@@ -1056,7 +1056,8 @@ after it read a page or a file it asks you first, even with questions turned off
 
 Ask Jarvis to sing, in any words: the model writes the song as notes (words or syllables, pitches and lengths)
 and the `sing` tool checks it in code before a sound is made: at most 64 notes and 30 seconds, pitches from C2
-to C6. Asked for a song more than once or on a loop, the model sets `times` (up to 50, all the passes together
+to C6. A song a little longer is sung up to its last whole word that fits and the model sends the rest as the
+next call; one written higher or lower is moved into the range by whole octaves. Asked for a song more than once or on a loop, the model sets `times` (up to 50, all the passes together
 at most five minutes): the song is made once and played that many times back to back, so every pass sounds the
 same. The song plays like a reply, after what Jarvis said before it: say the wake word over it to stop it,
 `jarvis hush` ends it, and nothing is sung while Jarvis is paused. The song is checked for its own wake word in
@@ -1254,8 +1255,9 @@ which is why the hidden files under home stay shut unless you open them.
 both modes: a power change (`pc_power`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
-work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, or pipes a download
-into a shell, wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
+work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, pipes a download
+into a shell, or runs Jarvis's own command for more than a report (`jarvis memory`, `jarvis forget`,
+`jarvis ask`, a setting; `jarvis status` and `jarvis doctor` are not), wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
 `sh -c`). A command Jarvis cannot read for certain counts as serious. So does a request to run later
 (`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
 heard in PC audio; a reminder never is. The list is a safety net: a
@@ -1275,7 +1277,7 @@ A table from operation name to a class: `safe` (runs), `confirm` (needs your spo
 `pc_shell` command that is not serious) or `deny`.
 A name that is no operation of Jarvis's stops `jarvis run`, `ask` and `chat` with an error, so a typo
 cannot leave an operation you meant to switch off at its shipped class. An operation not listed keeps
-its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close` and `open_url` (`confirm`) and `stop_process`
+its shipped class, which is `safe` for every operation but `write_file`, `browser_act`, `pc_window_close`, `open_url` and `memory_forget` (`confirm`; a deletion from long-term memory cannot be set lower, and neither can a correction: `memory_save` is `safe` for a new fact, and a call that replaces a kept memory is `confirm` whatever lower class you set; `memory_search = "deny"` also stops Jarvis looking memory up with each request) and `stop_process`
 (`strong`): `spotify_*`, `time_now`, `weather`, `web_search`, `web_read`, `reddit_search`, `reddit_read`,
 `pc_stats`, `pc_volume`, `pc_media`, `pc_audio_listen`, `pc_windows`, `pc_window`, `pc_screenshot`, `pc_watch`, `pc_watches`, `pc_watch_stop`, `calculate`, `list_dir`, `read_file`, `search_files`, `find_processes`, `open_app`,
 `sing`, `browser_open`, `browser_screenshot`; set one to `deny` to switch it off: it is then

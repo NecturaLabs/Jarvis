@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -25,6 +26,7 @@ from jarvis import shortcuts, wording
 from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
+from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import (
     ANSWERED,
     CHARS_PER_TOKEN,
@@ -94,6 +96,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.config import AgentConfig
+    from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
     from jarvis.session import Session
@@ -109,6 +112,11 @@ AFTER_ACTION_CALL_S = 15.0  # ...and at least this long once an action ran, to s
 PRIME_S = 60.0  # how long reading the prompt ahead of the first request may take
 PRIME_WORDS = "Hello."  # what stands in for a request then; the model's answer is dropped
 MAX_CALLS_PER_TURN = 12
+# A sound played (a verse of a song) earns its request one more step, one more call and the time
+# the step took, so a whole song is sung in one request though it is longer than one answer. At
+# most this many parts earn, each at most this much time: about a five-minute song.
+MAX_SOUND_PARTS = 16
+PART_SECONDS = 60.0
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
 REPLY_TOKENS = 1024
@@ -1674,6 +1682,8 @@ class _Turn:
     lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
+    earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
+    step_began: float = 0.0  # when the step in flight asked the model
     seen: set[str] = field(default_factory=set[str])
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
@@ -1826,6 +1836,7 @@ class Agent:
         transcript: Transcript | None = None,
         wall: Callable[[], float] = time.time,
         earlier: Callable[[str], Index] = lambda _skip: Index(),
+        recall: Callable[[str], Recalled] | None = None,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1850,6 +1861,8 @@ class Agent:
         session's transcript as it happens (ADR 0036). `wall` is the wall clock turns are dated by.
         `earlier` gives the index of earlier sessions but the one named (ADR 0037): it goes into
         the owner's own requests' prompt only, worked out once a conversation (`_follow_index`).
+        `recall` looks the owner's own words up in long-term memory (ADR 0040): what it finds
+        follows them in that request alone (`_recall`).
         """
         super().__init__()
         self._model = model
@@ -1867,7 +1880,15 @@ class Agent:
         # language replies are in ("" for English).
         self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
-        self._today, self._transcript, self._wall, self._earlier = today, transcript, wall, earlier
+        # The last two: the index of earlier sessions, and long-term memory's lookup for a
+        # request's words.
+        self._today, self._transcript, self._wall, self._earlier, self._look_up = (
+            today,
+            transcript,
+            wall,
+            earlier,
+            recall,
+        )
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
@@ -2354,11 +2375,17 @@ class Agent:
             self._pulled = {id(turn): turn for turn in theirs.turns}
             return
         unwritten = self._unwritten()  # a write that failed: they go after the other side's
+        # Another conversation: the other side forgot this one or resumed an older one.
+        replaced = theirs.era != self._memory.era
         self._pulled = {id(turn): turn for turn in theirs.turns}
         for turn in unwritten:
             theirs.add(turn)
         self._memory = theirs
         self._set_budgets()
+        if replaced:
+            # What this side's operations kept (the addresses its searches found) belonged to
+            # the conversation that is gone, as when this side forgets it itself.
+            self._reset_operations()
         self._audit.record("conversation_read", turns=len(theirs.turns))
 
     def _unwritten(self) -> list[Turn]:
@@ -2515,8 +2542,11 @@ class Agent:
         self._pulled = {id(turn): turn for turn in written.turns}
         if written is self._memory:
             return True
+        replaced = written.era != self._memory.era  # forgotten or resumed by the other side
         self._memory = written
         self._set_budgets()
+        if replaced:
+            self._reset_operations()
         self._audit.record("conversation_merged", turns=len(new))
         return False
 
@@ -2848,6 +2878,7 @@ class Agent:
             turn.public = turn.public or (
                 bool(remembered) and self._given(call=foreign).holds_outside_text
             )
+            self._recall(turn, request)
             reply = self._converse(hooks, turn)
         if turn.switch:
             # The request starts again in the new mode: its prompt, tools, limits and time.
@@ -2856,6 +2887,43 @@ class Agent:
         return self._finish(
             _with_pictures(words if outside or foreign else text, pictures), reply, turn, hooks
         )
+
+    def _recall(self, turn: _Turn, request: Request) -> None:
+        """Add what long-term memory holds on the owner's own words to the request (ADR 0040).
+
+        Only for the owner's own request, never one heard in PC audio (granted or not), a
+        scheduled one or one Jarvis began itself, and only while `memory_search` is offered: with
+        the tool switched off, memory is off. Only the owner's own words are looked up, never a
+        paste. What is found follows the request for this request alone, as data under a note of
+        Jarvis's own: the conversation and the transcript keep the request without it, and the
+        audit log the memories' numbers. A memory saved beside outside text makes the request
+        hold outside text again, private as transcript text is. A lookup that fails is logged
+        and the request goes on without it.
+        """
+        if self._look_up is None or not request.owner_asked or request.scheduled:
+            return
+        if not request.words.strip() or self._registry.get(MEMORY_SEARCH) is None:
+            return
+        try:
+            found = self._look_up(request.words)
+        except Exception:  # memory never fails a request
+            log.exception("the lookup in long-term memory failed")
+            return
+        if not found.text:
+            return
+        asked = turn.messages[turn.first]
+        parts = objs(asked.get("content"))
+        if parts:  # with pictures: the words are the last part
+            last = {**parts[-1], "text": f"{parts[-1].get('text', '')}{found.text}"}
+            asked["content"] = [*parts[:-1], last]
+        else:
+            asked["content"] = f"{asked.get('content', '')}{found.text}"
+        flag = {"outside": True} if found.outside else {}
+        self._audit.record("memory_recall", ids=list(found.ids), **flag)
+        if found.outside:
+            turn.untrusted = turn.public = turn.private = True
+            turn.outside = turn.outside or Origin.TRANSCRIPT.value
+            request.saw(Origin.TRANSCRIPT.value)
 
     def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
         """Remember the request, condense the conversation while the reply plays, then settle it."""
@@ -3078,7 +3146,9 @@ class Agent:
     def _last_step(self, turn: _Turn, step: int) -> bool:
         """Whether `step` is the request's last and something was done or refused before it."""
         return (
-            step == self._limits.max_steps - 1 and step > 0 and bool(turn.actions or turn.refused)
+            step == self._limits.max_steps + turn.earned - 1
+            and step > 0
+            and bool(turn.actions or turn.refused)
         )
 
     def _looked_enough(self, turn: _Turn) -> bool:
@@ -3093,7 +3163,9 @@ class Agent:
             turn.cold = True
             turn.cues.start()
         try:
-            for step in range(self._limits.max_steps):
+            for step in itertools.count():
+                if step >= self._limits.max_steps + turn.earned:
+                    break
                 if hooks.cancelled():
                     turn.stopped = True
                     return _stopped_words(turn, hooks)
@@ -3187,7 +3259,7 @@ class Agent:
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
-        began = self._clock()
+        began = turn.step_began = self._clock()
         try:
             message = self._model.chat(
                 turn.messages,
@@ -3858,6 +3930,10 @@ class Agent:
         if not hooks.cancelled():
             hooks.play(result.sound)
             turn.played = True
+            if turn.earned < MAX_SOUND_PARTS:
+                # A part of a longer piece is being heard: the request goes on to the next one.
+                turn.earned += 1
+                turn.limit_s += min(PART_SECONDS, max(0.0, self._clock() - turn.step_began))
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
@@ -4267,7 +4343,7 @@ class Agent:
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
             return self._decided(call, hooks, turn, taint=taint)
         turn.calls += 1
-        if turn.calls > self._limits.max_tool_calls:
+        if turn.calls > self._limits.max_tool_calls + turn.earned:
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. Tell the owner "
@@ -4384,6 +4460,7 @@ class Agent:
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
+            asks=self._asks(op, args),
         )
         if (
             audio_needs_consent
@@ -4424,6 +4501,7 @@ class Agent:
             verdict=decision.verdict.value,
             reason=decision.reason,
             **consent,
+            **({"raised": decision.raised} if decision.raised else {}),
             **({"refused": "no confirm key here"} if stopped is _NO_KEY else {}),
         )
         stopped = stopped or self._over_limit(op, digest)
@@ -4540,6 +4618,20 @@ class Agent:
             return ""
 
     @staticmethod
+    def _asks(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call needs a yes for the operation's own sake (`Operation.asks`), or "".
+
+        A check that fails is a reason to ask, never a reason to run.
+        """
+        if op.asks is None:
+            return ""
+        try:
+            return op.asks(args)
+        except Exception:
+            log.exception("%s could not tell whether to ask; it will ask", op.name)
+            return "its check failed"
+
+    @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
         """Return why this call is serious (`Operation.serious`), or "".
 
@@ -4592,7 +4684,10 @@ class Agent:
         if kept:
             return decision, {"consent": kept}
         bypassed = Decision(
-            Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
+            Verdict.RUN,
+            f"{decision.reason}; not asked: consent is bypassed",
+            decision.op_class,
+            raised=decision.raised,
         )
         return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value}
 
