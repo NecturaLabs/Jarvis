@@ -76,6 +76,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run a tool call; change the conversation except through memory.
 
+### `agent/words.py`
+
+**Owns.** `AgentWords`: cutting a reply or a tool call that is too long, keeping the part that arrived whole, and the words a request ends on.
+
+**Must not.** Run a tool call.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.

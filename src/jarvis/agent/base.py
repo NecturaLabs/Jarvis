@@ -15,6 +15,7 @@ from jarvis.agent.hooks import ContextUse
 from jarvis.agent.limits import Limits, Modes, Setup
 from jarvis.clock import boot_clock
 from jarvis.config import PC_SPEAKERS
+from jarvis.jsonutil import obj
 from jarvis.memory import Conversation, Turn, shared_budget, tokens
 from jarvis.model import date_line
 from jarvis.operations import inert
@@ -460,3 +461,15 @@ class AgentBase:
         if raw is None:
             return {}
         return json.loads(raw or "{}") if isinstance(raw, str) else raw
+
+    @staticmethod
+    def _repeated(calls: list[dict[str, Any]]) -> bool:
+        """Whether a lone `no_action` call asks for its reply more than once (`repeat`)."""
+        if len(calls) != 1:
+            return False
+        try:
+            args = obj(AgentBase._arguments(obj(calls[0].get("function"))))
+        except ValueError, RecursionError:
+            return False
+        count = args.get("repeat", 1)
+        return isinstance(count, int) and count > 1

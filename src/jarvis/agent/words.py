@@ -1,0 +1,347 @@
+"""The `Agent` layer that cuts a reply or call that is too long and words how a request ends."""
+
+import json
+from typing import TYPE_CHECKING, Any
+
+from jarvis.agent.claims import (
+    WRAPPED,
+    claimed_deeds,
+    claims_action,
+    own_words,
+    partial_reply,
+    report_of,
+)
+from jarvis.agent.constants import (
+    CLEARED_KEEP,
+    CONTEXT_MARGIN,
+    FAILED_REMINDER,
+    LOOKED_REMINDER,
+    LOOPED,
+    MAX_AUDIT_TEXT,
+    MAX_CARRY_ON,
+    MAYBE_DONE,
+    MORE_THAN_DONE_REMINDER,
+    NO_ACTION,
+    NO_ACTION_REMINDER,
+    NOT_ALL,
+    OPEN_TASKS_REMINDER,
+    PART_FAILED_REMINDER,
+    QUIET_OVERRULED,
+    STOPPED,
+    UNCERTAIN_REMINDER,
+    UNDONE,
+    WHOLE_SHARE,
+    WORDS_REMINDER,
+)
+from jarvis.agent.content import answer_chars, message_cost, message_text, part_chars
+from jarvis.agent.endings import missed_actions, nothing_said, too_many_steps, with_status
+from jarvis.agent.usage import AgentUsage
+from jarvis.jsonutil import obj
+from jarvis.memory import tokens
+from jarvis.replyguard import Trimmed, trimmed
+from jarvis.sentences import looped_at
+from jarvis.speechlang import STATUS_LINES
+
+if TYPE_CHECKING:
+    from jarvis.agent.stream import ReplyStream
+    from jarvis.agent.turn import TurnState
+    from jarvis.operations import Result
+
+
+class AgentWords(AgentUsage):
+    """Cutting a reply or a call that is too long, and the words a request ends on."""
+
+    def _carry_on(self, turn: TurnState, text: str, *, written: bool = False) -> bool:
+        """Send the model back to its open tasks after words alone; True when it was.
+
+        A model that writes what it will do next ("now the files") and calls nothing has ended
+        the request with its todo list still open, as has one that answers with `no_action`
+        ("say continue"), whose call is `written` into the conversation already. It is sent back
+        once per stretch of work: an answer right after being sent back stands, as does the last
+        step's.
+        """
+        if not turn.open_tasks or turn.last or turn.carrying_on or turn.carried_on >= MAX_CARRY_ON:
+            return False
+        turn.carried_on += 1
+        turn.carrying_on = True
+        self._audit.record("carried_on", open_tasks=turn.open_tasks)
+        count = turn.open_tasks
+        reminder = OPEN_TASKS_REMINDER.format(count=count, s="" if count == 1 else "s")
+        if not written:
+            turn.messages.append({"role": "assistant", "content": text})
+        turn.messages.append({"role": "user", "content": reminder})
+        return True
+
+    @staticmethod
+    def _unworded(turn: TurnState, reminder: str) -> str | None:
+        """Return what to say for an answer with no words to speak, or None after asking once.
+
+        That is a reply call without words (left alone, the forced reply after a repeat could
+        come back empty until the step cap) or a tool call written as text. The model is asked
+        once with `reminder`, even after an action that succeeded (a screenshot it was to
+        describe), then the owner hears what `_wordless` says.
+        """
+        if turn.last or turn.wordless:
+            return too_many_steps(turn) if turn.last else nothing_said(turn)
+        turn.wordless = True
+        turn.messages.append({"role": "user", "content": reminder})
+        return None
+
+    @staticmethod
+    def _salvage(calls: list[dict[str, Any]]) -> str | None:
+        """Return the words of a no_action reply the length limit cut off mid-call, if any."""
+        if len(calls) != 1:
+            return None
+        function = obj(calls[0].get("function"))
+        if str(function.get("name")) != NO_ACTION:
+            return None
+        arguments = function.get("arguments")
+        if not isinstance(arguments, str):
+            return None
+        try:
+            json.loads(arguments)
+        except ValueError:
+            words = own_words((partial_reply(arguments) or "").strip()).strip()
+            return words or None
+        return None  # whole: the reply call runs as usual
+
+    @classmethod
+    def _whole(cls, call: dict[str, Any]) -> bool:
+        """Whether a call's arguments arrived whole, as JSON the call can be read from.
+
+        It is asked only of a message the length cap cut off, so a call with no arguments at all
+        was cut before they came: it is not read as a call without any.
+        """
+        raw = obj(call.get("function")).get("arguments")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return False
+        try:
+            cls._arguments(obj(call.get("function")))
+        except ValueError, RecursionError:
+            return False
+        return True
+
+    def _whole_part(self, call: dict[str, Any]) -> dict[str, Any] | None:
+        """Return a cut call as one on the part of it that arrived whole (`Operation.cut_args`)."""
+        function = obj(call.get("function"))
+        op, raw = self._registry.get(str(function.get("name", ""))), function.get("arguments")
+        if op is None or op.cut_args is None or not isinstance(raw, str):
+            return None
+        kept = op.cut_args(raw)
+        if kept is None:
+            return None
+        return {**call, "function": {"name": op.name, "arguments": json.dumps(kept)}}
+
+    def _part_note(self, name: str, *, used: bool) -> str:
+        """Return what the model is told about a cut call that was run on its whole part.
+
+        `used` says the part did what it was for; one refused or failed is not to be skipped.
+        """
+        op = self._registry.get(name)
+        part = part_chars(self._limits.reply_tokens)
+        how = f": {op.in_parts}" if op is not None and op.in_parts else ""
+        cut = "This call was cut off at the length limit of one answer, so only its start arrived"
+        size = f"each at most about {part} characters"
+        if not used:
+            return f"{cut}. Send a call this long as several{how}, {size}."
+        return (
+            f"{cut} and was used. Send the rest from there in further calls{how}, {size}. "
+            "Do not send the start again."
+        )
+
+    def _silent(self, turn: TurnState, results: list[Result], *, after: int = 0) -> bool:
+        """Return whether one message's calls end the request in silence (`stay_quiet`).
+
+        Silence never hides a failure: beside a call that failed, a quiet call's result becomes
+        `QUIET_OVERRULED` and the request goes on, so the owner hears what went wrong. The
+        results' messages are the last ones of the conversation, but for `after` more.
+        """
+        if not any(result.quiet for result in results):
+            return False
+        if all(result.ok or result.quiet for result in results):
+            return True
+        end = len(turn.messages) - after
+        for message, result in zip(turn.messages[end - len(results) : end], results, strict=True):
+            if result.quiet:
+                message["content"] = QUIET_OVERRULED
+        self._audit.record("quiet_overruled")
+        return False
+
+    def _cut_note(self, name: str) -> str:
+        """Return what the model is told about a call of `name` cut off at the length cap."""
+        chars = answer_chars(self._limits.reply_tokens)
+        op = self._registry.get(name)
+        properties = obj(op.parameters.get("properties")) if op is not None else {}
+        part = part_chars(self._limits.reply_tokens)
+        content_limit = obj(properties.get("content")).get("maxLength")
+        if type(content_limit) is int:
+            part = min(part, content_limit)
+        note = (
+            f"Not run: this call was cut off at the length limit of one answer (about {chars} "
+            "characters), so it was not run."
+        )
+        for key, schema in properties.items():
+            if "append" in (obj(schema).get("enum") or []):
+                return (
+                    f"{note} Send long text in parts, each in its own call and at most about "
+                    f"{part} characters: the first part as usual, then each next one with "
+                    f"{key} append."
+                )
+        if op is not None and op.in_parts:
+            return (
+                f"{note} Send it in parts: {op.in_parts}, each call at most about {part} "
+                "characters."
+            )
+        whole = chars * WHOLE_SHARE // 100 // 100 * 100  # all of it must fit in the one answer
+        if type(content_limit) is int:
+            whole = min(whole, content_limit)  # the tool's own limit on its text, when smaller
+        return (
+            f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
+        )
+
+    def _make_room(self, turn: TurnState, schemas: int) -> None:
+        """Clear the oldest tool results of this request until the next call fits the window.
+
+        Each keeps its start, so the model still sees what it was. `schemas` is what the tool
+        definitions of this call take: routed, only those it is offered now (the remembered
+        conversation's own budget still counts them all, for the request that loads every group).
+        """
+        limit = int(self._limits.context_tokens / self._ratio)
+        limit -= CONTEXT_MARGIN + self._limits.answer_tokens
+        messages = turn.messages
+        used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
+        turn.estimate = used
+        for message in messages[turn.first :]:
+            if used <= limit:
+                turn.estimate = used
+                return
+            text = message_text(message)
+            if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
+                continue
+            wrapped = WRAPPED.fullmatch(text)
+            kept = (
+                f"{wrapped['head']}{wrapped['body'][:CLEARED_KEEP]}</data>"
+                if wrapped
+                else text[:CLEARED_KEEP]
+            )
+            message["content"] = f"{kept} (the rest was cleared to make room)"
+            used -= tokens(text) - tokens(message["content"])
+            self._audit.record("result_cleared", chars=len(text))
+
+    def _cut(self, stream: ReplyStream | None) -> None:
+        """Stop a stream whose words turned out not to be the reply, and audit what was heard."""
+        if stream is None:
+            return
+        stream.stop()
+        if stream.cut and not stream.audited:
+            stream.audited = True
+            self._audit.record("spoken_before_tool_call", text=stream.spoken[:MAX_AUDIT_TEXT])
+
+    @staticmethod
+    def _no_action_reply(calls: list[dict[str, Any]], results: list[Result]) -> str | None:
+        """Return the words a lone no_action call carried, or None when the model must answer.
+
+        They are the model's own answer, so they get the same claim check as a reply in words.
+        """
+        if len(calls) != 1 or str(obj(calls[0].get("function")).get("name")) != NO_ACTION:
+            return None
+        (result,) = results
+        answer = own_words(result.spoken.strip()).strip() if result.ok else ""
+        return answer or None
+
+    @staticmethod
+    def _wordless(turn: TurnState) -> str | None:
+        """Return what to say for an answer without words, or None after asking for words once.
+
+        After an action whose result was `ok` it is "Done."; otherwise the model is asked once to
+        answer in words, then the owner hears `nothing_said` (an action that ran but did not
+        finish is never "Done.").
+        """
+        if turn.last:
+            return too_many_steps(turn)
+        if turn.clean and not turn.uncertain:
+            return "Done."
+        if turn.wordless:
+            return nothing_said(turn)
+        turn.wordless = True
+        turn.messages.extend(
+            ({"role": "assistant", "content": ""}, {"role": "user", "content": WORDS_REMINDER})
+        )
+        return None
+
+    def _final(self, turn: TurnState, reply: str, *, guard: bool = True) -> str | None:
+        """Return the reply to speak, or None after asking the model to correct a false claim.
+
+        A reply that says something was done when no tool succeeded is challenged once; if the
+        model says it again, the owner hears that it was not done instead. With `guard`, a stock
+        interjection before the answer and a closing offer of more help are dropped first
+        (`replyguard`), and a reply that loops is cut; words the owner asked to hear a number of
+        times are said as they are, since the copies are made here, not by the model.
+        """
+        # Memory's mark of a stopped request is never the model's to say.
+        reply = reply.replace(STOPPED, "").strip() or reply
+        guarded = trimmed(reply) if guard else Trimmed(reply)
+        if guarded.lead or guarded.offer:
+            self._audit.record("reply_trimmed", lead=guarded.lead, offer=guarded.offer)
+            reply = guarded.reply
+        if guard and (at := looped_at(reply)) is not None:
+            self._audit.record("reply_repeated", text=reply[:MAX_AUDIT_TEXT])
+            reply = f"{reply[:at].rstrip()} {LOOPED}"
+        # The claim checks read English: a reply in another language passes them and gets
+        # Jarvis's own word on what did not go through in that language instead (A-05).
+        lines = STATUS_LINES.get(self._language())
+        if turn.succeeded and not turn.uncertain:
+            return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
+        if not claims_action(report_of(reply)):
+            return reply if lines is None else with_status(reply, turn, lines)
+        if turn.nudged:
+            self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
+            if lines is not None:
+                return lines["maybe" if turn.uncertain else "undone"]
+            return MAYBE_DONE if turn.uncertain else UNDONE
+        turn.nudged = True
+        self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
+        if turn.uncertain:
+            reminder = UNCERTAIN_REMINDER
+        elif turn.tried:
+            reminder = FAILED_REMINDER
+        elif any(not action.startswith(NO_ACTION) for action in turn.actions):
+            reminder = LOOKED_REMINDER
+        else:
+            reminder = NO_ACTION_REMINDER
+        turn.messages.extend(
+            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+        )
+        return None
+
+    def _partial(self, turn: TurnState, reply: str) -> str | None:
+        """Return the reply after some action succeeded, or None after challenging it once.
+
+        It is challenged when it says more deeds were done than the actions that succeeded, or
+        says anything was done after an action failed, since it may claim the one that failed.
+        Said again, it stands, unless it still claims more than succeeded after a failure: then
+        `NOT_ALL` follows it. With nothing failed it is said as it is, since a reply may tell one
+        deed in two clauses.
+        """
+        deeds = claimed_deeds(reply)
+        missed = missed_actions(turn)
+        if not deeds or (not missed and deeds <= turn.wins):
+            return reply
+        if turn.nudged:
+            if deeds <= turn.wins:
+                return reply
+            self._audit.record(
+                "claim_partly" if missed else "claim_kept", text=reply[:MAX_AUDIT_TEXT]
+            )
+            return f"{reply} {NOT_ALL}" if missed else reply
+        turn.nudged = True
+        self._audit.record("claimed_without_action", text=reply[:MAX_AUDIT_TEXT])
+        reminder = (
+            PART_FAILED_REMINDER.format(failed=", ".join(missed), done=", ".join(sorted(turn.won)))
+            if missed
+            else MORE_THAN_DONE_REMINDER.format(done=", ".join(sorted(turn.won)))
+        )
+        turn.messages.extend(
+            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+        )
+        return None
