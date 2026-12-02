@@ -117,7 +117,7 @@
   {
     "name": "area:voice",
     "color": "c5def5",
-    "description": "Speech output and confirmation"
+    "description": "Speech output and interruption"
   },
   {
     "name": "area:agent",
@@ -127,7 +127,7 @@
   {
     "name": "area:policy",
     "color": "c5def5",
-    "description": "Boundaries, provenance, confirmation, audit log"
+    "description": "Boundaries, provenance, refusals, audit log"
   },
   {
     "name": "area:model",

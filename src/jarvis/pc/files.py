@@ -3,10 +3,11 @@
 Every path is resolved through its links before it is checked, so a link inside a root cannot
 lead out of it, and a link to a secret is refused as the secret. The checked path is then opened
 one name at a time from `/`, following no link, so a folder swapped for a link after the check is
-refused rather than followed. A file under home with a second name on disk (a hard link) is never
-read or added to, since that name may be a secret's. Some things are never read or
-written whatever the roots say: keys, tokens, password stores, browser profiles and Jarvis's own
-state (`SECRET_NAMES`, `SECRET_PATHS`, plus the owner's `files.deny`).
+refused rather than followed. A file under home or in the workspace with a second name on disk (a
+hard link) is never read or added to, since that name may be a secret's or outside the roots.
+Some things are never read or written whatever the roots say: keys, tokens, password stores,
+browser profiles and Jarvis's own state (`SECRET_NAMES`, `SECRET_PATHS`, plus the owner's
+`files.deny`).
 
 What a file holds, and the names in a folder, were written by someone (a download, a program), so
 they reach the model as `file` data, marked as such; nothing asks before a call (ADR 0041).
@@ -887,7 +888,7 @@ class FileOps:
         """
         path = self._boundary.readable(str(args["path"]))
         shown = self._boundary.show(path)
-        fd, info = _open_regular(path, shown, single=path.is_relative_to(self._boundary.home))
+        fd, info = _open_regular(path, shown, single=self._single(path))
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(MAX_READ_BYTES)
             if _picture_like(path, data):
@@ -1362,6 +1363,14 @@ class FileOps:
 
     # --- writing ------------------------------------------------------------------------------
 
+    def _single(self, path: Path) -> bool:
+        """Whether a file at `path` with a second name on disk (a hard link) is refused.
+
+        Under home, and in the workspace wherever it is: its other name may be outside the roots,
+        and nothing asks before a write any more (ADR 0041).
+        """
+        return path.is_relative_to(self._boundary.home) or self._boundary.in_workspace(path)
+
     def bind_write(self, args: dict[str, Any]) -> dict[str, Any]:
         """Resolve the path before the write, so the write goes to that exact file.
 
@@ -1392,7 +1401,7 @@ class FileOps:
             new_folders += 1
         bound = {**args, "path": str(path), "mode": mode, "new_folders": new_folders}
         if mode in {"replace", "edit"}:
-            _bind_old(bound, path, shown, single=path.is_relative_to(self._boundary.home))
+            _bind_old(bound, path, shown, single=self._single(path))
         return bound
 
     def _ready_workspace(self, path: Path, shown: str) -> tuple[int, Callable[[int], None]] | None:
@@ -1479,7 +1488,8 @@ class FileOps:
 
         Raises:
             FileRefusalError: the path, its folders or the old file changed since it was bound,
-                the file is hard-linked under home (for `append`), or the write failed.
+                the file is hard-linked under home or in the workspace (for `append`), or the write
+                failed.
         """
         path = Path(str(args["path"]))
         again = self._boundary.writable(str(path))
@@ -1503,7 +1513,7 @@ class FileOps:
             folder,
             path.name,
             shown,
-            single=path.is_relative_to(self._boundary.home),
+            single=self._single(path),
             old=_named(args.get("old_size"), args.get("old_file")),
         )
         try:
@@ -1694,7 +1704,7 @@ class _Target:
     folder: int
     name: str
     shown: str
-    single: bool  # refuse a file with a second name on disk (under home)
+    single: bool  # refuse a file with a second name on disk (under home or in the workspace)
     old: tuple[int, ...] | None  # for `replace`: the file bound (`_state`), or none
 
 

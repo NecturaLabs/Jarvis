@@ -1177,9 +1177,9 @@ its own state and its own config folder (`~/.config/jarvis`, with your skills): 
 history files and cookie stores, `~/.config/gh`, keyrings and browser profiles (the full lists are `SECRET_NAMES` and `SECRET_PATHS`
 in `src/jarvis/pc/files.py`). Paths are resolved through links first, so a link cannot lead out of a
 root or to a secret. The checked path is then opened one folder at a time without following a link, so a
-folder swapped for a link in between is refused, not followed. A file under home with a second name on
-disk (a hard link) is never read or added to, since that name could be a secret's; outside home hard
-links are read as usual. Writing never touches a hidden file or folder (no `~/.bashrc`, no `~/.config`),
+folder swapped for a link in between is refused, not followed. A file under home or in the workspace with a
+second name on disk (a hard link) is never read or added to, since that name could be a secret's or
+outside the roots; elsewhere hard links are read as usual. Writing never touches a hidden file or folder (no `~/.bashrc`, no `~/.config`),
 never overwrites unless asked to replace, and never makes a file executable.
 
 Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed list whatever the read roots

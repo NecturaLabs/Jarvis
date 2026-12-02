@@ -1438,6 +1438,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A file in the workspace with a second name on disk (a hard link) is refused for reading and adding to,
+  as under home. With a workspace outside home, adding to such a file changed the file behind its other
+  name, which can be outside the write roots; the question that used to stop it went with ADR 0041.
 - A true reply about something done in an earlier request ("I saved it in memory") was taken for a claim
   that nothing in this request backed, and replaced with "That was not done.". Jarvis telling of
   something it kept or told in an earlier request, said as earlier ("I saved it earlier", "yesterday", "last

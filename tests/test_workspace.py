@@ -496,6 +496,26 @@ def test_a_hidden_name_in_the_workspace_is_written_at_once(home: Path, name: str
     assert (home / "Documents" / "Jarvis" / name).is_file()
 
 
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_a_hard_link_in_a_workspace_outside_home_is_not_written_through(
+    home: Path, tmp_path: Path, mode: str
+) -> None:
+    # Regression (ADR 0041): this was asked about; with nothing asking, the write went through to
+    # a file outside the write roots that shares the workspace name's inode.
+    workspace = tmp_path / "work" / "jarvis"
+    owner = tmp_path / "owner.md"
+    owner.write_text("owner's\n", encoding="utf-8")
+    workspace.mkdir(parents=True)
+    workspace.chmod(0o700)
+    os.link(owner, workspace / "linked.md")
+    ops = _ops(home, _files(workspace=str(workspace)))
+    agent, _ = _agent(ops, [_write("linked.md", "x", mode), DONE])
+
+    _asked(agent)
+
+    assert owner.read_text(encoding="utf-8") == "owner's\n"
+
+
 def test_the_files_boundary_keeps_the_config_folder_shut(home: Path) -> None:
     config_dir = paths.config_dir()
     (config_dir / "skills").mkdir(parents=True)

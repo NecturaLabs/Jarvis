@@ -170,7 +170,7 @@ Apply one `area:*` label for the main affected area. The form's Area answer maps
 | Form area | Label |
 |---|---|
 | Wake word, microphone and transcription | `area:audio` |
-| Speech output and confirmation | `area:voice` |
+| Speech output and interruption | `area:voice` |
 | Agent loop and prompts | `area:agent` |
 | Boundaries, provenance and audit log | `area:policy` |
 | Model and Strata | `area:model` |
