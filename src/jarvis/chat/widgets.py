@@ -1004,7 +1004,9 @@ class ChoiceList(PointerList):
 
 
 BOX_EMPTY = "\N{BALLOT BOX}"
-BOX_DONE = "\N{BALLOT BOX WITH CHECK}"
+# A tick, not a checked box: the ballot box with a check is missing from common terminal fonts
+# and showed as a filled block (the owner, 2026-12-02).
+BOX_DONE = "\N{CHECK MARK}"
 PLAY = "\N{BLACK RIGHT-POINTING TRIANGLE}"
 SHORT_WINDOW = 24  # rows: a window this short or shorter shows the todo list as one line
 TODO_ROWS = 8  # the most tasks the panel lists; the rest are counted

@@ -1341,6 +1341,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A done task on the chat's todo list is marked with a tick (✓): the checked box it had is missing from common
+  terminal fonts and showed as a filled block.
 - A request no longer stalls when the model makes the same action again after another one ran, such as running
   the tests, changing a file and running them again, or clicking a page's button after reloading it: only an action
   repeated with nothing done in between is refused.
