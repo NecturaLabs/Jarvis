@@ -70,6 +70,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run a tool call.
 
+### `agent/usage.py`
+
+**Owns.** `AgentUsage`: what a model call cost (the server's token count against the estimate), why it failed, a context overflow and its retry, and the look at a picture (`glance`).
+
+**Must not.** Run a tool call; change the conversation except through memory.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
