@@ -34,6 +34,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Restart the voice service; its caller does.
 
+### `cli/parser.py`
+
+**Owns.** `build_parser`: the commands by group, their help and arguments; `jarvis help`.
+
+**Must not.** Read the config or act on it; a command does.
+
 ### `cliout.py`
 
 **Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.

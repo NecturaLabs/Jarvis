@@ -11,11 +11,9 @@ from jarvis.cli.entry import AGENT_FIELDS as AGENT_FIELDS
 from jarvis.cli.entry import AGENT_FLAGS as AGENT_FLAGS
 from jarvis.cli.entry import APPLIES_WHEN_IDLE as APPLIES_WHEN_IDLE
 from jarvis.cli.entry import AZURE_CHECK_S as AZURE_CHECK_S
-from jarvis.cli.entry import COMMAND_GROUPS as COMMAND_GROUPS
 from jarvis.cli.entry import COMMANDS as COMMANDS
 from jarvis.cli.entry import CONSENT_SAID as CONSENT_SAID
 from jarvis.cli.entry import FETCH_MODELS as FETCH_MODELS
-from jarvis.cli.entry import HELP_WIDTH as HELP_WIDTH
 from jarvis.cli.entry import INTERACTIVE as INTERACTIVE
 from jarvis.cli.entry import KEY_INPUT_LIMIT as KEY_INPUT_LIMIT
 from jarvis.cli.entry import LISTEN_WAIT_S as LISTEN_WAIT_S
@@ -24,14 +22,12 @@ from jarvis.cli.entry import PENDING_CHECK_S as PENDING_CHECK_S
 from jarvis.cli.entry import RENEW_WARNING_DAYS as RENEW_WARNING_DAYS
 from jarvis.cli.entry import RESTART_WAIT_S as RESTART_WAIT_S
 from jarvis.cli.entry import SETUP_CONSENT_QUESTION as SETUP_CONSENT_QUESTION
-from jarvis.cli.entry import SPEEDS as SPEEDS
 from jarvis.cli.entry import START_PHASES as START_PHASES
 from jarvis.cli.entry import START_POLL_S as START_POLL_S
 from jarvis.cli.entry import START_WAIT_S as START_WAIT_S
 from jarvis.cli.entry import WAKE_NAME as WAKE_NAME
 from jarvis.cli.entry import DoctorReport as DoctorReport
 from jarvis.cli.entry import answer_agent as answer_agent
-from jarvis.cli.entry import build_parser as build_parser
 from jarvis.cli.entry import chat_archive_dir as chat_archive_dir
 from jarvis.cli.entry import chat_window_lock as chat_window_lock
 from jarvis.cli.entry import cmd_acp as cmd_acp
@@ -42,7 +38,6 @@ from jarvis.cli.entry import cmd_confirm as cmd_confirm
 from jarvis.cli.entry import cmd_consent as cmd_consent
 from jarvis.cli.entry import cmd_doctor as cmd_doctor
 from jarvis.cli.entry import cmd_forget as cmd_forget
-from jarvis.cli.entry import cmd_help as cmd_help
 from jarvis.cli.entry import cmd_hush as cmd_hush
 from jarvis.cli.entry import cmd_logs as cmd_logs
 from jarvis.cli.entry import cmd_model as cmd_model
@@ -78,6 +73,11 @@ from jarvis.cli.entry import strata_status as strata_status
 from jarvis.cli.entry import switch_model as switch_model
 from jarvis.cli.entry import voice_service_lock as voice_service_lock
 from jarvis.cli.entry import wake_word as wake_word
+from jarvis.cli.parser import COMMAND_GROUPS as COMMAND_GROUPS
+from jarvis.cli.parser import HELP_WIDTH as HELP_WIDTH
+from jarvis.cli.parser import SPEEDS as SPEEDS
+from jarvis.cli.parser import build_parser as build_parser
+from jarvis.cli.parser import cmd_help as cmd_help
 from jarvis.cli.shared import PERSONA as PERSONA
 from jarvis.cli.shared import SHARED_SETTINGS as SHARED_SETTINGS
 from jarvis.cli.shared import TRAIT_SEPARATOR as TRAIT_SEPARATOR

@@ -142,6 +142,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `cli/common.py` | What commands share: config, logging, the model server's client, model file paths. | Know any one command. |
 | `cli/units.py` | Jarvis's user units through `systemctl --user`. | Decide when a unit starts or stops. |
 | `cli/shared.py` | The settings `/config` shares with the config file. | Restart the voice service. |
+| `cli/parser.py` | The commands, their help and arguments. | Read the config. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
