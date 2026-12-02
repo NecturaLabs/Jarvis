@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -109,6 +110,11 @@ AFTER_ACTION_CALL_S = 15.0  # ...and at least this long once an action ran, to s
 PRIME_S = 60.0  # how long reading the prompt ahead of the first request may take
 PRIME_WORDS = "Hello."  # what stands in for a request then; the model's answer is dropped
 MAX_CALLS_PER_TURN = 12
+# A sound played (a verse of a song) earns its request one more step, one more call and the time
+# the step took, so a whole song is sung in one request though it is longer than one answer. At
+# most this many parts earn, each at most this much time: about a five-minute song.
+MAX_SOUND_PARTS = 16
+PART_SECONDS = 60.0
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
 REPLY_TOKENS = 1024
@@ -1665,6 +1671,8 @@ class _Turn:
     lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
+    earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
+    step_began: float = 0.0  # when the step in flight asked the model
     seen: set[str] = field(default_factory=set[str])
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
@@ -3069,7 +3077,9 @@ class Agent:
     def _last_step(self, turn: _Turn, step: int) -> bool:
         """Whether `step` is the request's last and something was done or refused before it."""
         return (
-            step == self._limits.max_steps - 1 and step > 0 and bool(turn.actions or turn.refused)
+            step == self._limits.max_steps + turn.earned - 1
+            and step > 0
+            and bool(turn.actions or turn.refused)
         )
 
     def _looked_enough(self, turn: _Turn) -> bool:
@@ -3084,7 +3094,9 @@ class Agent:
             turn.cold = True
             turn.cues.start()
         try:
-            for step in range(self._limits.max_steps):
+            for step in itertools.count():
+                if step >= self._limits.max_steps + turn.earned:
+                    break
                 if hooks.cancelled():
                     turn.stopped = True
                     return _stopped_words(turn, hooks)
@@ -3178,7 +3190,7 @@ class Agent:
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
-        began = self._clock()
+        began = turn.step_began = self._clock()
         try:
             message = self._model.chat(
                 turn.messages,
@@ -3849,6 +3861,10 @@ class Agent:
         if not hooks.cancelled():
             hooks.play(result.sound)
             turn.played = True
+            if turn.earned < MAX_SOUND_PARTS:
+                # A part of a longer piece is being heard: the request goes on to the next one.
+                turn.earned += 1
+                turn.limit_s += min(PART_SECONDS, max(0.0, self._clock() - turn.step_began))
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
@@ -4258,7 +4274,7 @@ class Agent:
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
             return self._decided(call, hooks, turn, taint=taint)
         turn.calls += 1
-        if turn.calls > self._limits.max_tool_calls:
+        if turn.calls > self._limits.max_tool_calls + turn.earned:
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. Tell the owner "

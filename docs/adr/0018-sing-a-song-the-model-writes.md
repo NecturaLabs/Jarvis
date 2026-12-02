@@ -145,3 +145,50 @@ the policy, the question to the owner, the score's own rules and the audit log a
 (`call_cut` records `kept`), and a part that was refused or failed is not called sung. A model that sends
 too much again is cut and sung again from there, within the request's own limits on steps, time and
 actions. Only an operation that sets `cut_args` gets this: every other cut call still never runs.
+
+## Amendment (2026-12-02): the vowel on the beat, and a song a little off is sung
+
+An audit of singing read the audit log's counts and the singing-synthesis literature.
+
+**What was refused.** Of 91 `sing` calls in six days, 51 sang nothing. Most of those were the old text
+format and cut calls, both fixed earlier. The rest were scores a singer would have sung anyway, each refused
+and written again at the cost of a model turn:
+
+- A song a little over 30 seconds (30.6 to 32.4 s, four times in a row in one request). It is now sung up
+  to its last whole word that fits (`score.fitting`, at least four notes), the question to the owner names
+  only the words sung, and the result tells the model how many notes were left out and to sing them in its
+  next call. A song with fewer than four notes fitting is still refused.
+- `~` after a rest or as the first note (five times). Nothing sounds there to hold, so it is sung as a note
+  without a word, on "la", and the holds after it hold that.
+- A pitch outside C2 to C6. The CPU singer moves a song by octaves to its voice anyway, so the octave a
+  song is written in says little: the schema takes any octave from 0 to 8, in either case, and a song
+  outside the range is moved into it by the fewest whole octaves that fit the most of its notes, with any
+  note still outside folded in alone.
+- `notes` sent as the JSON text of a list (three times). `validate_args` now reads such text as the list
+  and checks it like any other, for every tool with a list argument.
+
+**What sounded late.** The CPU singer started each syllable's first consonants on the beat, so the vowel,
+which is what a listener hears as the note's start, came late by the length of those consonants. Singing
+synthesis agrees on the opposite: the vowel onset sits on the beat and the consonants before it take their
+time from the end of the note before (the KTH singing rules, Sinsy's time-lag model, Vocaloid and
+Synthesizer V). `psola._regions` now does that within a phrase, taking at most half of the note before; the
+first syllable of a phrase still starts on its beat, as nothing sounds before it. The glide to the next pitch
+moved the same way: it was centred on the note boundary, and is now in the last 40 ms of the note, so the
+voice is on the new pitch when the vowel starts.
+
+**Looked at and left.** The vibrato (5.5 Hz, half a semitone peak to peak, after 0.3 s) is inside the
+measured range of sung vibrato (5 to 7 Hz, about a semitone or less). A song is as loud as speech: it is
+made from the speaking voice at its own level and only turned down when it would clip. Whether a vocoder
+such as WORLD holds a long vowel better than overlap-add was not settled by what was read, so the singer
+keeps Praat's. Lyrics in a script other than Latin are still refused, as before.
+
+**A whole song in one request.** A request has 8 model calls, 12 tool calls and 90 seconds, and one answer
+holds about 60 notes, so a song stopped after four or five verses at best; most requests sang one verse of
+8 to 16 seconds and ended, because the result told the model to say a few words and stop. Now each sound
+played earns its request one more step, one more call and the time its step took (at most 60 s), up to 16
+parts (`agent.MAX_SOUND_PARTS`), about a five-minute song; a request that plays no sound has the limits it
+had. A verse plays as soon as it is made, while the next is written. The result of each verse tells the
+model to sing the next one until the song's end, unless the owner asked for a part, and the tool's
+description asks for the song's letter notes with its lyrics, so the words are the song's own too.
+
+None of this was listened to: the tests measure where the vowel and the pitch land in the rendered sound.
