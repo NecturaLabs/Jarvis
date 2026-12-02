@@ -569,6 +569,31 @@ def test_a_file_swapped_after_its_check_is_not_used(
         store.newest()
 
 
+@pytest.mark.parametrize("through", ["link", "dots"])
+def test_a_file_swapped_after_its_check_is_not_used_through_a_linked_or_dotted_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, through: str
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    base = tmp_path / "link" if through == "link" else real / ".." / "real"
+    store = MemoryStore(base / "state" / "memory.sqlite", clock=Clock())
+    store.save("The owner's bike is red.")
+    other = _store(tmp_path / "other")
+    other.save("Planted.")
+    planted = tmp_path / "other" / "state" / "memory.sqlite"
+    connect = sqlite3.connect
+
+    def swapped(target: Path, **kwargs: float | None) -> sqlite3.Connection:
+        planted.replace(real / "state" / "memory.sqlite")
+        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None)
+
+    monkeypatch.setattr(store_module.sqlite3, "connect", swapped)
+
+    with pytest.raises(StoreError, match="changed"):
+        store.newest()
+
+
 def test_a_file_that_is_not_a_memory_store_is_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "memory.sqlite"
     path.write_text("not a database at all, but long enough to be read as one " * 40)

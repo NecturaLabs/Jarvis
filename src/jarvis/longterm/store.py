@@ -360,15 +360,21 @@ class MemoryStore:
         """Make sure the file SQLite holds open is the file that was checked.
 
         The file is checked by its name and opened by SQLite by the same name; in between it
-        could be replaced. Every descriptor of this process open on that name must be the
-        checked file (Linux: `/proc/self/fd`).
+        could be replaced. The process's descriptors open on that name, as the kernel spells it
+        (the folder's links and dots resolved: `/proc/self/fd`), must include one and all be the
+        checked file.
 
         Raises:
-            StoreError: SQLite holds another file than the one checked.
+            StoreError: SQLite holds another file than the one checked, or none could be found.
         """
-        name = str(self._path.absolute())
-        fds = Path("/proc/self/fd")
-        for entry in fds.iterdir():
+        try:
+            name = str(self._path.parent.resolve(strict=True) / self._path.name)
+            entries = list(Path("/proc/self/fd").iterdir())
+        except OSError as exc:
+            msg = f"the memory file could not be checked once open ({exc.strerror})"
+            raise StoreError(msg) from exc
+        held = False
+        for entry in entries:
             try:
                 if str(entry.readlink()) != name:
                     continue
@@ -378,6 +384,10 @@ class MemoryStore:
             if (status.st_dev, status.st_ino) != (checked.st_dev, checked.st_ino):
                 msg = "the memory file changed while it was opened, so it is not used"
                 raise StoreError(msg)
+            held = True
+        if not held:
+            msg = "the memory file changed while it was opened, so it is not used"
+            raise StoreError(msg)
 
     def _create(self) -> None:
         private_folder(self._path.parent)
@@ -391,16 +401,19 @@ class MemoryStore:
         Raises:
             StoreError: the file cannot be used or made.
         """
+        if status := self._check():
+            return status
+        if not write:
+            return None
         try:
-            if status := self._check():
-                return status
-            if write:
-                self._create()
-                return self._check()
+            self._create()
         except OSError as exc:
             msg = f"the memory file could not be made ({exc.strerror})"
             raise StoreError(msg) from exc
-        return None
+        if status := self._check():
+            return status
+        msg = "the memory file went away as it was made"
+        raise StoreError(msg)
 
     @staticmethod
     def _begin(db: sqlite3.Connection, *, write: bool) -> bool:
@@ -448,9 +461,10 @@ class MemoryStore:
         timeout = LOCK_WAIT_S if wait is None else wait
         db = sqlite3.connect(self._path, timeout=timeout, isolation_level=None)
         try:
-            ready = self._begin(db, write=write)  # SQLite has the file open from here
-            self._opened_is(checked)  # a replaced file is refused before a row is read or kept
-            yield db if ready else None
+            db.execute("PRAGMA trusted_schema = OFF")
+            db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header
+            self._opened_is(checked)  # a replaced file is refused before anything else is done
+            yield db if self._begin(db, write=write) else None
             db.execute("COMMIT")
         except sqlite3.Error as exc:
             msg = f"the memory file could not be used ({exc})"

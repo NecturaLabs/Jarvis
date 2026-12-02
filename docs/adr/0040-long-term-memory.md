@@ -178,9 +178,10 @@ searched memory is part of the request the model reads, so it goes where the mod
 
 The risk under Consequences is closed. At every call the memory file's folder is checked before the file: one
 widened since it was made is narrowed to 0700 again, and one of another user's is not used. After SQLite opens
-the file, every descriptor of the process open on that name must be the file that was checked (by device and
-inode, read through `/proc/self/fd`), so a file put in its place between the check and the open is refused
-before a row is read or kept.
+the file (to read its header, before any other statement), the process must hold at least one descriptor on
+that name as the kernel spells it (the folder's links and dots resolved, through `/proc/self/fd`), and each
+must be the file that was checked, by device and inode. So a file put in its place between the check and the
+open is refused before a row is read or kept.
 
 ## Related
 

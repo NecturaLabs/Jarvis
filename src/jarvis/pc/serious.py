@@ -108,11 +108,6 @@ _GIT_BY_ARGUMENTS = frozenset({
 _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
-# uv's subcommands other than `run`: one of them before a `run` makes that word an argument.
-_UV_COMMANDS = frozenset({
-    "add", "auth", "build", "cache", "export", "format", "help", "init", "lock", "pip", "publish",
-    "python", "remove", "self", "sync", "tool", "tree", "venv", "version",
-})  # fmt: skip
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -408,7 +403,7 @@ def _serious_words(words: list[_Word], *, guessed: bool = False) -> str:
     if _unreadable(head, name, rest):
         return _UNREADABLE
     texts = [word.text for word in rest]
-    at = 0 if name in _WRAPPERS else _uv_run(rest) if name == "uv" else None
+    at = 0 if name in _WRAPPERS | {"uvx"} else _after_run(rest) if name in {"uv", "pipx"} else None
     if at is not None:
         return _wrapped(name, rest[at:])
     if name in _SHELLS:
@@ -471,21 +466,17 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     return ""
 
 
-def _uv_run(rest: list[_Word]) -> int | None:
-    """Return where the command after `uv run` starts, or None when uv does something else.
+def _after_run(rest: list[_Word]) -> int | None:
+    """Return where the words after `uv`'s or `pipx`'s first `run` start, or None without one.
 
-    `uv run` runs any command in the project's environment, the system's own included, so the
-    command is judged as after any wrapper. Before `run` only uv's own options and their values
-    may stand (`uv --directory app run`); another subcommand first (`uv tool run`, `uv pip`)
-    is not this. `uvx` and `pipx run` are not read this way either: they start a program of a
-    named package, not a command on the PC.
+    `uv run` runs any command in the project's environment, and `uv tool run`, `uvx` and
+    `pipx run` run any command too when handed a package to lend its environment
+    (`uvx --from pip uname -s` runs the PC's own `uname`). So the words after `run` are judged
+    as after any wrapper, each where a command could start: an option's value before `run`
+    (`uv --directory build run`) cannot hide it, and a word after it that only looks like a
+    command (`uv run pytest -k mount`) is judged as one, which fails closed.
     """
-    for index, word in enumerate(rest):
-        if word.text == "run":
-            return index + 1
-        if word.text in _UV_COMMANDS:
-            return None
-    return None
+    return next((index + 1 for index, word in enumerate(rest) if word.text == "run"), None)
 
 
 def _shell(texts: list[str]) -> str:

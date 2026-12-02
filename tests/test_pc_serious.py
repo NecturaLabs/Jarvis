@@ -326,6 +326,32 @@ def test_a_command_uv_run_starts_is_judged_as_the_command_itself(command: str) -
     assert serious_command(f"uv --offline -p 3.14 run {command}")
 
 
+@pytest.mark.parametrize("value", ["app", "build", "sync", "cache", "python", "version", "init"])
+@pytest.mark.parametrize("option", ["--directory", "--project", "--config-file", "--cache-dir"])
+def test_a_uv_option_value_named_like_a_uv_command_does_not_hide_the_run(
+    option: str, value: str
+) -> None:
+    assert serious_command(f"uv {option} {value} run rm -rf ~")
+    assert serious_command(f"uv --no-cache {option} {value} run sudo reboot")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uvx --from pip rm -rf ~",
+        "uvx --with httpx sudo reboot",
+        "uvx rm -rf ~",
+        "uv tool run --from pip sudo reboot",
+        "pipx run --spec pip sudo reboot",
+    ],
+)
+def test_a_package_runner_handed_a_command_of_the_pc_is_judged_by_that_command(
+    command: str,
+) -> None:
+    # `uvx --from pip uname -s` runs the PC's own `uname`: the package only lends an environment.
+    assert serious_command(command)
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -336,6 +362,8 @@ def test_a_command_uv_run_starts_is_judged_as_the_command_itself(command: str) -
         "uv --version",
         "uv tool run ruff check",
         "uv pip install run",
+        "uvx ruff check src",
+        "pipx run black --check .",
     ],
 )
 def test_everyday_uv_commands_stay_not_serious(command: str) -> None:

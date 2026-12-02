@@ -226,10 +226,13 @@ folder); an argument the shell would expand makes it unreadable, so serious. A s
 refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
 a script that imports Jarvis, or a copy of the command under another name, is not read.
 
-## Amendment (2026-12-02): the command `uv run` starts is judged
+## Amendment (2026-12-02): the command a Python runner starts is judged
 
 `uv run` runs any command in the project's environment, the system's own included, so `uv run rm -rf build`
-deleted a folder as plain `rm -rf build` does, but was not serious: uv was not read as a wrapper. Now the
-words after `run` are judged as after any wrapper, when nothing but uv's own options and their values stands
-before `run` (`uv --directory app run …`). A subcommand before it (`uv tool run`, `uv pip install run`) is not
-this. `uvx` and `pipx run` stay unread: they start a program of a named package, not a command on the PC.
+deleted a folder as plain `rm -rf build` does, but was not serious: uv was not read as a wrapper. `uvx`,
+`uv tool run` and `pipx run` do the same when handed a package to lend its environment (`uvx --from pip
+uname -s` runs the PC's own `uname`). Now `uvx` is read as a wrapper, and after `uv` or `pipx` the words
+after the first `run` are, whatever stands before it, so an option's value (`uv --directory build run`)
+cannot hide the command. As after `env` or `timeout`, each word there is judged where a command could start,
+so a test filter or a script argument spelled like a serious command (`uv run pytest -k mount`) is asked
+about too: it fails closed.
