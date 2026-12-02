@@ -52,11 +52,11 @@ SUBPROCESS_FILES = {
     "`xdg-open` for the Spotify login link",
     "cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, and the start, stop, "
     "restart and `reset-failed` the commands ask for",
-    "audio/speaker.py": "pw-record, pw-play, pw-dump, `voxtype transcribe`, `voxtype status` and "
+    "audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and `playerctl` "
+    "with the fixed arguments of `pc_volume` and `pc_media`",
+    "audio/speaker.py": "pw-record, pw-play, `voxtype transcribe`, `voxtype status` and "
     "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
-    "--extended`), `wpctl` and `playerctl` with the fixed arguments of `pc_volume` and "
-    "`pc_media`, and the "
-    "Azure keyword helper, only inside `unshare --net` (ADR 0010)",
+    "--extended`), and the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
     "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "
     "in the chat",
     "chat/clipboard.py": "`wl-paste` with a fixed argument list, for Ctrl+V in the chat (the "

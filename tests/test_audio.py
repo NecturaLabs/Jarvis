@@ -59,6 +59,7 @@ from jarvis.audio import (
     voxtype_command,
     voxtype_settings,
 )
+from jarvis.audio import graph as audio_graph
 from jarvis.audio import speaker as audio_speaker
 
 if TYPE_CHECKING:
@@ -280,8 +281,8 @@ def test_named_pc_audio_never_records_jarvis_own_player(monkeypatch: pytest.Monk
 
     jarvis = _stream(1, "pw-play", "pw-play", pid=7)
     other = _stream(2, "pw-play", "pw-play", pid=50)
-    monkeypatch.setattr("jarvis.audio.speaker._ours", ours)
-    monkeypatch.setattr("jarvis.audio.speaker.pw_dump", lambda: [jarvis, other])
+    monkeypatch.setattr("jarvis.audio.graph._ours", ours)
+    monkeypatch.setattr("jarvis.audio.graph.pw_dump", lambda: [jarvis, other])
 
     assert app_stream_serials(["pw-play"]) == ["2"]
 
@@ -2304,7 +2305,7 @@ def test_wpctl_runs_with_a_fixed_argument_list_and_returns_its_output(
         seen.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "Volume: 0.25\n", "")
 
-    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
+    monkeypatch.setattr(audio_graph.subprocess, "run", run)
 
     assert audio_module.wpctl(["get-volume", "@DEFAULT_AUDIO_SINK@"]) == "Volume: 0.25\n"
     assert seen == [["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]]
@@ -2316,7 +2317,7 @@ def test_a_media_command_not_answered_in_time_says_it_may_have_run(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd, 5.0)
 
-    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
+    monkeypatch.setattr(audio_graph.subprocess, "run", run)
 
     with pytest.raises(audio_module.ControlTimeoutError):
         audio_module.playerctl(["-p", "vlc", "next"])
@@ -2334,7 +2335,7 @@ def test_a_wpctl_that_fails_raises_an_audio_error(
             raise outcome
         return subprocess.CompletedProcess(cmd, 1, "", "no such node")
 
-    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
+    monkeypatch.setattr(audio_graph.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError, match="sound server"):
         audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
@@ -2346,7 +2347,7 @@ def test_a_control_program_refusal_keeps_its_own_words_out_of_the_error(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 1, "", "Failed to set volume: node 41 (secret)")
 
-    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
+    monkeypatch.setattr(audio_graph.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError) as caught:
         audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
@@ -2360,7 +2361,7 @@ def test_playerctl_finding_no_player_is_told_apart_without_its_other_words(
     def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 1, "", "No players found\nextra words")
 
-    monkeypatch.setattr(audio_speaker.subprocess, "run", run)
+    monkeypatch.setattr(audio_graph.subprocess, "run", run)
 
     with pytest.raises(audio_module.AudioError) as caught:
         audio_module.playerctl(["-l"])
