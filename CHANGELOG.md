@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `read_file` shows Jarvis a picture file (PNG, JPEG, WebP, GIF, BMP) without opening a window, so it can
+  describe a picture on the PC instead of guessing from a screenshot of the screen.
+- Jarvis's instructions tell it to say only what it knows or what a request's tool results, pictures and
+  messages showed, and to say plainly when it could not see or read something, never filling it in.
+
 - Long-term memory ([ADR 0040](docs/adr/0040-long-term-memory.md)): tell Jarvis a fact to keep, in any words,
   and `memory_save` writes one line to a private SQLite file in the state folder (`memory.sqlite`, up to 2,000
   memories of 300 characters). `memory_search` finds them by shared words, rare words first, or lists the

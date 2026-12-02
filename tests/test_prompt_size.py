@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded
 # up) here, and say in the commit why the prompt must grow.
-VOICE_FIRST_CALL_CEILING = 17_500
+VOICE_FIRST_CALL_CEILING = 17_550  # 17,531: the rule to say only what was seen (owner, 2026-12-02)
 
 
 @pytest.fixture(scope="module")
