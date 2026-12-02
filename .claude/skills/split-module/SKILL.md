@@ -38,6 +38,19 @@ security review lists silently. Work in a topic worktree on a branch of its own.
    <old>.py`, push, and land through `merge-to-dev`. A split of a security-sensitive file (the `CODEOWNERS`
    list) also gets the `jarvis-security-reviewer` pass.
 
+**A class too big for one file** (`ChatApp` was 2,400 lines; `Agent` and `VoiceLoop` are next) becomes a
+chain of layer classes, one module each, each subclassing the one below, with the old class on top
+(`chat/base.py` up to `chat/app.py`). Method bodies move unchanged, so `self.` calls still work:
+- Map which method calls which (walk the class's AST for `self.<method>`) and order the groups so a layer calls
+  only itself and the layers below; a small helper that upper layers share goes down to the base.
+- `__init__` with all the state goes to the bottom layer. A subclass that assigns an attribute set below needs
+  its type declared there (`self._reads: int = 0`), or pyright strict reports it unknown.
+- Textual finds `@on` handlers and `on_*` methods along the MRO, so they work in any layer; keep every handler
+  of one message class in one layer. `BINDINGS`, `CSS` and `compose` stay on the top class.
+- A module-level name goes to the lowest layer that uses it; a private one that crosses modules gets a public
+  name in a rename commit first. The old module lists what others import from it in `__all__` (an `X as X`
+  re-export fails ruff outside `__init__.py`), and a test that patches a moved name patches its new module.
+
 Done when each seam is one commit, `git diff --color-moved` shows moves only, the old import path still works,
 every list in step 5 names the new file, and the tests before and after agree. Stop at one seam if a
 second is not clearly separate, and report what is left.
