@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from jarvis.agent import _Turn  # pyright: ignore[reportPrivateUsage] - typing a spy only
+    from jarvis.agent import TurnState
     from jarvis.app import Channel
     from jarvis.config import ToolMode
 
@@ -840,7 +840,7 @@ def test_routed_budget_counts_every_group_but_a_call_counts_what_it_is_offered(
     counted: list[int] = []
     made_room = Agent._make_room  # pyright: ignore[reportPrivateUsage]
 
-    def record(self: Agent, turn: _Turn, schemas: int) -> None:
+    def record(self: Agent, turn: TurnState, schemas: int) -> None:
         counted.append(schemas)
         made_room(self, turn, schemas)
 

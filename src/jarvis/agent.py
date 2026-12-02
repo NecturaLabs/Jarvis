@@ -143,7 +143,7 @@ _NOT_LOOK_UPS = frozenset(
     {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
-_THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "high")
+THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "high")
 
 MODEL_DOWN = "My model isn't answering right now."
 REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
@@ -450,11 +450,11 @@ _CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)  # markup shown as c
 
 _REPLY_KEY = '{"reply":"'
 _REPLY_START = re.compile(r'\s*\{\s*"reply"\s*:\s*"')
-_WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
+WRAPPED = re.compile(r'(?P<head><data origin="[a-z_]+">)(?P<body>.*)</data>', re.DOTALL)
 _HIGH_SURROGATE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
 
 
-def _call_markup(text: str) -> int | None:
+def call_markup(text: str) -> int | None:
     """Return where a tool call written as text starts in `text`, or None when there is none.
 
     Markup inside a code span or block is the reply's own words (a coding answer about the
@@ -539,7 +539,7 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
     return out or [(text, False)]
 
 
-def _report_of(reply: str) -> str:
+def report_of(reply: str) -> str:
     """Return the part of a reply that could report a deed: all of it, or a document's ends.
 
     A reply of more than `MAX_REPORT_LINES` lines is a document read out (the instructions
@@ -550,7 +550,7 @@ def _report_of(reply: str) -> str:
     return reply if len(lines) <= MAX_REPORT_LINES else f"{lines[0]}\n{lines[-1]}"
 
 
-def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
+def tally(turn: TurnState, name: str, result: Result, *, known: bool) -> None:
     """Count an action tried in `turn` as one that succeeded, or one that did not."""
     if known and (result.ok or result.acted):
         turn.succeeded = True
@@ -562,7 +562,7 @@ def _tally(turn: _Turn, name: str, result: Result, *, known: bool) -> None:
         turn.lost.append(name)
 
 
-def _with_status(reply: str, turn: _Turn, lines: Mapping[str, str]) -> str:
+def with_status(reply: str, turn: TurnState, lines: Mapping[str, str]) -> str:
     """Return a reply with Jarvis's own word on an action that did not go through.
 
     The checks on what a reply claims read English only, so after an action that failed, was
@@ -572,7 +572,7 @@ def _with_status(reply: str, turn: _Turn, lines: Mapping[str, str]) -> str:
     """
     if turn.uncertain:
         status = lines["maybe"]
-    elif _missed(turn):
+    elif missed_actions(turn):
         status = lines["not_all" if turn.succeeded else "undone"]
     elif turn.tried and not turn.succeeded:
         status = lines["undone"]
@@ -581,7 +581,7 @@ def _with_status(reply: str, turn: _Turn, lines: Mapping[str, str]) -> str:
     return f"{reply} {status}".strip()
 
 
-def _missed(turn: _Turn) -> list[str]:
+def missed_actions(turn: TurnState) -> list[str]:
     """Return the actions tried in `turn` that failed and never succeeded on a later try."""
     return [name for name in turn.lost if name not in turn.won]
 
@@ -596,7 +596,7 @@ def _note_end(text: str, start: int) -> int | None:
     return None
 
 
-def _copied_head(text: str, *, whole: bool) -> tuple[int, Counter[bool], bool]:
+def copied_head(text: str, *, whole: bool) -> tuple[int, Counter[bool], bool]:
     """Return where what memory puts before a reply ends in `text`, with the data wrappers in it.
 
     The wrappers are counted by whether they are written escaped (`&lt;data ...&gt;`). A note
@@ -669,33 +669,34 @@ def own_words(reply: str) -> str:
     pairs with it, written the same way, wherever that is.
     Only a reply that starts with them is changed: a tag further in is the reply's own words.
     """
-    end, wrappers, _ = _copied_head(reply, whole=True)
+    end, wrappers, _ = copied_head(reply, whole=True)
     if not end:
         return reply
     rest = reply[end:]
     return _without_closings(rest, wrappers) if wrappers else rest
 
 
-def _streamed_words(words: str) -> str | None:
+def streamed_words(words: str) -> str | None:
     """Return a reply still being written without what memory's marks put before it.
 
     That is None while it may yet turn out to start with one.
     """
-    end, wrappers, arriving = _copied_head(words, whole=False)
+    end, wrappers, arriving = copied_head(words, whole=False)
     if arriving:
         return None
     rest = words[end:]
     return (_without_closings(rest, wrappers) if wrappers else rest).lstrip()
 
 
-def _ended(turn: _Turn) -> Outcome:
+def outcome_of(turn: TurnState) -> Outcome:
     """Say how a request ended: stopped, failed or completed."""
     if turn.stopped:
         return "stopped"
     return "failed" if turn.failed else "completed"
 
 
-def _model_failure(error: Exception) -> str:
+def model_failure(error: Exception) -> str:
+    """Return what the owner is told when the model failed with `error`."""
     if isinstance(error, RemoteModelError):
         return REMOTE_MODEL_DOWN
     if isinstance(error, ModelMemoryError):
@@ -703,7 +704,7 @@ def _model_failure(error: Exception) -> str:
     return MODEL_MISSING if isinstance(error, ModelMissingError) else MODEL_DOWN
 
 
-def _out_of_time(turn: _Turn) -> str:
+def out_of_time(turn: TurnState) -> str:
     """Say that the request ran out of time, and what it did first if it acted."""
     if not turn.succeeded:
         said = TOO_LONG
@@ -714,7 +715,7 @@ def _out_of_time(turn: _Turn) -> str:
     return f"{said} {MAYBE_FIRST}" if turn.uncertain else said
 
 
-def _nothing_said(turn: _Turn) -> str:
+def nothing_said(turn: TurnState) -> str:
     """Say what the owner hears when the model had no words after a request's work."""
     if turn.uncertain:
         return MAYBE_DONE
@@ -723,20 +724,20 @@ def _nothing_said(turn: _Turn) -> str:
     return NOT_CLEAN if turn.succeeded else NO_ANSWER
 
 
-def _too_many_steps(turn: _Turn) -> str:
+def too_many_steps(turn: TurnState) -> str:
     """Say that the request took too many steps, and what it did first if it acted."""
     return (
-        _after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
+        after_acting(turn, TOO_MANY_STEPS) if turn.succeeded or turn.uncertain else TOO_MANY_STEPS
     )
 
 
-def _after_acting(turn: _Turn, said: str) -> str:
+def after_acting(turn: TurnState, said: str) -> str:
     """Put what an action already did, or may have done, before `said`: it is not asked twice."""
     first = [turn.done[-1] if turn.done else ACTED_FIRST] if turn.succeeded else []
     return " ".join([*first, *([MAYBE_FIRST] if turn.uncertain else []), said])
 
 
-def _stopped_words(turn: _Turn, hooks: Hooks) -> str:
+def stopped_words(turn: TurnState, hooks: Hooks) -> str:
     """Say what a request the owner stopped had done, for a window that shows the reply.
 
     The sentences of the actions that went through, the newest few. A request that only looked
@@ -753,13 +754,13 @@ def _stopped_words(turn: _Turn, hooks: Hooks) -> str:
     return STOPPED_AFTER_LOOKING if turn.actions and not turn.tried else ""
 
 
-def _whole_sentences(text: str) -> str:
+def whole_sentences(text: str) -> str:
     """Return `text` up to the end of its last whole sentence; "" when none ended."""
     ends = list(_SENTENCE_STOP.finditer(text))
     return text[: ends[-1].end()].strip() if ends else ""
 
 
-def _asked(function: Mapping[str, Any]) -> str:
+def asked_args(function: Mapping[str, Any]) -> str:
     """Return what a look-up asked for, its argument values in short ("kettle descaling")."""
     raw = function.get("arguments")
     try:
@@ -772,7 +773,7 @@ def _asked(function: Mapping[str, Any]) -> str:
     return ", ".join(values)
 
 
-def _newest(looked: list[str], limit: int) -> str:
+def newest_fit(looked: list[str], limit: int) -> str:
     """Join the look-ups, dropping the oldest whole until the rest fit in `limit` characters."""
     kept = list(looked)
     while kept and len("; ".join(kept)) > limit:
@@ -780,7 +781,7 @@ def _newest(looked: list[str], limit: int) -> str:
     return "; ".join(kept)
 
 
-def _outcome(result: Result) -> str:
+def call_outcome(result: Result) -> str:
     """Say how a call ended, for the note of what a request did."""
     if result.ok:
         return "ok"
@@ -856,12 +857,13 @@ class Progress:
         return self.tokens / self.seconds if self.seconds >= 1 else 0.0
 
 
-class _Meter:
+class Meter:
     """Count an answer's streamed pieces and pass `Progress` on, at most every PROGRESS_EVERY_S."""
 
     def __init__(
         self, tell: Callable[[Progress], None], clock: Callable[[], float], step: int, last: str
     ) -> None:
+        """Pass `Progress` to `tell`, timed by `clock`, for model step `step` after `last`."""
         super().__init__()
         self._tell = tell
         self._clock = clock
@@ -873,6 +875,7 @@ class _Meter:
         self._names: dict[int, str] = {}
 
     def feed(self, piece: Delta) -> None:
+        """Count one streamed piece of the answer."""
         now = self._clock()
         if self._first is None:
             self._first = now
@@ -896,7 +899,7 @@ class _Meter:
             log.exception("could not show how the answer is going")
 
 
-def _both(
+def both_listeners(
     first: Callable[[Delta], None], second: Callable[[Delta], None]
 ) -> Callable[[Delta], None]:
     """Return one listener that passes each piece to `first`, then to `second`."""
@@ -908,11 +911,11 @@ def _both(
     return feed
 
 
-class _Stopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
+class StreamStopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
     """Jarvis is stopping or the owner spoke over it: the answer being written is not wanted."""
 
 
-class _ReplyStream:
+class ReplyStream:
     """Speaks the finished sentences of an answer while the model is still writing it.
 
     Only words that will be the reply are spoken: the message's text, or the `reply` of a
@@ -935,6 +938,7 @@ class _ReplyStream:
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
     ) -> None:
+        """Speak through `speak`; `claims_allowed` successful actions may be claimed early."""
         super().__init__()
         self._max_chars = max_chars
         self._speak = speak
@@ -955,10 +959,10 @@ class _ReplyStream:
         """Take one streamed piece of the answer.
 
         Raises:
-            _Stopped: the request was cancelled while the answer was being written.
+            StreamStopped: the request was cancelled while the answer was being written.
         """
         if self._hooks.cancelled():
-            raise _Stopped
+            raise StreamStopped
         if delta.thinking:
             return
         if delta.call is None:
@@ -1011,7 +1015,7 @@ class _ReplyStream:
         it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too), and when
         it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
         """
-        if _call_markup(said) is not None:
+        if call_markup(said) is not None:
             return True  # a call written as text: what follows is markup, not words
         if len(said) > self._max_chars or claimed_deeds(said) > self._claims_allowed:
             return True
@@ -1037,7 +1041,7 @@ class _ReplyStream:
         What memory's marks put round a reply is not spoken, and neither is a stock interjection
         before the answer: the same cut `_final` makes, so what is said starts the final reply.
         """
-        answer = _streamed_words(words) if words.startswith(("<", "[", "(", "&")) else words
+        answer = streamed_words(words) if words.startswith(("<", "[", "(", "&")) else words
         if answer is None:
             return None  # it may yet turn out to be a note or a wrapper: wait for more
         if not self.spoken and may_lead(answer):
@@ -1081,7 +1085,7 @@ def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, li
     }
 
 
-def _uncertain(op: Operation, args: dict[str, Any]) -> str:
+def uncertain_note(op: Operation, args: dict[str, Any]) -> str:
     """Return what the model is told when `op` may or may not have taken effect: what it was."""
     try:
         what = op.spoken_summary(args).strip().rstrip(".")
@@ -1098,7 +1102,7 @@ def _uncertain(op: Operation, args: dict[str, Any]) -> str:
     )
 
 
-def _wrapped(origin: str, text: str, cap: int) -> str:
+def wrapped_data(origin: str, text: str, cap: int) -> str:
     """Return outside text, made inert and wrapped as data, in at most `cap` characters.
 
     The text is cut after its angle brackets are spelled out, so the wrapped result keeps to the
@@ -1116,35 +1120,36 @@ def _wrapped(origin: str, text: str, cap: int) -> str:
     return f"{head}{body}{tail}"
 
 
-def _handed(result: Result, body: str) -> str:
+def handed_body(result: Result, body: str) -> str:
     """Return `body`, the result as the model gets it, once the operation was told (`delivered`)."""
     if result.delivered is not None:
         result.delivered(body)
     return body
 
 
-def _text(message: Mapping[str, Any]) -> str:
+def message_text(message: Mapping[str, Any]) -> str:
+    """Return a message's text, its pictures left out."""
     content: object = message.get("content")
     if isinstance(content, str):
         return content
     return "\n".join(str(part.get("text", "")) for part in objs(content))
 
 
-def _cost(message: Mapping[str, Any]) -> int:
+def message_cost(message: Mapping[str, Any]) -> int:
     """Return the tokens a message takes in the model's context, its pictures included."""
     pictures = sum(1 for part in objs(message.get("content")) if part.get("type") == "image_url")
-    return message_tokens({**message, "content": _text(message)}) + pictures * PICTURE_TOKENS
+    return message_tokens({**message, "content": message_text(message)}) + pictures * PICTURE_TOKENS
 
 
-_ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
+ON_THE_PC_VALUES = frozenset(origin.value for origin in ON_THE_PC)
 
 
-def _failed(text: str) -> bool:
+def failed_note(text: str) -> bool:
     """Whether a remembered tool message tells of a call that did not work (`wording`)."""
     return text.startswith(tuple(f"{prefix}:" for prefix in wording.PREFIXES))
 
 
-def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
+def count_steered(turn: TurnState, steered_by: frozenset[str]) -> None:
     """Count the outside text a request was handed over with as in its conversation from the start.
 
     Any origin counts, "memory" too (outside text the conversation remembered then).
@@ -1170,7 +1175,7 @@ def _names(pictures: Sequence[Picture]) -> str:
     return ", ".join(f'"{name.strip()}"' for name in said)
 
 
-def _with_pictures(text: str, pictures: Sequence[Picture]) -> str:
+def with_pictures(text: str, pictures: Sequence[Picture]) -> str:
     """Return how a request with pictures is remembered: its words and the pictures' names."""
     if not pictures:
         return text
@@ -1178,7 +1183,7 @@ def _with_pictures(text: str, pictures: Sequence[Picture]) -> str:
     return f"{text} (with {'a picture' if len(pictures) == 1 else 'pictures'}: {names})"
 
 
-def _picture_content(text: str, pictures: Sequence[Picture]) -> list[dict[str, Any]]:
+def picture_content(text: str, pictures: Sequence[Picture]) -> list[dict[str, Any]]:
     """Return a request's message content: the pictures, then the words and a note on them."""
     shared = "a picture" if len(pictures) == 1 else f"{len(pictures)} pictures"
     note = PICTURE_NOTE.format(shared=shared, names=_names(pictures))
@@ -1188,7 +1193,7 @@ def _picture_content(text: str, pictures: Sequence[Picture]) -> list[dict[str, A
     ]
 
 
-def _look_content(pictures: Sequence[Picture]) -> list[dict[str, Any]]:
+def look_content(pictures: Sequence[Picture]) -> list[dict[str, Any]]:
     """Return the message that shows the model the screenshots its calls just took."""
     note = SCREENSHOT_NOTE.format(names=_names(pictures))
     return [
@@ -1197,7 +1202,7 @@ def _look_content(pictures: Sequence[Picture]) -> list[dict[str, Any]]:
     ]
 
 
-def _without_pictures(message: dict[str, Any]) -> dict[str, Any]:
+def without_pictures(message: dict[str, Any]) -> dict[str, Any]:
     """Return a kept message with its picture parts dropped: the conversation keeps names only."""
     parts = objs(message.get("content"))
     if message.get("role") != "user" or not parts:
@@ -1274,7 +1279,7 @@ class Limits:
             else Thinking(section.thinking, section.thinking_tokens),
             tuple(
                 Thinking(effort, max(section.thinking_raised_tokens, started))
-                for effort in _THINKING[
+                for effort in THINKING[
                     EFFORTS.index(section.thinking) : EFFORTS.index(section.thinking_max)
                 ]
             ),
@@ -1351,7 +1356,7 @@ class _OneMode:
         return contextlib.nullcontext()
 
 
-def _tell(hooks: Hooks, line: str) -> None:
+def tell_owner(hooks: Hooks, line: str) -> None:
     """Tell the owner a line while a request runs: said by voice, shown in a window."""
     if hooks.speak is not None:
         hooks.speak(line)
@@ -1359,7 +1364,7 @@ def _tell(hooks: Hooks, line: str) -> None:
         hooks.draft(line)
 
 
-def _carried(turn: _Turn, before: _Turn | None) -> None:
+def _carried(turn: TurnState, before: TurnState | None) -> None:
     """Carry what a request held before a mode switch into the request begun anew (`before`).
 
     What it read stays read: outside text or the owner's own data seen before the switch still
@@ -1381,7 +1386,7 @@ def _carried(turn: _Turn, before: _Turn | None) -> None:
         turn.noted.append(note)
 
 
-def _name(call: Mapping[str, Any]) -> str:
+def call_name(call: Mapping[str, Any]) -> str:
     """Return the name of the operation a call asks for."""
     return str(obj(call.get("function")).get("name", ""))
 
@@ -1475,7 +1480,7 @@ class Hooks:
     started_slow: Callable[[str], None] = lambda _op: None
 
 
-def _audited(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
+def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments as the audit log keeps them: an operation's `hashed` ones as digests."""
     hashed = op.hashed if op is not None else frozenset[str]()
     return {
@@ -1500,7 +1505,7 @@ def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     PC audio, without the words.
     """
     work = answered_calls([copy.deepcopy(dict(message)) for message in messages])
-    work = [_without_pictures(message) for message in work]
+    work = [without_pictures(message) for message in work]
     for message in work:
         if message.get("role") == "tool" and str(message.get("content")).startswith(_HEARD):
             message["content"] = f"{_HEARD}{HEARD_NOT_KEPT}</data>"
@@ -1529,10 +1534,11 @@ def _span(seconds: float) -> str:
     return f"{count} second{'' if count == 1 else 's'}"
 
 
-class _Cues:
+class Cues:
     """The lines spoken while the model loads, kept from talking over what comes next."""
 
     def __init__(self, hooks: Hooks, still_waiting_s: float) -> None:
+        """Say `hooks.waking` at once and `hooks.still_waiting` after `still_waiting_s`."""
         super().__init__()
         self._hooks = hooks
         self._still_waiting_s = still_waiting_s
@@ -1547,6 +1553,7 @@ class _Cues:
             log.exception("a waiting line could not be spoken")
 
     def start(self) -> None:
+        """Start the lines spoken while the model loads."""
         self._waking = threading.Thread(
             target=self._say, args=(self._hooks.waking,), name="jarvis-waking", daemon=True
         )
@@ -1570,10 +1577,12 @@ class _Cues:
 
 
 @dataclass(slots=True)
-class _Turn:
+class TurnState:
+    """One request's progress: its messages, steps, calls and what they did."""
+
     messages: list[dict[str, Any]]
     started: float
-    cues: _Cues
+    cues: Cues
     limit_s: float = MAX_SECONDS
     first: int = 0  # where this request's own messages begin, after the remembered ones
     foreign: bool = False
@@ -1626,7 +1635,7 @@ class _Turn:
     earlier: list[str] = field(default_factory=list[str])
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
     noted: list[str] = field(default_factory=list[str])  # Jarvis's own notes that joined it
-    stream: _ReplyStream | None = None  # the last model call's, when the reply is spoken
+    stream: ReplyStream | None = None  # the last model call's, when the reply is spoken
     thinking: Thinking | None = None  # how the next model call thinks; the model may raise it
     loaded: tuple[str, ...] = ()  # tool groups the model asked for (`use_tools`), in that order
     offered: tuple[str, ...] = ()  # ... of which the last model call was offered the tools
@@ -1657,7 +1666,7 @@ class _Failed:
 
 
 @dataclass(frozen=True, slots=True)
-class _Ready:
+class ApprovedCall:
     """A call the policy allowed and the owner approved where asked: only its run is left."""
 
     op: Operation
@@ -1727,7 +1736,7 @@ _HEARD_UNGRANTED = Result(
     ok=False,
     spoken="Only the owner can ask me for that.",
 )
-_REPEATED = Result(
+REPEATED = Result(
     "Not run: this exact call was already made in this request. Use its result above.", ok=False
 )
 
@@ -2059,7 +2068,7 @@ class Agent:
         started: float,
         asked: tuple[str, Origin, Request],
         shared: tuple[Sequence[Picture], Sequence[str]],
-        before: _Turn | None,
+        before: TurnState | None,
     ) -> str:
         """Bring the conversation up to date for a request; keep the request, return its session.
 
@@ -2213,9 +2222,9 @@ class Agent:
             self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
             log.warning("the conversation could not be summarized: %s", exc)
             return None
-        summary = _text(message).strip()
+        summary = message_text(message).strip()
         if message.get("finish_reason") == "length":
-            summary = _whole_sentences(summary)  # the cap cut it: keep what it finished saying
+            summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
         return summary or None
 
     def prime(self) -> bool:
@@ -2340,7 +2349,7 @@ class Agent:
             return memory.messages()
         return memory.fitted_messages()
 
-    def _fit_memory(self, turn: _Turn, hooks: Hooks) -> None:
+    def _fit_memory(self, turn: TurnState, hooks: Hooks) -> None:
         """Fold the older turns into the summary once a reply outgrew the budget, else drop them.
 
         It runs after the reply is written, while it plays, and only after a request whose model
@@ -2465,7 +2474,7 @@ class Agent:
         self._audit.record("conversation_merged", turns=len(new))
         return False
 
-    def _remember(self, text: str, reply: str, turn: _Turn, work: list[dict[str, Any]]) -> Turn:
+    def _remember(self, text: str, reply: str, turn: TurnState, work: list[dict[str, Any]]) -> Turn:
         """Keep a finished or stopped request, its reply and its kept `work` in the conversation.
 
         A reply drawn on outside text is kept as data, with what was looked up (an address
@@ -2490,7 +2499,7 @@ class Agent:
                 outside,
                 self._clock(),
                 private=turn.private and bool(outside),
-                looked=_newest(turn.looked, MAX_LOOKED),
+                looked=newest_fit(turn.looked, MAX_LOOKED),
                 work=work,
                 said=self._said(),
                 answered=self._shared.channel if self._shared is not None else "",
@@ -2512,7 +2521,7 @@ class Agent:
             return "scheduled"
         return "voice" if self._spoken else self._shared.channel
 
-    def _remember_call(self, text: str, reply: str, turn: _Turn) -> Turn:
+    def _remember_call(self, text: str, reply: str, turn: TurnState) -> Turn:
         """Keep a request heard in PC audio and its reply in the call's own conversation.
 
         Only the words and what was done are kept, not the work, and the oldest turns go once
@@ -2526,13 +2535,13 @@ class Agent:
             outside,
             self._clock(),
             private=turn.private and bool(outside),
-            looked=_newest(turn.looked, MAX_LOOKED),
+            looked=newest_fit(turn.looked, MAX_LOOKED),
         )
         self._call.add(kept)
         self._call.drop_to_fit()
         return kept
 
-    def _leave_hand_off(self, kept: Turn, turn: _Turn) -> None:
+    def _leave_hand_off(self, kept: Turn, turn: TurnState) -> None:
         """Drop the voice's turn that handed words to the chat, which keeps them as said aloud."""
         if self._shared is None or f"{HAND_OFF} -> ok" not in turn.actions:
             return
@@ -2604,7 +2613,7 @@ class Agent:
         self._switched = False
         self._ends = self._clock() + self._limits.max_seconds
         turns: list[
-            _Turn
+            TurnState
         ] = []  # the request's turns as `_answer` makes them: the last keeps the time
 
         def time_left() -> float:
@@ -2680,9 +2689,9 @@ class Agent:
         self,
         text: str,
         hooks: Hooks,
-        source: tuple[Origin, Request, frozenset[str], list[_Turn]],
+        source: tuple[Origin, Request, frozenset[str], list[TurnState]],
         shared: tuple[Sequence[Picture], Sequence[str]],
-        before: _Turn | None = None,
+        before: TurnState | None = None,
     ) -> str:
         """Answer the request; `before` is its turn up to the mode switch that began it anew."""
         origin, request = source[0], source[1]
@@ -2718,7 +2727,7 @@ class Agent:
             else text
         )
         content: str | list[dict[str, Any]] = (
-            _picture_content(words, pictures) if pictures else words
+            picture_content(words, pictures) if pictures else words
         )
         hit = (
             None
@@ -2731,7 +2740,7 @@ class Agent:
         if remembered:
             self._note_remembered(request, call=foreign)
         self._note_numbers(request, remembered, text)
-        turn = _Turn(
+        turn = TurnState(
             [
                 {
                     "role": "system",
@@ -2743,7 +2752,7 @@ class Agent:
                 {"role": "user", "content": content},
             ],
             started,
-            _Cues(hooks, self._still_waiting_s),
+            Cues(hooks, self._still_waiting_s),
             limit_s=self._limits.max_seconds,
             first=1 + len(remembered),
             foreign=foreign,
@@ -2758,7 +2767,7 @@ class Agent:
             turn.outside = Origin.PICTURE.value
             request.saw(Origin.PICTURE.value)
             self._look_hard(turn)
-        _steered(turn, source[2])
+        count_steered(turn, source[2])
         _carried(turn, before)
         reply = self._shortcut(hit, hooks, turn) if hit is not None else None
         if reply is None:
@@ -2778,11 +2787,9 @@ class Agent:
             # The request starts again in the new mode: its prompt, tools, limits and time.
             return self._answer(text, hooks, source, shared, turn)
         self._deliver(reply, hooks, turn)
-        return self._finish(
-            _with_pictures(words if foreign else text, pictures), reply, turn, hooks
-        )
+        return self._finish(with_pictures(words if foreign else text, pictures), reply, turn, hooks)
 
-    def _recall(self, turn: _Turn, request: Request) -> None:
+    def _recall(self, turn: TurnState, request: Request) -> None:
         """Add what long-term memory holds on the owner's own words to the request (ADR 0040).
 
         Only for the owner's own request, never one heard in PC audio (granted or not), a
@@ -2819,7 +2826,7 @@ class Agent:
             turn.outside = turn.outside or Origin.TRANSCRIPT.value
             request.saw(Origin.TRANSCRIPT.value)
 
-    def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
+    def _finish(self, asked: str, reply: str, turn: TurnState, hooks: Hooks) -> str:
         """Remember the request, condense the conversation while the reply plays, then settle it."""
         # The shared conversation gets the request once what was heard of its reply is known.
         self._settling = True
@@ -2831,7 +2838,7 @@ class Agent:
             self._settling = False
             if self._shared is not None:
                 self._save_memory()
-        hooks.finished(_ended(turn))
+        hooks.finished(outcome_of(turn))
         self._modes.used()
         return reply
 
@@ -2848,7 +2855,7 @@ class Agent:
         runs from here, by the mode's own limit: a request moved to another mode begins anew.
         """
         if not self._switched:
-            self._modes.rest(lambda line: _tell(hooks, line))
+            self._modes.rest(lambda line: tell_owner(hooks, line))
         self._follow_mode()
         self._follow_style()
         self._read_digest = self._prompt_digest()
@@ -2858,7 +2865,7 @@ class Agent:
         self._written = [0, 0.0]
         return started
 
-    def _close(self, asked: str, reply: str, turn: _Turn) -> _Closed:
+    def _close(self, asked: str, reply: str, turn: TurnState) -> _Closed:
         """Remember a request as answered; `_settle` cuts it to what was heard and shares it.
 
         A stopped request is kept too, with what it looked up and a note that it was stopped, so
@@ -2889,7 +2896,7 @@ class Agent:
             self._transcript.reply(turn.session, reply, seconds=seconds, stopped=turn.stopped)
         return _Closed(reply, kept, call)
 
-    def _settle(self, closed: _Closed, turn: _Turn, hooks: Hooks) -> str:
+    def _settle(self, closed: _Closed, turn: TurnState, hooks: Hooks) -> str:
         """Wait for the reply to play, keep only what was heard of it, then share it.
 
         A reply a new request cut off is remembered as the sentences that began to play and a
@@ -2951,19 +2958,19 @@ class Agent:
         that repeats them (`Operation.answer_of`).
         """
         names = {
-            str(call.get("id", "")): _name(call)
+            str(call.get("id", "")): call_name(call)
             for message in remembered
             for call in objs(message.get("tool_calls"))
         }
         if text != request.typed and not (request.foreign or self._scheduled or self._noted):
             request.sources.give(text)  # the request has its own typed words already
         for message in reversed(remembered):
-            words = _text(message)
+            words = message_text(message)
             if message.get("role") == "assistant":
-                words = words[_copied_head(words, whole=True)[0] :]
+                words = words[copied_head(words, whole=True)[0] :]
             elif message.get("role") == "tool":
                 op = self._registry.get(names.get(str(message.get("tool_call_id", "")), ""))
-                if _failed(words):
+                if failed_note(words):
                     continue
                 if op is not None and op.answer_of is not None:
                     words = op.answer_of(words)
@@ -2976,7 +2983,7 @@ class Agent:
         can still be stopped; a summary of outside text counts in full, whatever its origin.
         """
         memory = self._given(call=call)
-        if memory.holds_outside_text_but(*_ON_THE_PC):
+        if memory.holds_outside_text_but(*ON_THE_PC_VALUES):
             request.saw(REMEMBERED)
         elif memory.holds_outside_text_but(Origin.PROCESS.value):
             # Only the PC's own text (files, command output, skills): marked apart, so a command
@@ -2989,7 +2996,7 @@ class Agent:
             request.saw(REMEMBERED_PRIVATE)
 
     @staticmethod
-    def _deliver(reply: str, hooks: Hooks, turn: _Turn) -> None:
+    def _deliver(reply: str, hooks: Hooks, turn: TurnState) -> None:
         """Speak what the owner has not heard yet of the final reply."""
         if hooks.speak is None or hooks.cancelled():
             return
@@ -2997,10 +3004,10 @@ class Agent:
         if rest.strip():
             hooks.speak(rest.strip())
 
-    def _stream(self, turn: _Turn, hooks: Hooks) -> _ReplyStream | None:
+    def _stream(self, turn: TurnState, hooks: Hooks) -> ReplyStream | None:
         """Return the stream that speaks the next answer as it is written, when it is spoken.
 
-        None once a song plays in this request (`_Turn.played`): words written before the next
+        None once a song plays in this request (`TurnState.played`): words written before the next
         call (the next verse) would be heard between the verses, so only the final reply is said.
         """
         if hooks.speak is None and hooks.draft is None:
@@ -3010,32 +3017,32 @@ class Agent:
         op = self._registry.get(NO_ACTION)
         reply = obj(obj(op.parameters.get("properties")).get("reply")) if op else {}
         cap = reply.get("maxLength")
-        return _ReplyStream(
+        return ReplyStream(
             hooks.speak,
             hooks,
-            claims_allowed=0 if _missed(turn) or turn.uncertain else turn.wins,
+            claims_allowed=0 if missed_actions(turn) or turn.uncertain else turn.wins,
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
         )
 
     def _listener(
-        self, stream: _ReplyStream | None, hooks: Hooks, turn: _Turn, step: int
+        self, stream: ReplyStream | None, hooks: Hooks, turn: TurnState, step: int
     ) -> Callable[[Delta], None] | None:
         """Return what hears each piece of the next answer: its reply stream and its progress."""
         shown = None if stream is None else stream.feed
         if hooks.progress is None:
             return shown
         last = turn.done[-1] if turn.done else ""
-        meter = _Meter(hooks.progress, self._clock, step + 1, last).feed
-        return meter if shown is None else _both(shown, meter)
+        meter = Meter(hooks.progress, self._clock, step + 1, last).feed
+        return meter if shown is None else both_listeners(shown, meter)
 
     def _reply_allowed(self) -> bool:
         """Whether `no_action`, the call that carries a reply, runs even with outside text in."""
         op = self._registry.get(NO_ACTION)
         return op is not None and (decide(op, NO_ACTION, self._overrides).verdict is Verdict.RUN)
 
-    def _shortcut(self, hit: shortcuts.Matched, hooks: Hooks, turn: _Turn) -> str | None:
+    def _shortcut(self, hit: shortcuts.Matched, hooks: Hooks, turn: TurnState) -> str | None:
         """Run a plain command without the model; return its ready answer, or None to go on.
 
         The call is put in the conversation like one the model wrote, so when its result needs
@@ -3044,7 +3051,7 @@ class Agent:
         operation laid it out to be read (`Result.written`), when it has one.
         """
         operation = self._registry.get(hit.operation)
-        self._audit.record("shortcut", op=hit.operation, args=_audited(operation, hit.arguments))
+        self._audit.record("shortcut", op=hit.operation, args=audit_args(operation, hit.arguments))
         call = {
             "id": "shortcut",
             "type": "function",
@@ -3059,7 +3066,7 @@ class Agent:
         shown = hooks.draft is not None and hooks.speak is None
         return (result.written if shown and result.spoken else "") or result.spoken or None
 
-    def _last_step(self, turn: _Turn, step: int) -> bool:
+    def _last_step(self, turn: TurnState, step: int) -> bool:
         """Whether `step` is the request's last and something was done or refused before it."""
         return (
             step == self._limits.max_steps + turn.earned - 1
@@ -3067,12 +3074,12 @@ class Agent:
             and bool(turn.actions or turn.refused)
         )
 
-    def _looked_enough(self, turn: _Turn) -> bool:
+    def _looked_enough(self, turn: TurnState) -> bool:
         """Whether the request looked up as much as one may (`agent.max_lookups`)."""
         cap = self._limits.max_lookups
         return bool(cap) and turn.lookups >= cap
 
-    def _converse(self, hooks: Hooks, turn: _Turn) -> str:
+    def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         """Let the model work through the request within the step and time limits."""
         if self._model.is_loaded() is False:
             turn.limit_s += COLD_LOAD_S
@@ -3084,10 +3091,10 @@ class Agent:
                     break
                 if hooks.cancelled():
                     turn.stopped = True
-                    return _stopped_words(turn, hooks)
+                    return stopped_words(turn, hooks)
                 if self._clock() - turn.started > turn.limit_s:
                     turn.failed = not turn.succeeded
-                    return _out_of_time(turn)
+                    return out_of_time(turn)
                 self._take_steering(turn, hooks)
                 if not turn.last and (self._looked_enough(turn) or self._last_step(turn, step)):
                     # Rather than stop with nothing, the last call answers from what was found.
@@ -3100,11 +3107,11 @@ class Agent:
                 done = self._step(turn, hooks, step)
                 if done is not None:
                     return done
-            return _too_many_steps(turn)
+            return too_many_steps(turn)
         finally:
             turn.cues.settle()
 
-    def _take_steering(self, turn: _Turn, hooks: Hooks) -> None:
+    def _take_steering(self, turn: TurnState, hooks: Hooks) -> None:
         """Add what the owner typed while the request ran, as their words, before the next call."""
         for text in hooks.steer():
             words = text.strip()
@@ -3157,7 +3164,7 @@ class Agent:
         """
         return self._registry.tool_schemas(loaded if self._routed else None)
 
-    def _step(self, turn: _Turn, hooks: Hooks, step: int) -> str | None:
+    def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
         After a repeated call, and on the last step, the model may only answer: it is made to call
@@ -3190,7 +3197,7 @@ class Agent:
                 load_s=COLD_LOAD_S if turn.cold else 0.0,
                 thinking=turn.thinking,
             )
-        except _Stopped:
+        except StreamStopped:
             message = None
         except Exception as exc:  # ruff: ignore[blind-except] - any model failure becomes a spoken apology
             return self._failed(turn, exc)
@@ -3201,7 +3208,7 @@ class Agent:
             spoken = stream.spoken if stream is not None else ""
             turn.wrote = turn.wrote or bool(spoken)  # those words may repeat outside text too
             turn.stopped = True
-            return spoken or _stopped_words(turn, hooks)
+            return spoken or stopped_words(turn, hooks)
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)
@@ -3230,16 +3237,16 @@ class Agent:
             if calls and not self._whole(calls[-1]):
                 return self._cut_call(turn, hooks, message, calls)
         if not calls:
-            return self._worded(turn, own_words(_text(message).strip()).strip(), cut=cut)
+            return self._worded(turn, own_words(message_text(message).strip()).strip(), cut=cut)
         return self._act(turn, hooks, message, calls, cut=cut)
 
-    def _worded(self, turn: _Turn, text: str, *, cut: bool) -> str | None:
+    def _worded(self, turn: TurnState, text: str, *, cut: bool) -> str | None:
         """Return the reply a message of words gives, or None after asking the model again.
 
         A tool call written into the text never ran: the words before it are the reply, and with
         none the model is asked once to make the call or answer.
         """
-        if (markup := _call_markup(text)) is not None:
+        if (markup := call_markup(text)) is not None:
             self._audit.record("call_in_text", text=text[markup:][:MAX_AUDIT_TEXT])
             text = text[:markup].strip()
             if not text:
@@ -3252,7 +3259,7 @@ class Agent:
             text = f"{text} {CUT_SHORT}"
         return self._final(turn, text) if text else self._wordless(turn)
 
-    def _carry_on(self, turn: _Turn, text: str, *, written: bool = False) -> bool:
+    def _carry_on(self, turn: TurnState, text: str, *, written: bool = False) -> bool:
         """Send the model back to its open tasks after words alone; True when it was.
 
         A model that writes what it will do next ("now the files") and calls nothing has ended
@@ -3275,7 +3282,7 @@ class Agent:
 
     def _act(
         self,
-        turn: _Turn,
+        turn: TurnState,
         hooks: Hooks,
         message: Mapping[str, Any],
         calls: list[dict[str, Any]],
@@ -3290,7 +3297,9 @@ class Agent:
         lone_reply = len(calls) == 1 and str(obj(calls[0].get("function")).get("name")) == NO_ACTION
         if not lone_reply or (stream is not None and stream.cut):
             self._cut(stream)  # text before even a lone reply call was not the reply
-        turn.messages.append({"role": "assistant", "content": _text(message), "tool_calls": calls})
+        turn.messages.append(
+            {"role": "assistant", "content": message_text(message), "tool_calls": calls}
+        )
         results = self._run_calls(calls, hooks, turn, cut=cut)
         if turn.switch:
             self._cut(stream)  # the request is answered again in the other mode
@@ -3315,7 +3324,7 @@ class Agent:
         return self._replied(turn, answer, calls, lone=lone_reply)
 
     def _replied(
-        self, turn: _Turn, answer: str, calls: list[dict[str, Any]], *, lone: bool
+        self, turn: TurnState, answer: str, calls: list[dict[str, Any]], *, lone: bool
     ) -> str | None:
         """Return a reply call's answer, or None after sending the model back to its open tasks."""
         if lone and not turn.stuck and self._carry_on(turn, answer, written=True):
@@ -3324,7 +3333,7 @@ class Agent:
         return self._final(turn, answer, guard=not self._repeated(calls))
 
     @staticmethod
-    def _unworded(turn: _Turn, reminder: str) -> str | None:
+    def _unworded(turn: TurnState, reminder: str) -> str | None:
         """Return what to say for an answer with no words to speak, or None after asking once.
 
         That is a reply call without words (left alone, the forced reply after a repeat could
@@ -3333,12 +3342,12 @@ class Agent:
         describe), then the owner hears what `_wordless` says.
         """
         if turn.last or turn.wordless:
-            return _too_many_steps(turn) if turn.last else _nothing_said(turn)
+            return too_many_steps(turn) if turn.last else nothing_said(turn)
         turn.wordless = True
         turn.messages.append({"role": "user", "content": reminder})
         return None
 
-    def _show_looks(self, turn: _Turn) -> None:
+    def _show_looks(self, turn: TurnState) -> None:
         """Show the model the screenshots its calls took, as the next message after the results.
 
         What a screenshot shows was made by anyone, so it is outside data like a shared
@@ -3348,8 +3357,8 @@ class Agent:
             return
         looks, turn.looks = turn.looks, []
         self._look_hard(turn)
-        turn.messages.append({"role": "user", "content": _look_content(looks)})
-        if turn.outside in {"", Origin.PROCESS.value} or turn.outside in _ON_THE_PC:
+        turn.messages.append({"role": "user", "content": look_content(looks)})
+        if turn.outside in {"", Origin.PROCESS.value} or turn.outside in ON_THE_PC_VALUES:
             turn.outside = Origin.PICTURE.value
         if turn.request is not None:
             turn.request.saw(Origin.PICTURE.value)
@@ -3392,7 +3401,7 @@ class Agent:
     def _glanced(self, message: Mapping[str, Any], *, forced: bool) -> str:
         """Return the words of a check's answer: the `reply` of its `no_action` call, never run."""
         if not forced:
-            return _text(message)
+            return message_text(message)
         for call in objs(message.get("tool_calls")):
             function = obj(call.get("function"))
             if function.get("name") != NO_ACTION:
@@ -3425,7 +3434,7 @@ class Agent:
             self._written[1] += float(spent)
         return counts
 
-    def _failed(self, turn: _Turn, exc: Exception) -> str:
+    def _failed(self, turn: TurnState, exc: Exception) -> str:
         """Audit a model call that failed and return what the owner hears.
 
         A request too long for the window first makes room (`_overflowed`).
@@ -3437,15 +3446,13 @@ class Agent:
             made_room = self._overflowed(turn, exc.prompt_tokens)
             # After an action, "ask again" would have it done twice.
             if turn.succeeded or turn.uncertain:
-                return _after_acting(
-                    turn, CONTEXT_FULL_AFTER if made_room else TOO_LONG_ALONE_AFTER
-                )
+                return after_acting(turn, CONTEXT_FULL_AFTER if made_room else TOO_LONG_ALONE_AFTER)
             if made_room:
                 return CONTEXT_FULL
             # Past the request's own words come what its calls brought: then that is the bulk.
             return TOO_LONG_WORK if len(turn.messages) > turn.first + 1 else TOO_LONG_ALONE
         log.warning("the model did not answer: %s", exc)
-        return _after_acting(turn, _model_failure(exc))
+        return after_acting(turn, model_failure(exc))
 
     def _calibrate(self, counted: int | None, estimated: int) -> None:
         """Take the server's count of a call's prompt as how dense the text is against the estimate.
@@ -3462,7 +3469,7 @@ class Agent:
         self._ratio = ratio
         self._set_budgets()
 
-    def _overflowed(self, turn: _Turn, counted: int | None) -> bool:
+    def _overflowed(self, turn: TurnState, counted: int | None) -> bool:
         """Make room after the server refused a request too long for its window; return if it did.
 
         The server's count corrects the estimate, then the oldest of the conversation the request
@@ -3476,7 +3483,7 @@ class Agent:
         if counted is not None and turn.estimate:
             limits = self._limits
             window = int(limits.context_tokens / self._ratio) - limits.answer_tokens
-            remembered = sum(_cost(message) for message in turn.messages[1 : turn.first])
+            remembered = sum(message_cost(message) for message in turn.messages[1 : turn.first])
             # Judged in the server's count, of which the request has its share of the estimate:
             # the estimate alone misses what the server reads denser (a long result, say).
             alone = counted * (turn.estimate - remembered) / turn.estimate
@@ -3535,7 +3542,7 @@ class Agent:
         return True
 
     def _cut_call(
-        self, turn: _Turn, hooks: Hooks, message: Mapping[str, Any], calls: list[dict[str, Any]]
+        self, turn: TurnState, hooks: Hooks, message: Mapping[str, Any], calls: list[dict[str, Any]]
     ) -> str | None:
         """Answer a message whose last call the length cap cut off; return the reply, or None.
 
@@ -3562,7 +3569,7 @@ class Agent:
         whole = calls[:-1]
         cut = {**calls[-1], "function": {"name": name, "arguments": "{}"}}
         turn.messages.append(
-            {"role": "assistant", "content": _text(message), "tool_calls": [*whole, cut]}
+            {"role": "assistant", "content": message_text(message), "tool_calls": [*whole, cut]}
         )
         results = self._run_calls(whole, hooks, turn, cut=True) if whole else []
         raw = obj(calls[-1].get("function")).get("arguments")
@@ -3605,7 +3612,7 @@ class Agent:
             "Do not send the start again."
         )
 
-    def _silent(self, turn: _Turn, results: list[Result], *, after: int = 0) -> bool:
+    def _silent(self, turn: TurnState, results: list[Result], *, after: int = 0) -> bool:
         """Return whether one message's calls end the request in silence (`stay_quiet`).
 
         Silence never hides a failure: beside a call that failed, a quiet call's result becomes
@@ -3655,7 +3662,7 @@ class Agent:
             f"{note} Make it shorter, at most about {whole} characters in all, and call it again."
         )
 
-    def _make_room(self, turn: _Turn, schemas: int) -> None:
+    def _make_room(self, turn: TurnState, schemas: int) -> None:
         """Clear the oldest tool results of this request until the next call fits the window.
 
         Each keeps its start, so the model still sees what it was. `schemas` is what the tool
@@ -3665,16 +3672,16 @@ class Agent:
         limit = int(self._limits.context_tokens / self._ratio)
         limit -= CONTEXT_MARGIN + self._limits.answer_tokens
         messages = turn.messages
-        used = schemas + sum(_cost(m) for m in messages)  # the messages hold the prompt
+        used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
         turn.estimate = used
         for message in messages[turn.first :]:
             if used <= limit:
                 turn.estimate = used
                 return
-            text = _text(message)
+            text = message_text(message)
             if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
                 continue
-            wrapped = _WRAPPED.fullmatch(text)
+            wrapped = WRAPPED.fullmatch(text)
             kept = (
                 f"{wrapped['head']}{wrapped['body'][:CLEARED_KEEP]}</data>"
                 if wrapped
@@ -3684,7 +3691,7 @@ class Agent:
             used -= tokens(text) - tokens(message["content"])
             self._audit.record("result_cleared", chars=len(text))
 
-    def _cut(self, stream: _ReplyStream | None) -> None:
+    def _cut(self, stream: ReplyStream | None) -> None:
         """Stop a stream whose words turned out not to be the reply, and audit what was heard."""
         if stream is None:
             return
@@ -3706,26 +3713,26 @@ class Agent:
         return answer or None
 
     @staticmethod
-    def _wordless(turn: _Turn) -> str | None:
+    def _wordless(turn: TurnState) -> str | None:
         """Return what to say for an answer without words, or None after asking for words once.
 
         After an action whose result was `ok` it is "Done."; otherwise the model is asked once to
-        answer in words, then the owner hears `_nothing_said` (an action that ran but did not
+        answer in words, then the owner hears `nothing_said` (an action that ran but did not
         finish is never "Done.").
         """
         if turn.last:
-            return _too_many_steps(turn)
+            return too_many_steps(turn)
         if turn.clean and not turn.uncertain:
             return "Done."
         if turn.wordless:
-            return _nothing_said(turn)
+            return nothing_said(turn)
         turn.wordless = True
         turn.messages.extend(
             ({"role": "assistant", "content": ""}, {"role": "user", "content": WORDS_REMINDER})
         )
         return None
 
-    def _final(self, turn: _Turn, reply: str, *, guard: bool = True) -> str | None:
+    def _final(self, turn: TurnState, reply: str, *, guard: bool = True) -> str | None:
         """Return the reply to speak, or None after asking the model to correct a false claim.
 
         A reply that says something was done when no tool succeeded is challenged once; if the
@@ -3747,9 +3754,9 @@ class Agent:
         # Jarvis's own word on what did not go through in that language instead (A-05).
         lines = STATUS_LINES.get(self._language())
         if turn.succeeded and not turn.uncertain:
-            return self._partial(turn, reply) if lines is None else _with_status(reply, turn, lines)
-        if not claims_action(_report_of(reply)):
-            return reply if lines is None else _with_status(reply, turn, lines)
+            return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
+        if not claims_action(report_of(reply)):
+            return reply if lines is None else with_status(reply, turn, lines)
         if turn.nudged:
             self._audit.record("claim_replaced", text=reply[:MAX_AUDIT_TEXT])
             if lines is not None:
@@ -3770,7 +3777,7 @@ class Agent:
         )
         return None
 
-    def _partial(self, turn: _Turn, reply: str) -> str | None:
+    def _partial(self, turn: TurnState, reply: str) -> str | None:
         """Return the reply after some action succeeded, or None after challenging it once.
 
         It is challenged when it says more deeds were done than the actions that succeeded, or
@@ -3780,7 +3787,7 @@ class Agent:
         deed in two clauses.
         """
         deeds = claimed_deeds(reply)
-        missed = _missed(turn)
+        missed = missed_actions(turn)
         if not deeds or (not missed and deeds <= turn.wins):
             return reply
         if turn.nudged:
@@ -3803,7 +3810,7 @@ class Agent:
         return None
 
     def _run_calls(
-        self, calls: list[dict[str, Any]], hooks: Hooks, turn: _Turn, *, cut: bool = False
+        self, calls: list[dict[str, Any]], hooks: Hooks, turn: TurnState, *, cut: bool = False
     ) -> list[Result]:
         """Run the calls of one assistant message and add their results to the conversation.
 
@@ -3814,7 +3821,7 @@ class Agent:
                 len(calls)
             )  # these calls were written before any of their results
         results: list[Result] = []
-        if any(_name(call) == SWITCH_MODEL for call in calls) and self._offers_switch():
+        if any(call_name(call) == SWITCH_MODEL for call in calls) and self._offers_switch():
             ran = self._run_switch(calls, hooks, turn, cut=cut)
             alone = len(calls) == 1 and not cut  # beside other calls, none of them was tried
             return [
@@ -3827,10 +3834,10 @@ class Agent:
                 self._record(call, self._play(result, hooks, turn), turn)
                 for call, result in zip(group, ran, strict=True)
             )
-        turn.stuck = any(result is _REPEATED for result in results)
+        turn.stuck = any(result is REPEATED for result in results)
         return results
 
-    def _play(self, result: Result, hooks: Hooks, turn: _Turn) -> Result:
+    def _play(self, result: Result, hooks: Hooks, turn: TurnState) -> Result:
         """Play the sound a result carries; a channel that cannot play it gets a failure instead."""
         if result.sound is None:
             return result
@@ -3847,7 +3854,7 @@ class Agent:
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
-    def _note_tried(turn: _Turn, *, ran: bool) -> None:
+    def _note_tried(turn: TurnState, *, ran: bool) -> None:
         """Note that a call that could change something was tried, in the turn and the request.
 
         When it `ran`, what a look-up read may have changed, so it may be made again: reading,
@@ -3861,7 +3868,7 @@ class Agent:
         if turn.request is not None:
             turn.request.note_action()
 
-    def _with_look(self, result: Result, turn: _Turn) -> str:
+    def _with_look(self, result: Result, turn: TurnState) -> str:
         """Return a result's text, saying whether the model sees the screenshot it brought.
 
         A model that can see pictures gets it in the next message (`_show_looks`).
@@ -3873,7 +3880,7 @@ class Agent:
         return f"{result.text} {SEEN_NEXT if self._pictures else CANT_SEE}"
 
     def _record(
-        self, call: dict[str, Any], result: Result, turn: _Turn, *, tried: bool = True
+        self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
     ) -> Result:
         """Note what one call did in the request, add its result to the conversation, return it.
 
@@ -3894,9 +3901,9 @@ class Agent:
             result = self._think_harder(turn, result) if name == THINK_HARDER else result
             result = self._load_groups(turn, result, call) if name == USE_TOOLS else result
         else:
-            turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {_outcome(result)}")
+            turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {call_outcome(result)}")
         if op is not None and not op.side_effect and result.ok and name not in _NOT_LOOK_UPS:
-            asked = _asked(obj(call.get("function")))
+            asked = asked_args(obj(call.get("function")))
             turn.lookups += result.origin is Origin.WEB  # a search or a page: off the PC
             if asked:
                 turn.looked.append(f"{name} {asked}")
@@ -3906,12 +3913,12 @@ class Agent:
             turn.uncertain = turn.uncertain or result.uncertain
             # A call refused as a repeat ran nothing: what the first one did stands. A failure
             # stands for the rest of the request (decided 2026-12-01): the exact call cannot run
-            # again (`_REPEATED`), and one with other arguments that worked does not show that
+            # again (`REPEATED`), and one with other arguments that worked does not show that
             # what failed got done, so a wordless answer is not called "Done." over it.
             turn.spoiled = turn.spoiled or (
-                op is not None and not result.ok and result is not _REPEATED
+                op is not None and not result.ok and result is not REPEATED
             )
-            _tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
+            tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         text = self._with_look(result, turn)
         cut = self._part_note(name, used=result.ok) if call is turn.part else ""
@@ -3924,13 +3931,13 @@ class Agent:
             # A process listing is remembered as such only when nothing else outside came in,
             # and text from the PC itself only when nothing came in from off it.
             if turn.outside in {"", Origin.PROCESS.value} or (
-                turn.outside in _ON_THE_PC and result.origin not in ON_THE_PC
+                turn.outside in ON_THE_PC_VALUES and result.origin not in ON_THE_PC
             ):
                 turn.outside = result.origin.value
             if turn.request is not None:
                 turn.request.saw(result.origin.value)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            body = _wrapped(result.origin.value, text, cap)
+            body = wrapped_data(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
         if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
             given = op.answer_of(body) if op is not None and op.answer_of is not None else body
@@ -3939,7 +3946,7 @@ class Agent:
             {
                 "role": "tool",
                 "tool_call_id": str(call.get("id", "")),
-                "content": _handed(result, body),
+                "content": handed_body(result, body),
             }
         )
         if self._transcript is not None:
@@ -3971,7 +3978,9 @@ class Agent:
             together = joins
         return groups
 
-    def _run_group(self, group: list[dict[str, Any]], hooks: Hooks, turn: _Turn) -> list[Result]:
+    def _run_group(
+        self, group: list[dict[str, Any]], hooks: Hooks, turn: TurnState
+    ) -> list[Result]:
         """Run one group of calls and return their results in the order of the calls.
 
         Every call of the group is decided (and asked about, where the policy says so) before any
@@ -3981,7 +3990,7 @@ class Agent:
         if len(group) == 1:
             return [self._guarded(group[0], hooks, turn)]
         admitted = [self._admitted(call, hooks, turn) for call in group]
-        ready = {n: item for n, item in enumerate(admitted) if isinstance(item, _Ready)}
+        ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
         if ready and hooks.cancelled():  # stopped while a later call of the group was asked about
             stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
@@ -4014,7 +4023,7 @@ class Agent:
             for n, item in enumerate(admitted)
         ]
 
-    def _think_harder(self, turn: _Turn, result: Result) -> Result:
+    def _think_harder(self, turn: TurnState, result: Result) -> Result:
         """Raise how hard the model thinks for the rest of the request; never lower it.
 
         `result` is what the `think_harder` call returned. Only the efforts the limits offer are
@@ -4022,7 +4031,7 @@ class Agent:
         is reported as it is. The next request starts again at the configured effort.
         """
         now = turn.thinking
-        if result is _REPEATED:
+        if result is REPEATED:
             if now is None:
                 return Result("Thinking was not raised; go on with the request.", ok=False)
             return Result(f"Already thinking at {now.effort} effort; go on with the request.")
@@ -4035,7 +4044,7 @@ class Agent:
                 f"Not run: effort must be one of {offered}. Call it again with one of them.",
                 ok=False,
             )
-        if now is not None and _THINKING.index(now.effort) >= _THINKING.index(wanted.effort):
+        if now is not None and THINKING.index(now.effort) >= THINKING.index(wanted.effort):
             return Result(f"Already thinking at {now.effort} effort; go on with the request.")
         turn.thinking = wanted
         self._audit.record("thinking_raised", effort=wanted.effort, tokens=wanted.tokens)
@@ -4044,7 +4053,7 @@ class Agent:
             "out again, then call the tools it needs or answer."
         )
 
-    def _look_hard(self, turn: _Turn) -> None:
+    def _look_hard(self, turn: TurnState) -> None:
         """Think at the highest effort the limits offer for the rest of a request with a picture.
 
         Small text in a screenshot was misread with confidence until the model thought harder, so
@@ -4055,21 +4064,21 @@ class Agent:
             return
         top = self._limits.raised[-1]
         now = turn.thinking
-        if now is not None and _THINKING.index(now.effort) >= _THINKING.index(top.effort):
+        if now is not None and THINKING.index(now.effort) >= THINKING.index(top.effort):
             return
         turn.thinking = top
         self._audit.record(
             "thinking_raised", effort=top.effort, tokens=top.tokens, reason="picture"
         )
 
-    def _load_groups(self, turn: _Turn, result: Result, call: dict[str, Any]) -> Result:
+    def _load_groups(self, turn: TurnState, result: Result, call: dict[str, Any]) -> Result:
         """Offer the tool groups a `use_tools` call asked for from the next model call on.
 
         `result` is what the call returned: a refused or rejected call is reported as it is. A
         group this registry has no tools in is said not to exist; one already offered is said so.
         The model is told the names of the tools it got, as it has not seen their definitions.
         """
-        if result is _REPEATED:
+        if result is REPEATED:
             # The same call again: told so only when what it asks for is offered; one the owner
             # declined stays a repeat, which is how every repeated call is treated.
             asked = self._asked_groups(call)
@@ -4108,7 +4117,7 @@ class Agent:
             return []
         return [g for g in cast("list[object]", groups) if isinstance(g, str)]
 
-    def _unoffered(self, op: Operation, turn: _Turn) -> bool:
+    def _unoffered(self, op: Operation, turn: TurnState) -> bool:
         """Whether `op` is a tool the model was not offered in its last call.
 
         One whose `offered` says no now (`chat_hand_off` without a chat window) is never offered.
@@ -4118,14 +4127,14 @@ class Agent:
         """
         return (op.offered is not None and not op.offered()) or self._routed_away(op, turn)
 
-    def _routed_away(self, op: Operation, turn: _Turn) -> bool:
+    def _routed_away(self, op: Operation, turn: TurnState) -> bool:
         """Whether routing kept `op`'s group from the model's last call (see `_unoffered`)."""
         if not self._routed or turn.plain:
             return False
         group = group_name(op.name)
         return group != CORE_NAME and group not in turn.offered
 
-    def _not_offered(self, op: Operation, turn: _Turn) -> Result | None:
+    def _not_offered(self, op: Operation, turn: TurnState) -> Result | None:
         """Return what to tell the model for a call to a tool it was not offered, else None.
 
         Such a call is not run, and the model is told how to get the tool.
@@ -4147,7 +4156,7 @@ class Agent:
         self,
         calls: list[dict[str, Any]],
         hooks: Hooks,
-        turn: _Turn,
+        turn: TurnState,
         *,
         cut: bool = False,
     ) -> list[Result]:
@@ -4177,7 +4186,7 @@ class Agent:
             return [result]
         if hooks.cancelled():
             return [Result("Stopped: Jarvis is shutting down.", ok=False)]
-        refused = self._modes.switch(result.mode, lambda line: _tell(hooks, line))
+        refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
             return [
                 Result(
@@ -4193,7 +4202,7 @@ class Agent:
     def _offers_switch(self) -> bool:
         return self._registry.get(SWITCH_MODEL) is not None
 
-    def _no_switch(self, call: dict[str, Any], turn: _Turn) -> Result | None:
+    def _no_switch(self, call: dict[str, Any], turn: TurnState) -> Result | None:
         """Return why a `switch_model` call is not even decided, or None when it may be."""
         try:
             to = str(obj(self._arguments(obj(call.get("function")))).get("mode", ""))
@@ -4221,7 +4230,7 @@ class Agent:
             )
         return None
 
-    def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: _Turn) -> Result:
+    def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: TurnState) -> Result:
         """Run one call unless the request is over its limits or Jarvis is stopping."""
         item = self._admitted(call, hooks, turn)
         if isinstance(item, Result):
@@ -4235,7 +4244,9 @@ class Agent:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
         return self._finished(item, outcome)
 
-    def _admitted(self, call: dict[str, Any], hooks: Hooks, turn: _Turn) -> Result | _Ready:
+    def _admitted(
+        self, call: dict[str, Any], hooks: Hooks, turn: TurnState
+    ) -> Result | ApprovedCall:
         """Decide one call, unless the request is over its limits or Jarvis is stopping.
 
         Returns what to report for a call that may not run, or the call ready to run. The reply
@@ -4272,7 +4283,7 @@ class Agent:
         count = args.get("repeat", 1)
         return isinstance(count, int) and count > 1
 
-    def _note_tasks(self, turn: _Turn, name: str, call: dict[str, Any], result: Result) -> None:
+    def _note_tasks(self, turn: TurnState, name: str, call: dict[str, Any], result: Result) -> None:
         """Note what a call means for the open tasks (`_carry_on`)."""
         if name != NO_ACTION:
             turn.carrying_on = False  # work was done: an answer alone may be sent back again
@@ -4346,7 +4357,7 @@ class Agent:
             self._audit.record("tool_clamped", op=name, args=moved)
         return op, args
 
-    def _decided(self, call: dict[str, Any], turn: _Turn) -> Result | _Ready:
+    def _decided(self, call: dict[str, Any], turn: TurnState) -> Result | ApprovedCall:
         """Decide one call as the policy says; nothing asks the owner (ADR 0041).
 
         Returns what to report for a call that may not run (switched off, heard in PC audio
@@ -4378,21 +4389,21 @@ class Agent:
         self._audit.record(
             "tool_call",
             op=op.name,
-            args=_audited(op, args),
+            args=audit_args(op, args),
             action=digest,
             verdict=decision.verdict.value,
             reason=decision.reason,
             **({"serious": serious} if serious else {}),
         )
-        return stopped or self._over_limit(op, digest) or _Ready(op, args, digest)
+        return stopped or self._over_limit(op, digest) or ApprovedCall(op, args, digest)
 
     @staticmethod
-    def _ungranted(turn: _Turn) -> bool:
+    def _ungranted(turn: TurnState) -> bool:
         """Whether the request was heard in PC audio, and the owner has not granted PC audio."""
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
     def _screened(
-        self, call: dict[str, Any], turn: _Turn
+        self, call: dict[str, Any], turn: TurnState
     ) -> Result | tuple[Operation, dict[str, Any], str, str]:
         """Parse one call and refuse it before the policy when it may not be weighed at all.
 
@@ -4411,8 +4422,8 @@ class Agent:
         # may be made again once another action ran since, as what it acts on may have changed.
         again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
         if asked_for in turn.seen and op.name != NO_ACTION and not again:
-            self._audit.record("tool_repeated", op=op.name, args=_audited(op, args))
-            return _REPEATED
+            self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
+            return REPEATED
         turn.seen.add(asked_for)
         if not op.side_effect:
             turn.reads.add(asked_for)
@@ -4426,7 +4437,7 @@ class Agent:
             return refused
         return op, args, asked_for, serious
 
-    def _serious_refused(self, op: Operation, turn: _Turn) -> Result | None:
+    def _serious_refused(self, op: Operation, turn: TurnState) -> Result | None:
         """Refuse a serious call that may not be the owner's own; None when it may be weighed."""
         if turn.foreign:
             self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
@@ -4442,7 +4453,7 @@ class Agent:
             return _SERIOUS_SCHEDULED
         return None
 
-    def _finished(self, item: _Ready, outcome: Result | _Failed) -> Result:
+    def _finished(self, item: ApprovedCall, outcome: Result | _Failed) -> Result:
         """Audit what a call that ran returned, and give the result to report for it."""
         if isinstance(outcome, _Failed):
             return outcome.result
@@ -4526,7 +4537,7 @@ class Agent:
         except UncertainOutcomeError as exc:
             self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
             log.warning("%s may or may not have gone through: %s", op.name, exc)
-            return _Failed(Result(_uncertain(op, args), ok=False, uncertain=True))
+            return _Failed(Result(uncertain_note(op, args), ok=False, uncertain=True))
         except OperationStoppedError as exc:
             self._audit.record(
                 "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]
