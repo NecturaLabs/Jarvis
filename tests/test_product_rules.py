@@ -55,9 +55,12 @@ SUBPROCESS_FILES = {
     "audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and `playerctl` "
     "with the fixed arguments of `pc_volume` and `pc_media`",
     "audio/mic.py": "pw-record, for the microphone and for each app stream `AppAudio` records",
-    "audio/speaker.py": "pw-play, `voxtype transcribe`, `voxtype status` and "
-    "`voxtype info models` (the commands AGENTS.md lists, `status` also with `--follow "
-    "--extended`)",
+    "audio/speaker.py": "pw-play, a voice's converter with a byte stream each way "
+    "(`start_audio_worker`), and the audio program `run_audio_program` is given, in a process "
+    "group of its own that is killed with it",
+    "audio/stt.py": "`voxtype transcribe`, `voxtype status` and `voxtype info models` (the "
+    "commands AGENTS.md lists, `status` also with `--follow --extended`), and `omarchy-shell "
+    "lock isLocked` for the lock screen's state",
     "audio/wake.py": "the Azure keyword helper, only inside `unshare --net` (ADR 0010)",
     "chat/project.py": "only the commands of PROJECT_COMMANDS, for coding mode's project line "
     "in the chat",
@@ -509,7 +512,7 @@ def test_an_address_in_a_docstring_is_not_a_backend() -> None:
     ],
 )
 def test_a_path_into_the_owners_voxtype_config_is_flagged(source: str) -> None:
-    findings = scan_voxtype_config("audio/speaker.py", source)
+    findings = scan_voxtype_config("audio/stt.py", source)
     assert findings
     assert {f.line for f in findings} == {1}
     assert "~/.config/voxtype" in str(findings[0])
@@ -517,13 +520,13 @@ def test_a_path_into_the_owners_voxtype_config_is_flagged(source: str) -> None:
 
 def test_a_voxtype_path_is_reported_on_its_own_line() -> None:
     source = 'a = 1\nP = Path.home() / ".config" / "voxtype" / "config.toml"\nQ = base / "voxtype"'
-    assert [f.line for f in scan_voxtype_config("audio/speaker.py", source)] == [2, 3]
+    assert [f.line for f in scan_voxtype_config("audio/stt.py", source)] == [2, 3]
 
 
 def test_a_voxtype_data_path_is_allowed_only_where_listed() -> None:
     source = 'P = xdg_data_home() / "voxtype" / "models"'
     assert scan_voxtype_config("cli/common.py", source) == []
-    assert scan_voxtype_config("audio/speaker.py", source)
+    assert scan_voxtype_config("audio/stt.py", source)
 
 
 @pytest.mark.parametrize(
@@ -541,7 +544,7 @@ def test_a_voxtype_data_path_is_allowed_only_where_listed() -> None:
     ],
 )
 def test_jarvis_own_voxtype_files_pass(source: str) -> None:
-    assert scan_voxtype_config("audio/speaker.py", source) == []
+    assert scan_voxtype_config("audio/stt.py", source) == []
 
 
 @pytest.mark.parametrize(

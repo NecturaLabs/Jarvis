@@ -12,9 +12,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `audio/speaker.py`
 
-**Owns.** Whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`), `voxtype transcribe`, whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+**Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
 
-**Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
+**Must not.** Capture audio, or score the wake word itself: a check it is given does (`own_wake`). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
 ### `audio/base.py`
 
@@ -57,6 +57,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model on a thread of its own from the wake word on.
 
 **Must not.** Write to a file, or read one over `MAX_WARM_BYTES`.
+
+### `audio/stt.py`
+
+**Owns.** `transcribe`: `voxtype transcribe` with Jarvis's own settings file (`voxtype_settings`) on a WAV `write_wav` made; whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread); the models Voxtype has (`installed_models`); whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`).
+
+**Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 
 ### `azure_wake_helper.py`
 

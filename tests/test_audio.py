@@ -62,7 +62,7 @@ from jarvis.audio import (
 from jarvis.audio import apps as audio_apps
 from jarvis.audio import graph as audio_graph
 from jarvis.audio import mic as audio_mic
-from jarvis.audio import speaker as audio_speaker
+from jarvis.audio import stt as audio_stt
 from jarvis.audio import vad as audio_vad
 from jarvis.audio import warm as audio_warm
 
@@ -1314,8 +1314,8 @@ def test_a_status_that_cannot_be_parsed_does_not_leave_the_command_running(
         msg = "parse failed"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(audio_speaker, "parse_voxtype_status", broken)
-    monkeypatch.setattr(audio_speaker, "VOXTYPE_STOP_S", 0.5)
+    monkeypatch.setattr(audio_stt, "parse_voxtype_status", broken)
+    monkeypatch.setattr(audio_stt, "VOXTYPE_STOP_S", 0.5)
     failures: list[BaseException | None] = []
 
     def record(args: threading.ExceptHookArgs) -> None:
