@@ -14,6 +14,7 @@ import pytest
 from test_sing_score import rows
 
 from jarvis import agent as agent_module
+from jarvis import numbersource
 from jarvis.agent import (
     CALL_IDLE_S,
     CALL_TOO_LONG,
@@ -74,6 +75,7 @@ from jarvis.model import (
     date_line,
 )
 from jarvis.operations import (
+    MAX_ONCE,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
@@ -102,6 +104,7 @@ from jarvis.transcript import Transcript
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
+    from fractions import Fraction
     from pathlib import Path
     from typing import Self
 
@@ -3311,6 +3314,30 @@ def test_a_call_refused_the_same_way_twice_is_a_repeat_after() -> None:
     assert len(tries) == 2
     assert "tool_repeated" in _events(audit)
     assert reply == "I can't close that from what Discord heard."
+
+
+def test_a_call_refused_twice_in_one_message_is_a_repeat_in_the_next() -> None:
+    # Review of #89: two writes whose paths differ by a space refuse as one call. The retry that
+    # `calculate`'s nudge gets (`OperationNudgeError`) is not the shared guard's to give.
+    tries: list[int] = []
+
+    def never(_args: dict[str, Any]) -> dict[str, Any]:
+        tries.append(1)
+        raise OperationError("The file is not there.")
+
+    model = ScriptedModel(
+        [
+            _together(("close", {"q": "x"}), ("close", {"q": " x"})),
+            _call("close", {"q": "x"}, "c3"),
+            _say("Not done."),
+        ]
+    )
+    agent, audit = _agent(model, [Counter().op("close", prepare=never)])
+
+    agent.handle("close it", NO_CONFIRM)
+
+    assert len(tries) == 2
+    assert "tool_repeated" in _events(audit)
 
 
 def test_a_call_that_ran_is_still_refused_as_a_repeat() -> None:
@@ -7701,8 +7728,8 @@ def test_a_result_read_in_the_same_message_as_the_call_is_no_source() -> None:
     model = ScriptedModel(
         [
             _together(("read", {}), ("calculate", {"expression": "45678 * 2"})),
-            _sum("45678 * 2", "c3"),
-            _say("That is 91,356."),
+            _sum("45678 * 3", "c3"),  # not a retry: it runs only because the result was read
+            _say("That is 137,034."),
         ]
     )
     read = Counter().op("read", text="Balance: 45,678 dollars", side_effect=False)
@@ -7712,7 +7739,7 @@ def test_a_result_read_in_the_same_message_as_the_call_is_no_source() -> None:
 
     messages = model.seen[1]
     assert _was_refused(next(m for m in messages if m.get("tool_call_id") == "c1"))
-    assert model.seen[2][-1]["content"] == "45678 * 2 = 91,356"  # read by then: the next message
+    assert model.seen[2][-1]["content"] == "45678 * 3 = 137,034"  # read by then: the next message
 
 
 def test_a_number_the_cut_of_a_result_left_out_is_no_source() -> None:
@@ -7834,6 +7861,46 @@ def test_the_error_of_a_retried_sum_does_not_vouch_for_its_numbers_in_a_later_re
 
     assert model.seen[2][-1]["content"].startswith("Failed:")
     assert _was_refused(model.seen[4][-1])
+
+
+def test_a_refused_sum_is_made_again_after_many_others_were_refused() -> None:
+    # Review: past 64 refusals the first was forgotten, refused again and then held as a repeat.
+    expressions = [f"12345 + {n}" for n in range(MAX_ONCE)]
+    model = ScriptedModel(
+        [
+            *(_sum(expression, f"c{n}") for n, expression in enumerate(expressions)),
+            _sum("12345 + 999", "c998"),
+            _sum(expressions[0], "c999"),
+            _say("Here it is."),
+        ]
+    )
+    agent, _ = _agent(
+        model, _sums(), limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10)
+    )
+
+    agent.handle("what is the time", NO_CONFIRM)
+
+    assert model.seen[-1][-1]["content"] == f"{expressions[0]} = 12,345"
+    assert model.seen[-1][-3]["content"] == "12345 + 999 = 13,344"  # the cap lets it run
+
+
+def test_the_owners_words_are_read_for_numbers_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review: the request and the agent both gave the same text, so it was scanned twice.
+    scanned: list[str] = []
+    real = numbersource.numbers_in
+
+    def counting(text: str) -> Iterator[Fraction]:
+        scanned.append(text)
+        return real(text)
+
+    monkeypatch.setattr(numbersource, "numbers_in", counting)
+    model = ScriptedModel([_sum("12345 * 6789"), _say("That is 83,810,205.")])
+    agent, _ = _agent(model, _sums())
+
+    agent.handle("what is 12345 times 6789", NO_CONFIRM)
+
+    assert scanned.count("what is 12345 times 6789") == 1
+    assert model.seen[1][-1]["content"] == "12345 * 6789 = 83,810,205"
 
 
 def test_a_scheduled_request_has_no_owner_words_to_vouch_for_numbers() -> None:

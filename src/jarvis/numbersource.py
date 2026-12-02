@@ -8,7 +8,8 @@ the text meant it. Only a number with `MIN_DIGITS` significant digits or more ne
 100, 1000, 250 and 0.5 are the owner's arithmetic, 365 and 12345 are facts.
 
 This is a nudge against a model that invents a sum, not a boundary: the check is cheap, errs
-toward letting a sum run, and every cap in it can only cost one more refusal, never open the gate.
+toward letting a sum run, and every cap in it can only cost one more refusal; only the request's
+memory of refusals (`Request.refuse_once`) lets a new sum through when it is full.
 """
 
 import re
@@ -27,10 +28,16 @@ MAX_BITS = 4000  # a value past it is not looked at: about 1,200 digits
 MAX_TOKEN = 64  # a run of digits and separators longer than this is read one number at a time
 MAX_EXPONENT = 60  # an exponent past it gives a number far too long to keep
 
-# A number as people write it: digits in groups (comma, point, space, apostrophe), an exponent.
-_EXPONENT = r"[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+"
+# A number as people write it: digits in groups (comma, point, space, apostrophe), an exponent, a
+# decimal below one (0.125, .125: the digits after the point are a fraction, not a number of their
+# own) and the forms the calculator reads too (0xFF).
+_BASED = r"0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+"
+_EXPONENT = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[eE][+-]?[0-9]+"
+_FRACTION = r"(?<![0-9])(?:0+[.,]|\.)[0-9]+"
 _GROUPED = r"[0-9]+(?:[.,' \u00a0\u202f][0-9]+)*"
-_TOKEN = re.compile(rf"(?P<exponent>{_EXPONENT})|(?P<grouped>{_GROUPED})")
+_TOKEN = re.compile(
+    rf"(?P<based>{_BASED})|(?P<exponent>{_EXPONENT})|(?P<fraction>{_FRACTION})|(?P<grouped>{_GROUPED})"
+)
 _RUN = re.compile(r"[0-9]+")
 _SEPARATORS = re.compile(r"[^0-9]")
 _THOUSANDS = frozenset(".,' \u00a0\u202f")
@@ -44,7 +51,7 @@ def _digits(text: str) -> int:
 
 def _runs(token: str) -> Iterator[Fraction]:
     for run in _RUN.findall(token):
-        if _digits(run) >= MIN_DIGITS:
+        if _digits(run) >= MIN_DIGITS and len(run.lstrip("0")) <= MAX_DIGITS:  # int() has a limit
             yield Fraction(int(run))
 
 
@@ -79,15 +86,20 @@ def numbers_in(text: str) -> Iterator[Fraction]:
     Lazily, so a reader can stop at its cap.
     """
     for found in _TOKEN.finditer(text):
-        if found["exponent"]:
-            mantissa, _, power = found["exponent"].lower().partition("e")
+        token = found[0]
+        if found["grouped"]:
+            candidates = _readings(token)
+        elif len(token) > MAX_TOKEN:  # too long to matter, and past what int() reads
+            continue
+        elif found["based"]:
+            candidates = iter((Fraction(int(token, 0)),))
+        elif found["fraction"]:
+            candidates = iter((Fraction(f"0.{_RUN.findall(token)[-1]}"),))
+        else:
+            mantissa, _, power = token.lower().partition("e")
             if abs(int(power)) > MAX_EXPONENT:
                 continue
-            candidates: Iterator[Fraction] = iter(
-                (Fraction(mantissa) * Fraction(10) ** int(power),)
-            )
-        else:
-            candidates = _readings(found["grouped"])
+            candidates = iter((Fraction(mantissa) * Fraction(10) ** int(power),))
         yield from (value for value in candidates if keeps(value))
 
 

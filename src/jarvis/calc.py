@@ -20,7 +20,7 @@ from jarvis import wording
 from jarvis.config import FormatConfig
 from jarvis.operations import (
     Operation,
-    OperationRefusedError,
+    OperationNudgeError,
     Result,
     current_request,
 )
@@ -551,7 +551,7 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
         Only a nudge, so a sum that cannot be read is left to fail on its own, as it would.
 
         Raises:
-            OperationRefusedError: a number with 3 or more significant digits is in no source,
+            OperationNudgeError: a number with 3 or more significant digits is in no source,
                 and this sum was not refused in an earlier message of the model.
         """
         request = current_request()
@@ -561,8 +561,12 @@ def operations(config: FormatConfig | None = None) -> list[Operation]:
             tree = _parse(str(args["expression"]).strip())
         except CalcError, RecursionError, ValueError:
             return args
-        if request.unsourced(operands(tree)) and request.refuse_once(f"calculate:{ast.dump(tree)}"):
-            raise OperationRefusedError(UNSOURCED)
+        try:
+            key = ast.dump(tree)
+        except ValueError:  # a number too long for Python to write out: its text will do
+            key = str(args["expression"]).strip()
+        if request.unsourced(operands(tree)) and request.refuse_once(f"calculate:{key}"):
+            raise OperationNudgeError(UNSOURCED)
         return args
 
     return [

@@ -12,6 +12,7 @@ from jarvis.config import FormatConfig
 from jarvis.operations import (
     MAX_ONCE,
     ArgumentError,
+    OperationNudgeError,
     OperationRefusedError,
     request_scope,
     validate_args,
@@ -451,7 +452,12 @@ def test_an_invented_sum_is_refused_once_and_then_runs_in_a_later_message() -> N
 
 
 def test_the_refusal_says_numbers_in_a_picture_work_on_a_second_call_too() -> None:
-    assert "picture" in calc.UNSOURCED
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        with pytest.raises(OperationRefusedError) as refused:
+            _prepare("12345 * 6789")
+
+    assert "picture" in str(refused.value)
 
 
 def test_two_spellings_of_one_sum_in_one_message_are_both_refused() -> None:
@@ -571,12 +577,17 @@ def test_a_sum_that_does_not_parse_is_left_to_fail_on_its_own() -> None:
         assert _prepare("12345 +* 2") == {"expression": "12345 +* 2"}
 
 
-def test_a_sum_is_refused_again_at_the_sixty_fifth_expression() -> None:
-    # Review: past 64 refusals the memory was full and every new sum ran on its first call.
+def test_a_full_refusal_memory_lets_a_new_sum_run_and_keeps_every_retry_open() -> None:
+    # Review: past 64 refusals the oldest was dropped, so its retry was refused a second time.
+    # The memory now never forgets: a new sum past the cap runs rather than evict one.
     with request_scope(foreign=False, words="what time is it") as request:
-        for n in range(MAX_ONCE + 1):
+        for n in range(MAX_ONCE):
             request.next_message()
             _refused(f"12345 + {n}")
+
+        request.next_message()
+        assert _prepare("12345 + 999") == {"expression": "12345 + 999"}  # a new sum: it runs
+        assert _prepare("12345 + 0") == {"expression": "12345 + 0"}  # the first one's retry too
 
 
 def test_an_operand_too_long_to_keep_is_unsourced_even_said_by_the_owner() -> None:
@@ -599,6 +610,53 @@ def test_numbers_spoken_as_words_work_on_the_second_call() -> None:
         request.next_message()
 
         assert _prepare("12345 * 6") == {"expression": "12345 * 6"}
+
+
+@pytest.mark.parametrize("said", ["0.125", ".125", "0,125"])
+def test_a_decimal_below_one_is_given_as_the_decimal_and_not_as_a_whole_number(said: str) -> None:
+    # Review: 0.125 credited 125 as well, and .125 gave 125 and nothing else.
+    with request_scope(foreign=False, words=f"double {said}") as request:
+        request.next_message()
+
+        assert _prepare("0.125 * 2") == {"expression": "0.125 * 2"}
+        assert _prepare(".125 * 2") == {"expression": ".125 * 2"}
+        _refused("125 * 2")
+
+
+def test_a_literal_the_owner_wrote_in_a_form_the_calculator_reads_is_given() -> None:
+    with request_scope(foreign=False, words="what is 0xFF plus one") as request:
+        request.next_message()
+
+        assert _prepare("0xFF + 1") == {"expression": "0xFF + 1"}
+        assert _prepare("255 + 1") == {"expression": "255 + 1"}
+
+
+def test_a_paste_of_thousands_of_digits_does_not_break_a_sum_on_another_number() -> None:
+    # Review: int() of a 4,500-digit run raised, so the sum ended in an internal error.
+    with request_scope(foreign=False, words="9" * 4500 + " and also 365") as request:
+        request.next_message()
+
+        assert _prepare("365 * 24") == {"expression": "365 * 24"}
+        _refused("366 * 24")
+
+
+def test_a_short_literal_of_thousands_of_digits_is_refused_once_by_its_text() -> None:
+    # Review: ast.dump of 1.23e-5000 raised, so it got neither its refusal nor its retry.
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        _refused("1.23e-5000 * 2")
+        request.next_message()
+
+        assert _prepare("1.23e-5000 * 2") == {"expression": "1.23e-5000 * 2"}
+
+
+def test_a_refused_sum_is_a_nudge_the_agent_does_not_count_as_a_failed_target() -> None:
+    (op,) = operations()
+    assert op.prepare is not None
+    with request_scope(foreign=False, words="what time is it") as request:
+        request.next_message()
+        with pytest.raises(OperationNudgeError):
+            op.prepare({"expression": "12345 * 6789"})
 
 
 def test_outside_a_request_nothing_is_checked() -> None:

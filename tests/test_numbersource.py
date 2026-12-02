@@ -77,6 +77,40 @@ def test_each_run_of_digits_is_a_number_too_so_an_address_or_version_gives_its_p
     assert {Fraction(345), Fraction(192), Fraction(168), Fraction(201)} <= found
 
 
+@pytest.mark.parametrize("written", ["0.125", ".125", "0,125", "00.125", "it is .125 kg", "(.125)"])
+def test_a_decimal_below_one_is_the_decimal_only_never_a_separate_integer(written: str) -> None:
+    # Review: 0.125 credited a separate 125, so "125 * 2" ran; .125 was read as 125 only.
+    assert _read(written) == {Fraction(1, 8)}
+
+
+def test_a_decimal_below_one_does_not_swallow_the_number_after_it() -> None:
+    assert _read("0.125 365") == {Fraction(1, 8), Fraction(365)}
+
+
+@pytest.mark.parametrize(
+    ("written", "value"), [("0xFF", 255), ("0XfF", 255), ("0b11111111", 255), ("0o377", 255)]
+)
+def test_a_literal_in_a_form_the_calculator_accepts_is_read_as_its_value(
+    written: str, value: int
+) -> None:
+    assert _read(f"use {written} here") == {Fraction(value)}
+
+
+def test_a_leading_point_in_an_exponent_is_part_of_the_number() -> None:
+    assert _read(".12345e3") == {Fraction(12345, 100)}
+
+
+def test_a_run_of_digits_past_python_s_limit_is_skipped_and_the_rest_read() -> None:
+    # Review: int() of a 4,500-digit paste raised, so an unrelated paste broke every sum.
+    paste = "7" * 4500
+    assert _read(f"{paste} then 365") == {Fraction(365)}
+    assert _read(f"{paste}.5 and 365") == {Fraction(365)}
+    assert _read(f"0.{paste}") == set()
+    assert _read(f"{paste}e5 and 365") == {Fraction(365)}
+    assert _read(f"0x{'F' * 4500} and 365") == {Fraction(365)}
+    assert _read(f"1e{paste} and 365") == {Fraction(365)}
+
+
 def test_numbers_with_fewer_than_three_significant_digits_are_not_kept() -> None:
     assert _read("7, 42, 100, 2500, 0.5, 1000") == set()
 
@@ -181,14 +215,18 @@ def test_a_request_refuses_a_key_once_and_lets_it_run_in_a_later_message() -> No
         assert not request.refuse_once("a")
 
 
-def test_a_request_holds_a_bounded_number_of_refusals_and_drops_the_oldest() -> None:
+def test_a_request_holds_a_bounded_number_of_refusals_and_forgets_none() -> None:
+    # Deliberate change (owner's decision, #89 round 3): a full memory lets a new key run rather
+    # than evict, so a refused key can always be retried.
     with request_scope(foreign=False) as request:
-        for number in range(MAX_ONCE + 1):
+        for number in range(MAX_ONCE):
             request.next_message()
             assert request.refuse_once(f"key {number}")
 
+        request.next_message()
+        assert not request.refuse_once("key new")  # full: it runs
         assert len(request.refused) == MAX_ONCE
-        assert request.refuse_once("key 0")  # forgotten: refused once more, never once less
+        assert not request.refuse_once("key 0")  # remembered: the retry runs
 
 
 def test_the_owners_words_and_what_they_typed_while_it_ran_are_read_when_asked() -> None:

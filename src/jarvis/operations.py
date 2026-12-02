@@ -100,6 +100,13 @@ class OperationRefusedError(OperationError):
     """
 
 
+class OperationNudgeError(OperationRefusedError):
+    """A refusal that is only a nudge: the same call may be made again once the model has read it.
+
+    The agent does not hold the refused call against it as a repeat.
+    """
+
+
 UNASKED_ARG = "unasked"  # the argument that hands an operation its own `unasked` reason back
 
 REMEMBERED = "memory"  # the origin of outside text a request remembers from earlier turns
@@ -155,7 +162,7 @@ class Request:
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
     # What an operation refused once in this request, with the model's message it was refused in:
-    # at most `MAX_ONCE` keys, the oldest dropped for a new one (`refuse_once`).
+    # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
@@ -232,16 +239,16 @@ class Request:
         """Return whether to refuse `key` now, and remember it: once per request, then it may run.
 
         A call made again in a later message of the model than the refusal runs, as the model has
-        read the refusal; one in the same message was written before it. When the request holds
-        `MAX_ONCE` refusals the oldest is dropped, so the worst case is one refusal too many.
+        read the refusal; one in the same message was written before it. A request holds at most
+        `MAX_ONCE` refusals and forgets none: past them a new key is not refused, so a retry can
+        always run, and a nudge is missed only after that many.
         """
         said = self.refused.get(key)
-        if said is not None and said != self.message:
+        if said is not None:
+            return said == self.message
+        if len(self.refused) >= MAX_ONCE:
             return False
-        if said is None:
-            if len(self.refused) >= MAX_ONCE:
-                del self.refused[next(iter(self.refused))]
-            self.refused[key] = self.message
+        self.refused[key] = self.message
         return True
 
     def saw(self, origin: str) -> None:

@@ -60,6 +60,7 @@ from jarvis.operations import (
     UNASKED_ARG,
     ArgumentError,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     OperationStoppedError,
     Result,
@@ -1686,8 +1687,7 @@ class _Turn:
     # Each action call by its hash: how many actions will have run once it has. A repeat of it is
     # an action like any other once another one ran since (run the tests, edit, run them again).
     acted_by: dict[str, int] = field(default_factory=dict[str, int])
-    # Calls whose target check refused once, with the model's message of it (`Request.message`)
-    unbound: dict[str, int] = field(default_factory=dict[str, int])
+    unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
     actions: list[str] = field(default_factory=list[str])
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
@@ -1705,21 +1705,24 @@ class _Turn:
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
 
-    def unbind(self, key: str) -> bool:
-        """Whether a call refused before it ran may be made again (`unbound`).
-
-        Its first refusal frees it, and so does one in the same message of the model: the model
-        had not read the first refusal when it wrote the second call.
-        """
-        message = self.request.message if self.request is not None else 0
-        return self.unbound.setdefault(key, message) == message
+    def unbind(self, key: str, *, nudge: bool) -> None:
+        """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""
+        if not nudge:
+            if key in self.unbound:
+                return
+            self.unbound.add(key)
+        self.seen.discard(key)
 
 
 @dataclass(frozen=True, slots=True)
 class _Failed:
-    """An operation step that did not finish, as the result to report for it."""
+    """An operation step that did not finish, as the result to report for it.
+
+    `nudge` says it was only a nudge (`OperationNudgeError`): the call may be made again.
+    """
 
     result: Result
+    nudge: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2993,7 +2996,8 @@ class Agent:
         """Note in `request` the numbers the model was given: in `text` and the remembered messages.
 
         The request's `text` is the owner's own, pasted or attached text in it too (a paste is
-        outside data for consent but the model reads it), unless the request was heard in PC
+        outside data for consent but the model reads it; the request noted its typed words itself),
+        unless the request was heard in PC
         audio, scheduled or begun by Jarvis's own note, whose words are not the owner's. Of the
         remembered messages the newest come first, as the room is short. Not a source: a call's
         arguments (the model's own), the notes memory puts before a reply (`[looked up: ...]`
@@ -3005,8 +3009,8 @@ class Agent:
             for message in remembered
             for call in objs(message.get("tool_calls"))
         }
-        if not (request.foreign or self._scheduled or self._noted):
-            request.sources.give(text)
+        if text != request.typed and not (request.foreign or self._scheduled or self._noted):
+            request.sources.give(text)  # the request has its own typed words already
         for message in reversed(remembered):
             words = _text(message)
             if message.get("role") == "assistant":
@@ -4465,10 +4469,9 @@ class Agent:
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say), but only once; refused again, it is a repeat after. Twice
-                # in one message of the model is once: it had not read the first refusal.
-                if turn.unbind(asked_for):
-                    turn.seen.discard(asked_for)
+                # (a listing read, say), but only once; refused again, it is a repeat after. A
+                # nudge frees it each time: the operation decides when it stops (`refuse_once`).
+                turn.unbind(asked_for, nudge=bound.nudge)
             else:
                 args = bound
         digest = action_hash(op.name, args)
@@ -4792,7 +4795,10 @@ class Agent:
                 if exc.origin in TRUSTED_ORIGINS
                 else f"{prefix}: {reason}"
             )
-            return _Failed(Result(text, exc.origin, ok=False, note=exc.note))
+            return _Failed(
+                Result(text, exc.origin, ok=False, note=exc.note),
+                nudge=isinstance(exc, OperationNudgeError),
+            )
         except Exception as exc:
             self._audit.record("tool_failed", op=op.name, action=digest, error=type(exc).__name__)
             log.exception("%s raised an unexpected error", op.name)
