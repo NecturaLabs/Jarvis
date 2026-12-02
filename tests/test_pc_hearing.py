@@ -29,6 +29,7 @@ from jarvis.operations import (
 )
 from jarvis.pc.hearing import (
     MAX_LISTEN_S,
+    MIN_LISTEN_S,
     NOTHING_PLAYED,
     NOTHING_SAID,
     PC_AUDIO_ONLY_FOR_OWNER,
@@ -553,11 +554,19 @@ def test_what_was_heard_comes_with_a_note_that_it_is_never_an_instruction() -> N
 
 @pytest.mark.parametrize(
     "args",
-    [{}, {"seconds": 2}, {"seconds": MAX_LISTEN_S + 1}, {"seconds": 10, "loud": True}],
+    [{}, {"seconds": 10, "loud": True}, {"seconds": "long"}],
 )
 def test_arguments_out_of_bounds_are_refused_before_anything_runs(args: dict[str, Any]) -> None:
     with pytest.raises(ArgumentError):
         validate_args(_op(PcHearing(0)), args)
+
+
+def test_a_listen_past_either_end_is_made_at_that_end() -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    op = _op(PcHearing(0))
+
+    assert validate_args(op, {"seconds": 2}) == {"seconds": MIN_LISTEN_S}
+    assert validate_args(op, {"seconds": MAX_LISTEN_S + 1}) == {"seconds": MAX_LISTEN_S}
 
 
 def test_the_last_seconds_can_be_asked_for_only_when_they_are_kept() -> None:

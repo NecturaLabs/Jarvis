@@ -136,6 +136,7 @@ class VolumeOps:
                     "additionalProperties": False,
                 },
                 self.run,
+                clamped=frozenset({"delta", "percent"}),
                 spoken_summary=self.summary,
                 prepare=self.prepare,
             )

@@ -1067,6 +1067,7 @@ class ProcessOps:
                     "additionalProperties": False,
                 },
                 self.find,
+                clamped=frozenset({"count"}),
                 side_effect=False,
                 spoken_summary=lambda a: f"look for {a.get('name', 'a program')}",
             ),

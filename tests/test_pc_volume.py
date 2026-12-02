@@ -148,8 +148,27 @@ def test_more_than_one_way_to_change_it_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "args", [{"percent": 101}, {"percent": -1}, {"delta": 51}, {"volume": 3}, {"mute": "yes"}]
+    ("asked", "level"),
+    [({"percent": 200}, "1.00"), ({"percent": -5}, "0.00"), ({"percent": 101}, "1.00")],
 )
+def test_a_volume_past_either_end_is_set_to_that_end(asked: dict[str, Any], level: str) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range is done at the nearest end,
+    # not refused; "volume at 200" sets the most, 100.
+    wpctl = FakeWpctl()
+
+    _run(wpctl, asked)
+
+    assert ["set-volume", SINK, level] in wpctl.calls
+
+
+def test_a_change_past_the_largest_step_is_made_at_the_largest_step() -> None:
+    op = _op(FakeWpctl())
+
+    assert validate_args(op, {"delta": 80}) == {"delta": 50}
+    assert validate_args(op, {"delta": -80}) == {"delta": -50}
+
+
+@pytest.mark.parametrize("args", [{"volume": 3}, {"mute": "yes"}, {"percent": 40.5}])
 def test_arguments_out_of_bounds_are_refused_before_anything_runs(args: dict[str, Any]) -> None:
     wpctl = FakeWpctl()
     with pytest.raises(ArgumentError):

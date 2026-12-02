@@ -229,7 +229,7 @@ NOTE = {"syllable": "la", "pitch": "C4", "beats": 1}
     [
         {},
         {"song": "", "notes": rows(LINE), "key": "C"},
-        {"song": "", "notes": rows(LINE), "tempo_bpm": 400},
+        {"song": "", "notes": rows(LINE), "tempo_bpm": "fast"},
         {"song": "", "notes": LINE},  # the score as text, not a list of notes
         {"song": "", "notes": []},
         {"song": "", "notes": [NOTE] * 65},

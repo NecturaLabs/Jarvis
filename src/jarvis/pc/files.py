@@ -1754,6 +1754,7 @@ class FileOps:
                     "additionalProperties": False,
                 },
                 self.search_files,
+                clamped=frozenset({"context", "limit"}),
                 side_effect=False,
                 first_note=SEARCH_NOTE,
                 verbatim=frozenset({"pattern"}),

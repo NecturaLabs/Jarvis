@@ -3069,10 +3069,10 @@ def test_skipping_is_one_track_without_a_count(tmp_path: Path) -> None:
 
 
 def test_a_count_is_capped(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
     op = find_op(build_ops(FakeSpotify(), tmp_path), "spotify_next")
 
-    with pytest.raises(ArgumentError):
-        validate_args(op, {"count": 11})
+    assert validate_args(op, {"count": 11}) == {"count": 10}
 
 
 def test_a_skip_that_fails_part_way_says_how_far_it_got(tmp_path: Path) -> None:

@@ -540,12 +540,14 @@ def test_the_arguments_are_checked_before_anything_is_kept(tmp_path: Path) -> No
     op = next(op for op in ops.operations() if op.name == "schedule_add")
 
     with pytest.raises(ArgumentError):
-        validate_args(op, {"text": "tea", "in_minutes": 0})
+        validate_args(op, {"text": "tea", "in_minutes": "soon"})
     with pytest.raises(ArgumentError):
         validate_args(op, {"text": "tea", "repeat": "hourly"})
     with pytest.raises(ArgumentError):
         validate_args(op, {"text": "tea", "in_minutes": 5, "sound": "loud"})
     assert store.jobs() == []
+    # Changed on purpose (owner, 2026-12-02): an amount out of range runs at the nearest end.
+    assert validate_args(op, {"text": "tea", "in_minutes": 0})["in_minutes"] == 1
 
 
 def test_only_listing_changes_nothing() -> None:
