@@ -11,6 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
+- `spotify.playlist_changes_by_others`, off by default. With playlist changes on, only your own request
+  changes a playlist. A request heard in PC audio under the PC-audio grant, one PC audio played over, a
+  scheduled one, or one begun by a note that a question went unanswered is refused unless this switch is on.
 - `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
   English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
   transcript in a script none of them uses is heard again in the first, and dropped if it still is.

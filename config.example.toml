@@ -185,6 +185,7 @@ queue_max = 20
 search_pages = 8
 library_refresh_s = 21600.0
 playlist_changes = false
+playlist_changes_by_others = false  # with playlist_changes on: requests not the owner's own may too
 
 # Microphone, wake word, speech to text and voice. Empty source: the default microphone.
 [audio]
