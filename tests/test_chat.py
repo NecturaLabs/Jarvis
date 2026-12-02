@@ -4159,7 +4159,7 @@ def test_the_todo_panel_is_hidden_until_there_is_a_list_and_shows_each_state() -
         assert "Tasks" in text
         assert "2 of 3" not in text
         assert "1 of 3 done" in text
-        assert "\N{BALLOT BOX WITH CHECK} Read the file" in text
+        assert "\N{CHECK MARK} Read the file" in text
         assert "\N{BLACK RIGHT-POINTING TRIANGLE} Write the fix" in text
         assert "\N{BALLOT BOX} Run tests" in text
         todos.replace(())
@@ -4183,7 +4183,7 @@ def test_a_long_list_is_cut_to_the_window_and_counts_the_rest() -> None:
 
     text = todo_panel(items, 80, 5).plain
 
-    assert text.count("\N{BALLOT BOX}") + text.count("\N{BALLOT BOX WITH CHECK}") == 5
+    assert text.count("\N{BALLOT BOX}") + text.count("\N{CHECK MARK}") == 5
     assert "Task 2" in text  # the last one done is shown, with what comes next
     assert "Task 3" in text
     assert "and 10 more" in text
