@@ -39,7 +39,7 @@ from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
 from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
 from jarvis.voice import capture as voice_capture
-from jarvis.voice import loop as voice_loop
+from jarvis.voice import speech as voice_speech
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
@@ -4941,7 +4941,7 @@ def test_a_slow_operation_of_a_request_heard_in_pc_audio_is_not_named() -> None:
 
 
 def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice_loop, "PROGRESS_AGAIN_S", (0.05, 0.05))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 0.05))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4962,7 +4962,7 @@ def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice_loop, "PROGRESS_AGAIN_S", (0.05, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 30.0))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4979,7 +4979,7 @@ def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_slow_line_puts_the_next_working_line_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice_loop, "PROGRESS_AGAIN_S", (30.0, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (30.0, 30.0))
     speaker = Speaker()
     late = CFG.model_copy(update={"working_line_s": 0.3})
 

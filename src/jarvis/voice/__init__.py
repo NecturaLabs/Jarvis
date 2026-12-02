@@ -47,4 +47,5 @@ from jarvis.voice.parts import WakeDetector as WakeDetector
 from jarvis.voice.parts import Watching as Watching
 from jarvis.voice.speakable import CENT_DIGITS as CENT_DIGITS
 from jarvis.voice.speakable import speakable as speakable
+from jarvis.voice.speech import VoiceSpeech as VoiceSpeech
 from jarvis.voice.watch import VoiceWatch as VoiceWatch
