@@ -74,6 +74,7 @@ from jarvis.chat.archive import ChatArchive
 from jarvis.chat.history import InputHistory
 from jarvis.confirmkey import ConfirmKey
 from jarvis.files import write_atomic
+from jarvis.longterm import cli as memory_cli
 from jarvis.model import NOT_PRIVATE, ModelStatus, tls_context
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.paths import spotify_token_file, strata_key_file
@@ -241,6 +242,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("restart", "restart Jarvis after a config change"),
             ("logs", "follow the live service log"),
             ("archive", "export saved transcripts and recordings to a private ZIP"),
+            ("memory", "list, search, correct or forget what long-term memory keeps"),
             ("forget", "delete all Jarvis kept about you: logs, chats, notes"),
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
@@ -279,6 +281,7 @@ _NAME_WIDTH = 15
 HELP_WIDTH = 80
 # What a command's own help adds to its one-line summary.
 _DETAILS = {
+    "memory": memory_cli.DETAILS,
     "logs": (
         "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
         "Routine successful model checks are hidden."
@@ -591,6 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
         "default: as Jarvis ships it",
     )
     _plugins_options(made["plugins"])
+    memory_cli.add_arguments(made["memory"])
     _pc_audio_options(made["pc-audio"])
     return parser
 
@@ -4898,6 +4902,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "restart": cmd_restart,
     "logs": cmd_logs,
     "archive": cmd_archive,
+    "memory": memory_cli.command,
     "forget": cmd_forget,
     "setup": cmd_setup,
     "spotify-login": cmd_spotify_login,
@@ -5037,6 +5042,7 @@ def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
 
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
+    "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "speed": _agent_speed,
     "voice": _agent_voice,

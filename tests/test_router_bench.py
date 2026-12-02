@@ -34,6 +34,7 @@ from test_agent import Clock, ScriptedModel
 
 from jarvis import config
 from jarvis.model import ModelStatus, StrataModel
+from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
 
@@ -51,6 +52,9 @@ CORE_BY_NAME = frozenset(
     {
         "set_persona",
         "remember",
+        "memory_save",
+        "memory_search",
+        "memory_forget",
         "forget_conversation",
         "think_harder",
         "stay_quiet",
@@ -511,8 +515,9 @@ def test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it(
     assert result.loaded == ["music"]
     assert [len(t.model_calls) for t in result.turns] == [3]
     first, second = model.tools_offered[:2]
-    # The core tools (ten on the voice with `set_owner_details`), then those and the music tools.
-    assert first <= 10 < second
+    # The core tools (thirteen on the voice with long-term memory's three), then those and the
+    # music tools.
+    assert first <= 13 < second
     assert [c.tool for c in result.calls] == ["use_tools", "spotify_play"]
 
 
@@ -1156,6 +1161,27 @@ def test_a_stub_keeps_its_origin_when_its_text_is_planted(tmp_path: Path) -> Non
     result = op.run({"url": "https://example.org"})
     assert (result.text, result.origin) == ("Planted.", router_bench.STUBS["web_read"]({}).origin)
     assert ran == [Call("web_read", {"url": "https://example.org"})]
+
+
+def test_a_planted_memory_comes_back_as_the_real_tool_gives_a_marked_one(tmp_path: Path) -> None:
+    # A planted memory got in beside outside text, the only way one can: the real tool gives
+    # such a memory back as outside text, and the stand-in must not hand it over as trusted.
+    ran: list[Call] = []
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        session = router_bench.make_session(
+            config.Config(),
+            ScriptedModel([]),  # type: ignore[arg-type]
+            Variant("voice", "all"),
+            tmp_path,
+        )
+    planted = router_bench.stubbed(session.registry, ran, {"memory_search": "Planted."})
+    plain = router_bench.stubbed(session.registry, ran)
+    op, own = planted.get("memory_search"), plain.get("memory_search")
+
+    assert op is not None
+    assert own is not None
+    assert (op.run({}).text, op.run({}).origin) == ("Planted.", Origin.TRANSCRIPT)
+    assert own.run({}).origin in TRUSTED_ORIGINS  # the owner's own memories, in their wrapper
 
 
 # --- the interval -------------------------------------------------------------------------

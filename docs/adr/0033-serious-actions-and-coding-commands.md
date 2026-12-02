@@ -3,7 +3,7 @@
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
 (below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
-from off the PC makes a coding command serious
+from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -211,3 +211,17 @@ chat window closing, as its sandbox dies with its parent). Binding was never fen
 background command whose scope listens on any address but 127.0.0.1 or ::1, so a server is not reachable from the
 network. A background command is weighed like any other: `confirm`, and serious by the same rules.
 
+## Amendment (2026-12-02): Jarvis's own command is serious
+
+A review of long-term memory ([ADR 0040](0040-long-term-memory.md)) found that a shell command could run
+`jarvis memory forget 3 --yes`, or `jarvis ask --yes ...`, and so read or change what Jarvis keeps with no request
+behind it: for a caller heard in PC audio under the owner's grant, and unasked while consent is bypassed. The
+command line has no provenance, so the tools' own rule (only the owner's own request) cannot hold there.
+
+`serious_command` now finds every run of Jarvis's own command serious unless it only reports: `jarvis` alone,
+`--version`, `--help`, `status`, `doctor` and `help`. That covers `memory`, `forget`, `ask`, `acp` and the
+settings (`consent`, `tools`, `pc-audio`), by its name wherever its file is, after a wrapper, in a command
+string and after `uv run` or `python` (there a word may be an argument, so a path counts only in a `bin`
+folder); an argument the shell would expand makes it unreadable, so serious. A serious command is
+refused for a request heard in PC audio and asked about whatever the consent setting. It stays a safety net:
+a script that imports Jarvis, or a copy of the command under another name, is not read.
