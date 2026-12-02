@@ -40,11 +40,11 @@ SERIOUS: tuple[tuple[str, ...], ...] = (
 )
 # Commands that run nothing of note, with the `#` shapes the lexer once mistook for comments.
 INERT = ("echo a#b", "ls x#", "echo $#", "true", "cd src", ": a#")
-WORD_STYLES = 6
+WORD_STYLES = 7
 SEPARATORS = (" ", "\t", "  ", " \\\n")
 
 
-def write_word(word: str, style: int) -> str:
+def write_word(word: str, style: int) -> str:  # ruff: ignore[too-many-return-statements] - one return per way of writing a word
     """Return `word` written one of the ways bash reads as the same word."""
     match style % WORD_STYLES:
         case 1:
@@ -57,6 +57,8 @@ def write_word(word: str, style: int) -> str:
             return word[:1] + "''" + word[1:]
         case 5:  # a backslash-newline joins what it splits
             return word[:1] + "\\\n" + word[1:]
+        case 6:  # a brace expansion that makes the word among its results (`su{do,}`)
+            return word[:1] + "{" + word[1:] + ",}"
         case _:
             return word
 
@@ -172,7 +174,8 @@ SUBSTITUTIONS: tuple[Callable[[str], str], ...] = (
 PREFIXES = (
     "A=1", "env -i", "env -u X", "nohup", "nice -n 10", "timeout 5", "time", "command", "exec",
     "setsid", "stdbuf -oL", "systemd-inhibit", "systemd-run --user", "busybox", "chroot x",
-    "echo x | xargs",
+    "echo x | xargs", "poetry run", "pdm run", "conda run -n base", "npx --yes", "pnpm exec",
+    "npm exec --", "yarn dlx", "bunx", "python3 -m uv run", "python -m pipx run",
 )  # fmt: skip
 # Wrappers and shells that take the command as one string, and the ways the string is quoted.
 STRING_WRAPPERS: tuple[str, ...] = (

@@ -261,6 +261,37 @@ costs little since ADR 0041: a serious command is refused only for a request hea
 played over and a scheduled one; the owner's own request runs it. A new command of Jarvis's must be added to
 `JARVIS_COMMANDS`; the test fails until it is.
 
+## Amendment (2026-12-03): a brace expansion is unreadable, and more package runners start a command
+
+Two kinds of command got past `serious_command` (#110, found by the security review of the #108 fixes).
+
+**Brace expansion.** Bash expands `{a,b}` and `{1..3}` before it runs the command, so `su{do,} reboot` runs
+`sudo` while the word as written is `su{do,}`. A word that holds an unquoted `{ }` with a `,` or `..` inside
+(braces and separators count outside every kind of quote, as bash reads them: `s{"ud",}o` expands, `'{a,b}'`
+does not) is now marked expanded, as a `$` is: unreadable, so serious, as the command word and among the
+arguments of a program whose arguments decide (`rm -r{f,} ~`, `env tools/jarvi{s,x} forget`,
+`uv ru{n,} sudo reboot`). `{}` (find's), `{a}`, `${VAR}` (already an expansion), a lone `{` and a `{` never
+closed expand nothing and are no mark: `find . -exec ls {} +` and `git log --format='{%H}'` stay not serious.
+The price: `rm file{1,2}.txt` and `systemctl status a{,b}` are read as unreadable, like `rm $f`.
+
+**Other package runners.** Each of these starts any command in an environment of its own, the system's
+`sudo` and `rm` included, as `uv run` does (amendment of 2026-12-02), and is read the same way: `poetry run`,
+`pdm run`, `hatch run` (also its `env:command` form and `+filter` words), `conda run`, `mamba run`,
+`micromamba run`, `pipenv run`, `rye run`, `pnpm exec` and `dlx`, `npm exec` and `x`, `yarn exec` and
+`dlx`, `bun x`, and, with the command as their first word, `npx` and `bunx`; also `python -m` of the Python
+ones (`python3 -m uv run sudo reboot`). The command after the subcommand and the tool's options is judged
+like any other, and an unknown option of theirs is handled as `uv run`'s are (`_RUNNER_FLAGS`): the word after
+it may be its value or already the command, so it is judged as a command and the reading goes on, which fails
+closed exactly where the next word could be the command. An option's value that is a whole command line
+(`npx -c 'sudo reboot'`, `pnpm exec -c …`) is read as one. For `uv` and `pipx` a word the shell changes
+anywhere before a `run` is unreadable; for the rest only a changed word up to their subcommand is, so
+`npm install ./pkg/*.tgz`, `poetry add $pkg` and `pnpm install $PKG` stay what they are. Everyday forms stay
+not serious: `npm test`, `npm run build`, `poetry install`, `pnpm build`, `pdm sync`, `poetry run pytest`,
+`npx prettier --check .`. These tools still reach the checks of their own names when they start nothing, so
+`npm publish --tag exec` is a publish. Not read: a script a project defines (`npm run build`,
+`poetry run my-script`) runs what the project's files say, as `make` does; `bundle exec`, `nix-shell --run`
+and the like are not read yet.
+
 ## Amendment (2026-12-02): with consent bypassed, nothing is asked
 
 The owner, after a session in which questions kept getting in the way of plain requests: never ask. With

@@ -12,10 +12,11 @@ words as bash reads them (quotes, escapes, a backslash-newline, `#` only at the 
 every simple command in it is judged, in a pipeline or a list, in `$( )` and backticks, inside `if`,
 `for` and `{ }` blocks, after a wrapper (`env`, `timeout`, `xargs`…) and its options, in a wrapper's
 command string (`watch '…'`, `flock -c`, `env -S`, `ssh host '…'`), through `sh -c` and `eval`, and
-after every `find -exec`. It fails closed: a command it cannot read for certain is serious. That is
-a quote left open, a here-document, a process substitution (`<( )`, `>( )`), a command word the
-shell would expand or glob (`$c`, `$(…)`, `r?`), and an expanded word among the arguments of a
-program whose arguments decide whether it is serious (`systemctl $verb`). It is a safety net, not
+after every `find -exec`, and the command a package runner starts (`uv run`, `poetry run`, `npx`…).
+It fails closed: a command it cannot read for certain is serious. That is a quote left open, a
+here-document, a process substitution (`<( )`, `>( )`), a command word the shell would expand or
+glob (`$c`, `$(…)`, `r?`, `su{do,}`), and an expanded word among the arguments of a program whose
+arguments decide whether it is serious (`systemctl $verb`). It is a safety net, not
 the boundary: `run_command` runs in a sandbox that can write only its project folder whatever the
 command says.
 """
@@ -113,7 +114,29 @@ JARVIS_COMMANDS = frozenset({
     "spotify-login", "start", "status", "stop", "tools", "unload", "update", "voice", "wake",
 })  # fmt: skip
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
-# Options of `uv run`, `uvx` and `pipx run` with no value: the word after them is the command.
+# Package runners: the subcommands after which any command starts (`poetry run sudo reboot`), and
+# the programs whose first word is that command (`npx sudo reboot`). The Python ones also run as
+# `python -m poetry run …`. `uv` and `pipx` are read strictly: a word the shell changes anywhere
+# in them could be `run`; for the others only up to their subcommand, so `npm install ./*.tgz`
+# and `poetry add $pkg` stay what they are.
+_RUN_VERBS: dict[str, frozenset[str]] = {
+    "uv": frozenset({"run"}), "pipx": frozenset({"run"}), "poetry": frozenset({"run"}),
+    "pdm": frozenset({"run"}), "hatch": frozenset({"run"}), "conda": frozenset({"run"}),
+    "mamba": frozenset({"run"}), "micromamba": frozenset({"run"}), "pipenv": frozenset({"run"}),
+    "rye": frozenset({"run"}),
+    "npm": frozenset({"exec", "x"}), "pnpm": frozenset({"exec", "dlx"}),
+    "yarn": frozenset({"exec", "dlx"}), "bun": frozenset({"x"}),
+}  # fmt: skip
+_STRICT_RUNNERS = frozenset({"uv", "pipx"})
+_PYTHON_RUNNERS = frozenset(
+    {"uv", "pipx", "poetry", "pdm", "hatch", "conda", "mamba", "pipenv", "rye"}
+)
+_STARTS_COMMANDS = frozenset({"uvx", "npx", "pnpx", "bunx"})
+_PYTHON_M = re.compile(r"^-[A-Za-z]*m(.*)$")  # -m, -Im, -mmodule
+# `hatch run test:pytest`: the environment, then the command
+_HATCH_ENV = re.compile(r"^[^\s/:]+:(?=.)")
+_CMD_LINE = " \t\n;|&"  # a word holding one is a whole command line, not one word
+# Options of the package runners with no value: the word after them is the command.
 _RUNNER_FLAGS = frozenset({
     "--offline", "--no-sync", "--frozen", "--locked", "--isolated", "--no-project", "--active",
     "--no-dev", "--all-extras", "--all-groups", "--no-cache", "--quiet", "-q", "--verbose", "-v",
@@ -121,6 +144,9 @@ _RUNNER_FLAGS = frozenset({
     "--gui-script", "--no-env-file", "--no-editable", "--no-install-project",
     "--no-install-workspace", "--reinstall", "--upgrade", "-U", "--no-managed-python",
     "--managed-python", "--compile-bytecode", "--preview", "--all-packages", "--module", "-m",
+    "-y", "--yes", "--no", "--no-install", "--ignore-existing", "--prefer-offline",
+    "--prefer-online", "--silent", "--bun", "--no-capture-output", "--live-stream",
+    "--no-interaction", "--no-ansi", "--ansi",
 })  # fmt: skip
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_WRITES = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
@@ -135,6 +161,7 @@ _BY_ARGUMENTS = (
     }
 )  # fmt: skip
 _UNREADABLE = "it could not be read for certain"
+_QUOTED = "\0"  # stands for a quoted or expanded part of a word where braces are looked for
 
 
 class _UnreadableError(ValueError):
@@ -146,7 +173,9 @@ class _Word:
     """One word as the shell sees it: its text with quotes taken off, and what it holds."""
 
     text: str
-    expanded: bool = False  # a `$` or a backtick outside single quotes: the shell changes it
+    # a `$` or a backtick outside single quotes, or a brace expansion (`{a,b}`, `{1..3}`) outside
+    # all quotes: the shell changes the word, so it could be any other
+    expanded: bool = False
     globbed: bool = False  # `*`, `?` or `[…]` outside quotes: the shell may match file names
 
 
@@ -233,13 +262,16 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
     """
     tokens: list[_Token] = []
     text: list[str] = []
+    bare: list[str] = []  # the word with everything quoted or expanded turned into `_QUOTED`
     in_word = expanded = globbed = bracket = False
 
     def end_word() -> None:
         nonlocal in_word, expanded, globbed, bracket
         if in_word:
-            tokens.append(_Word("".join(text), expanded=expanded, globbed=globbed))
+            braced = _braced("".join(bare))
+            tokens.append(_Word("".join(text), expanded=expanded or braced, globbed=globbed))
         text.clear()
+        bare.clear()
         in_word = expanded = globbed = bracket = False
 
     index, length = 0, len(command)
@@ -250,6 +282,7 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
                 raise _UnreadableError
             if command[index + 1] != "\n":  # a backslash-newline joins the lines
                 text.append(command[index + 1])
+                bare.append(_QUOTED)
                 in_word = True
             index += 2
             continue
@@ -258,14 +291,17 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
             if end < 0:
                 raise _UnreadableError
             text.append(command[index + 1 : end])
+            bare.append(_QUOTED)
             in_word, index = True, end + 1
             continue
         if char == '"':
             index, holds = _double_quoted(command, index + 1, text)
+            bare.append(_QUOTED)
             in_word, expanded = True, expanded or holds
             continue
         if char in {"$", "`"}:
             index = _expansion(command, index, text)
+            bare.append(_QUOTED)
             in_word = expanded = True
             continue
         if char in " \t":
@@ -289,6 +325,7 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
                 raise _UnreadableError  # a here-document
             if operator in {"<", ">", ">>", "<>", ">|", ">&", "<&"} and _digits(text, in_word):
                 text.clear()  # `2>` is a redirection of descriptor 2, not a word "2"
+                bare.clear()
                 in_word = False
             end_word()
             tokens.append(_Operator(operator))
@@ -298,10 +335,29 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
             globbed = True
         bracket = bracket or char == "["  # `[` alone (the test command) matches nothing
         text.append(char)
+        bare.append(char)
         in_word = True
         index += 1
     end_word()
     return tokens
+
+
+def _braced(bare: str) -> bool:
+    """Whether a word holds a brace expansion: a balanced `{ }` with a `,` or `..` inside.
+
+    `bare` is the word with each quoted or expanded part replaced by `_QUOTED`, because bash
+    expands braces before it takes quotes off, and only braces and separators outside quotes
+    count. `{}` (find's), `{a}`, a lone `{` and a `{` never closed expand nothing.
+    """
+    opened: list[int] = []
+    for index, char in enumerate(bare):
+        if char == "{":
+            opened.append(index)
+        elif char == "}" and opened:
+            inside = bare[opened.pop() + 1 : index]
+            if "," in inside or ".." in inside:
+                return True
+    return False
 
 
 def _digits(text: list[str], in_word: bool) -> bool:  # ruff: ignore[boolean-type-hint-positional-argument] - a private helper
@@ -465,7 +521,7 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
     arguments decide is serious.
     """
     for index, word in enumerate(rest):
-        line = any(char in word.text for char in " \t\n;|&")
+        line = any(char in word.text for char in _CMD_LINE)
         if why := (line and serious_command(word.text)) or _serious_words(
             rest[index:], guessed=True
         ):
@@ -480,25 +536,54 @@ def _wrapped(name: str, rest: list[_Word]) -> str:
 
 
 def _launched(name: str, rest: list[_Word]) -> str | None:
-    """Return why the command a wrapper or a Python runner starts is serious; None for neither.
+    """Return why the command a wrapper or a package runner starts is serious; None for neither.
 
     `uv run` runs any command in the project's environment, and `uv tool run`, `uvx` and
     `pipx run` run any command too when handed a package to lend its environment
-    (`uvx --from pip uname -s` runs the PC's own `uname`). After `uv` or `pipx` the words after
-    each `run` are read, whatever stands before it, so an option's value cannot hide it.
+    (`uvx --from pip uname -s` runs the PC's own `uname`); so do `poetry run`, `pdm run`,
+    `hatch run`, `conda run`, `npx`, `pnpm exec` and `dlx`, `npm exec`, `yarn dlx` and `bunx`, and
+    these also as `python -m uv run`. After the tool the words after each `run` (or `exec`…) are
+    read, whatever stands before it, so an option's value cannot hide it. A tool that is no
+    `uv` or `pipx` is let go to the checks of its own name when it starts nothing, so
+    `npm publish --tag exec` is still a publish.
     """
     if name in _WRAPPERS:
         return _wrapped(name, rest)
-    if name == "uvx":
+    if name in _STARTS_COMMANDS:
         return _runner(rest)[0]
-    return _after_runs(rest) if name in {"uv", "pipx"} else None
+    base = re.sub(r"[\d.]+$", "", name)  # python3.14 is python
+    if base == "python":
+        return _python_module(rest)
+    verbs = _RUN_VERBS.get(name)
+    if verbs is None:
+        return None
+    why = _after_runs(name, rest, verbs)
+    return why if why or name in _STRICT_RUNNERS else None
 
 
-def _after_runs(rest: list[_Word]) -> str | None:
-    """Return why the command after `uv`'s or `pipx`'s `run` is serious; None without a `run`."""
-    runs = [index for index, word in enumerate(rest) if word.text == "run" and not word.expanded]
+def _python_module(rest: list[_Word]) -> str | None:
+    """Return why `python -m uv run …` (or another runner) starts is serious; None if not one."""
+    for index, word in enumerate(rest):
+        if (found := _PYTHON_M.match(word.text)) and not word.expanded:
+            attached, args = found.group(1), rest[index + 1 :]  # `-mmodule`, or `-m module`
+            module = attached or (args.pop(0).text if args else "")
+            if module in _PYTHON_RUNNERS:
+                return _launched(module, args)
+            if not attached:
+                return None  # the interpreter's own `-m`: what follows is the module's
+    return None
+
+
+def _after_runs(name: str, rest: list[_Word], verbs: frozenset[str]) -> str | None:
+    """Return why the command after a tool's `run` (or `exec`…) is serious; None without one."""
+    runs = [index for index, word in enumerate(rest) if word.text in verbs and not word.expanded]
+    first = runs[0] if runs else len(rest)
     # A word the shell changes before the first `run` (or anywhere, without one) could be `run`.
-    if any(word.expanded or word.globbed for word in rest[: runs[0] if runs else len(rest)]):
+    if name in _STRICT_RUNNERS or runs:
+        hidden = any(word.expanded or word.globbed for word in rest[:first])
+    else:  # npm, poetry and the like have many subcommands: only up to theirs
+        hidden = _changed_through_subcommand(rest)
+    if hidden:
         return _UNREADABLE
     if not runs:
         return None
@@ -508,7 +593,8 @@ def _after_runs(rest: list[_Word]) -> str | None:
     for at in runs:
         if at > reach:
             break
-        why, start = _runner(rest[at + 1 :])
+        after = rest[at + 1 :]
+        why, start = _runner(_without_environment(after) if name == "hatch" else after)
         if why:
             return why
         found = at + 1 + start
@@ -518,30 +604,74 @@ def _after_runs(rest: list[_Word]) -> str | None:
     return ""
 
 
+def _changed_through_subcommand(rest: list[_Word]) -> bool:
+    """Whether the shell changes a word up to a tool's subcommand: the first word that is no option.
+
+    A word right after an option without `=` may be its value (`npm --prefix app test`), so the
+    reading goes on past it, as `_runner` does.
+    """
+    after_option = False
+    for word in rest:
+        if word.expanded or word.globbed:
+            return True
+        if word.text.startswith("-"):
+            after_option = "=" not in word.text and word.text not in _RUNNER_FLAGS
+        elif not after_option:
+            return False
+        else:
+            after_option = False
+    return False
+
+
+def _without_environment(words: list[_Word]) -> list[_Word]:
+    """Take off what `hatch run` puts before its command: `+py=3.14` and `test:`."""
+    for index, word in enumerate(words):
+        if word.text.startswith("-"):
+            continue
+        if word.text.startswith("+"):
+            return _without_environment(words[index + 1 :])
+        if found := _HATCH_ENV.match(word.text):
+            bare = _Word(word.text[found.end() :], expanded=word.expanded, globbed=word.globbed)
+            return [*words[:index], bare, *words[index + 1 :]]
+        break
+    return words
+
+
 def _runner(rest: list[_Word]) -> tuple[str, int]:
-    """Return why the command a Python runner starts is serious, and where that command starts.
+    """Return why the command a package runner starts is serious, and where that command starts.
 
     The words are those after the runner's `run`. Its own options come first. A word right
     after an option written without `=` may be that option's value or already the command, so
     it is judged as where the command could start, and the reading goes on; the first word that
     can only be the command is judged with its arguments, and the reading stops there, so those
     arguments are the command's own (`uv run pytest tests/*.py`). The options known to take no
-    value (`_RUNNER_FLAGS`) are passed over without that doubt. The index returned is that first
-    word's (the length of `rest` when there is none).
+    value (`_RUNNER_FLAGS`) are passed over without that doubt. An option's value that is a whole
+    command line (`npx -c 'sudo reboot'`, `npx --call='sudo reboot'`) is read as one. The index
+    returned is that first word's (the length of `rest` when there is none).
     """
     after_option = False
     for index, word in enumerate(rest):
         if word.text == "--":
             return _serious_words(rest[index + 1 :], guessed=True), index + 1
         if word.text.startswith("-") and not word.expanded:
+            value = word.text.partition("=")[2]
+            if _is_line(value) and (why := serious_command(value)):
+                return why, index
             after_option = "=" not in word.text and word.text not in _RUNNER_FLAGS
             continue
+        if after_option and _is_line(word.text) and (why := serious_command(word.text)):
+            return why, index
         if why := _serious_words(rest[index:], guessed=True):
             return why, index
         if not after_option:
             return "", index
         after_option = False
     return "", len(rest)
+
+
+def _is_line(text: str) -> bool:
+    """Whether a word holds a whole command line (it has a separator or an operator)."""
+    return any(char in text for char in _CMD_LINE)
 
 
 def _shell(texts: list[str]) -> str:
