@@ -352,7 +352,10 @@ def _cache_note(cfg: config.Config) -> str:
     """Say how much RAM Strata may use for the prompts it parks between requests."""
     mib = cfg.strata.conversation_cache_mib
     if not mib:
-        return "note conversation cache: Strata's own budget (strata.conversation_cache_mib = 0)"
+        return (
+            "note conversation cache: the run config's or Strata's own budget "
+            "(strata.conversation_cache_mib = 0)"
+        )
     return f"note conversation cache: {mib} MiB (strata.conversation_cache_mib)"
 
 
