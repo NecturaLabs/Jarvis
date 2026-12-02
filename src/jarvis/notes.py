@@ -196,11 +196,10 @@ class NotesStore:
         """Return `remember`."""
         return Operation(
             "remember",  # NAME, written out for the product-rule scan
-            "Keep something the owner wants remembered for good, whatever the conversation: a "
-            "fact about them, a preference, or a standing instruction (never do X, "
-            "always do Y). Call it when they tell you something like that, or ask you to remember "
-            "or forget it. Your notes are listed in your instructions, numbered; after a change, "
-            "use the numbers its result gives.",
+            "Keep a standing instruction or preference for how you act and answer from now on "
+            "(never do X, always do Y). Call it when the owner gives you one, or asks you to "
+            "forget one. A fact about them goes to memory_save. Your notes are listed in your "
+            "instructions, numbered; after a change, use the numbers its result gives.",
             {
                 "type": "object",
                 "properties": {

@@ -88,6 +88,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `confirmkey.py` | `ConfirmKey`: one `strong` action waiting for the key, bound to its hash. | Carry a press to another action; allow on timeout. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
+| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap (the refusal memory aside); count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
@@ -170,7 +171,11 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py` | Which language and espeak voice each piece of a reply uses. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
-| `notes.py` | `remember` and `NotesStore`: what the owner asked to keep. | Keep anything else; change a rule. |
+| `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
+| `longterm/cli.py` | `jarvis memory`: the owner lists, searches, corrects and forgets memories at the terminal. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, and what a request recalls (`MemoryOps.recall`). | Serve a request that is not the owner's own; return a memory as instructions. |
+| `longterm/store.py` | `MemoryStore`: long-term memory in one private SQLite file, found by shared words (ADR 0040). | Keep a secret; drop a memory unasked; load a model. |
+| `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session kept whole as JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
 | `handoff.py` | `chat_hand_off`: the owner's words to the open chat (ADR 0028). | Send words the model wrote. |

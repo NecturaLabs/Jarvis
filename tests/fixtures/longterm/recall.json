@@ -1,0 +1,786 @@
+{
+ "about": "Invented memories and requests for tests/test_longterm_recall.py: what `recall` gives back with a request. `want` lists the memories (numbered from 1, in order) of which one must come back; none means nothing may. `kind` is `worded` (the request shares a word with the memory or its topics), `reworded` (it says it another way) or `other` (a request about something else).",
+ "memories": [
+  {
+   "text": "The owner's sister is called Ann and lives in Leeds.",
+   "topics": [
+    "family"
+   ]
+  },
+  {
+   "text": "The owner's sister Ann has her birthday on 3 May.",
+   "topics": []
+  },
+  {
+   "text": "The owner's mother's birthday is 9 August.",
+   "topics": []
+  },
+  {
+   "text": "The owner's father's birthday is 21 January.",
+   "topics": []
+  },
+  {
+   "text": "The owner's dog is a beagle called Rex.",
+   "topics": [
+    "pet"
+   ]
+  },
+  {
+   "text": "Rex, the owner's dog, sees the vet in Mill Lane.",
+   "topics": [
+    "veterinarian"
+   ]
+  },
+  {
+   "text": "The owner is allergic to peanuts.",
+   "topics": [
+    "allergy",
+    "allergies",
+    "food"
+   ]
+  },
+  {
+   "text": "The owner's favourite tea is jasmine.",
+   "topics": [
+    "drink"
+   ]
+  },
+  {
+   "text": "The owner takes oat milk in coffee.",
+   "topics": []
+  },
+  {
+   "text": "The owner's dentist is Dr Patel on Mill Road.",
+   "topics": []
+  },
+  {
+   "text": "The owner's car is a blue estate, registered in 2019.",
+   "topics": []
+  },
+  {
+   "text": "The owner's car insurance renews every March.",
+   "topics": []
+  },
+  {
+   "text": "The owner's bike is a red tourer with a dynamo light.",
+   "topics": [
+    "bicycle"
+   ]
+  },
+  {
+   "text": "The owner's landlord is Mr Okafor, who prefers email.",
+   "topics": []
+  },
+  {
+   "text": "The rent is due on the first of each month.",
+   "topics": []
+  },
+  {
+   "text": "The bins are collected on Tuesday mornings.",
+   "topics": [
+    "rubbish",
+    "recycling",
+    "waste"
+   ]
+  },
+  {
+   "text": "The owner's wifi network is called Greenhouse.",
+   "topics": []
+  },
+  {
+   "text": "The owner's printer is in the study and needs A4 paper.",
+   "topics": []
+  },
+  {
+   "text": "The owner's desk is 160 centimetres wide.",
+   "topics": []
+  },
+  {
+   "text": "The owner's monitor is a 27 inch ultrawide.",
+   "topics": [
+    "screen",
+    "display"
+   ]
+  },
+  {
+   "text": "The owner works as a structural engineer.",
+   "topics": [
+    "job"
+   ]
+  },
+  {
+   "text": "The owner's manager at work is called Priya.",
+   "topics": [
+    "boss"
+   ]
+  },
+  {
+   "text": "The owner's team meeting is every Monday at ten.",
+   "topics": []
+  },
+  {
+   "text": "The owner plays five-a-side football on Thursday evenings.",
+   "topics": [
+    "soccer"
+   ]
+  },
+  {
+   "text": "The owner's football team is called the Herons.",
+   "topics": []
+  },
+  {
+   "text": "The owner is learning Italian and has a lesson on Wednesdays.",
+   "topics": [
+    "language"
+   ]
+  },
+  {
+   "text": "The owner's Italian teacher is called Giulia.",
+   "topics": []
+  },
+  {
+   "text": "The owner's favourite film is a 1982 science fiction one about replicants.",
+   "topics": [
+    "movie"
+   ]
+  },
+  {
+   "text": "The owner does not like horror films.",
+   "topics": [
+    "movies"
+   ]
+  },
+  {
+   "text": "The owner's favourite band is a Scottish post-rock group.",
+   "topics": [
+    "music"
+   ]
+  },
+  {
+   "text": "The owner is vegetarian on weekdays.",
+   "topics": [
+    "diet",
+    "food",
+    "meat"
+   ]
+  },
+  {
+   "text": "The owner's best pizza place is Lupo on Canal Street.",
+   "topics": [
+    "restaurant"
+   ]
+  },
+  {
+   "text": "The owner's gym is open from six until ten.",
+   "topics": []
+  },
+  {
+   "text": "The owner's passport expires in June 2031.",
+   "topics": []
+  },
+  {
+   "text": "The owner's holiday in Lisbon starts on 14 April.",
+   "topics": [
+    "trip",
+    "travel",
+    "vacation"
+   ]
+  },
+  {
+   "text": "The owner's flight to Lisbon leaves at seven in the morning.",
+   "topics": []
+  },
+  {
+   "text": "The owner's hotel in Lisbon is near the Alfama district.",
+   "topics": []
+  },
+  {
+   "text": "The owner's nephew Tom turns eight this year.",
+   "topics": [
+    "kids",
+    "children",
+    "family"
+   ]
+  },
+  {
+   "text": "The owner's niece Mia plays the violin.",
+   "topics": [
+    "kids",
+    "children",
+    "family"
+   ]
+  },
+  {
+   "text": "The owner's grandmother makes plum dumplings every autumn.",
+   "topics": [
+    "recipe"
+   ]
+  },
+  {
+   "text": "The owner's allotment is plot 12 by the canal.",
+   "topics": [
+    "garden"
+   ]
+  },
+  {
+   "text": "The owner grows tomatoes, beans and marrows on the allotment.",
+   "topics": [
+    "vegetables",
+    "garden"
+   ]
+  },
+  {
+   "text": "The owner's shed key hangs behind the kitchen door.",
+   "topics": []
+  },
+  {
+   "text": "The owner's boiler was serviced in October 2026.",
+   "topics": [
+    "heating"
+   ]
+  },
+  {
+   "text": "The owner's plumber is called Dev.",
+   "topics": []
+  },
+  {
+   "text": "The owner's coffee machine needs descaling every two months.",
+   "topics": []
+  },
+  {
+   "text": "The owner reads on an e-reader and likes long history books.",
+   "topics": [
+    "reading"
+   ]
+  },
+  {
+   "text": "The owner's book club meets on the last Friday of the month.",
+   "topics": []
+  },
+  {
+   "text": "The owner's running shoes are size 44.",
+   "topics": [
+    "trainers"
+   ]
+  },
+  {
+   "text": "The owner ran a half marathon in 1 hour 52 minutes.",
+   "topics": [
+    "race",
+    "running"
+   ]
+  }
+ ],
+ "requests": [
+  {
+   "ask": "when is my sister's birthday",
+   "want": [
+    2
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "where does ann live again",
+   "want": [
+    1
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when is my mother's birthday",
+   "want": [
+    3
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's the dog called",
+   "want": [
+    5
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "which vet does rex go to",
+   "want": [
+    6
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "can i eat this, it has peanuts in it",
+   "want": [
+    7
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "order me my favourite tea",
+   "want": [
+    8
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what milk do i take in my coffee",
+   "want": [
+    9
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "who's my dentist",
+   "want": [
+    10
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what year was my car registered",
+   "want": [
+    11
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when does the car insurance renew",
+   "want": [
+    12
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what kind of bike do i have",
+   "want": [
+    13
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's my landlord's name",
+   "want": [
+    14
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when is the rent due",
+   "want": [
+    15
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "which day do the bins go out",
+   "want": [
+    16
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's the wifi called",
+   "want": [
+    17
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what paper does the printer take",
+   "want": [
+    18
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "how wide is my desk",
+   "want": [
+    19
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "how big is my monitor",
+   "want": [
+    20
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's my manager's name",
+   "want": [
+    22
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what time is the team meeting",
+   "want": [
+    23
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when do i play football",
+   "want": [
+    24
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's my football team called",
+   "want": [
+    25
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when is my italian lesson",
+   "want": [
+    26
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "who teaches me italian",
+   "want": [
+    26,
+    27
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's my favourite film",
+   "want": [
+    28
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's the best pizza place",
+   "want": [
+    32
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when does the gym open",
+   "want": [
+    33
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when does my passport expire",
+   "want": [
+    34
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when does the lisbon holiday start",
+   "want": [
+    35
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what time is my flight",
+   "want": [
+    36
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "where's the hotel in lisbon",
+   "want": [
+    37
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "how old is tom",
+   "want": [
+    38
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what instrument does mia play",
+   "want": [
+    39
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "which plot is my allotment",
+   "want": [
+    41
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what am i growing on the allotment this year",
+   "want": [
+    41,
+    42
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "where's the shed key",
+   "want": [
+    43
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when was the boiler serviced",
+   "want": [
+    44
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what's the plumber's name",
+   "want": [
+    45
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "how often does the coffee machine need descaling",
+   "want": [
+    46
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "when does book club meet",
+   "want": [
+    48
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what size are my running shoes",
+   "want": [
+    49
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what was my half marathon time",
+   "want": [
+    50
+   ],
+   "kind": "worded"
+  },
+  {
+   "ask": "what are my sister's kids called",
+   "want": [
+    38,
+    39
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what do i drink in the morning",
+   "want": [
+    8,
+    9
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what should i avoid eating",
+   "want": [
+    7,
+    31
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "who's my boss",
+   "want": [
+    22
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "when do they pick up the rubbish",
+   "want": [
+    16
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what's my mum's birthday",
+   "want": [
+    3
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what's my screen size",
+   "want": [
+    20
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "when is my trip to portugal",
+   "want": [
+    35
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what do i do for a living",
+   "want": [
+    21
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what's my shoe size",
+   "want": [
+    49
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "what vegetables am i growing",
+   "want": [
+    42
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "which films don't i like",
+   "want": [
+    29
+   ],
+   "kind": "reworded"
+  },
+  {
+   "ask": "how do i get to work",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "pause the music",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "what's the weather like tomorrow",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "set a timer for ten minutes",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "turn the volume down a bit",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "what time is it in tokyo",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "open the browser and search for flights to tokyo",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "who wrote the origin of species",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "skip this song",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "how many grams are in an ounce",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "take a screenshot of this window",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "what's the capital of australia",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "thanks, that's all",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "play some jazz from the nineteen fifties",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "remind me in twenty minutes to stretch",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "close the terminal on workspace two",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "translate good morning into spanish",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "how do i centre a div in css",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "what's seventeen percent of two hundred and forty",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "stop listening to the call",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "read me the top news headlines",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "make the window on the left bigger",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "is it going to rain this weekend",
+   "want": [],
+   "kind": "other"
+  },
+  {
+   "ask": "tell me a joke",
+   "want": [],
+   "kind": "other"
+  }
+ ]
+}

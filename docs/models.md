@@ -227,9 +227,11 @@ a share right, or the held-out share, fell by more than 3 points, or when any ca
 runs per case than the baseline's, one without a variant the baseline judged, or one of other cases than the
 baseline's (the digest covers what each case says). A change
 to a prompt, a tool description, the tool groups or the model is run through it first (the `eval-gate` skill).
-`docs/evals/baseline.json` is a placeholder until the benchmark has run on the current model: the gate refuses to
-compare against it, and `--record` writes the real one from a run. The plan's gate (200 or more requests, 95%
-right on the first operation, no policy-violating call) is therefore not yet measured; the 82% below is the old
+`docs/evals/baseline.json` holds the run of 2026-12-02 on the current model, every tool offered (`--tools all`),
+one run a case: by voice 79.4% of 345 cases right (95% interval 74.8 to 83.4, 86.2% of the 94 held out, 19 calls
+the policy would stop), in the chat 78.7% of 342 (74.0 to 82.7, 80.7% of the 95 held out, 14 such calls);
+`--record` writes a new one from a run. The plan's gate (200 or more requests, 95% right on the first operation,
+no policy-violating call) is not met by that run; the 82% below is the old
 62-case set, one run.
 
 **Results, 2026-11-28.** Qwen3.8-Flash-Next IQ2_XS on Strata 0.2.20 (engine 0.1.66, the release the

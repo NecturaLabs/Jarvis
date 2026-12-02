@@ -8,6 +8,8 @@ import pytest
 
 from jarvis.sing.score import (
     DEFAULT_TEMPO,
+    HIGHEST,
+    LOWEST,
     MAX_NOTES,
     MAX_SECONDS,
     PITCH_PATTERN,
@@ -15,6 +17,7 @@ from jarvis.sing.score import (
     Kind,
     Score,
     ScoreError,
+    fitting,
     hertz,
     note_name,
     parse,
@@ -67,16 +70,47 @@ def test_a_score_is_read_into_notes_words_and_seconds() -> None:
 @pytest.mark.parametrize(
     ("name", "midi"),
     [("C4", 60), ("c4", 60), ("A4", 69), ("F#4", 66), ("Bb3", 58), ("bb3", 58), ("C2", 36),
-     ("C6", 84), ("E♭4", 63)],
+     ("C6", 84), ("E♭4", 63), ("B1", 35), ("C7", 96), ("A0", 21), ("C8", 108)],
 )  # fmt: skip
 def test_pitches_are_note_names_with_an_octave(name: str, midi: int) -> None:
     assert pitch(name) == midi
 
 
-@pytest.mark.parametrize("name", ["B1", "C#6", "72", "H4", "C", "do", "\u00b2"])
-def test_a_pitch_outside_the_range_or_not_a_note_is_refused(name: str) -> None:
+@pytest.mark.parametrize("name", ["C9", "C-1", "72", "H4", "C", "do", "\u00b2"])
+def test_a_pitch_that_is_not_a_note_of_the_piano_is_refused(name: str) -> None:
     with pytest.raises(ScoreError):
         pitch(name)
+
+
+def test_a_song_written_outside_the_range_is_moved_into_it_by_whole_octaves() -> None:
+    # Written too high: the tune is kept, every note the same octave lower.
+    high = parse(rows("la C6 1, la E6 1, la G6 1, la C7 1"))
+    lower = tune("la C5 1, la E5 1, la G5 1, la C6 1")
+    assert [n.midi for n in high.notes] == [n.midi for n in lower.notes]
+
+    low = parse(rows("la B1 1, la D2 1, la F#2 1"))
+    assert [n.midi for n in low.notes] == [47, 50, 54]
+
+
+def test_a_song_wider_than_the_range_has_its_far_notes_folded_in_by_octaves() -> None:
+    wide = parse(rows("la C1 1, la C4 1, la E4 1, la D8 1, _ 1"))
+
+    assert [n.midi for n in wide.notes] == [36, 72, 76, 74, 0]
+    assert all(LOWEST <= n.midi <= HIGHEST for n in wide.notes if n.kind is not Kind.REST)
+
+
+def test_a_hold_with_nothing_before_it_to_hold_is_sung_on_la() -> None:
+    start = parse(rows("~ C4 1, sun E4 1"))
+    assert [(n.kind, n.text) for n in start.notes] == [
+        (Kind.SYLLABLE, "la"),
+        (Kind.SYLLABLE, "sun"),
+    ]
+    assert start.words == ("la", "sun")
+
+    after_rest = parse(rows("sun C4 1, _ 1, ~ E4 1, ~ G4 1"))
+    kinds = [n.kind for n in after_rest.notes]
+    assert kinds == [Kind.SYLLABLE, Kind.REST, Kind.SYLLABLE, Kind.HOLD]
+    assert after_rest.words == ("sun", "la")
 
 
 def test_lengths_may_be_fractions_and_the_tempo_sets_the_seconds() -> None:
@@ -103,11 +137,6 @@ LA = {"syllable": "la", "pitch": "C4", "beats": 1}
 @pytest.mark.parametrize(
     ("notes", "says"),
     [
-        ([{"syllable": "~", "pitch": "C4", "beats": 1}, LA], "cannot follow a rest or begin"),
-        (
-            [{"pitch": "rest", "beats": 1}, {"syllable": "~", "pitch": "C4", "beats": 1}],
-            "cannot follow a rest",
-        ),
         ([{"syllable": "-lo", "pitch": "C4", "beats": 1}], "starts with '-'"),
         ([{"syllable": "4", "pitch": "C4", "beats": 1}], "write numbers as words"),
         ([{"syllable": "la$", "pitch": "C4", "beats": 1}], "one word or syllable"),
@@ -115,7 +144,7 @@ LA = {"syllable": "la", "pitch": "C4", "beats": 1}
         ([{**LA, "beats": 0.1}], "out of range"),
         ([{**LA, "beats": float("nan")}], "out of range"),
         ([{**LA, "pitch": "Q4"}], "is not a pitch"),
-        ([{**LA, "pitch": "Cb2"}], "out of range"),
+        ([{**LA, "pitch": "C9"}], "is not a pitch"),
         ([{"syllable": "la", "pitch": "rest", "beats": 1}], "a rest has no syllable"),
         ([{"pitch": "rest", "beats": 1}] * 2, "no words to sing"),
         (
@@ -227,8 +256,7 @@ def test_every_pitch_the_schema_allows_can_be_sung() -> None:
     pattern = re.compile(PITCH_PATTERN)
     names = (f"{n}{a}{o}" for n in "ABCDEFG" for a in ("", "#", "b") for o in range(10))
     for name in filter(pattern.fullmatch, names):
-        if name != "Cb2":  # Cb2 is below C2: the score refuses it
-            assert pitch(name) >= 0, name
+        assert LOWEST <= parse([{**LA, "pitch": name}]).notes[0].midi <= HIGHEST, name
 
 
 def test_a_note_names_its_place_when_it_cannot_be_sung() -> None:
@@ -264,3 +292,19 @@ def test_a_short_phrase_or_a_moving_melody_on_one_repeated_note_is_kept() -> Non
             + ["la C5 0.5", "la B4 0.5", "la G4 0.5", "la E4 0.5", "la F4 0.5", "la D4 0.5"]
         )
     )
+
+
+def test_the_notes_that_fit_one_song_end_on_a_whole_word_within_the_longest_song() -> None:
+    # At 60 a minute a beat is a second: 28 fit, the word begun on the 29th would end past 30.
+    long = rows(_scale(28, "1") + ", mor- C4 1, ning D4 1.5, light E4 1")
+    assert fitting(long, 60) == 28
+
+    assert fitting(rows(_scale(30, "1")), 60) == 30  # a song of exactly the longest length
+    assert fitting(rows(_scale(31, "1")), 60) == 30
+    # A hold belongs to the word before it; a rest that fits is kept.
+    assert fitting(rows(_scale(28, "1") + ", sun C4 1, ~ D4 1, ~ E4 1"), 60) == 30
+    assert fitting(rows(_scale(29, "1") + ", _ 1, la C4 1"), 60) == 30
+
+
+def test_a_song_that_fits_is_all_of_it_even_with_its_last_word_left_open() -> None:
+    assert fitting(rows("sun- C4 1, shine E4 1, mor- G4 1"), 60) == 3

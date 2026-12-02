@@ -94,9 +94,10 @@ def _midi(hz: float) -> float:
 def _sung(audio: np.ndarray, score: Score) -> list[tuple[float | None, float]]:
     """Return each sung note's median pitch (MIDI) and the share of it heard voiced.
 
-    Each is read after its first consonants, which are noise, and before its very end. Praat
-    makes the noise afresh each time (its overlap-add is not repeatable), so voicing near a
-    consonant varies a little between runs.
+    Each is read after its own first consonants and before its last 80 ms, where the next
+    syllable's first consonants (noise) are sung ahead of that syllable's beat. Praat makes the
+    noise afresh each time (its overlap-add is not repeatable), so voicing near a consonant
+    varies a little between runs.
     """
     track = parselmouth.Sound(audio.astype(np.float64), sampling_frequency=RATE).to_pitch(
         time_step=0.01, pitch_floor=60, pitch_ceiling=800
@@ -105,7 +106,7 @@ def _sung(audio: np.ndarray, score: Score) -> list[tuple[float | None, float]]:
     out: list[tuple[float | None, float]] = []
     at = 0.0
     for note in score.notes:
-        start, end = at + 0.4 * note.seconds, at + 0.9 * note.seconds
+        start, end = at + 0.4 * note.seconds, at + note.seconds - 0.08
         at += note.seconds
         if note.kind is Kind.REST:
             continue
@@ -231,3 +232,42 @@ def test_a_song_whose_request_runs_out_of_time_stops_too() -> None:
         PsolaSinger(voice).render(tune(TUNE, 120), Budget(time_left=lambda: next(left, 0.0)))
 
     assert len(voice.said) == 1
+
+
+def _loudness(audio: np.ndarray, start_s: float, end_s: float) -> float:
+    part = audio[round(start_s * RATE) : round(end_s * RATE)]
+    return float(np.sqrt(np.mean(part.astype(np.float64) ** 2)))
+
+
+def test_a_vowel_starts_on_its_beat_and_its_consonant_comes_before_it() -> None:
+    # At 120 a minute "ta" has its beat at 0.5 s and "ka" at 1.0 s. The stand-in's consonant is
+    # 50 ms of quiet noise and its vowel a loud buzz: the buzz starts on the beat.
+    score = tune("pa C4 1, ta E4 1, ka G4 2", 120)
+    audio = _render(Voice(), score)
+
+    for beat in (0.5, 1.0):
+        vowel = _loudness(audio, beat + 0.15, beat + 0.35)
+        assert _loudness(audio, beat + 0.005, beat + 0.045) > 0.5 * vowel, beat
+        assert _loudness(audio, beat - 0.04, beat - 0.01) < 0.5 * vowel, beat
+
+
+def test_the_first_consonant_of_a_phrase_starts_with_the_phrase() -> None:
+    score = tune("pa C4 1, ta E4 1", 120)
+    audio = _render(Voice(), score)
+
+    vowel = _loudness(audio, 0.2, 0.4)
+    assert _loudness(audio, 0.01, 0.04) < 0.5 * vowel
+    assert audio.size == round(score.seconds * RATE)
+
+
+def test_the_voice_is_on_a_notes_pitch_by_its_beat_gliding_before_it() -> None:
+    score = tune("la C4 2, la E4 2", 120)
+    first, second = score.notes
+
+    points = psola.pitch_points(score.notes)
+
+    on_first = [t for t, hz in points if abs(_midi(hz) - first.midi) < 0.3 and t < 1.0]
+    on_second = [t for t, hz in points if abs(_midi(hz) - second.midi) < 0.3 and t >= 1.0 - 1e-6]
+    assert max(on_first) <= 1.0 - psola.GLIDE_S + 1e-6
+    assert min(on_second) == pytest.approx(1.0, abs=1e-6)
+    assert min(t for t, _ in points) == pytest.approx(0.0, abs=1e-6)

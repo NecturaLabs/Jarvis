@@ -275,7 +275,9 @@ those of the conversations.
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
 
-Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines), the
+Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines),
+long-term memory (`memory.sqlite`, a SQLite file with its own `user_version`: `longterm/store.py` refuses one a
+newer Jarvis wrote and leaves it in place), the
 token and key files (`secretfile.py`), the files Strata writes or reads (`strata-ready.json`, the run
 configs), and the plugins' `.seen.json` in the data folder, which reads anything but its exact shape as empty.
 Nor two small lists that processes share by locking the file itself and rewriting it in place, which the atomic

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from jarvis import __version__, cliout, config, modes
 from jarvis.cli.common import WAKE_SUFFIX
 from jarvis.cli.shared import TRAIT_SEPARATOR
+from jarvis.longterm import cli as memory_cli
 from jarvis.toolswitch import WORDS as TOOL_WORDS
 
 if TYPE_CHECKING:
@@ -65,6 +66,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("restart", "restart Jarvis after a config change"),
             ("logs", "follow the live service log"),
             ("archive", "export saved transcripts and recordings to a private ZIP"),
+            ("memory", "list, search, correct or forget what long-term memory keeps"),
             ("forget", "delete all Jarvis kept about you: logs, chats, notes"),
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
@@ -103,6 +105,7 @@ _NAME_WIDTH = 15
 HELP_WIDTH = 80
 # What a command's own help adds to its one-line summary.
 _DETAILS = {
+    "memory": memory_cli.DETAILS,
     "logs": (
         "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
         "Routine successful model checks are hidden."
@@ -415,6 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
         "default: as Jarvis ships it",
     )
     _plugins_options(made["plugins"])
+    memory_cli.add_arguments(made["memory"])
     _pc_audio_options(made["pc-audio"])
     return parser
 

@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -25,6 +26,7 @@ from jarvis import shortcuts, wording
 from jarvis.config import EFFORTS, PC_SPEAKERS, MemoryDetail, ToolMode
 from jarvis.confirmkey import boot_clock
 from jarvis.jsonutil import obj, objs
+from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import (
     ANSWERED,
     CHARS_PER_TOKEN,
@@ -59,6 +61,7 @@ from jarvis.operations import (
     UNASKED_ARG,
     ArgumentError,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     OperationStoppedError,
     Result,
@@ -94,6 +97,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.config import AgentConfig
+    from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Notice, Operation, Registry, Request, Sound
     from jarvis.session import Session
@@ -109,6 +113,11 @@ AFTER_ACTION_CALL_S = 15.0  # ...and at least this long once an action ran, to s
 PRIME_S = 60.0  # how long reading the prompt ahead of the first request may take
 PRIME_WORDS = "Hello."  # what stands in for a request then; the model's answer is dropped
 MAX_CALLS_PER_TURN = 12
+# A sound played (a verse of a song) earns its request one more step, one more call and the time
+# the step took, so a whole song is sung in one request though it is longer than one answer. At
+# most this many parts earn, each at most this much time: about a five-minute song.
+MAX_SOUND_PARTS = 16
+PART_SECONDS = 60.0
 MAX_SIDE_BY_SIDE = 4  # read-only look-ups of one model message run at once, at most
 MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
 REPLY_TOKENS = 1024
@@ -1134,6 +1143,11 @@ OWNERS_DATA = PRIVATE_ORIGINS - {Origin.PC_AUDIO, Origin.TRANSCRIPT}
 _ON_THE_PC = frozenset(origin.value for origin in ON_THE_PC)
 
 
+def _failed(text: str) -> bool:
+    """Whether a remembered tool message tells of a call that did not work (`wording`)."""
+    return text.startswith(tuple(f"{prefix}:" for prefix in wording.PREFIXES))
+
+
 def _steered(turn: _Turn, steered_by: frozenset[str]) -> None:
     """Count the outside text a request was handed over with as in its conversation from the start.
 
@@ -1665,6 +1679,8 @@ class _Turn:
     lost: list[str] = field(default_factory=list[str])  # actions tried that did not succeed
     done: list[str] = field(default_factory=list[str])  # the spoken sentences of those actions
     calls: int = 0
+    earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
+    step_began: float = 0.0  # when the step in flight asked the model
     seen: set[str] = field(default_factory=set[str])
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
@@ -1691,12 +1707,24 @@ class _Turn:
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
 
+    def unbind(self, key: str, *, nudge: bool) -> None:
+        """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""
+        if not nudge:
+            if key in self.unbound:
+                return
+            self.unbound.add(key)
+        self.seen.discard(key)
+
 
 @dataclass(frozen=True, slots=True)
 class _Failed:
-    """An operation step that did not finish, as the result to report for it."""
+    """An operation step that did not finish, as the result to report for it.
+
+    `nudge` says it was only a nudge (`OperationNudgeError`): the call may be made again.
+    """
 
     result: Result
+    nudge: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1817,6 +1845,7 @@ class Agent:
         transcript: Transcript | None = None,
         wall: Callable[[], float] = time.time,
         earlier: Callable[[str], Index] = lambda _skip: Index(),
+        recall: Callable[[str], Recalled] | None = None,
     ) -> None:
         """Wire the agent to its model, operations, prompt, audit log and the owner's classes.
 
@@ -1841,6 +1870,8 @@ class Agent:
         session's transcript as it happens (ADR 0036). `wall` is the wall clock turns are dated by.
         `earlier` gives the index of earlier sessions but the one named (ADR 0037): it goes into
         the owner's own requests' prompt only, worked out once a conversation (`_follow_index`).
+        `recall` looks the owner's own words up in long-term memory (ADR 0040): what it finds
+        follows them in that request alone (`_recall`).
         """
         super().__init__()
         self._model = model
@@ -1858,7 +1889,15 @@ class Agent:
         # language replies are in ("" for English).
         self._notes, self._language = notes, language
         self._style_seen = ""  # the style note alone, as last taken up
-        self._today, self._transcript, self._wall, self._earlier = today, transcript, wall, earlier
+        # The last two: the index of earlier sessions, and long-term memory's lookup for a
+        # request's words.
+        self._today, self._transcript, self._wall, self._earlier, self._look_up = (
+            today,
+            transcript,
+            wall,
+            earlier,
+            recall,
+        )
         # The style note the prompt holds now, the system prompt the model last read
         # (`prime_if_changed`), and a lock held while a request runs, so no prime runs under it.
         # `_read_digest`: the prompt the model last read at a request's start (`_prompt_digest`).
@@ -2783,6 +2822,7 @@ class Agent:
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
+        self._note_numbers(request, remembered, text)
         turn = _Turn(
             [
                 {
@@ -2839,6 +2879,7 @@ class Agent:
             turn.public = turn.public or (
                 bool(remembered) and self._given(call=foreign).holds_outside_text
             )
+            self._recall(turn, request)
             reply = self._converse(hooks, turn)
         if turn.switch:
             # The request starts again in the new mode: its prompt, tools, limits and time.
@@ -2847,6 +2888,43 @@ class Agent:
         return self._finish(
             _with_pictures(words if outside or foreign else text, pictures), reply, turn, hooks
         )
+
+    def _recall(self, turn: _Turn, request: Request) -> None:
+        """Add what long-term memory holds on the owner's own words to the request (ADR 0040).
+
+        Only for the owner's own request, never one heard in PC audio (granted or not), a
+        scheduled one or one Jarvis began itself, and only while `memory_search` is offered: with
+        the tool switched off, memory is off. Only the owner's own words are looked up, never a
+        paste. What is found follows the request for this request alone, as data under a note of
+        Jarvis's own: the conversation and the transcript keep the request without it, and the
+        audit log the memories' numbers. A memory saved beside outside text makes the request
+        hold outside text again, private as transcript text is. A lookup that fails is logged
+        and the request goes on without it.
+        """
+        if self._look_up is None or not request.owner_asked or request.scheduled:
+            return
+        if not request.words.strip() or self._registry.get(MEMORY_SEARCH) is None:
+            return
+        try:
+            found = self._look_up(request.words)
+        except Exception:  # memory never fails a request
+            log.exception("the lookup in long-term memory failed")
+            return
+        if not found.text:
+            return
+        asked = turn.messages[turn.first]
+        parts = objs(asked.get("content"))
+        if parts:  # with pictures: the words are the last part
+            last = {**parts[-1], "text": f"{parts[-1].get('text', '')}{found.text}"}
+            asked["content"] = [*parts[:-1], last]
+        else:
+            asked["content"] = f"{asked.get('content', '')}{found.text}"
+        flag = {"outside": True} if found.outside else {}
+        self._audit.record("memory_recall", ids=list(found.ids), **flag)
+        if found.outside:
+            turn.untrusted = turn.public = turn.private = True
+            turn.outside = turn.outside or Origin.TRANSCRIPT.value
+            request.saw(Origin.TRANSCRIPT.value)
 
     def _finish(self, asked: str, reply: str, turn: _Turn, hooks: Hooks) -> str:
         """Remember the request, condense the conversation while the reply plays, then settle it."""
@@ -2963,6 +3041,39 @@ class Agent:
             self._audit.record("tools_kept", groups=list(kept))
         return kept
 
+    def _note_numbers(
+        self, request: Request, remembered: Sequence[dict[str, Any]], text: str
+    ) -> None:
+        """Note in `request` the numbers the model was given: in `text` and the remembered messages.
+
+        The request's `text` is the owner's own, pasted or attached text in it too (a paste is
+        outside data for consent but the model reads it; the request noted its typed words itself),
+        unless the request was heard in PC
+        audio, scheduled or begun by Jarvis's own note, whose words are not the owner's. Of the
+        remembered messages the newest come first, as the room is short. Not a source: a call's
+        arguments (the model's own), the notes memory puts before a reply (`[looked up: ...]`
+        repeats them), a result that failed (it may repeat them too) and the part of a result
+        that repeats them (`Operation.answer_of`).
+        """
+        names = {
+            str(call.get("id", "")): _name(call)
+            for message in remembered
+            for call in objs(message.get("tool_calls"))
+        }
+        if text != request.typed and not (request.foreign or self._scheduled or self._noted):
+            request.sources.give(text)  # the request has its own typed words already
+        for message in reversed(remembered):
+            words = _text(message)
+            if message.get("role") == "assistant":
+                words = words[_copied_head(words, whole=True)[0] :]
+            elif message.get("role") == "tool":
+                op = self._registry.get(names.get(str(message.get("tool_call_id", "")), ""))
+                if _failed(words):
+                    continue
+                if op is not None and op.answer_of is not None:
+                    words = op.answer_of(words)
+            request.sources.remember(words)
+
     def _note_remembered(self, request: Request, *, call: bool = False) -> None:
         """Note in `request` the outside text the conversation it is given holds.
 
@@ -3069,7 +3180,9 @@ class Agent:
     def _last_step(self, turn: _Turn, step: int) -> bool:
         """Whether `step` is the request's last and something was done or refused before it."""
         return (
-            step == self._limits.max_steps - 1 and step > 0 and bool(turn.actions or turn.refused)
+            step == self._limits.max_steps + turn.earned - 1
+            and step > 0
+            and bool(turn.actions or turn.refused)
         )
 
     def _looked_enough(self, turn: _Turn) -> bool:
@@ -3084,7 +3197,9 @@ class Agent:
             turn.cold = True
             turn.cues.start()
         try:
-            for step in range(self._limits.max_steps):
+            for step in itertools.count():
+                if step >= self._limits.max_steps + turn.earned:
+                    break
                 if hooks.cancelled():
                     turn.stopped = True
                     return _stopped_words(turn, hooks)
@@ -3178,7 +3293,7 @@ class Agent:
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
-        began = self._clock()
+        began = turn.step_began = self._clock()
         try:
             message = self._model.chat(
                 turn.messages,
@@ -3849,6 +3964,10 @@ class Agent:
         if not hooks.cancelled():
             hooks.play(result.sound)
             turn.played = True
+            if turn.earned < MAX_SOUND_PARTS:
+                # A part of a longer piece is being heard: the request goes on to the next one.
+                turn.earned += 1
+                turn.limit_s += min(PART_SECONDS, max(0.0, self._clock() - turn.step_began))
         return replace(result, sound=None)  # played: the conversation keeps only its words
 
     @staticmethod
@@ -3939,6 +4058,9 @@ class Agent:
             turn.public = turn.public or result.origin not in OWNERS_DATA
             body = _wrapped(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
+        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
+            given = op.answer_of(body) if op is not None and op.answer_of is not None else body
+            turn.request.sources.stage(given)  # read by the model's next message, not this one
         turn.messages.append(
             {
                 "role": "tool",
@@ -4258,7 +4380,7 @@ class Agent:
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
             return self._decided(call, hooks, turn, taint=taint)
         turn.calls += 1
-        if turn.calls > self._limits.max_tool_calls:
+        if turn.calls > self._limits.max_tool_calls + turn.earned:
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. Tell the owner "
@@ -4375,6 +4497,7 @@ class Agent:
             untrusted_in_context=tainted,
             private_in_context=private and op.sends_words(args),
             unasked="" if serious else self._unasked(op, args),
+            asks=self._asks(op, args),
         )
         if (
             audio_needs_consent
@@ -4398,10 +4521,9 @@ class Agent:
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
-                # (a listing read, say), but only once; refused again, it is a repeat after.
-                if asked_for not in turn.unbound:
-                    turn.unbound.add(asked_for)
-                    turn.seen.discard(asked_for)
+                # (a listing read, say), but only once; refused again, it is a repeat after. A
+                # nudge frees it each time: the operation decides when it stops (`refuse_once`).
+                turn.unbind(asked_for, nudge=bound.nudge)
             else:
                 args = bound
         digest = action_hash(op.name, args)
@@ -4413,6 +4535,7 @@ class Agent:
             verdict=decision.verdict.value,
             reason=decision.reason,
             **consent,
+            **({"raised": decision.raised} if decision.raised else {}),
             **({"refused": "no confirm key here"} if stopped is _NO_KEY else {}),
         )
         stopped = stopped or self._over_limit(op, digest)
@@ -4529,6 +4652,20 @@ class Agent:
             return ""
 
     @staticmethod
+    def _asks(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call needs a yes for the operation's own sake (`Operation.asks`), or "".
+
+        A check that fails is a reason to ask, never a reason to run.
+        """
+        if op.asks is None:
+            return ""
+        try:
+            return op.asks(args)
+        except Exception:
+            log.exception("%s could not tell whether to ask; it will ask", op.name)
+            return "its check failed"
+
+    @staticmethod
     def _serious(op: Operation, args: dict[str, Any]) -> str:
         """Return why this call is serious (`Operation.serious`), or "".
 
@@ -4570,7 +4707,10 @@ class Agent:
         if floor:
             return decision, {"consent": "kept by the floor"}
         bypassed = Decision(
-            Verdict.RUN, f"{decision.reason}; not asked: consent is bypassed", decision.op_class
+            Verdict.RUN,
+            f"{decision.reason}; not asked: consent is bypassed",
+            decision.op_class,
+            raised=decision.raised,
         )
         return bypassed, {"consent": "bypassed", "would_need": decision.verdict.value}
 
@@ -4725,7 +4865,10 @@ class Agent:
                 if exc.origin in TRUSTED_ORIGINS
                 else f"{prefix}: {reason}"
             )
-            return _Failed(Result(text, exc.origin, ok=False, note=exc.note))
+            return _Failed(
+                Result(text, exc.origin, ok=False, note=exc.note),
+                nudge=isinstance(exc, OperationNudgeError),
+            )
         except Exception as exc:
             self._audit.record("tool_failed", op=op.name, action=digest, error=type(exc).__name__)
             log.exception("%s raised an unexpected error", op.name)

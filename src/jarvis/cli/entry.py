@@ -36,6 +36,7 @@ from jarvis.cli.status import (
     cmd_status,
     cmd_unload,
 )
+from jarvis.longterm import cli as memory_cli
 
 if TYPE_CHECKING:
     import argparse
@@ -59,6 +60,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "restart": cmd_restart,
     "logs": cmd_logs,
     "archive": cmd_archive,
+    "memory": memory_cli.command,
     "forget": cmd_forget,
     "setup": cmd_setup,
     "spotify-login": cmd_spotify_login,
@@ -198,6 +200,7 @@ def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
 
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
+    "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "speed": _agent_speed,
     "voice": _agent_voice,

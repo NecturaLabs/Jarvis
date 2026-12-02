@@ -221,6 +221,19 @@ def kept() -> list[Kept]:
             ),
         ),
         Kept(
+            "long-term memory",
+            # SQLite keeps a journal beside the file while a change is being written; the log
+            # and its index are another journal mode's, which the store does not use but a
+            # program that opened the file may have left.
+            (
+                paths.memory_file(),
+                *(
+                    paths.memory_file().with_name(f"{paths.memory_file().name}{end}")
+                    for end in ("-journal", "-wal", "-shm")
+                ),
+            ),
+        ),
+        Kept(
             "lists of what Jarvis did",
             (
                 paths.workspace_ledger_file(),
