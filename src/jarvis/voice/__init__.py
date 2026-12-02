@@ -1,7 +1,6 @@
 """The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE."""
 
 from jarvis.voice.loop import BARGE_SPEECH_S as BARGE_SPEECH_S
-from jarvis.voice.loop import CENT_DIGITS as CENT_DIGITS
 from jarvis.voice.loop import EARLY_AFTER_S as EARLY_AFTER_S
 from jarvis.voice.loop import END_OF_SPEECH as END_OF_SPEECH
 from jarvis.voice.loop import FRAME_S as FRAME_S
@@ -41,7 +40,8 @@ from jarvis.voice.loop import Watching as Watching
 from jarvis.voice.loop import capture_utterance as capture_utterance
 from jarvis.voice.loop import keep_for_debugging as keep_for_debugging
 from jarvis.voice.loop import same_wake as same_wake
-from jarvis.voice.loop import speakable as speakable
 from jarvis.voice.loop import time_asleep as time_asleep
 from jarvis.voice.loop import why_no_request as why_no_request
 from jarvis.voice.loop import with_lead as with_lead
+from jarvis.voice.speakable import CENT_DIGITS as CENT_DIGITS
+from jarvis.voice.speakable import speakable as speakable
