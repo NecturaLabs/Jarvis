@@ -299,9 +299,11 @@ def test_the_tool_passes_on_the_owners_own_words() -> None:
     assert result.spoken == "Started in the chat."
 
 
-def _refused(words: str = SPOKEN, *, foreign: bool = False, scheduled: bool = False) -> list[str]:
+def _refused(
+    words: str = SPOKEN, *, foreign: bool = False, scheduled: bool = False, pc_overlap: bool = False
+) -> list[str]:
     sent: list[str] = []
-    with request_scope(foreign=foreign, words=words, scheduled=scheduled):
+    with request_scope(foreign=foreign, words=words, scheduled=scheduled, pc_overlap=pc_overlap):
         run = handoff.operation(lambda said: sent.append(said) or Sent(State.STARTED)).run
         with pytest.raises(OperationError):
             run({})
@@ -310,6 +312,11 @@ def _refused(words: str = SPOKEN, *, foreign: bool = False, scheduled: bool = Fa
 
 def test_the_tool_is_refused_for_a_request_heard_in_pc_audio() -> None:
     assert _refused(foreign=True) == []
+
+
+def test_the_tool_is_refused_for_a_request_heard_just_after_pc_audio() -> None:
+    # A caller's echo the check missed would reach the chat as the owner's typed words (#86).
+    assert _refused(pc_overlap=True) == []
 
 
 def test_the_tool_is_refused_for_a_scheduled_request() -> None:

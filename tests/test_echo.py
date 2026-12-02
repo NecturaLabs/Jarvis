@@ -237,3 +237,61 @@ def test_forgetting_drops_the_copies_kept_for_requests_too() -> None:
 
     assert ring.copies == 0
     assert ring.taken_for(request).reshape(-1, FRAME)[:, 0].tolist() == [2]
+
+
+def test_the_ring_outlives_the_end_of_the_stream_by_its_own_length_then_goes() -> None:
+    # A clip or a call that ends with the caller's words: the microphone's capture of their echo
+    # ends after the stream does, and its check still needs them (#86).
+    clock = _Clock()
+    ring = PcEcho(clock)
+    ring.feed(_frame(1))
+    ring.end()
+    clock.now += RING_S - 1
+    ring.expire()
+    assert ring.snapshot().reshape(-1, FRAME)[:, 0].tolist() == [1]  # still held
+
+    clock.now += 2
+    ring.expire()
+    clock.now -= RING_S + 1  # look back to when it played
+    assert ring.snapshot().size == 0  # gone from memory, not only out of reach
+
+
+def test_a_copy_kept_after_the_stream_ended_is_still_there_for_its_check() -> None:
+    clock = _Clock()
+    ring = PcEcho(clock)
+    request = np.ones(8, dtype=np.int16)
+    ring.feed(_frame(1))
+    ring.keep_for(request)
+    ring.end()
+    clock.now += 2
+    ring.expire()
+
+    assert ring.taken_for(request).reshape(-1, FRAME)[:, 0].tolist() == [1]
+
+
+def test_a_new_stream_keeps_the_ring_from_expiring() -> None:
+    clock = _Clock()
+    ring = PcEcho(clock)
+    ring.end()
+    ring.feed(_frame(3))
+    clock.now += RING_S + 1
+    ring.expire()
+    clock.now -= RING_S + 1
+
+    assert ring.snapshot().reshape(-1, FRAME)[:, 0].tolist() == [3]
+
+
+def test_a_copy_left_unchecked_goes_once_it_is_as_old_as_the_ring() -> None:
+    # A capture that never became a request (too short, an answer): others' words are not kept.
+    clock = _Clock()
+    ring = PcEcho(clock)
+    ring.feed(_frame(1))
+    ring.keep_for(np.ones(8, dtype=np.int16))
+    clock.now += RING_S - 1
+    ring.expire()
+    assert ring.copies == 1
+
+    clock.now += 2
+    ring.expire()
+
+    assert ring.copies == 0

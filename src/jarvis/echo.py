@@ -155,8 +155,10 @@ class PcEcho:
     `feed` takes each frame the PC-audio watcher reads, with one copy into a ring and one peak
     check. `snapshot` returns what is kept, oldest first, and frames older than `RING_S` are left
     out of it. As a microphone capture ends, `keep_for` copies what is kept for that request, and
-    its check takes the copy out (`taken_for`). `forget` drops the ring and every copy. RAM only:
-    nothing is written or transcribed.
+    its check takes the copy out (`taken_for`); a copy no check took goes once it is `RING_S` old
+    (`expire`). When the stream ends (`end`) the ring is held `RING_S` longer, for a microphone
+    capture of its last words still being taken, then `expire` drops it. `forget` drops the ring
+    and every copy at once. RAM only: nothing is written or transcribed.
     """
 
     def __init__(self, clock: Callable[[], float]) -> None:
@@ -168,14 +170,16 @@ class PcEcho:
         self._times = np.full(self._slots, -np.inf)
         self._next = 0
         self._lock = threading.Lock()
-        # Each copy by the request it was taken for, the newest last; two at most.
-        self._copies: deque[tuple[NDArray[np.int16], NDArray[np.int16]]] = deque(maxlen=2)
+        # Each copy by the request it was taken for and when, the newest last; two at most.
+        self._copies: deque[tuple[NDArray[np.int16], NDArray[np.int16], float]] = deque(maxlen=2)
+        self._ended_at: float | None = None  # when the stream ended, while the ring outlives it
         self.sound_at: float | None = None  # when the PC audio last played sound
 
     def feed(self, frame: NDArray[np.int16], *, quiet: bool = False) -> None:
         """Keep `frame`; with `quiet` keep silence in its place (Jarvis's own voice in it)."""
         now = self._clock()
         with self._lock:
+            self._ended_at = None
             slot = self._next
             if quiet or frame.size != FRAME:
                 self._ring[slot] = 0
@@ -189,10 +193,30 @@ class PcEcho:
     def forget(self) -> None:
         """Drop every frame and copy kept (Jarvis paused, the PC slept, the stream ended)."""
         with self._lock:
-            self._ring[:] = 0
-            self._times[:] = -np.inf
-            self._next = 0
-            self._copies.clear()
+            self._wipe()
+
+    def _wipe(self) -> None:  # under the lock
+        self._ring[:] = 0
+        self._times[:] = -np.inf
+        self._next = 0
+        self._copies.clear()
+        self._ended_at = None
+
+    def end(self) -> None:
+        """The stream ended: hold what is kept `RING_S` longer, then `expire` drops it."""
+        with self._lock:
+            self._ended_at = self._clock()
+
+    def expire(self) -> None:
+        """Drop a copy no check took once it is `RING_S` old, and the ring `RING_S` after `end`."""
+        if self._ended_at is None and not self._copies:
+            return  # nothing to drop: the usual case, cheap enough for every microphone frame
+        now = self._clock()
+        with self._lock:
+            while self._copies and now - self._copies[0][2] >= RING_S:
+                self._copies.popleft()
+            if self._ended_at is not None and now - self._ended_at >= RING_S:
+                self._wipe()
 
     @property
     def copies(self) -> int:
@@ -203,14 +227,15 @@ class PcEcho:
     def keep_for(self, request: NDArray[np.int16]) -> None:
         """Copy what is kept now for `request`, a microphone capture that just ended."""
         copy = self.snapshot()
+        now = self._clock()
         with self._lock:
-            self._copies.append((request, copy))
+            self._copies.append((request, copy, now))
 
     def taken_for(self, request: NDArray[np.int16]) -> NDArray[np.int16]:
         """Take out the copy kept for `request`, with any older one; with none, what is kept now."""
         with self._lock:
             while self._copies:
-                heard, copy = self._copies.popleft()
+                heard, copy, _kept_at = self._copies.popleft()
                 if heard is request:
                     return copy
         return self.snapshot()

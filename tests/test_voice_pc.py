@@ -338,6 +338,16 @@ class Played:
         pass
 
 
+@dataclass
+class PlayedThenGone(Played):
+    """PC audio that plays `script` once and ends its stream with it (a clip, a call hung up)."""
+
+    @override
+    def _session(self) -> Generator[NDArray[np.int16]]:
+        yield from self.script
+        self.ended.set()
+
+
 WAKE_MARK = np.full(FRAME, 2, dtype=np.int16)
 
 
@@ -412,9 +422,10 @@ def _mic_request(
     *,
     wake: WakeOnMark | None = None,
     clips: WakeClips | None = None,
+    stream: type[Played] | None = None,
 ) -> tuple[Heard, VoiceLoop]:
     """Play `pc_sound` in PC audio, then have the microphone hear the wake word and `said`."""
-    played = Played(_frames(pc_sound))
+    played = (Played if stream is None else stream)(_frames(pc_sound))
     heard = said + np.random.default_rng(5).normal(size=said.size) * 40  # never digital silence
     mic = MicAfter(played, [WAKE_MARK, *_frames(heard), *[SILENCE] * 8])
     agent = Heard()
@@ -480,14 +491,39 @@ def test_a_failed_echo_check_keeps_the_request_as_heard_and_says_it_did_not_run(
     assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
 
 
-def test_the_pc_audio_kept_for_a_request_is_dropped_once_checked_and_when_the_stream_ends() -> None:
-    # Other people's words are held no longer than the request needs them (ADR 0015).
+def test_a_request_the_speakers_played_is_caught_when_the_stream_ended_first() -> None:
+    # The caller's last words end the stream; the microphone's capture of them ends later (#86).
+    echo = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
+    echo = np.concatenate((np.zeros(640), echo))
+
+    agent, _ = _mic_request(PC_SPEECH, echo, stream=PlayedThenGone)
+
+    assert agent.calls == [(Origin.PC_AUDIO, True, "echo", None)]
+
+
+def test_a_failed_echo_check_marks_the_request_as_beside_pc_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A check that did not run cannot clear the request: it is held as PC audio's neighbour.
+    def broken(*_args: object) -> object:
+        msg = "no FFT today"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(voice, "echo_of", broken)
+
+    agent, _ = _mic_request(np.zeros(8 * 16000), _speech(3, seed=9))
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, True, "not_run", None)]
+
+
+def test_the_pc_audio_kept_for_a_request_is_dropped_once_checked() -> None:
+    # Other people's words are held no longer than the request needs them (ADR 0015); the ring
+    # itself goes `RING_S` after the stream ends (tests/test_echo.py).
     agent, loop = _mic_request(PC_SPEECH, _speech(3, seed=9))
 
     assert agent.kept_then == [0]  # the request's snapshot went with its check
     assert loop.pc_echo is not None
     assert loop.pc_echo.copies == 0
-    assert loop.pc_echo.snapshot().size == 0
 
 
 @pytest.mark.parametrize("echo", [True, False])

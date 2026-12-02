@@ -132,8 +132,11 @@ now run on every microphone request while PC audio is listened to:
   PC-audio wake word or a PC-audio capture in the 10 s before it, is marked `pc_overlap`. With
   `boundaries.bypass_consent` on, Jarvis still asks before any action the bypass would skip for it,
   audited `consent = "kept: PC audio just played"`, as the bypass floor does; a serious action was
-  asked about already (ADR 0033). The `request` audit event holds `pc_overlap`, `pc_wake_gap_s` and
-  `pc_echo` (`echo`, `none`, or `not_run` when the check failed: the request then stays as heard).
+  asked about already (ADR 0033). `chat_hand_off` refuses such a request, so a missed echo does not
+  reach the chat as the owner's typed words (ADR 0028). A check that fails marks the request too. The `request` audit event holds `pc_overlap`, `pc_wake_gap_s` and
+  `pc_echo` (`echo`, `none`, or `not_run` when the check failed: the request then stays as heard,
+  marked `pc_overlap`). The ring outlives the end of the stream by its 10 s, so a request that
+  echoes a clip's or a call's last words is still checked.
 
 Considered instead: PipeWire echo cancellation (stays the owner's own opt-in, `docs/configuration.md`),
 a longer wake match (would take the owner's own requests during a call for the caller's), and
@@ -144,5 +147,10 @@ Bad: measured only on synthetic signals, not in a real room. A short echo in a n
 can be missed (7 of 120 of 1 to 1.5 s); overlap then still holds the bypass back. With PC audio as loud
 as the owner at the microphone, some of the owner's own requests are taken as PC audio. With bypass on,
 actions during a call and for 10 s after its last sound are asked about. Apps outside `pc_audio_apps`
-stay unchecked. The ring holds 10 s of others' audio while PC audio is listened to (see the amendment
-of the same date in [ADR 0015](0015-listen-to-pc-audio.md)).
+stay unchecked. A gap in the PC stream or a clock drift between it and the microphone (500 ppm in a
+synthetic test), PC audio quieter than −40 dBFS that the room still carries to the microphone, and a
+stretch played while Jarvis speaks with every output listened to (the ring holds silence then) can
+defeat the check; a spoken yes or no to a question is not checked. Other operations that act only for
+the owner still take a `pc_overlap` request as the owner's unless they ask first. The ring holds 10 s
+of others' audio while PC audio is listened to, and 10 s after the stream ends (see the amendment of
+the same date in [ADR 0015](0015-listen-to-pc-audio.md)).

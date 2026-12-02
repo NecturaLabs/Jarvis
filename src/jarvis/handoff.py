@@ -363,18 +363,25 @@ def operation(deliver: Callable[[str], Sent] = send) -> Operation:
     """Return `chat_hand_off`: the voice agent's way to pass the owner's words to the open chat.
 
     It sends the owner's own words of this request, never words the model wrote, so what the
-    chat receives is what the owner said. It is refused for a request heard in PC audio, one run
-    by a schedule, one that read outside text, one that holds other calls or already tried an
+    chat receives is what the owner said. It is refused for a request heard in PC audio, one
+    heard just after PC audio played (a caller's echo may be what asked, #86), one run by a
+    schedule, one that read outside text, one that holds other calls or already tried an
     action (its words would carry that work into the chat too), and runs as the request's action,
     so what the owner hears is not taken for a claim of work that was not done.
     """
 
     def run(_args: dict[str, object]) -> Result:
         request = request_now()
-        if request is None or request.foreign or request.scheduled:
+        if request is None or request.foreign or request.scheduled or request.pc_overlap:
             because = ""
             if request is not None:
-                because = wording.HEARD if request.foreign else wording.SCHEDULED
+                because = (
+                    wording.HEARD
+                    if request.foreign
+                    else wording.SCHEDULED
+                    if request.scheduled
+                    else wording.NEAR_PC_AUDIO
+                )
             msg = wording.owner_only("hand a request to the chat", because)
             raise OperationRefusedError(msg)
         if request.outside - REMEMBERED_ORIGINS:

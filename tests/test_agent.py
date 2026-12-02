@@ -4764,6 +4764,27 @@ def test_pc_audio_just_before_leaves_a_call_no_question_would_ask_about_unasked(
     assert counter.runs == [{"op": "skip", "q": "song"}]
 
 
+@pytest.mark.parametrize("overlap", [True, False, None])
+def test_an_operation_is_told_pc_audio_played_just_before_the_owners_request(
+    overlap: bool | None,
+) -> None:
+    # What passes the owner's words on (`chat_hand_off`) refuses such a request (#86).
+    seen: list[bool] = []
+    counter = Counter()
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(request.pc_overlap)
+
+    ops = [counter.op("look", side_effect=False, then=note)]
+    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
+
+    agent.handle("look", Hooks(confirm=lambda _q: False, pc_overlap=overlap))
+
+    assert seen == [overlap is True]
+
+
 def test_the_request_event_says_what_pc_audio_did_around_a_microphone_request() -> None:
     agent, audit = _bypassing(ScriptedModel([_say("Done."), _say("Done.")]), [])
 

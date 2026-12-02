@@ -33,6 +33,7 @@ GO_ON = "Go on without it, and tell the owner what is left."
 HEARD = "this request was heard in PC audio"
 READ_OUTSIDE = "this request read outside text"
 SCHEDULED = "this request was scheduled earlier"
+NEAR_PC_AUDIO = "PC audio played just before this request"
 
 
 def sentence(text: str) -> str:

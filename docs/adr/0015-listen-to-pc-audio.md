@@ -89,5 +89,6 @@ also go to a ring of the last 10 s (`echo.PcEcho`) whenever PC audio is listened
 rolling hold option 3 rejected, kept for one use only: each microphone request is compared with it as
 numbers, once. It is never transcribed, written, given to the model or to `pc_audio_listen`, which
 still hears only what `audio.pc_audio_recall_s` and a listen allow. It holds silence while Jarvis
-speaks with every output listened to; a pause, a suspend and the end of the stream drop it, and the
-copy taken for a request goes once that request is checked.
+speaks with every output listened to; a pause and a suspend drop it. It outlives the end of the
+stream by its own 10 s, so a microphone request that echoes a call's last words is still checked,
+then goes. The copy taken for a request goes once that request is checked, or once it is 10 s old.

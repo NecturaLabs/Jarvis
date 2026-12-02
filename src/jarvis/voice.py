@@ -2024,7 +2024,7 @@ class VoiceLoop:
 
         The request is compared with the PC audio kept when its capture ended (`echo_of`), or,
         for one not captured here, with what is kept now. A check that fails leaves the request
-        as it was, and says it did not run.
+        as it was, says it did not run, and marks it as beside PC audio: it was not cleared.
         """
         echo = self._pc_echo
         if echo is None:
@@ -2040,8 +2040,8 @@ class VoiceLoop:
         try:
             found = echo_of(samples, echo.taken_for(samples))  # held no longer than this check
         except Exception:
-            log.exception("the echo check failed; the request stays as heard")
-            return _PcBeside(overlap, gap, "not_run")
+            log.exception("the echo check failed; the request stays as heard, beside PC audio")
+            return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
         log.info(
             "echo check: %s (peak %.1f, share %.2f, lag %.3f s); PC audio within %g s: %s",
             "echo" if found.echo else "none",
@@ -2630,8 +2630,9 @@ class VoiceLoop:
         Jarvis's own voice plays through the PC (all of it, when every output is listened to),
         so `hearing` hears nothing while it speaks, and with every output listened to the ring
         keeps silence then. A pause drops whatever both hold, and the end of the stream the
-        recall, the ring and the copies of it taken for requests, so a call's last words are not
-        kept once it is over. A plain loop, so closing this leaves `frames` open.
+        recall. The ring and the copies taken from it outlive the stream by `RING_S` (`end`), so
+        a microphone request that echoes a call's last words is still checked, and then go
+        (`PcEcho.expire`, from `_listen`). A plain loop, so closing this leaves `frames` open.
         """
         paused = False
         echo = self._pc_echo
@@ -2657,7 +2658,7 @@ class VoiceLoop:
                 # A listen that runs goes on with the next stream's frames.
                 hearing.forget_recall()
             if echo is not None:
-                echo.forget()
+                echo.end()
 
     def _watch_session(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], should_stop: Callable[[], bool]
@@ -2946,6 +2947,8 @@ class VoiceLoop:
         for frame in self._mic.frames():
             if should_stop():
                 return
+            if self._pc_echo is not None:  # others' audio goes once no check can need it (#86)
+                self._pc_echo.expire()
             if self._slept():
                 continue
             if self._wake.heard(frame):
