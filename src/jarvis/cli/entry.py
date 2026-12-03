@@ -111,7 +111,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if cliout.agent_mode(asked=any(word in AGENT_FLAGS for word in words)):
         return _agent_main(words)
     args = build_parser().parse_args(words)
-    environment.start_process()
+    if left := environment.start_process():
+        print(f"jarvis: {left}", file=sys.stderr)
     if args.command is None:
         return cmd_overview(args)
     if _live_only(args.command):
@@ -137,7 +138,8 @@ def _agent_main(words: list[str]) -> int:
         except SystemExit as exc:  # --help, or arguments argparse refused
             code = exc.code if isinstance(exc.code, int) else 2
     if args is not None:
-        environment.start_process()
+        if left := environment.start_process():
+            print(f"jarvis: {left}", file=sys.stderr)
         return answer_agent(args)
     command = next((word for word in words if word in COMMANDS), None)
     cliout.emit(

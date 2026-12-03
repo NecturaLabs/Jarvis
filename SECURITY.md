@@ -83,7 +83,9 @@ refusal below says otherwise. What exists today and what is in scope:
   everything else, read-only tools included, and every serious call. The sandbox's file tools reach none of
   the owner's files. A search never carries private text (a file, a command's output) for a caller heard in
   PC audio, in live too. What a caller stores is marked as theirs and reaches a later request as data
-  or as their words, never as the owner's; a switch needs the owner's own words naming the environment. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
+  or as their words, never as the owner's; a switch needs the owner's own words naming the environment. The sandbox never stops, restarts or reconfigures
+  the shared model server, holds no link into live's folders, and its announcements do not cross to live's windows.
+  Known limit: `sing` and `set_voice` start the owner's installed audio workers there. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
   In scope: any way for the sandbox to read or write a file of live's, for a contained operation to act
   on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as

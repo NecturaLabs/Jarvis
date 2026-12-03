@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `environment.py`
 
-**Owns.** The choice (`chosen`, `switch`, default `live`), `start_process` (each command runs in the environment chosen as it starts), `provision` (the sandbox's folders, 0700, and the model server's key copied into its state folder by a process that runs in live), `stale` (this process runs in another environment than the one chosen), and the status keys `environment` and `switching_to`. A switch audits `environment_switched` in both environments' logs.
+**Owns.** The choice (`chosen`, `switch`, default `live`), `start_process` (each command runs in the environment chosen as it starts), `provision` (the sandbox's folders, 0700, and the model server's key copied into its state folder by a process that runs in live), `stale` (this process runs in another environment than the one chosen), and the status keys `environment` and `switching_to`. A switch audits `environment_switched` in both environments' logs. `refuse_links` and `linked` (a switch into the sandbox, and a process that starts in it, refuse a symbolic link in its folders: `SandboxLinkError`; `start_process` then returns the reason and chooses live), and `own_files_refused` (what `read_jarvis_file` refuses; in the sandbox it reads only the sandbox's own config folder, on the resolved path).
 
 **Must not.** Read anything of live's from the sandbox but the `environment` file; touch a store.
 
@@ -259,7 +259,7 @@ and the model are shared on purpose. They cooperate in three ways and never bloc
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending` in `cli/run.py`); a
+  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `restart_when_pending` in `cli/run.py`); a
   pause unloads the model only while holding off new requests and once none is answering in any process
   (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
   (`modes.Answering`).

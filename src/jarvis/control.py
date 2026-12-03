@@ -487,6 +487,17 @@ def _after(line: bytes | None) -> int | None:
     return after if isinstance(after, int) and not isinstance(after, bool) and after >= 0 else None
 
 
+def _environment(line: bytes | None) -> str | None:
+    """Return the environment a `subscribe` says its client runs in, or None when it says none."""
+    if line is None:
+        return None
+    try:
+        asked = obj(json.loads(line)).get("environment")
+    except ValueError:
+        return None
+    return asked if isinstance(asked, str) else None
+
+
 def _song_request(line: bytes | None) -> tuple[str, int | None] | None:
     """Return the file a `play_song` request names and the stops its request last saw, or None."""
     if line is None:
@@ -635,6 +646,13 @@ class ControlServer:
         conn.settimeout(TIMEOUT_S)  # the reply, or a stream's writes, to a client that stalls
         command = _command(line)
         if command == SUBSCRIBE:
+            if (asked := _environment(line)) not in {None, paths.environment()}:
+                # A window or an ACP session of the other environment (ADR 0043): its reminders
+                # are not this one's, and this one's are not for it.
+                refusal = {"ok": False, "error": f"this Jarvis runs in the {paths.environment()}"}
+                conn.sendall(json.dumps(refusal).encode() + b"\n")
+                log.info("refused a subscriber of the %s environment", asked)
+                return
             self._stream(conn, _after(line))
             return
         if command is None:
@@ -870,7 +888,7 @@ def subscribe(
     """
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(timeout)
-    request: dict[str, object] = {"command": SUBSCRIBE}
+    request: dict[str, object] = {"command": SUBSCRIBE, "environment": paths.environment()}
     if after is not None:
         request["after"] = after
     try:

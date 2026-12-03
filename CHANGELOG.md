@@ -83,6 +83,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   needs your own words naming it (`sandbox` or `live`), so stored text cannot steer one. In live, after an earlier
   session's text was read (the sandbox's included), a call that names no target (forgetting a memory by its
   number, cancelling a reminder, a media or window call) is refused unless your words in that request ask for it.
+  Also: in the sandbox `jarvis stop` and `jarvis restart` touch only the voice service, never the shared model
+  server's profile; the chat's `/model` and ACP's coding start refuse there and no coding mode is offered; the
+  voice service follows a choice by itself, and `jarvis env <choice>` again finishes a switch it has not followed;
+  a switch into the sandbox is refused, and a sandbox found holding a link is left for live, when its folders
+  hold a symbolic link; a window left open across a switch gets none of the other environment's announcements.
+  Known limits (ADR 0043): `sing` and `set_voice` still start the owner's installed audio workers on the
+  shared runtime folder, and `set_owner_details` text is not marked as theirs.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,

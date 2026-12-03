@@ -19,7 +19,7 @@ Two facts of the code bear on how:
   keeps it for the life of the process (a memory database stays open, the agent holds its stores).
   Changing those two functions under a running process would leave a store pointing at the old folder.
 - A change of settings already restarts the voice service through its unit once no request is under
-  way (`cli/run.py` `_restart_when_pending`, the note `paths.restart_pending_file`).
+  way (`cli/run.py` `restart_when_pending`, the note `paths.restart_pending_file`).
 
 ## Considered options
 
@@ -187,6 +187,34 @@ read nothing else, so the sandbox read the PC. Decided by the agent on the owner
   power calls) to the rule `BY_EFFECT` has: the owner's words in this request say it (`owns_effect`) or it
   repeats a call made before the text came in. A memory recalled as outside text is no such reading; a change
   after it still runs ([ADR 0041](0041-nothing-asks-before-an-action.md)).
+- **The sandbox never manages the model server it shares.** In the sandbox `jarvis stop` stops only the voice
+  service and `jarvis restart` restarts only it, writing nothing of Strata's profile or unit (its own
+  `[strata]` settings are the defaults and would overwrite live's). `switch_model`, which the chat's `/model`
+  and `jarvis acp`'s first coding request go through, refuses there, and the sandbox's front ends list no
+  coding mode: `jarvis acp --coding` opens normal sessions.
+- **A switch is finished by the choice, not by a note.** The voice service restarts once idle whenever the
+  chosen environment is not the one it runs in (`environment.stale`), with or without the restart note, so
+  a note that could not be written, or one a second `jarvis env` left in the other environment's folder, strands
+  nothing. `jarvis env <choice>` again retries the handover while the running service reports another
+  environment, and says so when the note cannot be written.
+- **No link in the sandbox's folders.** A switch into the sandbox is refused (`environment.refuse_links`) when its
+  config or state folder, or anything inside, is a symbolic link: a store would follow it into live's folders. A
+  process that starts with the sandbox chosen and such a link chooses live again and says so
+  (`environment_switched`, source `link`). `read_jarvis_file` reads in the sandbox only its own config folder,
+  judged on the resolved path, so a link made later still leads nowhere of live's.
+- **Announcements stay in their environment.** `control.subscribe` names the environment of the window or ACP
+  session that follows the announcements, and the service refuses another's: a window left open across a switch
+  shows none of the other environment's reminders, and none reach a T3 Code push queue.
+
+**Known limits** (recorded 2026-12-03, not fixed here):
+
+- `sing` with SoulX installed writes song data to the shared runtime folder and starts the renderer, and
+  `set_voice` with an RVC voice starts a worker and its log there. Both are the owner's installed tools, run on
+  a caller's request with its text (a song, a voice from the installed list); no path of a caller's is read or
+  written. "Contained" means no path to the owner's files, not no host process: restricting rendering to the
+  environment's own work folders and to workers with constrained files and devices needs worker sandboxing.
+- `set_owner_details` keeps no `heard` mark (its fields are single lines of at most 300 characters).
+- Speaker playback is shared (above); a caller can make the sandbox sing or speak aloud.
 
 ## Related
 

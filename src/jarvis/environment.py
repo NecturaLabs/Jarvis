@@ -9,11 +9,20 @@ changing the paths of a process that already holds stores open.
 """
 
 import logging
+import os
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from jarvis import paths
 from jarvis.audit import AuditLog
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder, read_private, write_private
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.pc.files import Boundary
 
 log = logging.getLogger(__name__)
 
@@ -33,9 +42,80 @@ def chosen() -> str:
     return word if word in paths.ENVIRONMENTS else paths.LIVE
 
 
-def start_process() -> None:
-    """Run this process in the environment chosen, as it starts (the command line's first step)."""
-    paths.select_environment(chosen())
+class SandboxLinkError(OSError):
+    """A symbolic link lies in the sandbox's folders, so they may lead into live's."""
+
+
+def linked(folder: Path) -> Path | None:
+    """Return the first symbolic link at or under `folder` (none followed), else None."""
+    if folder.is_symlink():
+        return folder
+    pending = [folder]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        return Path(entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+        except OSError:
+            continue  # not made yet, or not readable: nothing to follow
+    return None
+
+
+def refuse_links() -> None:
+    """Refuse a sandbox whose folders hold a link (ADR 0043): a store would follow it into live's.
+
+    Raises:
+        SandboxLinkError: a link lies in the sandbox's config or state folder.
+    """
+    for folder in (paths.sandbox_config_dir(), paths.sandbox_state_dir()):
+        if (link := linked(folder)) is not None:
+            msg = f"{link} is a link, and the sandbox's folders may hold none. Remove it first"
+            raise SandboxLinkError(msg)
+
+
+def start_process() -> str:
+    """Run this process in the environment chosen, as it starts (the command line's first step).
+
+    A sandbox whose folders hold a link is not entered: live is chosen again and the reason is
+    returned for the caller to say. Else it returns "".
+    """
+    want = chosen()
+    if want == paths.SANDBOX:
+        try:
+            refuse_links()
+        except SandboxLinkError as exc:
+            write_atomic(paths.environment_file(), f"{paths.LIVE}\n", 0o600)
+            for log_ in audit_files().values():
+                log_.record("environment_switched", was=want, to=paths.LIVE, source="link")
+            paths.select_environment(paths.LIVE)
+            return f"the sandbox was left, and this runs in live: {exc}"
+    paths.select_environment(want)
+    return ""
+
+
+def own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
+    """Return what `read_jarvis_file` refuses: the file tools' refusals but its own config folder.
+
+    The file tools never touch Jarvis's config folder; `read_jarvis_file` reads only the files
+    `about.jarvis_files` names there and masks their secrets. Secret names, `files.deny` and
+    Jarvis's state stay refused. In the sandbox it reads its own config folder alone, judged on
+    the resolved path: live's config folder, which holds the sandbox's, stays shut.
+    """
+    configs = {Path(os.path.realpath(p)) for p in (paths.config_dir(), paths.live_config_dir())}
+    own = replace(boundary, protected=tuple(p for p in boundary.protected if p not in configs))
+    live = Path(os.path.realpath(paths.live_config_dir()))
+    sandbox = Path(os.path.realpath(paths.sandbox_config_dir()))
+    in_sandbox = paths.environment() == paths.SANDBOX
+
+    def refused(path: Path) -> bool:
+        if own.secret(path):
+            return True
+        return in_sandbox and path.is_relative_to(live) and not path.is_relative_to(sandbox)
+
+    return refused
 
 
 def stale() -> bool:
@@ -54,6 +134,7 @@ def provision() -> None:
     The sandbox reads nothing of live's, and the key is the one thing it cannot do without, so
     it is copied here, by a process that runs in live, each time the sandbox is chosen.
     """
+    refuse_links()
     private_folder(paths.sandbox_config_dir())
     private_folder(paths.sandbox_state_dir())
     key = read_private(paths.live_state_dir() / STRATA_KEY)
@@ -74,7 +155,8 @@ def switch(to: str, *, source: str) -> str:
     """Choose environment `to` and audit it in both logs; return the one it was before.
 
     Nothing changes in this process: the voice service restarts to run in `to`, and a window
-    runs on until it is opened again, refusing requests meanwhile (`stale`).
+    runs on until it is opened again, refusing requests meanwhile (`stale`). Into the sandbox it
+    refuses while a link lies in the sandbox's folders (`refuse_links`).
 
     Raises:
         ValueError: `to` is not an environment.

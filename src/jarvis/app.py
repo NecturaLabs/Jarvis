@@ -14,6 +14,7 @@ from jarvis import (
     __version__,
     askowner,
     calc,
+    environment,
     envops,
     handoff,
     osskills,
@@ -816,18 +817,6 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     return Boundary.of(config.files, base, protected=protected, workspace=not problem)
 
 
-def _own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
-    """Return what `read_jarvis_file` refuses: what the file tools do, but its own config folder.
-
-    The file tools never touch Jarvis's config folder; `read_jarvis_file` reads only the files
-    `about.jarvis_files` names there and masks their secrets. Secret names, `files.deny` and
-    Jarvis's state stay refused.
-    """
-    configs = {Path(os.path.realpath(p)) for p in (paths.config_dir(), paths.live_config_dir())}
-    own = replace(boundary, protected=tuple(p for p in boundary.protected if p not in configs))
-    return own.secret
-
-
 def _wpctl(args: Sequence[str]) -> str:
     """Run `wpctl` for `pc_volume`; a failure is said as an OperationError.
 
@@ -1099,7 +1088,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),
             channel,
             limits,
-            refused=_own_files_refused(files_boundary(config)),
+            refused=environment.own_files_refused(files_boundary(config)),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
         envops.operation(),

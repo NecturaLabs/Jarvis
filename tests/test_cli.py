@@ -987,7 +987,7 @@ def test_the_chat_model_menu_names_a_broken_run_config_in_a_few_words(tmp_path: 
     _own_coding_model(tmp_path)
     (tmp_path / "coder.json").write_bytes(b"[" * 100_000)
 
-    choices = cli_frontends._model_choices()  # what the chat's menu is given
+    choices = cli_frontends.model_choices()  # what the chat's menu is given
 
     assert choices["coding"] == ("Coding model not ready", modes.PURPOSE["coding"])
 
@@ -1005,7 +1005,7 @@ def test_the_chat_model_menu_offers_the_modes_alone_while_the_config_cannot_be_r
     else:
         path.write_bytes(written)
 
-    assert cli_frontends._model_choices() == {}  # what the chat's menu is given
+    assert cli_frontends.model_choices() == {}  # what the chat's menu is given
 
 
 def test_acp_coding_lists_coding_mode_first(monkeypatch: pytest.MonkeyPatch) -> None:

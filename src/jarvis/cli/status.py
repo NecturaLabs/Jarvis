@@ -63,6 +63,15 @@ def model_report(cfg: config.Config) -> list[str]:
     return lines
 
 
+def _no_switch(to: str) -> str:
+    """Return why mode `to` is not switched to, "" when it may be."""
+    if to not in modes.MODES:
+        return f"No mode {to}: it is normal or coding."
+    if paths.environment() == paths.SANDBOX:  # the server is live's too, and never switched here
+        return "The sandbox shares the model server and never switches its mode."
+    return ""
+
+
 def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
     cfg: config.Config,
     to: str,
@@ -78,8 +87,8 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
 
     `waiting` is held while the model loads (the terminal's progress line).
     """
-    if to not in modes.MODES:
-        return f"No mode {to}: it is normal or coding."
+    if refusal := _no_switch(to):
+        return refusal
     wanted: modes.Mode = "coding" if to == "coding" else "normal"
     done = _switcher(cfg, source).switch(
         wanted,
