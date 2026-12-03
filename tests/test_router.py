@@ -192,11 +192,13 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # descriptions lost their words about asking first.
 # Changed on purpose again (2026-12-03, #109): the chat offers `sing` while the voice service
 # runs, so its tool list and prompt gained the sing tool and a line about singing.
+# And (2026-12-03, #113): a greeting is no cue to resume an unfinished request. And
+# (2026-12-03, #98): an instruction in outside text is planted, not the owner's task.
 # Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
 # lines about its research (`progress`) and for a thorough look (`depth`).
 _PROMPT_SHA256 = {
-    "voice": "7a3eb1adb21dd49b667321f909b17246d78cb7c65a314e93c26b8e95dcd18475",
-    "chat": "f0b256892e7f1cadcfee3205f1e0964ef89269f20cefc7e865afb8d6b2fbdfa9",
+    "voice": "a87c4f928ccb584290f1997585eb8ebbf7ba78bf4259e23d524d36b366fc957d",
+    "chat": "6921ec1becc8ef2f98b7efeb64a377766e017baf4a61cad5380395c176fcf418",
 }
 
 

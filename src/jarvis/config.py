@@ -24,7 +24,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, paths
+from jarvis import config_migrate, logfiles, paths
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder
 
@@ -71,9 +71,7 @@ def _no_control_path(path: Path) -> Path:
 SafePath = Annotated[Path, AfterValidator(_no_control_path)]
 SafeText = Annotated[str, AfterValidator(_no_control)]
 
-VRAM_RESERVE_MIN_MIB = (
-    100  # our floor, not the engine's: a smaller reserve leaves a game no real room
-)
+VRAM_RESERVE_MIN_MIB = 100  # our floor, not the engine's: less leaves a game no real room
 VRAM_RESERVE_MAX_MIB = 65536
 STRATA_CONTEXT_MIN = 2048
 STRATA_CONTEXT_MAX = 262144
@@ -231,7 +229,7 @@ class ChatConfig(AgentConfig):
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
 
-# Keys Strata's own run config replaced: its model, tokenizer, name, prompt chunk, picture reader.
+# Keys the model's Strata run config replaced: model, tokenizer, name, prompt chunk, picture reader.
 _REPLACED_BY_RUN_CONFIG = frozenset(
     {"model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"}
 )
@@ -548,9 +546,10 @@ class AudioConfig(_Section):
     wake_thresholds: dict[WakeWordName, WakeThreshold] = Field(
         default_factory=dict[str, float], max_length=32
     )
-    # Keep the audio of each microphone wake and how it ended, to retrain the wake word later
-    # (`jarvis.wakeclips`). Off: recording the microphone is the owner's choice.
-    keep_wake_clips: bool = False
+    # Off by default: recording the microphone, and PC audio, is the owner's choice.
+    keep_wake_clips: bool = False  # each microphone wake, to retrain the wake word (`wakeclips`)
+    keep_request_audio: bool = False  # every request, PC audio's too, to train on (`voicelibrary`)
+    request_audio_max_gb: float = Field(default=5.0, gt=0, le=10_000)  # its cap; oldest go first
     vad_threshold: float = Field(default=0.5, gt=0, lt=1)
     # Once speech has started it goes on while the probability stays above this; 0 means
     # `vad_threshold` less VAD_EXIT_MARGIN (Silero's own rule), never below VAD_EXIT_FLOOR.
@@ -595,8 +594,8 @@ class AudioConfig(_Section):
     transcribe_threads: int = Field(default=8, ge=1, le=256)
     # Where the gguf engine runs (Voxtype's `gguf_backend`); empty: Voxtype's own choice.
     transcribe_backend: Literal["", "auto", "cpu", "cpu_accel", "vulkan"] = ""
-    # The only languages speech is heard in (Voxtype's codes, the first one preferred); a
-    # transcript in a script none of them is written in is not taken (English heard as Chinese).
+    # The only languages speech is heard in (Voxtype's codes, the first preferred); a transcript in
+    # none of them, by its script or its words (`audio.stt.foreign_language`), is not taken.
     transcribe_languages: list[SpeechLanguage] = Field(
         default_factory=lambda: ["en"], min_length=1, max_length=10
     )
@@ -1388,6 +1387,7 @@ class Config(_Section):
     acp: AcpConfig = Field(default_factory=AcpConfig)
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
 

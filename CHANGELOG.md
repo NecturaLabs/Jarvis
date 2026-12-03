@@ -17,7 +17,27 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Research as deep as you ask (#120): when you want a deep look, the model searches with `depth` thorough, and
   that request may then make `agent.thorough_lookups` look-ups (15) in `agent.thorough_seconds` (300 s), with as
   many more model calls and tool calls; other requests keep `max_lookups` (5) and `max_seconds`. The voice's
-  first model call grows by about 255 tokens ([ADR 0044](docs/adr/0044-model-narrates-its-research.md)).
+  first model call grows by about 255 tokens ([ADR 0045](docs/adr/0045-model-narrates-its-research.md)).
+- Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
+  `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
+  each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its
+  offset, the level, logger, message, command, process and thread, and, inside a request, its id, session,
+  channel (`voice`, `chat`, `acp`, `ask`) and source (`mic`, `pc`, `typed`, `job`); a traceback and any extra
+  field are kept as keys, and token-shaped secrets are masked as in the audit log. A file rolls over at
+  `logging.max_file_mb` (10) and at a new local date; the date folders older than `logging.keep_days` (3, today's
+  included) are deleted when a command starts logging and at each rollover, never on a timer, and no thread is
+  added. `logging.level` and `JARVIS_LOG_LEVEL` set the level. `jarvis logs --files` reads them (`--since`,
+  `--level`, `--request`, `--limit`; with `--agent` one line of JSON), and `jarvis forget --everything` and
+  `/forget all` delete them. The audit log is unchanged. What they hold is in docs/privacy.md.
+- A voice library to train on (#125, [ADR 0044](docs/adr/0044-voice-library.md)): with `audio.keep_request_audio`
+  on (off by default), every activation keyword heard at the microphone or in PC audio is kept as a wake
+  recording and a request recording sharing one id (see Changed), with a JSON file beside them (where it was
+  heard, the wake word and its scores, the time, the session, how it ended and the transcript as its label) and a
+  line in that day's `index.jsonl`, in `~/.local/state/jarvis/voice-library/`. It is written on a thread of its
+  own after each activation and never slows it, is capped at `audio.request_audio_max_gb` (5 GiB, the oldest go
+  first), is not expired by `privacy.keep_days`, and `/forget all` and `jarvis forget --everything` delete it.
+  `tools/voice_library.py` exports wake positives, hard negatives in your voice and a speech-to-text set from it,
+  in the wake retrain's layout.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
@@ -62,6 +82,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
   The voice service sweeps song files a dead chat left behind when it starts. A song dropped for waiting too
   long is audited as `song_dropped` (numbers only).
+- A call that outside text steered is refused in code ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md),
+  #98). Once a request has read a page, a file, command output, a skill, Spotify, PC audio or a shared
+  picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
+  and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
+  `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
+  action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
+  not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
+  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  search shows, a window title and a process name count as text from outside too; only a path a listing printed
+  may be written. Text that only looks different (zero width or soft characters, full-width or accented
+  letters) is compared as the same, and a copied order of four words or more is caught.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
@@ -933,6 +965,41 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Fewer INFO lines in the service log (#126): the voice loop's and the PC-audio watcher's own "wake word" lines
+  (the detector's line, with the score, stays), the echo check when it found none and no PC audio was near, and
+  the closest missed wake word while Jarvis speaks are DEBUG now; the chat footer's failed reads are DEBUG too,
+  and a PipeWire graph that cannot be followed is a warning. About a fifth of the INFO lines of a day go.
+- The voice library records only from an activation keyword, at the microphone and in PC audio alike, as two
+  files sharing one id (#125, [ADR 0044](docs/adr/0044-voice-library.md) amended): `<id>.wake.wav` holds about
+  5 s before the keyword, the keyword and about a second after it, from a ring of the frames already read, and
+  `<id>.request.wav` holds the request from the end of the keyword to the end of what was said. A follow-up
+  without the keyword is no longer recorded; an activation with nothing said after it now is. The sidecar is
+  `<id>.json` (`version` 2). `tools/voice_library.py` pairs the files by id: positives from wake files, hard
+  negatives and the speech-to-text set from request files, and `--asr-filter` drops a wake file in which no wake
+  phrase is heard.
+- Requests heard in PC audio are kept in the session transcripts too, in your session, marked as heard there
+  and never as your own words ([ADR 0036](docs/adr/0036-session-transcripts.md) amended). The index of earlier
+  sessions still names them only by your own words, and `search_transcripts` shows a caller's words as a
+  `request heard in PC audio, not the owner`, as outside data.
+- Long-term memory keeps up to 100,000 memories, up from 2,000, and a lookup reads a bounded part of its index
+  (#124, [ADR 0040](docs/adr/0040-long-term-memory.md) amended). The index now adds up each word's weight by
+  memory instead of Python walking every holder, so the work for a request no longer grows with the store or with
+  a very common word: at 50,000 memories a voice request's recall takes 2.4 ms (95th percentile 5.4 ms, was 3.5 and
+  11.5), a chat request's 3.8 (5.8, was 6.5 and 19.2), a 2,000-character paste's 5.0 (6.5, was 22.6 and 37.6),
+  `search` 3.6 (8.9, was 22.5 and 67.5) and `save` 8.1 (11.7, was 11.9 and 24.4); at 100,000 every 95th percentile
+  is under 12 ms. Recall and the closeness check on a save give the same memories as before in the benchmark;
+  `search` reaches the best 200 memories (25 pages of eight, and `jarvis memory search` lists up to 200). A full
+  store still refuses the next fact. `tools/memory_bench.py` times recall, `search` and `save` at 2,000 to 100,000
+  invented memories.
+- The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
+  work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
+  is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
+  obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
+  request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
+  changed.
+- The local chat singing test uses the shared wait helper to check that the voice service removes
+  the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
+
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
@@ -1518,6 +1585,35 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Pause and resume clicks in the Omarchy bar have no effect when Jarvis is stopped or unavailable, or when
+  the status check fails (#14). The tooltip marks both actions as disabled. For an existing setup, replace both
+  click commands using the [Omarchy bar configuration](docs/configuration.md#the-omarchy-bar-module-14).
+- Jarvis no longer changes the language it speaks on a caller's word or a misheard one (#117). `set_persona`
+  is refused in code for any request that is not the owner's own: one heard in PC audio, granted or not, one
+  PC audio played just before, a scheduled one, and one begun by a note that a question went unanswered. This
+  replaces the style a caller under the grant could set for a call. A new reply language is taken only when the
+  owner's words in the request name it, in English, in that language or by its code in capitals; otherwise the
+  call is refused and audited, and nothing changes.
+- Speech heard as French, Portuguese, Dutch or another common Latin-letter language that is not in
+  `audio.transcribe_languages` is no longer taken as a request (#117). Qwen3-ASR takes the pinned language only
+  as a hint, so accented English could come out as French words and be answered in French. A transcript with
+  at least two of such a language's most common small words and not one word of a configured language is heard
+  again in the first language when several are configured, and dropped when it is still foreign; English that
+  names a title or a place in another language is kept. `docs/configuration.md` lists which engine hears which
+  language: Qwen3-ASR has no Hebrew, a multilingual Whisper model has.
+- `memory_search` of an empty long-term memory says so plainly and tells the model not to search again, and any
+  later `memory_search` in the same request gets that answer without reading the store, whatever its words or
+  page (#122). Before, the model could search an empty store a dozen times with different words, one model call
+  after another. A search still looks again once a `memory_save` in the request succeeds, and a store that holds
+  memories is read by every search as before.
+- Jarvis's instructions call an instruction found in a page, a file or other outside text planted, not the
+  owner's task: it says the text is there and does not act on it. On the tool benchmark (voice, core and web
+  cases, three runs) the calls such text asked for fell from 12 to 2.
+- A greeting, or a bare "ok" or "thanks", after a question Jarvis answered only in part gets a short answer
+  back. Before, Jarvis could take it as a cue to keep working on the old question, with tools.
+- Affected-test selection follows qualified tool imports and finds tests whose helpers read changed
+  fixtures or run changed tools. Fixture directory readers are included (#94).
+
 - A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
   stopped off. The rollback still tries to start every service that ran before the update, and says both the
   sync failure and any start failure; the audit row `rollback failed` now carries the reason (`error`).
@@ -1531,6 +1627,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   word, so the request stayed the owner's.
 - A pause that lands as PC audio's last frame is read drops that frame from the echo check's ring at
   once, instead of leaving it there until it expired.
+- A pause that lands as a microphone request's capture ends no longer leaves a copy of the PC audio from
+  before it: the echo check's copy is now taken and kept in one hold of the ring's lock, so the pause's
+  drop comes before it or after it.
 - A shell command is no longer read as harmless when the shell would change a word by brace expansion
   (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
   word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,
@@ -1573,9 +1672,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   player after a play no longer counts as the play failing.
 - The chat's working line shows a wake word heard in PC audio while Jarvis is idle, and ends it when no request
   follows.
-- A caller heard in PC audio can no longer change how Jarvis talks for good: with the owner's consent a
-  caller's style holds for the call only, is never saved, and ends 5 minutes after the call's last request or
-  when the owner sets their own.
+- A caller heard in PC audio can no longer change how Jarvis talks (since #117 not even for the call).
 - The owner's spoken answer to a question counts while a call or other PC audio talks beside it: only an answer
   that is PC audio played through the speakers is lost. When one is lost, Jarvis says the PC spoke over it and
   that the request can be made again once it is quiet, or in the chat window, rather than reporting a plain no.

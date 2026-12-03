@@ -69,7 +69,7 @@ first call, and is told from the reply by its place, not by guessing.
   as many more steps and tool calls as it gets look-ups (`Limits.deeper`), audited as
   `research_deepened`. A request heard in PC audio keeps the quick ceilings. The owner can still stop it
   by voice.
-- **Cost.** The voice's first call grows by 255 estimated tokens, 17,476 to 17,731
+- **Cost.** The voice's first call grows by 255 estimated tokens, 17,544 to 17,799
   (`tools/prompt_size.py`, 2026-12-03): the two arguments' schemas and one rule in `prompts/voice.md`.
   No model call, thread or timer is added, and nothing runs between requests.
 

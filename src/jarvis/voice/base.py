@@ -1,5 +1,6 @@
 """The bottom of `VoiceLoop`'s layer chain: its state, collaborators and shared helpers."""
 
+import collections
 import functools
 import logging
 import queue
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 from jarvis.audio import (
     Cue,
     KeepsDetections,
+    NotesDetections,
 )
 from jarvis.clock import boot_clock
 from jarvis.echo import PcEcho
@@ -33,6 +35,8 @@ from jarvis.voice.parts import (
     WakeDetector,
     Watching,
 )
+from jarvis.voicelibrary import LEAD_FRAMES, Recording, RequestEnd
+from jarvis.wakeclips import TappedMic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
@@ -41,13 +45,17 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.agent import Hooks
+    from jarvis.audio import Detection
     from jarvis.config import AudioConfig
     from jarvis.schedule import Due, Job, Outcome
     from jarvis.sing.handover import SongQueue
     from jarvis.voice.acklines import Acknowledgements
+    from jarvis.voicelibrary import VoiceLibrary
     from jarvis.wakeclips import WakeClips, WakeEnd
 
 log = logging.getLogger(__name__)
+
+MAX_OPEN = 4  # the most microphone activations whose recordings wait for their end at once
 
 
 class _Mic(Protocol):
@@ -145,6 +153,7 @@ class VoiceBase:
         clips: WakeClips | None = None,
         songs: SongQueue | None = None,
         acknowledgements: Acknowledgements | None = None,
+        library: VoiceLibrary | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -178,13 +187,32 @@ class VoiceBase:
         requests; whatever stops the voice (`jarvis hush`, a pause, speech over it) drops them.
         `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
         or until they are made, the cues stand in.
+        `library` keeps every request, microphone and PC audio alike, from its wake through what
+        was transcribed (`audio.keep_request_audio`, ADR 0044).
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
             wake.keep_audio(clips.peak)
+        if library is not None:  # its scores; the library keeps the audio itself
+            for detector in (wake, None if pc is None else pc.wake):
+                if isinstance(detector, NotesDetections):
+                    detector.note_detections()
         self._clips = clips
+        self._library = library
+        # The recording of each microphone activation whose request has not ended, by wake time.
+        self._recordings: dict[float, Recording] = {}
+        # The last frames read at the microphone and in PC audio: each activation's lead-in.
+        self._mic_ring: collections.deque[NDArray[np.int16]] | None = None
+        self._pc_ring: collections.deque[NDArray[np.int16]] | None = None
+        if library is not None:
+            self._mic_ring = collections.deque(maxlen=LEAD_FRAMES)
+            self._pc_ring = collections.deque(maxlen=LEAD_FRAMES)
         self._agent = agent
-        self._mic = mic if clips is None else clips.tap(mic, self._forget_wake_audio, dictating)
+        self._mic = (
+            mic
+            if clips is None and library is None
+            else TappedMic(mic, clips, self._forget_wake_audio, dictating, self._mic_ring)
+        )
         self._wake = wake
         self._vad = vad
         self._speaker = speaker
@@ -340,22 +368,85 @@ class VoiceBase:
             mic.echoed = True
         if self._clips is not None:  # a wake PC audio heard too is not kept
             self._clips.drop(functools.partial(same_wake, wake_at))
+        if self._library is not None:  # an activation it began is kept, and marked
+            for at, recording in list(self._recordings.items()):
+                recording.heard_in_pc_audio |= same_wake(wake_at, at)
+            self._library.heard_in_pc(functools.partial(same_wake, wake_at))
 
-    def _keep_clip(self, wake_at: float) -> None:
-        """Hold the audio of a microphone wake for its clip.
+    def _keep_clip(self, wake_at: float, *, clip: bool = True) -> None:
+        """Hold the audio of a microphone wake for its clip, and open its activation's recording.
 
-        Never one PC audio heard too, nor one while the owner dictates: that audio is dictation.
+        Never one while the owner dictates: that audio is dictation. Its clip is held only with
+        `clip`, and never for one PC audio heard too; its recording keeps that it was. The
+        recording's lead-in is the ring of frames read (`TappedMic`), so Azure's wakes, which
+        report no score, are recorded too.
         """
-        clips, wake = self._clips, self._wake
-        if clips is None or not isinstance(wake, KeepsDetections) or self._dictating() is True:
+        wake = self._wake
+        if (self._clips is None and self._library is None) or self._dictating() is True:
             return
-        detection = wake.take_detection()
-        if detection is None:
+        detection = (
+            wake.take_detection() if isinstance(wake, KeepsDetections | NotesDetections) else None
+        )
+        if self._library is not None:
+            self._open_recording(wake_at, detection)
+        clips = self._clips
+        if clips is None or not clip or detection is None or not detection.frames:
             return
         clips.heard(wake_at, detection)
         # Asked once it is held: a PC wake noted after this drops it itself (`note_pc_wake`).
         if self._heard_on_pc(wake_at):
             self._drop_clip(wake_at)
+
+    def _open_recording(self, wake_at: float, detection: Detection | None) -> None:
+        """Start the voice library's recording of the microphone activation at `wake_at`."""
+        ring = self._mic_ring
+        recording = Recording(
+            "mic",
+            [] if ring is None else list(ring),
+            detection=detection,
+            wake_at=wake_at,
+            origin=Origin.OWNER_SPEECH.value,
+        )
+        opened = {**self._recordings, wake_at: recording}
+        self._recordings = dict(list(opened.items())[-MAX_OPEN:])
+
+    def _recorded(
+        self, wake_at: float, frames: Iterator[NDArray[np.int16]]
+    ) -> Iterator[NDArray[np.int16]]:
+        """Pass on `frames`, each one read also kept as the activation's request recording.
+
+        A plain loop: closing this closes nothing else.
+        """
+        recording = self._recordings.get(wake_at)
+        for frame in frames:
+            if recording is not None:
+                recording.request.append(frame)
+            yield frame
+
+    def _close_recording(
+        self, wake_at: float | None = None, outcome: RequestEnd | None = None
+    ) -> None:
+        """End the recording of the activation at `wake_at` (None: every one open) and keep it."""
+        library = self._library
+        if library is None:
+            return
+        for at in [at for at in self._recordings if wake_at in {None, at}]:
+            recording = self._recordings.pop(at, None)
+            if recording is None:
+                continue
+            if outcome is not None:
+                recording.outcome = outcome
+            recording.heard_in_pc_audio |= self._heard_on_pc(at)
+            library.keep(recording)  # written on the library's own thread
+
+    def _drop_recording(self, wake_at: float) -> None:
+        """Forget, unwritten, the recording of the activation at `wake_at` (dictation took it)."""
+        self._recordings.pop(wake_at, None)
+
+    def _keep_pc_unanswered(self, request: PcRequest) -> None:
+        """Keep the recording of a PC-audio request dropped before it was answered."""
+        if request.recording is not None and self._library is not None:
+            self._library.keep(request.recording)
 
     def _drop_clip(self, wake_at: float) -> None:
         """Forget, unwritten, the clip of the wake at `wake_at`."""
@@ -367,10 +458,18 @@ class VoiceBase:
         if isinstance(self._wake, KeepsDetections):
             self._wake.forget_audio()
 
-    def _note_wake_end(self, outcome: WakeEnd) -> None:
-        """Note how the microphone wake whose request is being handled ends, for its clip."""
-        if self._mic_wake is not None:
-            self._mic_wake.outcome = outcome
+    def _note_wake_end(self, outcome: RequestEnd) -> None:
+        """Note how the microphone wake whose request is being handled ends, for its clip.
+
+        Its recording in the voice library keeps it as it is: a dropped duplicate is one.
+        """
+        mic = self._mic_wake
+        if mic is None:
+            return
+        mic.outcome = "no_request" if outcome == "duplicate" else outcome
+        recording = self._recordings.get(mic.at)
+        if recording is not None:
+            recording.outcome = outcome
 
     def _end_clip(self, outcome: WakeEnd, wake_at: float | None = None) -> None:
         """End the clip of the wake at `wake_at` (None: every clip still open)."""
@@ -434,10 +533,11 @@ class VoiceBase:
             self._pc_echo.forget()
         while True:
             try:
-                self._pc_heard.get_nowait()
+                dropped = self._pc_heard.get_nowait()
             except queue.Empty:
                 return
             log.info("dropped a PC audio request: %s", reason)
+            self._keep_pc_unanswered(dropped)
 
     def _sample_audio_at_wake(self, wake_at: float) -> AudioSample | None:
         """Start reading whether other audio plays for the wake word at `wake_at`, once.

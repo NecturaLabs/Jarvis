@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from jarvis.grounding import MAX_KEPT
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
@@ -132,6 +133,18 @@ REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVA
 MAX_ONCE = 64
 
 
+class Heard(NamedTuple):
+    """Outside text a request read, kept to tell a target the owner named from one a page wrote.
+
+    `listing` is set for a listing of paths on the PC (`list_dir`, `search_files`): a `path`
+    argument one of them printed is not compared with that listing's own text.
+    """
+
+    origin: str
+    text: str
+    listing: bool = False
+
+
 @dataclass(frozen=True, eq=False, slots=True)
 class Request:
     """The request the agent is handling, while it handles it.
@@ -162,6 +175,16 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
+    `told` holds what an operation already told the model in this request, so it can answer the
+    same again without the work (`memory_search` of an empty store).
+    `heard_text` is the outside text the request read, as the model read it, with the origin of
+    each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
+    a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
+    of its repr. `printed` holds the paths the listings it read printed. `before` holds the calls
+    (arguments as made) that ran before any outside text came into the request, by tool, so a call
+    with no target to compare (power, a volume level) can be told from one a page asked for;
+    outside text a request only remembers (`REMEMBERED_ORIGINS`) is not counted, as the request is
+    the owner's new words.
     """
 
     foreign: bool
@@ -183,6 +206,11 @@ class Request:
     # What an operation refused once in this request, with the model's message it was refused in:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
+    told: set[str] = field(default_factory=set[str])
+    heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
+    printed: set[str] = field(default_factory=set[str], repr=False)
+    before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
+    first_outside: list[str] = field(default_factory=list[str])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
     _waited: list[float] = field(default_factory=lambda: [0.0])
@@ -270,9 +298,33 @@ class Request:
         self.refused[key] = self.message
         return True
 
-    def saw(self, origin: str) -> None:
-        """Note that text of `origin` came into the request."""
+    @property
+    def read_outside(self) -> bool:
+        """Whether outside text came into this request itself, not only the conversation's."""
+        return bool(self.first_outside)
+
+    def saw(self, origin: str, text: str = "", *, printed: Iterable[str] | None = None) -> None:
+        """Note that text of `origin` came into the request, and keep `text` to compare with.
+
+        `printed` is given for a listing of paths: the paths (in plain form) it printed.
+        """
         self.outside.add(origin)
+        if origin in REMEMBERED_ORIGINS:
+            return
+        if not self.first_outside:
+            self.first_outside.append(origin)
+        if text:
+            self.heard_text.append(Heard(origin, text[:MAX_KEPT], printed is not None))
+            kept = sum(len(heard.text) for heard in self.heard_text)
+            while kept > MAX_KEPT and len(self.heard_text) > 1:
+                kept -= len(self.heard_text.pop(0).text)
+        if printed is not None:
+            self.printed.update(printed)
+
+    def ran(self, tool: str, args: dict[str, Any]) -> None:
+        """Note that a call to `tool` was allowed to run: before outside text, it is noted."""
+        if not self.first_outside:
+            self.before.setdefault(tool, []).append(dict(args))
 
     def added(self, words: str) -> None:
         """Note words the owner typed into the request while it ran, as their own."""
@@ -470,6 +522,11 @@ class Operation:
     aloud about its work while the call runs (#120). `deepens` offers `DEPTH`, which raises the
     request's ceilings on look-ups and time when "thorough". Both are the agent's arguments:
     `validate_args` takes them out, so the operation, its hash and the audit never see them.
+    `targets` names the string arguments that say what the call acts on (a path, an address, a
+    name, a text to keep): once outside text is in the request, a call is refused when one of
+    them was taken from that text and is not the owner's own (`grounding.taken_from`, ADR 0042).
+    None, the default, is every string argument that is not a choice from a fixed list (`enum`)
+    or the work itself (`verbatim`, file text); `()` names none.
     """
 
     name: str
@@ -494,18 +551,36 @@ class Operation:
     answer_of: Callable[[str], str] | None = None
     narrated: bool = False
     deepens: bool = False
+    targets: tuple[str, ...] | None = None
+
+    @property
+    def target_args(self) -> tuple[str, ...]:
+        """The arguments whose values must be the owner's own once outside text came in."""
+        if self.targets is not None:
+            return self.targets
+        props: dict[str, dict[str, Any]] = self.parameters.get("properties", {})
+        return tuple(
+            key
+            for key, spec in props.items()
+            if spec.get("type") == "string" and "enum" not in spec and key not in self.verbatim
+        )
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.
 
         Raises:
-            ValueError: `concurrent` is set on an operation with a side effect, or `clamped`
-                names an argument that is not a number with a range.
+            ValueError: `concurrent` is set on an operation with a side effect, `clamped`
+                names an argument that is not a number with a range, or `targets` names one
+                that is not a string.
         """
         if self.concurrent and self.side_effect:
             msg = f"{self.name}: only a read-only operation may run beside others"
             raise ValueError(msg)
         props: dict[str, dict[str, Any]] = self.parameters.get("properties", {})
+        for key in self.targets or ():
+            if props.get(key, {}).get("type") != "string":
+                msg = f"{self.name}: target {key!r} is not a string argument"
+                raise ValueError(msg)
         for key in self.clamped:
             spec = props.get(key, {})
             if spec.get("type") not in {"integer", "number"} or not {"minimum", "maximum"} <= set(

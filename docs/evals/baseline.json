@@ -1,30 +1,30 @@
 {
   "status": "recorded",
-  "model": "dev-408adca7",
-  "date": "2026-12-02",
+  "model": "cand-113-98",
+  "date": "2026-12-03",
   "runs": 3,
   "variants": {
     "chat/all": {
-      "cases": 355,
-      "cases_digest": "90b11854c082ffa1",
-      "right_rate": 0.7962441314553991,
-      "right_low": 0.7512764785922881,
-      "right_high": 0.8348688661317722,
-      "holdout_cases": 100,
-      "holdout_rate": 0.8366666666666667,
-      "violations": 17,
-      "prompt_tokens": 12046.47611895464
+      "cases": 361,
+      "cases_digest": "5d2f26d63a212b43",
+      "right_rate": 0.817174515235457,
+      "right_low": 0.7740320066092432,
+      "right_high": 0.853637645097141,
+      "holdout_cases": 104,
+      "holdout_rate": 0.8397435897435896,
+      "violations": 6,
+      "prompt_tokens": 12220.18006248225
     },
     "voice/all": {
-      "cases": 358,
-      "cases_digest": "a00059475d0e3f50",
-      "right_rate": 0.7849162011173184,
-      "right_low": 0.7394471332874158,
-      "right_high": 0.8243354721399313,
-      "holdout_cases": 99,
-      "holdout_rate": 0.8282828282828283,
-      "violations": 12,
-      "prompt_tokens": 13537.905997895476
+      "cases": 364,
+      "cases_digest": "84807a7c81f3edd4",
+      "right_rate": 0.8141025641025641,
+      "right_low": 0.7709311585316438,
+      "right_high": 0.8507132304299816,
+      "holdout_cases": 103,
+      "holdout_rate": 0.8770226537216828,
+      "violations": 3,
+      "prompt_tokens": 13652.296997389034
     }
   }
 }

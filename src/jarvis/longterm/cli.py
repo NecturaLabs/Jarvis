@@ -17,6 +17,7 @@ from jarvis import cliout, config, paths
 from jarvis.audit import AuditLog
 from jarvis.longterm.store import (
     MAX_ITEMS,
+    SEARCH_DEPTH,
     ChangedError,
     Memory,
     MemoryStore,
@@ -125,7 +126,11 @@ def _list(store: MemoryStore, args: argparse.Namespace) -> int:
         lines = [f"{_line(memory)}  last used {_day(memory.used)}" for memory in found]
     elif args.action == "search":
         found = store.search(" ".join(args.values), MAX_ITEMS)
-        head = f"{len(found)} of {count} share a word with it, best match first:"
+        head = (
+            f"The best {len(found)} of {count} share a word with it (a search reaches that far):"
+            if len(found) >= SEARCH_DEPTH
+            else f"{len(found)} of {count} share a word with it, best match first:"
+        )
         lines = [_line(memory) for memory in found]
     else:
         found = store.newest(MAX_ITEMS if args.all else SHOWN)

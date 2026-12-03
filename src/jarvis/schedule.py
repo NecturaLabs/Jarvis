@@ -882,6 +882,7 @@ class ScheduleOps:
                     "additionalProperties": False,
                 },
                 self.add,
+                targets=("text",),  # the time is the owner's words put on a clock
                 clamped=frozenset({"every_minutes", "in_minutes", "in_seconds"}),
                 spoken_summary=self.add_summary,
                 serious=_serious_add,
@@ -903,6 +904,7 @@ class ScheduleOps:
                     "additionalProperties": False,
                 },
                 self.cancel,
+                targets=(),  # a number the listing gave
                 spoken_summary=self.cancel_summary,
             ),
         ]

@@ -38,14 +38,19 @@ from jarvis.voice.parts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Callable, Collection
 
     import numpy as np
     from numpy.typing import NDArray
 
     from jarvis.schedule import Outcome
+    from jarvis.voicelibrary import Recording, RequestEnd
 
 log = logging.getLogger(__name__)
+
+
+def _untold(_session: str) -> None:
+    """Hear nothing of the session a request is kept in."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +104,7 @@ class VoiceRequest(VoiceAcknowledge):
                     commands=commands,
                 )
         finally:
+            self._close_recording(wake_at)  # the activation is over, however it ended
             self._mic_wake = None
             self._wake_audio = None
             self._end_clip(wake.outcome, wake_at)
@@ -113,6 +119,7 @@ class VoiceRequest(VoiceAcknowledge):
         self.state = State.CAPTURE
         started = time.perf_counter()
         frames, lead = with_lead(self._wake, self._mic.frames())
+        frames = self._recorded(wake_at, frames)  # the request recording: every frame read
         listen, greet_s = self._cfg, self._cfg.wake_greeting_s
         if line is not None:
             # The line's sound is cut from what is heard, the wait for the request is that much
@@ -130,7 +137,7 @@ class VoiceRequest(VoiceAcknowledge):
                 rest = self._cfg.model_copy(
                     update={"no_speech_timeout_s": self._cfg.no_speech_timeout_s - greet_s}
                 )
-                heard = self._hear_request(self._mic.frames(), 0, rest)
+                heard = self._hear_request(self._recorded(wake_at, self._mic.frames()), 0, rest)
             else:
                 # The wake word came alone and the owner is waiting to be answered: say so
                 # aloud, then hear the request without another wake word. Words begun as the
@@ -142,7 +149,9 @@ class VoiceRequest(VoiceAcknowledge):
                     return
                 self.state = State.CAPTURE
                 started = time.perf_counter()
-                heard = self._hear_request(self._mic.frames(), 0, self._cfg)
+                heard = self._hear_request(
+                    self._recorded(wake_at, self._mic.frames()), 0, self._cfg
+                )
         if heard is None:
             self.state = State.IDLE
             return
@@ -267,7 +276,8 @@ class VoiceRequest(VoiceAcknowledge):
         except Exception:
             log.exception("the echo check failed; the request stays as heard, beside PC audio")
             return _PcBeside(overlap=True, wake_gap_s=gap, echo="not_run")
-        log.info(
+        log.log(
+            logging.INFO if found.echo or overlap else logging.DEBUG,  # a clean check is routine
             "echo check: %s (peak %.1f, share %.2f, lag %.3f s); PC audio within %g s: %s",
             "echo" if found.echo else "none",
             found.peak,
@@ -306,14 +316,21 @@ class VoiceRequest(VoiceAcknowledge):
         capture_s: float = 0.0,
         follow_up: bool = False,
         commands: Reach = Reach.NONE,
+        recording: Recording | None = None,
     ) -> None:
         """Transcribe one captured request and speak the agent's reply.
 
         A `follow_up` request (heard without the wake word) that cannot be made out is dropped
         without a word: it may not have been meant for Jarvis. `commands` is how far the way it
-        was heard lets it take a plain command (`Hooks.commands`).
+        was heard lets it take a plain command (`Hooks.commands`). With the voice library on, the
+        activation's recording is labelled with what was heard and how it ended: `recording`, a
+        PC-audio one, kept here once answered, or the microphone's, which its activation's end
+        keeps.
         """
         self._reply_origin = origin
+        kept = recording
+        if kept is None and origin is Origin.OWNER_SPEECH and wake_at is not None:
+            kept = self._recordings.get(wake_at)  # a follow-up without the keyword has none
         try:
             self._reply(
                 samples,
@@ -322,9 +339,24 @@ class VoiceRequest(VoiceAcknowledge):
                 capture_s=capture_s,
                 follow_up=follow_up,
                 commands=commands,
+                kept=kept,
             )
         finally:
             self._reply_origin = None
+            if recording is not None and self._library is not None:
+                self._library.keep(recording)  # written on the library's own thread
+
+    def _ended(self, kept: Recording | None, outcome: RequestEnd) -> None:
+        """Note how a request ended, for its wake clip and its recording in the voice library."""
+        self._note_wake_end("no_request" if outcome == "duplicate" else outcome)
+        if kept is not None:
+            kept.outcome = outcome
+
+    @staticmethod
+    def _labelled(kept: Recording | None, text: str, taken: Origin | None) -> None:
+        """Give a recording its transcript, and how Jarvis took it (None: a dropped duplicate)."""
+        if kept is not None:
+            kept.text, kept.origin = text, (taken or Origin.PC_AUDIO).value
 
     def _reply(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
@@ -335,6 +367,7 @@ class VoiceRequest(VoiceAcknowledge):
         capture_s: float,
         follow_up: bool = False,
         commands: Reach = Reach.NONE,
+        kept: Recording | None = None,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
         audio = self._sample_unchecked_audio(origin, wake_at)  # read while it is transcribed
@@ -372,18 +405,19 @@ class VoiceRequest(VoiceAcknowledge):
             return
         stt_s = time.perf_counter() - started
         taken = self._taken_once(origin, samples, wake_at, beside)
+        self._labelled(kept, text, taken)
         if taken is None:
-            self._note_wake_end("no_request")
+            self._ended(kept, "duplicate")
             return
         origin = taken
         from_owner = origin is Origin.OWNER_SPEECH
         recording = keep_for_debugging(samples) if from_owner else None
         if is_phantom(text) or (not text and not from_owner):
             log.info("ignored a phantom or empty transcript: %r", text)
-            self._note_wake_end("no_request")
+            self._ended(kept, "no_request")
             return
         if not text:
-            self._note_wake_end("no_request")
+            self._ended(kept, "no_request")
             if not follow_up:
                 self._say("I didn't catch that.")
                 self._answered = True
@@ -399,9 +433,10 @@ class VoiceRequest(VoiceAcknowledge):
             beside=beside,
             unchecked_audio=self._unchecked_audio(audio),
             taken=spoken and origin is Origin.OWNER_SPEECH,
+            session=_untold if kept is None else kept.kept_in,
         )
         if not (self._cancelled() or self._muted):
-            self._note_wake_end("answered")
+            self._ended(kept, "answered")
         # A reply that said nothing (the owner asked for quiet) opens no follow-up window.
         self._answered = (
             from_owner and not self._cancelled() and not self._muted and not self._said_nothing
@@ -477,6 +512,7 @@ class VoiceRequest(VoiceAcknowledge):
         beside: _PcBeside | None = None,
         unchecked_audio: bool = False,
         taken: bool = False,
+        session: Callable[[str], None] = _untold,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
@@ -486,6 +522,7 @@ class VoiceRequest(VoiceAcknowledge):
         `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`);
         `unchecked_audio` that it was made over other audio with no echo check
         (`Hooks.unchecked_audio`). `taken` says a line once the work is under way (`_say_taken`).
+        `session` is told the transcript session the request is kept in (`Hooks.session`).
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -539,6 +576,7 @@ class VoiceRequest(VoiceAcknowledge):
                     pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
                     pc_echo="" if beside is None else beside.echo,
                     unchecked_audio=unchecked_audio,
+                    session=session,
                 ),
                 origin,
                 steered_by=steered_by,

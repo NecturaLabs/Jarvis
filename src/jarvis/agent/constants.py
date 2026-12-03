@@ -140,6 +140,15 @@ WORDS_REMINDER = (
 # volume. A call without arguments only reads it. Shutting down the PC is serious and refused
 # there too, and closing or stopping a program the call did not open is refused by those tools.
 HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
+# Effects with no target to compare once outside text came into a request (ADR 0042): the volume
+# and the PC's power. Each runs then only if that tool already ran before the text, or the owner
+# said every number of the call (`grounding.asked_amount`).
+BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
+# Listings that print paths: a call's `path` argument that is one of the paths a listing printed is
+# not refused by that listing's own text (the path has to come from it). Every listing is kept as
+# outside text, since a file's line, a window title or a process name is for anyone to write.
+PRINTS_PATHS = frozenset({"list_dir", "search_files"})
+PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)
 
 
 # What a stay_quiet call beside a failed one is told instead: the owner hears of the failure.

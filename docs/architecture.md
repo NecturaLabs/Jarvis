@@ -34,10 +34,9 @@ Reddit and a headless browser (`web/`).
  └──────────────────────────────────────────┘
 ```
 
-In remote mode the HTTP arrow leads to the owner's Strata backend, normally through an SSH
+In remote mode the HTTP arrow leads to the owner's Strata backend, often over an SSH
 tunnel. The client still owns wake, speech-to-text, the agent loop, policy, tools, audit and
-speech. It sends a bearer key and the model's conversation input, which can include tool results
-and pictures. Backend-only setup installs the Strata unit under the user's `default.target`.
+speech. It sends a bearer key and the model's whole input, tool results and pictures included. Backend-only setup installs the Strata unit under the user's `default.target`.
 The remote voice unit does not depend on Strata. See
 [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
@@ -52,10 +51,10 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop`, layers `base` to `loop`: wake, capture, transcribe, think, speak, follow-up; acknowledgements; PC audio; due jobs; screen watches; `speakable`. | Decide what an operation may do; touch a device directly. |
-| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
+| `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py`, `audio/textlang.py` | Mic, app capture, wake words, VAD, Voxtype runs, status, the speaker, its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
-| `wakeclips.py` | `WakeClips`: microphone wakes kept with how they ended, off by default (ADR 0038). | Read the PC-audio stream; hold up the voice loop. |
+| `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py` | Kokoro speech on ONNX Runtime, with phoneme timings. | Play audio. |
 | `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
@@ -86,11 +85,11 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: one request into bounded model and tool calls, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
+| `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
-| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap (the refusal memory aside); count a call's own arguments. |
+| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
@@ -143,7 +142,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
-| `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
+| `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the two user units, rendered and written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and the verified model downloader. | Run a package manager; replace a user's model. |
@@ -244,7 +243,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of its transitions is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the transitions and their triggers are in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 
@@ -272,7 +271,7 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `agent/`, `pc/serious.py` and each operation's `serious`;
-- the audit log: `audit.py` with its secret masking, `redact.py`, and its transcript and WAV export, `archivezip.py`;
+- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;

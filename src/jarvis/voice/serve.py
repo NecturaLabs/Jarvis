@@ -55,6 +55,7 @@ class VoiceServe(VoiceRequest):
                 self._note_activity()
             request = self._next_request()
         self._end_clip("cut_off")  # a wake whose request was dropped
+        self._close_recording()  # an activation whose request was dropped
         self._refresh_acknowledgements()  # a voice or name the request changed
 
     def _next_request(self) -> Callable[[], None] | None:

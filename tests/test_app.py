@@ -1581,8 +1581,8 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # characters, measured 27,556 on the voice with `open_url` beside them. The chat's room is
     # 1,700 larger since 2026-12-03 (#109): it carries `sing` too, while the voice service runs.
     # The voice's grew to 28,200 the same day for the model's own lines about its research and a
-    # thorough look (#120, ADR 0044): `progress` on four look-ups and `depth` on two searches, 480
-    # characters, measured 28,152 (27,672 before).
+    # thorough look (#120, ADR 0045): `progress` on four look-ups and `depth` on two searches, 480
+    # characters, measured 28,159 (27,679 before).
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]

@@ -56,15 +56,16 @@ latest release and `dev` are.
 
 Of particular interest: anything that lets speech, outside text or Spotify metadata get an action past a
 refusal. Jarvis asks nothing before an action ([ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md)),
-so outside text that steers the model into an action the boundaries allow (a file written in the write
-roots, a search, a browser click, a memory changed) is a known, accepted risk, not a vulnerability. What
-exists today and what is in scope:
+so outside text that steers the model into an action the boundaries allow (a browser click, a memory
+changed, a note reworded from a page) is a known, accepted risk, not a vulnerability, except where a
+refusal below says otherwise. What exists today and what is in scope:
 
 - **Whose speech is whose.** Speech from the microphone is the owner's. Speech heard in PC audio (a call, a
   video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, it changes
   nothing unless the owner granted PC audio authority, it may never make a serious call (a power change, a
-  scheduled request, a change to memory) or run a shell command, granted or not, and it stays out of the
-  owner's conversation history. A serious call or a shell command from a microphone request that came while
+  scheduled request, a change to memory), run a shell command or change how Jarvis talks (`set_persona`),
+  granted or not, and it stays out of the owner's conversation history. A reply language changes only when
+  the owner's own words name it. A serious call or a shell command from a microphone request that came while
   PC audio played (checked with `listen_to_pc` on), and a serious call from a scheduled request, are
   refused too. With `listen_to_pc` off there is no echo check, so a serious call from a microphone request
   made while another program plays audio, or when that cannot be told, is refused instead (ADR 0041,
@@ -80,6 +81,17 @@ exists today and what is in scope:
   owner's own words. A chat paste is the owner's own words. Forgetting the conversation, or its expiry
   after the idle time, also forgets the addresses its searches returned, so a page from before can no longer
   be read, by a PC-audio request either.
+- **A call outside text steered is refused in code.** Once a request has read outside text (a page, a file,
+  command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
+  string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
+  text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
+  request ran the same action before the text came in or the owner said the number (with its sign). The check compares values, not
+  phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
+  name and the origin, never the value. Listings of the PC (a file's lines, window titles, process names) count as outside text; only a path
+  they printed may be written. A value the model reworded (or spelled with look-alike letters of another script), a browser
+  click, text from an earlier request, the text inside a shared picture and a path's folder (writes stay
+  under `files.write_roots`) are not compared, and a digit you said for another reason counts as the number
+  of a volume. A refusal names where the text came from, so a model may retry in other words ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following
   a link, so a folder swapped for a link after the check is refused. A file under home with a second hard

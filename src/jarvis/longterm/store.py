@@ -9,8 +9,10 @@ for finding it, are in an FTS5 index over the same file.
 Finding is by shared words, ranked so a word few memories hold counts for more than one most hold
 (`_weight`), with grammar words left out (`words`). `search` gives whatever shares a word, best
 first; `recall` gives the few that clearly bear on a request's words and nothing otherwise, and
-notes the day they were used. There are no embeddings: the model server has no route for them
-and a second model is not loaded for this.
+notes the day they were used. The index adds the weights up, and a lookup reads a bounded part of
+it (`SCAN_ROWS`, and a few dozen candidates weighed in full), so it costs about the same at 100,000
+memories as at 2,000. There are no embeddings: the model server has no route for them and a second
+model is not loaded for this.
 
 Hygiene is the store's own: a memory that looks like a key, token or card number is refused
 (`looks_secret`); one already kept is not kept twice; one close to a kept one is shown, not added,
@@ -35,6 +37,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -49,7 +52,7 @@ log = logging.getLogger(__name__)
 
 SCHEMA = 1  # `PRAGMA user_version` of the file; none before it
 MAX_TEXT = 300  # characters a memory may take
-MAX_ITEMS = 2_000  # memories kept; one more is refused, never an older one dropped
+MAX_ITEMS = 100_000  # memories kept; one more is refused, never an older one dropped
 MAX_TOPICS = 6  # words the model may add for finding a memory
 MAX_TOPIC = 40  # characters of one
 SEARCH_HITS = 8  # memories one search gives
@@ -57,6 +60,11 @@ RECALL_ITEMS = 3  # memories given with a request
 RECALL_CHARS = 600  # ... and their characters together
 RECALL_READ = 2_000  # characters of one request that are read for it, from its start
 RECALL_WORDS = 40  # ... and the words of them that are looked up, the longest
+SEARCH_DEPTH = 200  # memories the best of a search reaches, however many share its words
+RECALL_CANDIDATES = 64  # memories ranked by the index that a recall weighs in full
+CLOSE_CANDIDATES = 64  # ... and a save weighs for being close to the new one
+SCAN_ROWS = 10_000  # holders of the request's words that the index reads to pick candidates
+COUNT_ROWS = 20_000  # holders of a request's words counted without overlap, in all
 HISTORY = 10  # days of use kept for a memory, the newest
 LOCK_WAIT_S = 2.0  # how long a call waits for the other process (the voice, the chat)
 JOURNAL = "delete"  # the rollback journal: beside the file only while a change is written
@@ -200,6 +208,30 @@ class Saved:
     similar: tuple[Memory, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _Word:
+    """A word asked for, the index words that are it or a form of it, and how many hold one."""
+
+    word: str
+    forms: tuple[str, ...]
+    holders: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Ask:
+    """What a lookup asks of the index: words and what sharing each is worth, and how many to give.
+
+    `viable(weight, shared)` says whether a memory that shares that much, or could with all the
+    words not read yet, is still wanted. `column` limits the index to one of its columns.
+    """
+
+    words: Sequence[_Word]
+    weights: Sequence[float]
+    depth: int
+    viable: Callable[[float, float], bool]
+    column: str = ""
+
+
 def one_line(text: str, most: int = MAX_TEXT) -> str:
     """Return `text` as one line of printable words, at most `most` characters.
 
@@ -272,6 +304,7 @@ def _near(asked: str, kept: str) -> bool:
 
 
 _STEM = 4  # the shortest word that is looked for with an ending
+_ENDING = 2  # the most letters one form of a word may have more or fewer than another
 
 
 def _quoted(terms: Iterable[str]) -> str:
@@ -478,16 +511,36 @@ class MemoryStore:
     # --- words ------------------------------------------------------------------------------
 
     @staticmethod
-    def _index_words(db: sqlite3.Connection, text: str) -> list[str]:
+    def _scratch(db: sqlite3.Connection, *names: str) -> None:
+        """Make the connection's temporary tables `names` that are not there yet.
+
+        `asked` is an index to read the words of a text with, and `asked_vocab` its words;
+        `asked_where` holds each word's place in each text; `memory_column` counts the words of
+        the memories' index for each of its columns.
+        """
+        made = {str(row[0]) for row in db.execute("SELECT name FROM temp.sqlite_master")}
+        for name in names:
+            if name in made:
+                continue
+            if name == "asked":
+                db.execute(
+                    f"CREATE VIRTUAL TABLE temp.asked USING fts5(words, tokenize='{_TOKENIZER}')"
+                )
+            elif name == "memory_column":
+                db.execute(
+                    "CREATE VIRTUAL TABLE temp.memory_column"
+                    " USING fts5vocab('main', 'memory_words', 'col')"
+                )
+            else:
+                kind = "row" if name == "asked_vocab" else "instance"
+                db.execute(
+                    f"CREATE VIRTUAL TABLE temp.{name} USING fts5vocab('temp', 'asked', '{kind}')"
+                )
+
+    @classmethod
+    def _index_words(cls, db: sqlite3.Connection, text: str) -> list[str]:
         """Return the words of `text` exactly as the index keeps them, each once."""
-        made = db.execute("SELECT 1 FROM temp.sqlite_master WHERE name = 'asked'").fetchone()
-        if made is None:
-            db.execute(
-                f"CREATE VIRTUAL TABLE temp.asked USING fts5(words, tokenize='{_TOKENIZER}')"
-            )
-            db.execute(
-                "CREATE VIRTUAL TABLE temp.asked_vocab USING fts5vocab('temp', 'asked', 'row')"
-            )
+        cls._scratch(db, "asked", "asked_vocab")
         db.execute("INSERT INTO temp.asked(rowid, words) VALUES (1, ?)", (text,))
         found = [str(row[0]) for row in db.execute("SELECT term FROM temp.asked_vocab")]
         db.execute("DELETE FROM temp.asked")
@@ -499,52 +552,181 @@ class MemoryStore:
         return [w for w in self._index_words(db, text) if len(w) > 1 and w not in grammar]
 
     @staticmethod
-    def _forms(db: sqlite3.Connection, word: str) -> list[str]:
-        """Return the index's words that are `word` or a form of it (`_near`)."""
-        stem = word[: max(_STEM, len(word) - 2)] if len(word) >= _STEM else word
-        rows = db.execute(
-            "SELECT term FROM memory_vocab WHERE term >= ? AND term < ?",
-            (stem, stem + "\U0010ffff"),
-        )
-        return [str(term) for (term,) in rows if term == word or _near(word, str(term))]
+    def _column(query: str, column: str) -> str:
+        """Return `query` limited to `column` of the index, when one is named."""
+        return f"{{{column}}} : ({query})" if column else query
 
-    def _holders(
-        self, db: sqlite3.Connection, words: Sequence[str], *, column: str = ""
-    ) -> dict[str, dict[int, float]]:
-        """Return, for each of `words` some memory holds, the memories that hold it.
+    @staticmethod
+    def _match(forms: Iterable[str], column: str) -> str:
+        """Return the index query for any of `forms`, in `column` when one is named."""
+        return MemoryStore._column(_quoted(forms), column)
 
-        Each memory comes with how sure the match is: 1 for the word itself, `NEAR_MATCH` when it
-        holds only another form of it.
+    @staticmethod
+    def _queries(word: _Word) -> list[tuple[float, str]]:
+        """Return the index queries for the memories that hold `word`, and what each is worth.
+
+        The memories that hold the word itself, and the ones that hold it only in another form
+        (`NEAR_MATCH`); no memory is in both.
         """
-        found: dict[str, dict[int, float]] = {}
+        exact = _quoted([word.word]) if word.word in word.forms else ""
+        near = [form for form in word.forms if form != word.word]
+        queries = [(1.0, exact)] if exact else []
+        if near:
+            queries.append(
+                (NEAR_MATCH, f"({_quoted(near)}) NOT {exact}" if exact else _quoted(near))
+            )
+        return queries
+
+    @staticmethod
+    def _forms(db: sqlite3.Connection, word: str, column: str) -> list[tuple[str, int]]:
+        """Return the index's words that are `word` or a form of it (`_near`), with holders."""
+        stem = word[: max(_STEM, len(word) - 2)] if len(word) >= _STEM else word
+        # One read of the vocabulary for each word, and no more rows than a form can have.
+        if column:
+            MemoryStore._scratch(db, "memory_column")
+        terms = "temp.memory_column" if column else "memory_vocab"
+        rows = db.execute(
+            f"SELECT term, doc FROM {terms} WHERE term >= ? AND term < ?"  # ruff: ignore[hardcoded-sql-expression] - the table is one of two names
+            " AND length(term) BETWEEN ? AND ?" + (" AND col = ?" if column else ""),
+            (stem, stem + "\U0010ffff", len(word) - _ENDING, len(word) + _ENDING)
+            + ((column,) if column else ()),
+        )
+        return [
+            (str(term), int(doc)) for term, doc in rows if term == word or _near(word, str(term))
+        ]
+
+    def _words(self, db: sqlite3.Connection, words: Sequence[str], column: str = "") -> list[_Word]:
+        """Return each of `words` that some memory holds, in some form, with how many do.
+
+        The holders of a word are read off the index's own counts. A memory that holds two forms
+        of it counts once, for as many words as `COUNT_ROWS` holders allow in all (the first
+        words, so an ordinary request is weighed exactly); past that the counts of the forms are
+        added, which makes a word held in several forms look a little commoner than it is.
+        """
+        found: list[_Word] = []
+        room = COUNT_ROWS
         for word in words:
-            holders: dict[int, float] = {}
-            for form in self._forms(db, word):
-                query = _quoted([form])
-                rows = db.execute(
-                    "SELECT rowid FROM memory_words WHERE memory_words MATCH ?",
-                    (f"{{{column}}} : ({query})" if column else query,),
+            forms = self._forms(db, word, column)
+            if not forms:
+                continue
+            holders = sum(held for _form, held in forms)
+            if len(forms) > 1 and holders <= room:
+                room -= holders
+                query = self._match([form for form, _held in forms], column)
+                holders = int(
+                    db.execute(
+                        "SELECT count(*) FROM memory_words WHERE memory_words MATCH ?", (query,)
+                    ).fetchone()[0]
                 )
-                sure = 1.0 if form == word else NEAR_MATCH
-                for (rowid,) in rows:
-                    holders[int(rowid)] = max(sure, holders.get(int(rowid), 0.0))
-            if holders:
-                found[word] = holders
+            found.append(_Word(word, tuple(form for form, _held in forms), holders))
         return found
 
-    def _scores(
-        self, db: sqlite3.Connection, words: Sequence[str]
-    ) -> tuple[dict[int, float], dict[int, float]]:
-        """Return what each memory's shared words weigh, and how many of `words` each shares."""
-        count = self._count(db)
-        scores: dict[int, float] = {}
-        shared: dict[int, float] = {}
-        for holders in self._holders(db, words).values():
-            weight = _weight(count, len(holders))
-            for found, sure in holders.items():
-                scores[found] = scores.get(found, 0.0) + weight
-                shared[found] = shared.get(found, 0.0) + sure
-        return scores, shared
+    def _rank(self, db: sqlite3.Connection, ask: _Ask) -> dict[int, tuple[float, float]]:
+        """Return what up to `ask.depth` memories share of `ask.words`: the weight and the words.
+
+        A memory counts a word it holds itself as 1 and one it holds only in another form as
+        `NEAR_MATCH`. The index does the adding, best first and the newest among equals, and the
+        work is bounded: words are taken rarest first until their holders add up to `SCAN_ROWS`.
+        The words left out are weighed for the candidates afterwards, in full, from the text of
+        each, and only for those that `ask.viable(weight, shared)` says could still be wanted
+        given all the left-out words could add; the rest are dropped. When even the rarest word
+        has more holders than `SCAN_ROWS`, none can be told from the others by it, so the newest
+        of its holders are the candidates; and where the words read give fewer memories than
+        `ask.depth`, the newest holders of the others fill the rest.
+        """
+        order = sorted(range(len(ask.words)), key=lambda at: ask.words[at].holders)
+        chosen: list[int] = []
+        rows = 0
+        for at in order:
+            if chosen and rows + ask.words[at].holders > SCAN_ROWS:
+                break
+            chosen.append(at)
+            rows += ask.words[at].holders
+        if not chosen:
+            return {}
+        scanned = rows <= SCAN_ROWS
+        left = order[len(chosen) :] if scanned else order
+        found = self._scan(db, ask, chosen) if scanned else {}
+        if left and len(found) < ask.depth:
+            for number in self._newest(db, ask, left if scanned else chosen):
+                if len(found) < ask.depth:
+                    found.setdefault(number, (0.0, 0.0))
+        return self._completed(db, ask, found, left) if left else found
+
+    @classmethod
+    def _scan(
+        cls, db: sqlite3.Connection, ask: _Ask, chosen: Sequence[int]
+    ) -> dict[int, tuple[float, float]]:
+        """Return the weight and words that `ask.depth` memories share of the words `chosen`."""
+        parts: list[str] = []
+        args: list[object] = []
+        for at in chosen:
+            for share, query in cls._queries(ask.words[at]):
+                parts.append(
+                    "SELECT rowid AS n, ? AS w, ? AS s FROM memory_words WHERE memory_words MATCH ?"
+                )
+                args += [ask.weights[at], share, cls._column(query, ask.column)]
+        rows = db.execute(
+            f"SELECT n, sum(w), sum(s) FROM ({' UNION ALL '.join(parts)})"  # ruff: ignore[hardcoded-sql-expression] - only the number of parts varies
+            " GROUP BY n ORDER BY sum(w) DESC, n DESC LIMIT ?",
+            (*args, ask.depth),
+        )
+        return {int(n): (float(w), float(s)) for n, w, s in rows}
+
+    @classmethod
+    def _newest(cls, db: sqlite3.Connection, ask: _Ask, among: Sequence[int]) -> list[int]:
+        """Return the numbers of the newest `ask.depth` memories that hold any of `among` words."""
+        query = cls._match([form for at in among for form in ask.words[at].forms], ask.column)
+        rows = db.execute(
+            "SELECT rowid FROM memory_words WHERE memory_words MATCH ? ORDER BY rowid DESC LIMIT ?",
+            (query, ask.depth),
+        )
+        return list(starmap(int, rows))
+
+    def _completed(
+        self,
+        db: sqlite3.Connection,
+        ask: _Ask,
+        found: dict[int, tuple[float, float]],
+        left: Sequence[int],
+    ) -> dict[int, tuple[float, float]]:
+        """Return `found` plus what each memory shares of the words `left`, where it can count."""
+        more = sum(ask.weights[at] for at in left)
+        todo = {n: ws for n, ws in found.items() if ask.viable(ws[0] + more, ws[1] + len(left))}
+        held = self._terms(db, self._by_ids(db, list(todo)), ask.column)
+        done: dict[int, tuple[float, float]] = {}
+        for number, (weight, shared) in todo.items():
+            gain = [0.0, 0.0]
+            for at in left:
+                terms = held[number]
+                if ask.words[at].word in terms:
+                    sure = 1.0
+                elif not terms.isdisjoint(ask.words[at].forms):
+                    sure = NEAR_MATCH
+                else:
+                    continue
+                gain[0] += ask.weights[at]
+                gain[1] += sure
+            done[number] = (weight + gain[0], shared + gain[1])
+        return done
+
+    def _terms(
+        self, db: sqlite3.Connection, memories: Sequence[Memory], column: str
+    ) -> dict[int, set[str]]:
+        """Return the index words each of `memories` holds: its text's, and its topics' too."""
+        self._scratch(db, "asked", "asked_where")
+        db.executemany(
+            "INSERT INTO temp.asked(rowid, words) VALUES (?, ?)",
+            [
+                (memory.id, memory.text if column else "\n".join((memory.text, *memory.topics)))
+                for memory in memories
+            ],
+        )
+        held: dict[int, set[str]] = {memory.id: set() for memory in memories}
+        for number, term in db.execute("SELECT doc, term FROM temp.asked_where"):
+            held[int(number)].add(str(term))
+        db.execute("DELETE FROM temp.asked")
+        return held
 
     @staticmethod
     def _count(db: sqlite3.Connection) -> int:
@@ -685,22 +867,34 @@ class MemoryStore:
         """Return the kept memories `line` is close to, closest first, at most three.
 
         Closeness is the weight of the words two memories share over the weight of all the words
-        of both, each word weighed as if `line` were kept too.
+        of both, each word weighed as if `line` were kept too. Only the `CLOSE_CANDIDATES` the
+        index ranks highest for the words of `line` are weighed.
         """
         words = self._content_words(db, line)
-        holders = self._holders(db, words, column="text")
         count = self._count(db) + 1
-        weights = {word: _weight(count, len(holders.get(word, ())) + 1) for word in words}
+        held = {word.word: word for word in self._words(db, words, column="text")}
+        weights = {
+            word: _weight(count, (held[word].holders if word in held else 0) + 1) for word in words
+        }
         whole = sum(weights.values())
         if not whole:
             return []
-        shared: dict[int, float] = {}
-        for word, ids in holders.items():
-            for found in ids:
-                shared[found] = shared.get(found, 0.0) + weights[word]
+        shared = {
+            number: weight
+            for number, (weight, _shared) in self._rank(
+                db,
+                _Ask(
+                    list(held.values()),
+                    [weights[word] for word in held],
+                    CLOSE_CANDIDATES,
+                    lambda weight, _shared: weight / whole >= CLOSE_SHARE,
+                    column="text",
+                ),
+            ).items()
+        }
         # All of both weighs at least all of `line`, so only these can be close enough.
         likely = sorted(
-            (n for n, w in shared.items() if w / whole >= CLOSE_SHARE), key=lambda n: shared[n]
+            (n for n, w in shared.items() if w / whole >= CLOSE_SHARE), key=lambda n: (shared[n], n)
         )
         close: list[tuple[float, Memory]] = []
         for memory in self._by_ids(db, likely[-SEARCH_HITS:]):
@@ -709,8 +903,8 @@ class MemoryStore:
                 for word in self._content_words(db, memory.text)
                 if not any(word == other or _near(word, other) for other in words)
             ]
-            others = self._holders(db, own, column="text")
-            rest = sum(_weight(count, len(others.get(word, ()))) for word in own)
+            others = {word.word: word.holders for word in self._words(db, own, column="text")}
+            rest = sum(_weight(count, others.get(word, 0)) for word in own)
             share = shared[memory.id] / (whole + rest)
             if share >= CLOSE_SHARE:
                 close.append((share, memory))
@@ -771,15 +965,22 @@ class MemoryStore:
             return [self._memory(row) for row in rows]
 
     def search(self, query: str, limit: int = SEARCH_HITS, offset: int = 0) -> list[Memory]:
-        """Return the memories that share a word with `query`, best first; the newest for none."""
+        """Return the memories that share a word with `query`, best first; the newest for none.
+
+        A search reaches the `SEARCH_DEPTH` memories the index ranks highest for the words, so
+        past that many (`offset` plus `limit`) it gives none, however many more share a word.
+        """
         if not query.strip():
             return self.newest(limit, offset)
         with self._open(write=False) as db:
             if db is None:
                 return []
-            scores, _shared = self._scores(db, self._content_words(db, query))
-            found = self._by_ids(db, list(scores))
-            found.sort(key=lambda memory: (-scores[memory.id], -memory.changed, -memory.id))
+            words = self._words(db, self._content_words(db, query))
+            count = self._count(db)
+            weights = [_weight(count, word.holders) for word in words]
+            ranked = self._rank(db, _Ask(words, weights, SEARCH_DEPTH, lambda _w, _s: True))
+            found = self._by_ids(db, list(ranked))
+            found.sort(key=lambda memory: (-ranked[memory.id][0], -memory.changed, -memory.id))
             return found[offset : offset + limit]
 
     def recall(
@@ -800,18 +1001,31 @@ class MemoryStore:
             if db is None:
                 return []
             said = self._content_words(db, words)
-            asked = sorted(said, key=lambda word: (-len(word), word))[:RECALL_WORDS]
-            scores, shared = self._scores(db, asked)
-            least = RECALL_SHARE * _weight(self._count(db), 1)
+            asked = self._words(
+                db, sorted(said, key=lambda word: (-len(word), word))[:RECALL_WORDS]
+            )
+            count = self._count(db)
+            weights = [_weight(count, word.holders) for word in asked]
+            least = RECALL_SHARE * _weight(count, 1)
+            covers = RECALL_COVER * len(said)
+            ranked = self._rank(
+                db,
+                _Ask(
+                    asked,
+                    weights,
+                    RECALL_CANDIDATES,
+                    lambda weight, shared: weight >= least and shared >= covers,
+                ),
+            )
             found = self._by_ids(
                 db,
                 [
                     number
-                    for number, score in scores.items()
-                    if score >= least and shared[number] >= RECALL_COVER * len(said)
+                    for number, (weight, shared) in ranked.items()
+                    if weight >= least and shared >= covers
                 ],
             )
-        found.sort(key=lambda memory: (-scores[memory.id], -self._strength(memory), -memory.id))
+        found.sort(key=lambda memory: (-ranked[memory.id][0], -self._strength(memory), -memory.id))
         given: list[Memory] = []
         for memory in found[:limit]:
             if sum(len(kept.text) for kept in given) + len(memory.text) > chars:
