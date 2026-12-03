@@ -20,7 +20,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   song waited over a minute and was dropped. Esc in the chat stops the request but not a song already handed
   over: the wake word, `jarvis hush` or a pause does. Offering `sing` adds about 1.9 K characters of tools to each
   chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
-  The voice service sweeps song files a dead chat left behind when it starts.
+  The voice service sweeps song files a dead chat left behind when it starts. A song dropped for waiting too
+  long is audited as `song_dropped` (numbers only).
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

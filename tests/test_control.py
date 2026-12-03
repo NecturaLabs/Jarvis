@@ -1343,6 +1343,7 @@ def test_a_song_is_refused_while_jarvis_is_paused_and_says_so(
     with pytest.raises(OperationStoppedError, match="Jarvis is paused") as paused:
         control.hand_over_song(SONG)
     assert "owner stopped" not in str(paused.value)
+    assert "sings nothing until" in str(paused.value)
 
     assert not songs.waiting
     assert not list(handover.songs_dir().glob("*"))

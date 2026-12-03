@@ -51,15 +51,21 @@ LINE = "Morn- E4 1, ing G4 1, light C5 2"
 class Singer:
     """Renders one second of quiet sound per song and keeps the scores it was given.
 
-    `raises` is raised instead of a song; `during` runs while the song is being made.
+    `raises` is raised instead of a song; `during` runs while the song is being made. `seconds`
+    is how long the sound is (a real singer renders the score's own length).
     """
 
     name = "test"
 
     def __init__(
-        self, *, raises: Exception | None = None, during: Callable[[], object] = lambda: None
+        self,
+        *,
+        raises: Exception | None = None,
+        during: Callable[[], object] = lambda: None,
+        seconds: float = 1.0,
     ) -> None:
         super().__init__()
+        self.seconds = seconds
         self.raises = raises
         self.during = during
         self.scores: list[Score] = []
@@ -71,7 +77,7 @@ class Singer:
         if self.raises is not None:
             raise self.raises
         self.scores.append(score)
-        return np.ones(16000, dtype=np.int16), 16000
+        return np.ones(round(16000 * self.seconds), dtype=np.int16), 16000
 
 
 def _op(singer: Singer, made: list[int] | None = None) -> Operation:
@@ -444,8 +450,10 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
     server = control.ControlServer(controls, songs=controls.play_song)
     server.start()
     try:
-        (sing,) = SingOps(Singer, offered=lambda: True, plays=PLAYS_FROM_CHAT).operations()
-        args = {"song": "", "notes": rows(LINE), "tempo_bpm": 90}
+        (sing,) = SingOps(
+            lambda: Singer(seconds=2.0), offered=lambda: True, plays=PLAYS_FROM_CHAT
+        ).operations()
+        args = {"song": "", "notes": rows(LINE), "tempo_bpm": 120}  # four beats: two seconds
         call = {
             "role": "assistant",
             "content": "",
@@ -477,7 +485,7 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
 
     sound = songs.take()
     assert sound is not None
-    assert (sound.rate, len(sound.pcm), sound.words) == (16000, 32000, "Morning light")
+    assert (sound.rate, len(sound.pcm), sound.words) == (16000, 64000, "Morning light")
     assert stops == [0]
     assert not list(handover.songs_dir().glob("*"))  # the service removed the file it read
     assert PLAYS_FROM_CHAT in str(model.seen[1][-1]["content"])

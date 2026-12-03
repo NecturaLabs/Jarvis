@@ -1,5 +1,6 @@
 """Handing a song from the chat to the voice service: the file's form, its folder and the queue."""
 
+import errno
 import json
 import os
 import stat
@@ -106,6 +107,39 @@ def test_the_file_is_removed_once_it_was_read() -> None:
     handover.take(str(path))
 
     assert not path.exists()
+
+
+def test_the_longest_word_and_a_word_to_the_end_of_the_song_are_taken() -> None:
+    song = Sound(PCM, 24000, (Lyric(0.0, 0.5, "a" * handover.MAX_WORD_CHARS),), 1)
+
+    assert handover.take(str(handover.write(song))) == song
+
+
+def test_a_word_a_little_past_the_end_of_the_song_is_taken() -> None:
+    # What a singer renders may differ from the score by a fraction of a second.
+    song = Sound(PCM, 24000, (Lyric(0.0, 0.5 + handover.LYRIC_SLACK_S / 2, "la"),), 1)
+
+    assert handover.take(str(handover.write(song))) == song
+
+
+def test_the_chat_closes_the_file_it_could_not_make_private(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = os.fchmod
+
+    def refuse_the_file(fd: int, mode: int) -> None:
+        if mode == 0o600:
+            raise OSError(errno.EPERM, "not permitted")
+        real(fd, mode)
+
+    monkeypatch.setattr(handover.os, "fchmod", refuse_the_file)
+    before = len(list(Path("/proc/self/fd").iterdir()))
+
+    with pytest.raises(OSError, match="not permitted"):
+        handover.write(SONG)
+
+    assert len(list(Path("/proc/self/fd").iterdir())) == before
+    assert not list(handover.songs_dir().glob("*"))  # and no file is left behind
 
 
 def test_a_song_without_words_plays_once_with_none() -> None:
@@ -387,7 +421,16 @@ def _words_meta(start: bytes, end: bytes, text: bytes = b'"la"') -> bytes:
         _words_meta(b"0", b"1", b'"a\\u0007b"'),  # a control character
         _words_meta(b"0", b"1", b'"a\\ud800b"'),  # a lone surrogate
         _words_meta(b"0", b"1", b'"a\\u202eb"'),  # a bidirectional override
-        _words_meta(b"0", b"1", b'"a\nb"'),
+        _words_meta(b"0", b"1", b'"a\\nb"'),  # a newline, JSON-escaped inside valid JSON
+        _words_meta(b"0", b"1", b'"a\\u00adb"'),  # a soft hyphen (a format character)
+        _words_meta(b"0", b"1", b'"a\\u0378b"'),  # a code point nobody assigned
+        _words_meta(b"0", b"1", b'"a\\u2028b"'),  # a line separator
+        _words_meta(b"0", b"1", b'"a\\u2029b"'),  # a paragraph separator
+        _words_meta(b"0", b"1", b'"a\\u00a0b"'),  # a no-break space
+        _words_meta(b"0", b"1", b'"a\\u3000b"'),  # an ideographic space
+        _words_meta(b"0", b"1e9"),  # a huge but finite time: past the end of the song
+        _words_meta(b"1e9", b"1e9"),
+        _words_meta(b"0", b"600"),  # past the end of a half-second song
     ],
 )
 def test_words_a_singer_could_not_have_written_are_refused(meta: bytes) -> None:
@@ -415,7 +458,78 @@ def test_old_song_files_left_in_the_folder_are_swept_and_nothing_else() -> None:
 
 
 def test_sweeping_without_a_folder_does_nothing() -> None:
-    handover.sweep()
+    assert handover.sweep() == 0
+
+
+def _aged(path: Path) -> None:
+    long_ago = time.time() - 3600
+    os.utime(path, (long_ago, long_ago), follow_symlinks=False)
+
+
+def test_sweeping_counts_what_it_removed_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    for name in ("song-0123456789abcdef.wav", "song-fedcba9876543210.wav"):
+        _aged(_put(_wav(), name))
+
+    with caplog.at_level("INFO", logger=handover.log.name):
+        assert handover.sweep() == 2
+
+    assert "2" in caplog.text
+
+
+def test_sweeping_nothing_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    _folder()
+
+    with caplog.at_level("INFO", logger=handover.log.name):
+        assert handover.sweep() == 0
+
+    assert not caplog.records
+
+
+def test_a_link_left_in_the_folder_is_swept_and_what_it_points_at_stays(tmp_path: Path) -> None:
+    target = tmp_path / "keep.txt"
+    target.write_bytes(b"mine")
+    link = _folder() / "song-0123456789abcdef.wav"
+    link.symlink_to(target)
+    _aged(link)
+
+    assert handover.sweep() == 1
+
+    assert not link.is_symlink()
+    assert target.read_bytes() == b"mine"
+
+
+def test_an_empty_folder_made_to_look_like_a_song_is_swept() -> None:
+    fake = _folder() / "song-0123456789abcdef.wav"
+    fake.mkdir()
+    _aged(fake)
+
+    assert handover.sweep() == 1
+
+    assert not fake.exists()
+
+
+def test_what_cannot_be_removed_is_not_counted() -> None:
+    fake = _folder() / "song-0123456789abcdef.wav"
+    fake.mkdir()
+    (fake / "inside").write_bytes(b"x")  # a folder that is not empty cannot be removed
+    _aged(fake)
+
+    assert handover.sweep() == 0
+
+    assert (fake / "inside").exists()
+
+
+def test_a_folder_that_cannot_be_listed_does_not_stop_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _folder()
+
+    def broken(*_args: object, **_kwargs: object) -> list[str]:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(handover.os, "listdir", broken)
+
+    assert handover.sweep() == 0
 
 
 # --- the songs that wait ---------------------------------------------------------------------
@@ -501,6 +615,38 @@ def test_a_song_still_dropped_counts_as_a_stop_and_the_request_is_told() -> None
     with pytest.raises(SongRefusedError, match="waited too long") as dropped:
         queue.put(SONG, seen)
     assert dropped.value.stopped
+
+
+class _Audit:
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def record(self, event: str, **fields: object) -> None:
+        self.events.append((event, fields))
+
+
+def test_a_dropped_song_is_audited_with_numbers_only() -> None:
+    now = [0.0]
+    audit = _Audit()
+    queue = SongQueue(lambda: now[0], audit)
+    queue.put(SONG)
+    queue.put(SONG)
+    now[0] = handover.WAIT_S + 4.4
+
+    assert queue.take() is None
+
+    assert audit.events == [("song_dropped", {"songs": 2, "waited_s": handover.WAIT_S + 4.4})]
+
+
+def test_a_song_that_was_played_is_not_audited_as_dropped() -> None:
+    audit = _Audit()
+    queue = SongQueue(audit=audit)
+    queue.put(SONG)
+
+    assert queue.take() == SONG
+
+    assert not audit.events
 
 
 def test_whether_the_voice_runs_is_asked_once_in_a_few_seconds() -> None:

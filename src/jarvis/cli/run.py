@@ -578,7 +578,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
     sweep()  # song files a chat left behind when it died mid-handover
-    songs = SongQueue()  # songs a chat window hands over (`control`'s `play_song`)
+    # songs a chat window hands over (`control`'s `play_song`)
+    songs = SongQueue(audit=jarvis.audit)
     clips = _wake_clips(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
