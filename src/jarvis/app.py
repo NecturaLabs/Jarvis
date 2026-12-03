@@ -1017,7 +1017,7 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
-def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
+def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
     limits: Limits,
@@ -1162,7 +1162,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
         ),
     ]
     ops = [op for op in ops if op.name not in off]
-    offered = {op.name for op in ops}
+    online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.usable(shipped, offered.__contains__)  # a skill needing a missing tool is out
     if usable != shipped:
         ops = [read_skill(usable) if op.name == "read_skill" else op for op in ops]
