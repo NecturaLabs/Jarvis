@@ -222,7 +222,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `announce.py`
 
-**Owns.** `Hub` and `publish(text, kind)`: what the voice service says on its own (a reminder, a watch alert; kinds `reminder`, `watch`, `process`) kept in a ring of the last 50 in memory (id from 1, time, kind, text; at most 2,000 characters), and `subscribe`, a bounded queue of 100 per subscriber that drops its oldest line when full (`Subscription.take_dropped` counts them). `publish` never blocks and never raises, so the voice loop does not wait for any reader. `voice.py` publishes each reminder it says, the reply to each scheduled request (kind `schedule`) and each screen-watch line as it reads written (kind `watch`, with the PID and exact seconds the spoken line leaves out); the chat window follows the feed too and shows each as a dim `Jarvis:` line.
+**Owns.** `Hub` and `publish(text, kind)`: what the voice service says on its own (a reminder, a watch alert; kinds `reminder`, `watch`, `process`) kept in a ring of the last 50 in memory (id from 1, time, kind, text; at most 2,000 characters), and `subscribe`, a bounded queue of 100 per subscriber that drops its oldest line when full (`Subscription.take_dropped` counts them). `publish` never blocks and never raises, so the voice loop does not wait for any reader. The voice loop (`jarvis.voice`) publishes each reminder it says, the reply to each scheduled request (kind `schedule`) and each screen-watch line as it reads written (kind `watch`, with the PID and exact seconds the spoken line leaves out); the chat window follows the feed too and shows each as a dim `Jarvis:` line.
 
 **Must not.** Speak, notify the desktop, write to disk or reach the network; hold a line past the ring.
 

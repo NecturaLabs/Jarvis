@@ -38,6 +38,8 @@ from jarvis.sing import soulx
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
 from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
+from jarvis.voice import capture as voice_capture
+from jarvis.voice import speech as voice_speech
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
@@ -793,7 +795,7 @@ def test_the_pc_queue_keeps_the_earliest_requests_when_full(
     loop = _loop(Agent(), Mic(), Speaker(), pc=PcAudio())
     waiting = loop._pc_heard  # pyright: ignore[reportPrivateUsage]
     for n in range(voice.MAX_PC_REQUESTS):
-        waiting.put_nowait(voice._PcRequest(SPEECH, float(n), 0))  # pyright: ignore[reportPrivateUsage]
+        waiting.put_nowait(voice.PcRequest(SPEECH, float(n), 0))
 
     listener = PcListener(PcAudio(), Wake(), Vad())
     loop._capture_pc(listener, iter([SPEECH, SPEECH, *[SILENCE] * 16]), 100.0)  # pyright: ignore[reportPrivateUsage]
@@ -1135,7 +1137,7 @@ def test_a_failed_wav_write_leaves_no_recording_to_export(
         msg = "write failed"
         raise OSError(msg)
 
-    monkeypatch.setattr(voice, "write_wav", interrupted)
+    monkeypatch.setattr(voice_capture, "write_wav", interrupted)
     agent = Agent()
 
     _run(_loop(agent, Mic(*REQUEST), Speaker()))
@@ -1673,7 +1675,7 @@ def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None
 
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
     assert speaker.said == ["Once upon a time.", "Okay."]
-    assert heard[1] >= len(SPOKEN_OVER) * voice.FRAME  # what held it is the start of the request
+    assert heard[1] >= len(SPOKEN_OVER) * FRAME  # what held it is the start of the request
 
 
 def test_a_short_sound_over_jarvis_does_not_hold_it_in_speech_mode() -> None:
@@ -4939,7 +4941,7 @@ def test_a_slow_operation_of_a_request_heard_in_pc_audio_is_not_named() -> None:
 
 
 def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 0.05))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 0.05))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4960,7 +4962,7 @@ def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 30.0))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4977,7 +4979,7 @@ def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_slow_line_puts_the_next_working_line_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (30.0, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (30.0, 30.0))
     speaker = Speaker()
     late = CFG.model_copy(update={"working_line_s": 0.3})
 

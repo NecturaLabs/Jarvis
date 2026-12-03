@@ -79,7 +79,7 @@ words before anyone asked, so it is off by default and bounded when on. Option 1
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): PC audio is someone else's speech
 - [ADR 0002](0002-typed-operation-policy.md): provenance and confirmation
-- `src/jarvis/pc/hearing.py`, `src/jarvis/voice.py`, `src/jarvis/agent.py`, `docs/privacy.md`
+- `src/jarvis/pc/hearing.py`, `src/jarvis/voice/`, `src/jarvis/agent.py`, `docs/privacy.md`
 
 ## Amendment (2026-12-02): a ring for the echo check, never heard
 

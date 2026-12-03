@@ -16,7 +16,7 @@ Reddit and a headless browser (`web/`).
  jarvis.service (jarvis run)                          jarvis-strata.service
  ┌──────────────────────────────────────────┐        ┌──────────────────────┐
  │ audio/    pw-record ─▶ wake ─▶ VAD       │        │ strata serve         │
- │ voice.py  VoiceLoop (main thread)        │  HTTP  │ 127.0.0.1, API key,  │
+ │ voice/    VoiceLoop (main thread)        │  HTTP  │ 127.0.0.1, API key,  │
  │    │  voxtype transcribe (child process) │ ─────▶ │ lazy load, idle      │
  │    ▼                                     │ 127.0.0.1  unload            │
  │ agent.py  Agent ─▶ policy.py ─▶ Registry │        └──────────────────────┘
@@ -51,7 +51,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice.py` | `VoiceLoop`: wake, capture, transcribe, think, speak, follow-up; the PC-audio listener. | Decide what an operation may do; touch a device directly. |
+| `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/request.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop`, a chain of layer classes from `base` up to `loop`: wake, capture, transcribe, think, speak, follow-up; the PC-audio listener; due reminders; screen watches; `speakable`; states, timings and lines; protocols and records; capturing an utterance. | Decide what an operation may do; touch a device directly. |
 | `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |

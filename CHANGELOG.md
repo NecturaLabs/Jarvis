@@ -874,6 +874,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
+  (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
+  `jarvis.voice` still cover them all.
 - An amount asked past either end of its range is done at that end instead of refused: a volume of 200 is
   set to the most, 100, and a skip, a timer, a repeat, a result count or a watch past its limit runs at the
   limit (`Operation.clamped`). A volume step reaches either end ("up by 80" from 20 is 100), and the audit
