@@ -1708,6 +1708,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After Jarvis answered someone heard in PC audio, your next words about that answer ("answer without
+  emojis") reached a model that could not see it. Your request within two minutes of it now sees that last
+  exchange, as outside text: nothing in it is acted on unless your own words say so
+  ([ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md), amended).
 - A reply the voice gave showed no TPS under it in the chat window, though typed ones did. The reply's log
   line now carries how fast the model wrote it, and the chat shows it.
 - "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name

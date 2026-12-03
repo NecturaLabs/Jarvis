@@ -207,3 +207,19 @@ PC audio heard was answered twice, both times as PC audio (#115). The owner dele
   taken as PC audio, or does not match the capture).
 - **Audited as numbers only:** `pc_duplicate_dropped` (the overlap in seconds, the echo check's peak,
   share and lag), and logged at info.
+
+## Amendment (2026-12-03): the owner's next request sees the call's last exchange
+
+The owner hears what Jarvis answers PC audio. In the owner's session of 2026-12-03 a caller got an answer
+full of emojis, the owner typed "answer normally without emojis", and the model, which could not see that
+answer, took the words for the owner's last request of their own and asked which song to sing. The history
+exclusion left the owner unable to speak of what they had just heard.
+
+- **One exchange, once.** An owner's request (not scheduled, not begun by Jarvis) made within
+  `HEARD_JUST_BEFORE_S` (120 s) of the call's newest turn, and after the owner's own last turn, is shown that
+  turn: the caller's words as kept (already marked as heard) and Jarvis's answer as `<said>` data, under
+  Jarvis's note `HEARD_JUST_BEFORE`, before the owner's words.
+- **Outside text, never history.** The request notes PC audio as outside text with those words
+  (`Request.saw`), so anything they name is refused unless the owner's own words say it (ADR 0042), and the
+  owner's turn is kept as holding outside text. The exchange is not kept in the owner's conversation, the
+  memory file or the shared turns; the call still never reads the owner's turns.
