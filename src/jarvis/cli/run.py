@@ -40,6 +40,7 @@ from jarvis.recording import OutputRecorder
 from jarvis.schedule import JobStore
 from jarvis.secretfile import private_folder
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis.sing.handover import SongQueue
 
 if TYPE_CHECKING:
     import argparse
@@ -355,7 +356,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
 
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
-    controls = control.ControlServer(handler, audit=audit)
+    controls = control.ControlServer(handler, audit=audit, songs=handler.play_song)
     try:
         controls.start()
     except OSError as exc:
@@ -576,6 +577,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
+    songs = SongQueue()  # songs a chat window hands over (`control`'s `play_song`)
     clips = _wake_clips(cfg.audio)
     loop = VoiceLoop(
         jarvis.agent,
@@ -610,6 +612,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         watching=jarvis.watch,
         notices=notices.take,
         clips=clips,
+        songs=songs,
     )
     start.phase("loop")
     handler = control.Controls(
@@ -620,6 +623,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prime=jarvis.agent.prime,
         prime_if_changed=jarvis.agent.prime_if_changed,
         remote_status=_remote_status(cfg, jarvis.model),
+        songs=songs,
     )
     _start_model_worker(
         jarvis.switcher,

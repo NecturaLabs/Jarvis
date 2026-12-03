@@ -5,9 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from jarvis import wording
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
+    MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
@@ -26,7 +28,7 @@ from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS
-from jarvis.operations import Result
+from jarvis.operations import OperationError, OperationStoppedError, Result
 from jarvis.policy import ON_THE_PC, TRUSTED_ORIGINS, Origin
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
@@ -106,14 +108,28 @@ class AgentCalls(AgentGate):
         return results
 
     def _play(self, result: Result, hooks: Hooks, turn: TurnState) -> Result:
-        """Play the sound a result carries; a channel that cannot play it gets a failure instead."""
+        """Play the sound a result carries; a channel that cannot play it gets a failure instead.
+
+        A `play` hook that hands the sound to another process (the chat window gives a song to the
+        voice service) may refuse it with an `OperationError`, or `OperationStoppedError` when the
+        owner stopped the singing: the model is told that, and the request goes on.
+        """
         if result.sound is None:
             return result
         if hooks.play is None:
             self._audit.record("sound_not_played", reason="no sound on this channel")
             return Result(NO_SOUND, ok=False)
         if not hooks.cancelled():
-            hooks.play(result.sound)
+            try:
+                hooks.play(result.sound)
+            except OperationStoppedError as exc:
+                self._audit.record(
+                    "sound_not_played", reason=str(exc)[:MAX_AUDIT_TEXT], stopped=True
+                )
+                return Result(wording.line(wording.STOPPED, str(exc)), ok=False)
+            except OperationError as exc:  # the voice service refused it, or none is there
+                self._audit.record("sound_not_played", reason=str(exc)[:MAX_AUDIT_TEXT])
+                return Result(wording.line(wording.FAILED, str(exc), wording.TELL_OWNER), ok=False)
             turn.played = True
             if turn.earned < MAX_SOUND_PARTS:
                 # A part of a longer piece is being heard: the request goes on to the next one.

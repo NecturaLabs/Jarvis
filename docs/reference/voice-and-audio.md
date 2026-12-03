@@ -54,7 +54,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/speech.py`
 
-**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvis hush`, a stay-quiet request) and the cue hooks the agent calls.
+**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvis hush`, a stay-quiet request; it also drops the songs a chat handed over that wait, and counts the stop) and the cue hooks the agent calls.
 
 **Must not.** Decide whether a request may be spoken at all beyond the loop's own checks, or open a microphone.
 
@@ -78,9 +78,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/due.py`
 
-**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, a repeating job once at its latest time, how late each is counted up to when it runs), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`), and the service's own notices, held the same way.
+**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, a repeating job once at its latest time, how late each is counted up to when it runs), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`), and the service's own notices, held the same way, and the songs a chat window handed over (`songs`, a `SongQueue` that the control socket's `play_song` fills): each plays between requests through the loop's own `_play`, so a wake word held while it plays, `jarvis hush` or a pause ends it and a request is heard over it; no chime and no follow-up window follow it; a song waits while the owner dictates or a meeting runs, and is dropped once it waited a minute, when Jarvis is paused, when `jarvis hush` came, or when the owner spoke over Jarvis (`SongQueue.stop`, which the loop calls from `hush` and from a request heard over speech).
 
-**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due.
+**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due, or read a song's file (`sing/handover.py` does).
 
 ### `voice/screens.py`
 
@@ -252,7 +252,13 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 **Owns.** `SingOps`: the `sing` operation (`safe`, an action), which checks the score before it runs (`prepare`), renders it inside `Request.making_sound` with a `Budget` that stops once the request is cut short or hushed, and returns it as the result's `sound`; a song stopped before it was finished raises `OperationStoppedError`.
 
-**Must not.** Play sound itself: the agent's `play` hook does, and only the voice channel has one.
+**Must not.** Play sound itself: the agent's `play` hook does. The voice channel's hook queues the song in the speaker; the chat's hands it to the voice service (`sing/handover.py`, the control socket's `play_song`), and `sing` is offered in the chat only while that service answers (`offered`, asked at most every 3 s), with `jarvis ask` and the coding apps never offered it.
+
+### `sing/handover.py`
+
+**Owns.** A song going from the chat to the voice service ([ADR 0018](../adr/0018-sing-a-song-the-model-writes.md), amended 2026-12-03). `write` (the chat's side) puts a song in `songs/` of the state folder (made 0700; a file named `song-<16 hex digits>.wav`, created new, never through a link, mode 0600): 16-bit mono PCM, then a `jlyr` chunk with the words and the seconds each is sung in and how many times it plays. `take` (the service's side) trusts nothing: the path must be exactly that folder and name (no `..`, no sub-folder, no link: the name is resolved and the file opened without following one), the folder this user's own and private, the file a regular file of this user with mode 0600 and no second link, at most 8 MB, a PCM WAV of one channel and 8 to 48 kHz holding a whole song (at most 35 s a pass, all passes within five minutes), its words at most 256, each at most 64 characters, in the form `encode` writes; the file is removed whether it was taken or refused. `SongQueue` keeps the songs the service took (at most four, each waiting at most a minute) for the voice loop and counts the stops (`jarvis hush`, a pause, speech over Jarvis): a request that sends its next verse with the count its last answer gave is refused it once a stop came between, so a request the owner stopped does not sing on. `cached` asks whether the voice service runs at most every 3 s.
+
+**Must not.** Play sound, open the control socket or take a path it was not given for this folder.
 
 ## The voice loop
 

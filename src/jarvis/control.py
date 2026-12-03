@@ -13,6 +13,14 @@ come first. A subscriber that cannot keep up loses its oldest lines (a `{"droppe
 how many) and never slows the voice loop; at most `MAX_SUBSCRIBERS` stream at once. The same
 same-user rule as every request applies.
 
+`play_song` is the one request that names a file: the chat window renders a song into the songs
+folder of Jarvis's state folder (`jarvis.sing.handover`) and asks the voice service to play it
+(`{"command": "play_song", "path": "...", "stops": N}`), so one process plays all the audio and
+the wake word, `jarvis hush` and a pause stop the song as they stop a reply. The service reads
+only a file of that folder it can check (`handover.take`), removes it and queues the song for the
+voice loop; the reply says how often the singing was stopped (`stops`), which the chat sends with
+its next verse so a request the owner stopped is refused it. The same same-user rule applies.
+
 The public state, which the Omarchy bar reads (#14), is one of `STATES`.
 """
 
@@ -33,15 +41,20 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import announce, modes
 from jarvis.jsonutil import obj
+from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
+from jarvis.sing import handover
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
+    from jarvis.operations import Sound
+
 log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
-COMMANDS = ("status", "pause", "resume", "hush")
+PLAY_SONG = "play_song"
+COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
@@ -66,6 +79,7 @@ IDLE_WAIT_S = 120.0  # how long a pause waits for the request in flight before u
 IDLE_POLL_S = 0.25
 
 type Handler = Callable[[str], Mapping[str, Any]]
+type SongHandler = Callable[[str, int | None], Mapping[str, Any]]
 
 
 class _Loop(Protocol):
@@ -157,6 +171,7 @@ class Controls:
         prime: Callable[[], object] = lambda: None,
         prime_if_changed: Callable[[], object] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
+        songs: handover.SongQueue | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
         nobody_answering: Callable[[], AbstractContextManager[bool]] = modes.nobody_answering,
         clock: Callable[[], float] = time.monotonic,
@@ -165,11 +180,13 @@ class Controls:
         """Act on `loop`, `mic` and `model`; slow work (unloading, loading) goes to `background`.
 
         `prime` has the model read its prompt once it is loaded at start or on resume
-        (`Agent.prime`), so the first request does not wait for that.
+        (`Agent.prime`), so the first request does not wait for that. `songs` is where the songs
+        the chat hands over wait for the voice loop (`play_song`); without it none is taken.
         """
         super().__init__()
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._remote_status = remote_status
+        self._songs = songs
         self._loop = loop
         self._mic = mic
         self._model = model
@@ -195,6 +212,35 @@ class Controls:
                 return {}
             case _:
                 return self._status()
+
+    def play_song(self, path: str, stops: int | None = None) -> dict[str, Any]:
+        """Take the song file `path` names and queue it for the voice loop to play.
+
+        The file is read and removed whatever the outcome (`handover.take`). A refusal answers
+        `ok: false` with its reason, and `stopped: true` when the owner ended the singing (a
+        pause, a hush, speech over it) after the `stops` the request last saw. Success answers
+        the count of stops now, which the request sends with its next song.
+        """
+        songs = self._songs
+        if songs is None:
+            return {"ok": False, "error": "this Jarvis plays no songs from the chat"}
+        try:
+            sound = handover.take(path)
+        except handover.SongRefusedError as exc:
+            return self._refused_song(exc)
+        if self._mic.paused:
+            return self._refused_song(handover.SongRefusedError("Jarvis is paused", stopped=True))
+        try:
+            now = songs.put(sound, stops)
+        except handover.SongRefusedError as exc:
+            return self._refused_song(exc)
+        self._audit.record("song_taken", seconds=round(len(sound.pcm) / 2 / sound.rate, 1))
+        return {"stops": now}
+
+    def _refused_song(self, why: handover.SongRefusedError) -> dict[str, Any]:
+        log.info("a song from the chat was refused: %s", why)
+        self._audit.record("song_refused", reason=str(why), stopped=why.stopped)
+        return {"ok": False, "error": str(why), "stopped": why.stopped}
 
     def _status(self) -> dict[str, Any]:
         if self._remote_status is not None:
@@ -411,6 +457,22 @@ def _after(line: bytes | None) -> int | None:
     return after if isinstance(after, int) and not isinstance(after, bool) and after >= 0 else None
 
 
+def _song_request(line: bytes | None) -> tuple[str, int | None] | None:
+    """Return the file a `play_song` request names and the stops its request last saw, or None."""
+    if line is None:
+        return None
+    try:
+        request = obj(json.loads(line))
+    except ValueError:
+        return None
+    path, stops = request.get("path"), request.get("stops")
+    if not isinstance(path, str) or not path:
+        return None
+    if stops is not None and (isinstance(stops, bool) or not isinstance(stops, int) or stops < 0):
+        return None
+    return path, stops
+
+
 def _client_gone(conn: socket.socket) -> bool:
     """Whether the client of a streaming connection closed it (what it sends is ignored)."""
     if not select.select([conn], [], [], 0)[0]:
@@ -431,15 +493,18 @@ class ControlServer:
         audit: _Audit | None = None,
         *,
         hub: announce.Hub | None = None,
+        songs: SongHandler | None = None,
     ) -> None:
         """Answer each known command with `handler(command)`; `path` defaults to `socket_path`.
 
-        `subscribe` streams the announcements of `hub` (this process's `announce.HUB` by default).
+        `subscribe` streams the announcements of `hub` (this process's `announce.HUB` by default),
+        and `play_song` is answered by `songs(file, stops)`; without it that command is refused.
 
         A connection refused for coming from another user is recorded in `audit`.
         """
         super().__init__()
         self._handler = handler
+        self._songs = songs
         self.path = path or socket_path()
         self._audit = audit or _NoAudit()
         self._hub = hub or announce.HUB
@@ -546,6 +611,8 @@ class ControlServer:
             reply: Mapping[str, Any] = {"ok": False, "error": "send one JSON line with a command"}
         elif command not in COMMANDS:
             reply = {"ok": False, "error": f"unknown command {command!r}"}
+        elif command == PLAY_SONG:
+            reply = self._play_song(_song_request(line))
         else:
             try:
                 reply = {"ok": True, **self._handler(command)}
@@ -553,6 +620,18 @@ class ControlServer:
                 log.exception("control command %s failed", command)
                 reply = {"ok": False, "error": f"{command} failed; see the log"}
         conn.sendall(json.dumps(reply).encode() + b"\n")
+
+    def _play_song(self, asked: tuple[str, int | None] | None) -> Mapping[str, Any]:
+        """Answer a `play_song` request: the handler's reply, whose `ok` it may set to false."""
+        if self._songs is None:
+            return {"ok": False, "error": "this Jarvis plays no songs from the chat"}
+        if asked is None:
+            return {"ok": False, "error": "send the song's file as path, and stops if you know it"}
+        try:
+            return {"ok": True, **self._songs(*asked)}
+        except Exception:
+            log.exception("control command %s failed", PLAY_SONG)
+            return {"ok": False, "error": f"{PLAY_SONG} failed; see the log"}
 
     def _stream(self, conn: socket.socket, after: int | None) -> None:
         """Write each announcement as one JSON line until the client goes, or this closes."""
@@ -598,7 +677,57 @@ def send(command: str, path: Path | None = None, timeout: float = 10.0) -> dict[
     return _exchange({"command": command}, path, timeout)
 
 
-def _exchange(request: dict[str, str], path: Path | None, timeout: float) -> dict[str, Any] | None:
+def play_song(
+    sound: Sound, stops: int | None = None, *, path: Path | None = None, timeout: float = 10.0
+) -> dict[str, Any] | None:
+    """Hand `sound` to the running Jarvis to play; return its reply, or None when none is running.
+
+    The song is written as a private file in the songs folder (`handover.write`, which refuses a
+    sound the service would, and may raise `OSError`) and the service is asked to play it. It
+    removes the file itself once it reads it; a reply that is not a yes has it removed here too.
+    `stops` is the count the last reply gave this request.
+    """
+    file = handover.write(sound)
+    request: dict[str, object] = {"command": PLAY_SONG, "path": str(file)}
+    if stops is not None:
+        request["stops"] = stops
+    reply = _exchange(request, path, timeout)
+    if reply is None or reply.get("ok") is not True:
+        file.unlink(missing_ok=True)  # not taken: the service never read it, or already removed it
+    return reply
+
+
+def hand_over_song(sound: Sound, stops: int | None = None) -> int:
+    """Have the running Jarvis play `sound`; return the count to send with this request's next song.
+
+    The chat's way of singing: the voice service plays the song, so one process plays all the
+    audio. `stops` is the count its last answer gave, so a request the owner stopped (hush, a
+    pause, speech over the song) is refused its next verse.
+
+    Raises:
+        OperationStoppedError: the owner stopped the singing.
+        OperationError: no voice service runs, or it did not take the song.
+    """
+    try:
+        reply = play_song(sound, stops)
+    except (handover.SongRefusedError, OSError) as exc:
+        msg = f"the song could not be handed to the voice service: {exc}"
+        raise OperationError(msg) from exc
+    if reply is None:
+        msg = "the voice service is not running, and only it can sing: singing needs the voice"
+        raise OperationError(msg)
+    if reply.get("ok") is not True:
+        why = str(reply.get("error") or "the voice service did not take the song")
+        if reply.get("stopped") is True:
+            raise OperationStoppedError(why)
+        raise OperationError(why)
+    now = reply.get("stops")
+    return now if isinstance(now, int) and not isinstance(now, bool) else 0
+
+
+def _exchange(
+    request: dict[str, object], path: Path | None, timeout: float
+) -> dict[str, Any] | None:
     target = path or socket_path()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(timeout)

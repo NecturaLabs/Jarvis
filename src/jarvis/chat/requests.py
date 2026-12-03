@@ -15,9 +15,9 @@ from jarvis.chat.widgets import STAR, Reply, Request, worked_line
 from jarvis.handoff import HandoffError, State
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from jarvis.operations import Notice
+    from jarvis.operations import Notice, Sound
     from jarvis.pictures import Picture
 
 
@@ -215,6 +215,7 @@ class ChatRequests(ChatAsking):
             notices=lambda: self._take_notices(work),
             condensed=lambda note: self._from_worker(self._note, note),
             progress=lambda p: self._progress(work, p),
+            play=self._song_hook(),
         )
         reply = ""
         rate: float | None = None
@@ -240,6 +241,23 @@ class ChatRequests(ChatAsking):
                 partial(self._settle, stopped=stopped, rate=rate), work, full_text(reply), seconds
             )
             self._finish(work)
+
+    def _song_hook(self) -> Callable[[Sound], None] | None:
+        """Return what plays a song for one request: the voice service does, the chat shows it.
+
+        None without a voice service to hand it to. The count of stops its last answer gave is
+        kept for the request's next verse, so one the owner stopped is refused it.
+        """
+        sing = self._services.sing
+        if sing is None:
+            return None
+        stops: list[int | None] = [None]
+
+        def play(sound: Sound) -> None:
+            stops[0] = sing(sound, stops[0])
+            self._from_worker(self._note, f"Singing: {sound.words}")
+
+        return play
 
     def _show_draft(self, work: Work, text: str) -> None:
         work.draft = full_text(text)

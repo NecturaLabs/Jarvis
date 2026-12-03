@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from jarvis.chat.project import Project
     from jarvis.config import ChatConfig
     from jarvis.memory import Conversation
+    from jarvis.operations import Sound
     from jarvis.pictures import Picture, PictureCache
     from jarvis.sysinfo import Stats, TemperatureUnit
     from jarvis.todos import TodoList
@@ -145,6 +146,10 @@ class Services:
     announcements: Callable[[], Announcements | None] | None = None
     todos: TodoList | None = None  # the conversation's todo list, shown above the input
     questions: Questions | None = None  # the picker for the model's questions (`ask_owner`)
+    # Hands a song the chat rendered to the voice service to play, with the count of stops its last
+    # answer gave (None before the first); returns the count to send next. Raises OperationError
+    # when it is not taken, OperationStoppedError when the owner stopped the singing.
+    sing: Callable[[Sound, int | None], int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

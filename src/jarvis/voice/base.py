@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
     from jarvis.schedule import Due, Job, Outcome
+    from jarvis.sing.handover import SongQueue
     from jarvis.wakeclips import WakeClips, WakeEnd
 
 log = logging.getLogger(__name__)
@@ -140,6 +141,7 @@ class VoiceBase:
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
         clips: WakeClips | None = None,
+        songs: SongQueue | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -169,6 +171,8 @@ class VoiceBase:
         make are said between requests.
         `clips` keeps the audio of each microphone wake and how it ended (`audio.keep_wake_clips`);
         a wake PC audio heard too is never kept.
+        `songs` holds the songs a chat window handed over (`control`'s `play_song`), played between
+        requests; whatever stops the voice (`jarvis hush`, a pause, speech over it) drops them.
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
@@ -197,6 +201,7 @@ class VoiceBase:
         self._due, self._ran, self._begin = due, ran, begin
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
+        self._songs = songs  # songs from the chat window, played between requests
         self._screens = None if watching is None else ScreenChecks(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when
@@ -285,6 +290,14 @@ class VoiceBase:
     def _silent(self) -> bool:
         """Whether this request may say nothing more: spoken over, hushed or paused."""
         return self._barged_at is not None or self._muted or self._paused()
+
+    def _stop_songs(self) -> None:
+        """Drop the songs from the chat that wait, and count the stop (the owner ended the singing).
+
+        A request in the chat that still writes the next verse is refused it (`SongQueue.put`).
+        """
+        if self._songs is not None:
+            self._songs.stop()
 
     @property
     def paused(self) -> bool:

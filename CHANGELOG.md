@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
+  offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
+  so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken
+  reply; the song's words show in the chat while it plays. Without the voice service the chat does not offer
+  `sing` and says singing needs the voice. The service takes the song through a new control command,
+  `play_song`, from the owner's own user only: it names a WAV the chat just wrote into `songs/` in the state
+  folder (mode 0600), which the service checks (that exact folder and name, no link or `..`, size, a 16-bit mono
+  WAV within a song's limits), reads and removes at once. A request the owner stopped is refused its next verse.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

@@ -75,9 +75,10 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `sing/psola.py` | `PsolaSinger`: Kokoro speech stretched to the notes. | Play sound; run more than Praat. |
 | `sing/arpabet.py` | A word's ARPAbet phones for SoulX-Singer. | Guess from spelling. |
 | `sing/soulx.py` | `SoulxSinger`: the pinned runner bundle, checked before each song. | Download; keep a process; run on CPU. |
-| `sing/budget.py` | `Budget`: what one song may spend, and its stops. | Hold state. |
+| `sing/budget.py` | `Budget`: what one song may spend. | Hold state. |
 | `sing/engines.py` | Which singer `[sing] engine` makes, and doctor's checks. | Load before the first song. |
 | `sing/ops.py` | `SingOps`: the `sing` operation. | Play sound itself. |
+| `sing/handover.py` | A chat's song as a private WAV. | Play sound. |
 
 ### Agent and policy
 
@@ -85,7 +86,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041); layers from `base` to `loop`. | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
@@ -140,7 +141,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py` | The `jarvis` command and the voice service's wiring, one module per group of commands; `jarvis.cli` re-exports them. | Hold logic tests need elsewhere. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
@@ -188,7 +189,7 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py` | The Textual window for `jarvis chat`, a chain of layer classes from `base` up to `ChatApp`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py` | The Textual window for `jarvis chat`, layers from `base` up to `ChatApp`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
 | `chat/archive.py` | `ChatArchive`: kept chat conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |

@@ -35,6 +35,7 @@
 /src/jarvis/agent/constants.py   @Nectura
 /src/jarvis/control.py           @Nectura
 /src/jarvis/handoff.py           @Nectura
+/src/jarvis/sing/handover.py     @Nectura
 /src/jarvis/askowner.py          @Nectura
 /src/jarvis/shortcuts.py         @Nectura
 /src/jarvis/ratelimit.py         @Nectura
