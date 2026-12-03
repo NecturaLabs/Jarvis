@@ -178,7 +178,7 @@ def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
 def test_a_close_marked_memory_shown_by_a_save_taints_the_request(tmp_path: Path) -> None:
     replies = [
         call("memory_save", {"text": MAY_4}),
-        call("memory_save", {"text": MAY_4, "separate": True}, "c2"),
+        call("memory_save", {"text": "Ann's birthday is 4 May", "separate": True}, "c2"),
         say("Kept both."),
     ]
     agent, model, audit, store = _built(tmp_path, replies)

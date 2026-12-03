@@ -109,10 +109,10 @@ _JARVIS = "jarvis"
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 # Its commands (`jarvis --help` lists them; a test keeps this the same list).
 JARVIS_COMMANDS = frozenset({
-    "acp", "archive", "ask", "chat", "doctor", "env", "forget", "help", "hush", "logs", "memory",
-    "model", "pause", "pc-audio", "plugins", "restart", "resume", "run", "setup", "speech-test",
-    "speed",
-    "spotify-login", "start", "status", "stop", "tools", "unload", "update", "voice", "wake",
+    "acp", "archive", "ask", "chat", "doctor", "env", "forget", "help", "hush", "language",
+    "logs", "memory", "model", "pause", "pc-audio", "plugins", "restart", "resume", "run",
+    "setup", "speech-test", "speed", "spotify-login", "start", "status", "stop", "tools",
+    "uninstall", "unload", "update", "voice", "wake",
 })  # fmt: skip
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
 # Package runners: the subcommands after which any command starts (`poetry run sudo reboot`), and

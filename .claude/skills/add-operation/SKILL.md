@@ -42,6 +42,13 @@ agent before merging.
   - `serious` when some calls are serious (power off, a command that deletes or publishes): it returns why, or "".
     A serious call is refused when heard in PC audio, made just after PC audio played, or made by a scheduled job
     (ADR 0033, ADR 0041), and is marked in the audit log;
+  - `targets` (ADR 0042): once outside text is in the request, a side effect is refused when a string argument
+    that says what it acts on came from that text and not from the owner's words. The default is every string
+    argument that is not an `enum` or `verbatim`; name only the ones that say what it acts on, and `()` for none
+    (an id from a listing, a sandboxed command). A side effect with no target whose level or effect a page could
+    set (power, a volume) goes in `BY_EFFECT` in `src/jarvis/agent/constants.py`; a target that is a path on the
+    PC is named `path` (`PATH_ARG`), and a read that prints paths goes in `PRINTS_PATHS`, so a path it printed is
+    not refused by its own text. `tests/test_outside_refusals_bench.py` fails until the new operation has its row;
   - an owner-only tool (one only the owner's own words, with no outside text, may use) calls
     `refuse_unless_owner` (`src/jarvis/pc/ownerrequest.py`) in its `run`;
   - `spoken_summary`: the action in a few words, naming the exact target; the model hears it when the outcome is

@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -160,3 +160,24 @@ Read on 2026-11-21:
 - PipeWire's echo-cancel module removes what the PC plays from the microphone;
   [configuration.md](../configuration.md#speakers-and-other-apps-speech) gives the setup. Setting it up is
   the owner's choice, since it changes the PipeWire setup.
+
+## Amendment (2026-12-03): no confirmation hand-off; a wake held while Jarvis works
+
+[ADR 0041](0041-nothing-asks-before-an-action.md) removed every spoken and typed question, so these parts
+of this record no longer describe the code (#41):
+
+- "The loop joins the watcher before reading either kind of confirmation and starts it again when work
+  resumes" (issue #41's paragraph). There is no confirmation to read. What remains is the join before
+  the loop takes the microphone back: `VoiceWatch._end_speaking` sets the watcher's `done` event and
+  joins its thread, under `_watch_lock`, before the loop reads frames for the next request, and a cue or
+  a song's `making_sound` hook starts a watcher again for the rest of the request (`_watch`).
+- "A confirmation question spoken over still ends at once and counts as no" (issue #60's paragraph) and
+  "a question spoken over counts as no" (the decision's list). Speech over a question ends nothing as a no;
+  it is held and heard like speech over any reply.
+
+Unchanged: no frame is read by two threads. While a request works or is spoken only the watcher
+(`jarvis-barge-in`) reads the microphone; the loop reads it again after the join. Tests with a microphone
+that fails on a concurrent read cover a wake that cancels the work, a wake alone that holds and resumes
+it, and the hand-back (`tests/test_voice.py`, `CheckingMic`). The owner's 2026-12-01 decision stands: a
+wake word heard while Jarvis works holds the work to listen; a request ends it and is answered, and a wake
+word with nothing after it within `RESUME_AFTER_S` lets the work go on.

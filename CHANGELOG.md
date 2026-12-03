@@ -32,11 +32,36 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   read both, each result marked `(live)` or `(sandbox)`, the sandbox's as outside text that cannot steer a
   tool. Run in live, `jarvis forget`, the chat's `/forget all` and `privacy.keep_days` also delete the
   sandbox's transcripts; in the sandbox they cover only its own.
+- Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
+  short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
+  the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
+  in place of the heard cue. The lines are made ahead in the voice in use, at start and after the voice or your
+  name changed, so nothing is synthesized when the wake word comes; the cues play until they are ready. What the
+  microphone hears while the wake line plays is cut from the request, so say your request once it ends. Scheduled
+  requests and requests heard in PC audio get no request line. `"sounds"` keeps the chimes as they were, and
+  `"off"` keeps only the wake chime. `audio.acknowledge` replaces `audio.heard_cue`: config schema 4 turns
+  `heard_cue = false` into `"off"`.
 - A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
   falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
   one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few
   seconds while Jarvis works on a request and has said nothing yet; it stops when Jarvis speaks and uses nothing
   while idle (#91, V-02). Both follow `audio.cue_level`.
+- `jarvis uninstall` (#118, [ADR 0019](docs/adr/0019-install-and-update.md) amended): stops and disables Jarvis's
+  user units and removes them, the Python environment the installer made and its `jarvis` command link, going by
+  an install record that `jarvis setup`, the installer and `jarvis update --auto on` now keep
+  (`installed.json` in the state folder). An install from before the record goes by the unit names Jarvis
+  installs under. It prints all of it and asks for a typed `yes` (or `--yes`); your config, data and model files
+  stay unless `--remove-config`, `--remove-data` or `--remove-models` says otherwise, and the source checkout,
+  the workspace, Strata and Voxtype's settings are never touched. A second run changes nothing. `--agent`
+  answers with what goes and what stays, also before `--yes`.
+- The installer links the `jarvis` command into `~/.local/bin` (where no file of that name is), so the README's
+  commands work without the checkout's path, and installing and starting Jarvis is one command (`--enable`).
+- `jarvis language [list|add|remove CODE]` (#118): lists the languages Jarvis hears, each checked against the
+  speech model (Whisper's languages, none but English for a `.en` model, and those of the models in Voxtype's
+  catalogue), and the ones it speaks; `add` and `remove` change `audio.transcribe_languages`, refuse a
+  language the model cannot hear with the reason, and keep at least one. The chat's `/config` shows and sets
+  the same under Listening, with the same check. A shell command the model writes that runs `jarvis uninstall`
+  or `jarvis language` is serious, as Jarvis's other commands that change something are.
 - Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
   offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
   so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken
@@ -51,6 +76,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
   The voice service sweeps song files a dead chat left behind when it starts. A song dropped for waiting too
   long is audited as `song_dropped` (numbers only).
+- A call that outside text steered is refused in code ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md),
+  #98). Once a request has read a page, a file, command output, a skill, Spotify, PC audio or a shared
+  picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
+  and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
+  `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
+  action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
+  not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
+  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  search shows, a window title and a process name count as text from outside too; only a path a listing printed
+  may be written. Text that only looks different (zero width or soft characters, full-width or accented
+  letters) is compared as the same, and a copied order of four words or more is caught.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
@@ -922,6 +959,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
+  work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
+  is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
+  obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
+  request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
+  changed.
+- The local chat singing test uses the shared wait helper to check that the voice service removes
+  the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
+
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
@@ -1507,6 +1553,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Affected-test selection follows qualified tool imports and finds tests whose helpers read changed
+  fixtures or run changed tools. Fixture directory readers are included (#94).
+
 - A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
   stopped off. The rollback still tries to start every service that ran before the update, and says both the
   sync failure and any start failure; the audit row `rollback failed` now carries the reason (`error`).
@@ -1520,6 +1569,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   word, so the request stayed the owner's.
 - A pause that lands as PC audio's last frame is read drops that frame from the echo check's ring at
   once, instead of leaving it there until it expired.
+- A pause that lands as a microphone request's capture ends no longer leaves a copy of the PC audio from
+  before it: the echo check's copy is now taken and kept in one hold of the ring's lock, so the pause's
+  drop comes before it or after it.
 - A shell command is no longer read as harmless when the shell would change a word by brace expansion
   (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
   word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,

@@ -227,10 +227,10 @@ class PcEcho:
     def keep_for(self, request: NDArray[np.int16]) -> None:
         """Copy what is kept now for `request`, a microphone capture that just ended."""
         self.expire()
-        copy = self.snapshot()
         now = self._clock()
+        # One hold of the lock, so a `forget` lands before the copy is taken or after it is kept.
         with self._lock:
-            self._copies.append((request, copy, now))
+            self._copies.append((request, self._fresh(now), now))
 
     def taken_for(self, request: NDArray[np.int16]) -> NDArray[np.int16]:
         """Take out the copy kept for `request`, with any older one; with none, what is kept now."""
@@ -243,8 +243,11 @@ class PcEcho:
 
     def snapshot(self) -> NDArray[np.int16]:
         """Return the frames of the last `RING_S` seconds, oldest first, as one signal."""
-        since = self._clock() - RING_S - FRAME / RATE
+        now = self._clock()
         with self._lock:
-            order = np.roll(np.arange(self._slots), -self._next)
-            fresh = order[self._times[order] > since]
-            return self._ring[fresh].reshape(-1)
+            return self._fresh(now)
+
+    def _fresh(self, now: float) -> NDArray[np.int16]:  # under the lock
+        order = np.roll(np.arange(self._slots), -self._next)
+        fresh = order[self._times[order] > now - RING_S - FRAME / RATE]
+        return self._ring[fresh].reshape(-1)

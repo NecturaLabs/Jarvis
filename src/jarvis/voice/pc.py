@@ -220,8 +220,8 @@ class VoicePc(VoiceServe):
         """
         chimes = not prompted and self._pc_wake_chimes(wake_at)
         shown = self._note_pc(State.CAPTURE)
-        if chimes:  # its own thread, so no frame of the request is missed
-            threading.Thread(target=self._chime, name="jarvis-chime", daemon=True).start()
+        if chimes:  # its own thread, so no frame of the request is missed; or a line, no name
+            threading.Thread(target=self._pc_wake_ack, name="jarvis-chime", daemon=True).start()
         handed = False
         try:
             handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
@@ -302,7 +302,7 @@ class VoicePc(VoiceServe):
             return True
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("dropped a PC audio request: %s", why_no_request(heard))
-            if self._cfg.heard_cue and self._pc_may_chime():
+            if self._cues_on() and self._pc_may_chime():
                 # As at the microphone: nothing was taken. Its own thread, so the watcher reads on.
                 threading.Thread(
                     target=self._chime, args=("dropped",), name="jarvis-chime", daemon=True

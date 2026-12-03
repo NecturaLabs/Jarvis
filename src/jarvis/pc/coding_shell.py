@@ -481,6 +481,7 @@ class CodingShell:
                     "additionalProperties": False,
                 },
                 self.run,
+                targets=(),  # a command of a project's own files: its sandbox is the limit
                 spoken_summary=self._summary,
                 prepare=self._prepare,
                 serious=self.serious,
@@ -502,6 +503,7 @@ class CodingShell:
                         },
                         self.stop,
                         side_effect=True,
+                        targets=(),  # the id run_command gave
                         spoken_summary=lambda a: f"stop background command {a.get('id', '')}",
                     )
                 ]

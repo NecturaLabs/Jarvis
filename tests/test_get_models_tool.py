@@ -1,6 +1,7 @@
 """`tools/get_models.py`: pinned releases fetched over a fake transport and checked before kept."""
 
 import hashlib
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import get_models as download
@@ -113,6 +114,28 @@ def test_a_file_whose_digest_differs_is_not_kept(tmp_path: Path) -> None:
 
     assert not path.exists()
     assert not path.with_name(path.name + ".part").exists()
+
+
+def test_a_disk_without_room_for_the_file_fetches_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _model()
+    path = tmp_path / model.file
+    path.parent.mkdir(parents=True)
+    path.with_name(path.name + ".part").write_bytes(BODY[:5000])
+    server = Server()
+
+    def full(_path: object) -> SimpleNamespace:
+        return SimpleNamespace(free=model.size - 5001)  # one byte short of the rest
+
+    monkeypatch.setattr(download.shutil, "disk_usage", full)
+
+    with _client(server) as http, pytest.raises(download.DownloadError, match="MiB free"):
+        download.fetch(model, path, http, lambda _line: None)
+
+    assert server.requests == []
+    assert not path.exists()
+    assert path.with_name(path.name + ".part").read_bytes() == BODY[:5000]  # kept to resume
 
 
 def test_a_server_that_sends_more_than_the_release_is_cut_off(tmp_path: Path) -> None:

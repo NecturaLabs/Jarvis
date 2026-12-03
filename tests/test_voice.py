@@ -137,25 +137,37 @@ class Mic:
 
 
 class CheckingMic(Mic):
-    """Fail if the wake watcher and the main loop try to pull frames at the same time."""
+    """Fail if two threads pull frames at the same time; remember who read, in order.
+
+    `overlapped` turns true when a read starts while another is under way, and the stream then
+    ends. Each read stays open for a moment, so a second reader is caught, not missed by luck.
+    `readers` lists the roles that read, a repeat of the same role left out: "watcher" is the wake
+    watcher's thread, "loop" any other.
+    """
 
     def __init__(self, *steps: Step) -> None:
         super().__init__(*steps)
         self._reading = threading.Lock()
         self.watching = threading.Event()
         self.overlapped = False
+        self.readers: list[str] = []
 
     @override
     def frames(self) -> Iterator[NDArray[np.int16]]:
         frames = super().frames()
+        pause = threading.Event()
         while True:
             if not self._reading.acquire(blocking=False):
                 self.overlapped = True
                 return
             try:
-                if threading.current_thread().name == "jarvis-barge-in":
+                role = "watcher" if threading.current_thread().name == "jarvis-barge-in" else "loop"
+                if role == "watcher":
                     self.watching.set()
+                if not self.readers or self.readers[-1] != role:
+                    self.readers.append(role)
                 frame = next(frames, None)
+                pause.wait(0.0005)
             finally:
                 self._reading.release()
             if frame is None:
@@ -1525,6 +1537,94 @@ def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: st
     ]
     replies = [e for e in audit.events if e["event"] == "reply"]
     assert [(e["text"], e.get("stopped")) for e in replies] == [(preamble, True), ("Okay.", None)]
+
+
+def test_no_frame_is_read_twice_when_the_wake_word_over_work_starts_a_new_request() -> None:
+    working = threading.Event()
+    requests = iter(("look this up", "never mind"))
+
+    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
+        if text == "never mind":
+            return "Okay."
+        working.set()
+        until(hooks.cancelled)()  # held while the owner is heard, then told to stop
+        return "The old answer."
+
+    agent, speaker = Agent(reply), Speaker()
+    mic = CheckingMic(*REQUEST, until(working.is_set), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers[:2] == ["loop", "watcher"]  # the watcher read during the work
+    assert [text for text, _origin in agent.calls] == ["look this up", "never mind"]
+    assert speaker.said == ["Okay."]
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
+
+
+def test_no_frame_is_read_twice_while_a_wake_alone_holds_the_work_and_hands_the_mic_back() -> None:
+    working = threading.Event()
+    requests = iter(("look this up", "and this"))
+
+    def reply(text: str, _hooks: Hooks, _origin: Origin) -> str:
+        if text == "and this":
+            return "Second."
+        working.set()
+        until(lambda: speaker.resumed == 1)()  # the wake word alone: held, then let go
+        return "First."
+
+    agent, speaker = Agent(reply), Speaker()
+    # The watcher hears out the silence after the wake word; the next request is said once the
+    # loop has the microphone back (`drain` runs as it takes it).
+    mic = CheckingMic(
+        *REQUEST,
+        until(working.is_set),
+        WAKE,
+        *[SILENCE] * 30,
+        Idle(lambda: mic.drained >= 1),
+        *REQUEST,
+    )
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers == ["loop", "watcher", "loop"]
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+    assert [text for text, _origin in agent.calls] == ["look this up", "and this"]
+    assert speaker.said == ["First.", "Second."]
+
+
+def test_no_frame_is_read_twice_when_the_loop_takes_the_mic_back_from_the_watcher() -> None:
+    requests = iter(("look this up", "and this"))
+
+    def reply(text: str, _hooks: Hooks, _origin: Origin) -> str:
+        if text == "look this up":
+            until(mic.watching.is_set)()  # the watcher is reading while the work goes on
+            return "First."
+        return "Second."
+
+    agent, speaker = Agent(reply), Speaker()
+    mic = CheckingMic(*REQUEST, Idle(lambda: mic.drained >= 1), *REQUEST)
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers == ["loop", "watcher", "loop"]
+    assert speaker.said == ["First.", "Second."]
+    assert speaker.hushed == 0
+
+
+def test_a_microphone_fake_fails_when_two_threads_read_it_at_once() -> None:
+    release = threading.Event()
+    mic = CheckingMic(Idle(release.is_set))
+    reader = threading.Thread(target=lambda: next(mic.frames(), None))
+    reader.start()
+    until(lambda: mic.readers == ["loop"])()  # the first read is open, waiting in its script
+    next(mic.frames(), None)  # a second reader arrives
+    release.set()
+    reader.join()
+
+    assert mic.overlapped
 
 
 @dataclass
@@ -5013,10 +5113,12 @@ def test_a_wake_word_heard_while_every_pc_output_is_listened_to_plays_no_wake_ch
     assert speaker.cues == ["heard"]
 
 
-def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard_cue_off() -> None:
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_acknowledgements_off() -> (
+    None
+):
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
     wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
 
     _run(
@@ -5061,10 +5163,10 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_cue_where_requests_
     assert speaker.cues == []
 
 
-def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
+def test_pc_audio_plays_no_heard_or_dropped_cue_with_acknowledgements_off() -> None:
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
 
     _run(
         _loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST), cfg=quiet)
@@ -5076,7 +5178,7 @@ def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None
 def test_the_heard_cue_can_be_turned_off() -> None:
     speaker = Speaker()
 
-    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"heard_cue": False})))
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"acknowledge": "off"})))
 
     assert speaker.heard_cues == 0
 
@@ -5106,9 +5208,9 @@ def test_a_wake_word_with_no_request_plays_the_dropped_cue() -> None:
     assert speaker.cues == ["listening", "dropped"]
 
 
-def test_the_dropped_cue_is_off_with_the_heard_cue() -> None:
+def test_the_dropped_cue_is_off_with_acknowledgements_off() -> None:
     speaker = Speaker()
-    quiet = NO_GREETING.model_copy(update={"heard_cue": False})
+    quiet = NO_GREETING.model_copy(update={"acknowledge": "off"})
 
     _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=quiet))
 
@@ -5720,9 +5822,9 @@ def test_a_request_that_succeeds_plays_no_failed_cue() -> None:
     assert speaker.cues == ["listening", "heard"]
 
 
-def test_the_failed_cue_goes_with_the_heard_cue_setting() -> None:
+def test_the_failed_cue_is_off_with_acknowledgements_off() -> None:
     speaker = Speaker()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
 
     _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker, cfg=quiet))
 

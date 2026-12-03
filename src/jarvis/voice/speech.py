@@ -13,6 +13,7 @@ from jarvis.voice.constants import (
     GREETINGS,
     PROGRESS_AGAIN_S,
     STILL_LINES,
+    TAKEN_LINE_S,
     THINKING_EVERY_S,
     THINKING_FIRST_S,
     State,
@@ -21,6 +22,8 @@ from jarvis.voice.speakable import speakable
 from jarvis.voice.watch import VoiceWatch
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.operations import Sound
 
 log = logging.getLogger(__name__)
@@ -116,7 +119,12 @@ class VoiceSpeech(VoiceWatch):
         self._say_working()
 
     def _progress_ladder(
-        self, done: threading.Event, *, lines: bool = True, thinking: bool = False
+        self,
+        done: threading.Event,
+        *,
+        lines: bool = True,
+        thinking: bool = False,
+        taken: Callable[[], None] | None = None,
     ) -> None:
         """Say the working lines, and play the thinking sound, while quiet, until `done` is set.
 
@@ -124,19 +132,26 @@ class VoiceSpeech(VoiceWatch):
         later, so a line said when a slow operation started puts the next one back. `lines`
         says the working lines are on. With `thinking`, a soft sound plays from `THINKING_FIRST_S`
         and each `THINKING_EVERY_S` after while the request has said nothing and nothing plays;
-        it waits on the same event as the lines, so it uses no time between its sounds.
+        it waits on the same event as the lines, so it uses no time between its sounds. `taken`
+        says the line for a request taken, once, at `TAKEN_LINE_S` (`_say_taken`).
         """
         began = time.monotonic()
         gaps = iter((self._cfg.working_line_s, *PROGRESS_AGAIN_S) if lines else ())
         gap = next(gaps, None)
         sound_at = began + THINKING_FIRST_S if thinking else None
-        while gap is not None or sound_at is not None:
+        taken_at = began + TAKEN_LINE_S if taken is not None else None
+        while gap is not None or sound_at is not None or taken_at is not None:
             line_at = None if gap is None else max(began, self._progress_at) + gap
-            due = min(at for at in (line_at, sound_at) if at is not None)
+            due = min(at for at in (line_at, sound_at, taken_at) if at is not None)
             if done.wait(max(0.0, due - time.monotonic())):
                 return
             now = time.monotonic()
-            if gap is not None and now >= max(began, self._progress_at) + gap:
+            if taken is not None and taken_at is not None and now >= taken_at:
+                taken_at = None
+                taken()
+                if sound_at is not None:  # no thinking sound straight after the line
+                    sound_at = max(sound_at, time.monotonic() + THINKING_EVERY_S)
+            elif gap is not None and now >= max(began, self._progress_at) + gap:
                 self._say_working()
                 began = time.monotonic()
                 gap = next(gaps, None)
@@ -215,28 +230,30 @@ class VoiceSpeech(VoiceWatch):
         self._try_say(self._greeted)
 
     def _working_timer(
-        self, origin: Origin, *, scheduled: bool
+        self, origin: Origin, *, scheduled: bool, taken: Callable[[], None] | None = None
     ) -> tuple[threading.Thread, threading.Event] | None:
         """Start saying what the request is doing if it takes long; None when it may not.
 
         A request that runs on its own, or was heard in PC audio, says nothing: the first is
         not one the owner just made, and the second may be anyone's words in a call. The same
         two never hear the thinking sound (`audio.thinking_sound`), nor does a request while every
-        PC output is listened to, where the sound would be captured as PC audio. Returns the
-        thread with the event that ends it.
+        PC output is listened to, where the sound would be captured as PC audio. `taken` says
+        the line for a request taken (`_progress_ladder`), again only for the owner's own.
+        Returns the thread with the event that ends it.
         """
         own = not (scheduled or origin is Origin.PC_AUDIO)
         thinking = own and self._cfg.thinking_sound and not self._hears_every_output()
+        taken = taken if own else None
         with self._words_lock:
             self._progress, self._progress_at = [], 0.0
             self._progress_on = own and self._cfg.working_line_s > 0
-            if not self._progress_on and not thinking:
+            if not self._progress_on and not thinking and taken is None:
                 return None
         done = threading.Event()
         ladder = threading.Thread(
             target=self._progress_ladder,
             args=(done,),
-            kwargs={"lines": self._progress_on, "thinking": thinking},
+            kwargs={"lines": self._progress_on, "thinking": thinking, "taken": taken},
             name="jarvis-working-line",
             daemon=True,
         )
@@ -250,9 +267,11 @@ class VoiceSpeech(VoiceWatch):
     def _arm_failed(self, origin: Origin, *, scheduled: bool = False) -> None:
         """Say whether this request's failure plays the failed cue: the owner's own, not PC audio.
 
-        It goes with `audio.heard_cue`, as the other cues of a request do.
+        It is off with `audio.acknowledge = "off"`, as the other cues of a request are.
         """
-        self._failed_cue = self._cfg.heard_cue and origin is Origin.OWNER_SPEECH and not scheduled
+        self._failed_cue = (
+            self._cfg.acknowledge != "off" and origin is Origin.OWNER_SPEECH and not scheduled
+        )
         self._failed_cued = False
 
     def _play_failed(self) -> None:
@@ -264,11 +283,12 @@ class VoiceSpeech(VoiceWatch):
         if not self._failed_cue or self._failed_cued or self._silent():
             return
         self._failed_cued = True
-        before = self._chiming
-        self._chiming = threading.Thread(
-            target=self._chime_after, args=(before,), name="jarvis-chime", daemon=True
-        )
-        self._chiming.start()
+        with self._words_lock:  # the waiting ladder may start a line beside it (`_say_taken`)
+            before = self._chiming
+            self._chiming = threading.Thread(
+                target=self._chime_after, args=(before,), name="jarvis-chime", daemon=True
+            )
+            self._chiming.start()
 
     def _chime_after(self, before: threading.Thread | None) -> None:
         if before is not None:

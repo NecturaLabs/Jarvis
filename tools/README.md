@@ -7,7 +7,7 @@ a file here is not listed.
 |---|---|---|
 | `check.sh` | Everything CI runs, in one command, with audio cut. Exits 1 on a failure and 3 when a check could not run: the advisories check without PyPI, the workflow check without `actionlint`. | you, for CI-equivalent checks |
 | `voice_loudness.py` | Measures how loud each catalogued Kokoro voice speaks before and after its gain in `src/jarvis/voices.py`, and the gain that would bring it to the median. Needs the Kokoro files; makes no sound. | you |
-| `affected_tests.py` | Lists the tests a change can affect: the changed tests, those that reach a changed module through the imports of the package, the tools and the test helpers, and those that name a changed packaged file, tool or hook; a fixed set of fast contract tests is added to every selection. Takes changed paths or `--staged`; the count goes to stderr. | `hooks/`, you |
+| `affected_tests.py` | Lists changed tests and tests that depend on changed modules, packaged data, test fixtures, tools or hooks. Dependencies through imported helpers count. Every selection adds a fixed set of fast contract tests. Takes changed paths or `--staged`. The count goes to stderr. | `hooks/`, you |
 | `affected_replay.py` | Replays the diffs of the last failed CI runs (`gh`) through `affected_tests.py`, in each commit's own tree, and prints for each run whether every failing test file was chosen, and the hit rate. Changes nothing. | the maintainer, after changing the selector |
 | `check_licences.py` | Every installed package's licence is compatible with GPL-3.0-or-later, and `uv.lock` resolves only from PyPI. | `check.sh`, CI |
 | `check_coverage.py` | After `coverage run`, prints the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) and fails when it is below `security_floor` in `[tool.jarvis.coverage]` of `pyproject.toml`. A listed file the tests never loaded counts as uncovered. | `check.sh`, CI |
@@ -35,3 +35,28 @@ a file here is not listed.
 | `check_private.py` | Nothing about one person or machine: real e-mail addresses and home folders, this PC's host name and home, the global git identity, and the terms in the maintainer's private list (`.git/info/private-terms`, never committed). `--staged`, `--message` and `--push` check a commit or a push. | `check.sh`, CI, the hooks |
 | `check_pr_commits.py` | Every non-merge commit in a range has a Conventional Commits subject with a listed type, and, with `--signoff required`, a sign-off naming its author. | CI (`pull-request-commits.yml`), you |
 | `ci-tool-install.sh` | Pinned downloads of uv, the shell checkers and actionlint, verified by sha256. | CI |
+
+## Affected-test replay
+
+Run `uv run python tools/affected_replay.py --runs 30` to replay recent CI failures. The replay skips
+runs whose logs name no failed test file or whose commit is unavailable. A run counts as a hit
+when the selector picks every failing test file.
+
+On 2026-12-03, the 30 most recent runs with a failed test file scored **28/30 (93%)** before and
+after the #94 selector change. That window spans runs 47023418266 through 46534412638 with diffs against
+`7ca670a6`. The latest 30 failed workflow runs in the same snapshot scored **15/16 (94%)** with
+both selectors. Fourteen of those logs named no failed test.
+
+The [original #94 sample](https://github.com/NecturaLabs/Jarvis/issues/94#issuecomment-7362289591)
+still scores **26/30 (87%)** with both selectors. That window spans runs 46995893579 through
+46530673519 with diffs against `75634ebd`. The replay counts failures even when the diff is unrelated.
+
+| Missed runs | Failure |
+|---|---|
+| 46533251530, 46532765384, 46532195239 | The diffs touched the CLI and its tests. The log-out wording test depended on the host's `/usr/bin/uwsm`. Commit `a39ac31c` made the test use a temporary file. |
+| 46748320465 | A wake-clip test failed on a chat change. The wake-clip test helper was fixed in `54afe481`. This run is in both windows of 30 test failures. |
+| 46997887426 | The speaker hush test only recorded the first sentence. The diff changed only the changelog. This run is in the newer windows. |
+
+For a targeted check, pass `tests/fixtures/config/v1.toml` or `tests/fixtures/longterm/recall.json`
+to `affected_tests.py`. The selector now picks the config migration or recall tests that read
+those files, respectively.

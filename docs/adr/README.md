@@ -16,7 +16,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
 | [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted |
-| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted |
+| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works |
 | [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041 |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
 | [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted |
@@ -27,7 +27,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041 |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | proposed; amended 2026-12-03: the chat sings through the voice service |
-| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted |
+| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | proposed |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
@@ -49,5 +49,6 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0038](0038-keep-wake-clips.md) | Keep the audio of microphone wakes, off by default, to retrain the wake word before any threshold change | proposed; amended 2026-12-03: the tries that fell short of the score are kept too |
 | [0039](0039-owner-details-in-config.md) | The owner's details (`[owner]`) are settings in their own config file, which Jarvis changes when the owner asks (`set_owner_details`) | proposed |
 | [0040](0040-long-term-memory.md) | Long-term memory is Jarvis's own searchable store of facts the owner asked to keep, recalled with each request; claude-mem's observer and embeddings are not used (amends 0037) | accepted |
-| [0041](0041-nothing-asks-before-an-action.md) | Nothing asks before an action: a tool is on or off, and the refusals that never asked stay (amends 0002, 0003, 0009, 0016, 0023, 0025, 0026, 0031, 0033) | accepted; amended 2026-12-03: a serious call over other audio is refused when PC audio is not listened to |
+| [0041](0041-nothing-asks-before-an-action.md) | Nothing asks before an action: a tool is on or off, and the refusals that never asked stay (amends 0002, 0003, 0009, 0016, 0023, 0025, 0026, 0031, 0033) | accepted; amended 2026-12-03: a serious call over other audio is refused when PC audio is not listened to; amended by 0042: a side effect that outside text steered is refused |
+| [0042](0042-outside-text-steers-no-side-effect.md) | Refuse a side effect that outside text steered: a target the owner did not say, and an effect the owner did not ask for first (amends 0041) | proposed |
 | [0043](0043-sandbox-environment.md) | A sandbox environment beside live, where PC audio may use what cannot touch the PC (amends 0031) | proposed |

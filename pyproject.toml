@@ -73,6 +73,9 @@ pythonpath = ["tools", "tests"]
 addopts = ["-ra"]
 strict = true  # strict config, markers, xfail and parametrization ids
 timeout = 30
+# A run of the whole suite makes about 250,000 files in its temporary folders; keep only the
+# failed tests' ones, so a few runs at once cannot use up the inodes of a small /tmp.
+tmp_path_retention_policy = "failed"
 # A warning is a bug found early: an unclosed pipe, a deprecated call. Fix the cause; the only
 # exception is a third-party warning Jarvis cannot change, ignored here by category and module.
 filterwarnings = ["error"]

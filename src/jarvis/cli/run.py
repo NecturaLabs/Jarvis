@@ -34,6 +34,7 @@ from jarvis.cli.units import (
 )
 from jarvis.files import write_atomic
 from jarvis.operations import OperationError, OperationStoppedError, current_request
+from jarvis.owner import OwnerDetails
 from jarvis.pc.hearing import Listening, PcHearing
 from jarvis.persona import PersonaStore
 from jarvis.recording import OutputRecorder
@@ -53,7 +54,7 @@ if TYPE_CHECKING:
     from jarvis.audio import AppAudio, FallbackWake, PinOnThread, Speaker, VoxtypeWatch, WakeWord
     from jarvis.model import StrataModel
     from jarvis.rvc import RvcSpeech
-    from jarvis.voice import VoiceLoop
+    from jarvis.voice import Acknowledgements, VoiceLoop
     from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
@@ -354,6 +355,26 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
     )
 
 
+def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
+    """Return the spoken acknowledgements, already being made on their own thread when on.
+
+    They are made in the voice in use and the language it speaks, for the owner's name, and made
+    again once any of these changed (`Acknowledgements.refresh`).
+    """
+    from jarvis.voice import Acknowledgements  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
+
+    owner, persona = OwnerDetails(), PersonaStore(paths.persona_file())
+    acknowledgements = Acknowledgements(
+        speaker.render,
+        speaker.play_clip,
+        voice=lambda: (speaker.voice, persona.language()),
+        name=lambda: owner.details().name,
+    )
+    if cfg.audio.acknowledge == "spoken":
+        acknowledgements.refresh()
+    return acknowledgements
+
+
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
     controls = control.ControlServer(handler, audit=audit, songs=handler.play_song)
@@ -615,6 +636,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         notices=notices.take,
         clips=clips,
         songs=songs,
+        acknowledgements=_acknowledgements(cfg, speaker),
     )
     start.phase("loop")
     handler = control.Controls(

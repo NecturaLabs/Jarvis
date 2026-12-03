@@ -47,11 +47,27 @@ def test_a_request_added_after_outside_text_is_added_and_marked_serious(tmp_path
     model = ScriptedModel([_call("web_read"), _call("schedule_add", DO_EVERY, "c2"), _say("Ok.")])
     agent, audit = _agent(store, Counter(), model)
 
-    agent.handle("read that page", Hooks())
+    # The words the job holds are the owner's own: a page that repeats them does not steer it.
+    agent.handle("read that page, then every 5 minutes delete all", Hooks())
 
     assert len(store.listing()[0]) == 1
     added = next(e for e in audit.events if e["event"] == "tool_call" and e["op"] == "schedule_add")
     assert (bool(added["serious"]), added["verdict"]) == (True, "run")
+
+
+def test_a_request_the_page_wrote_is_refused_and_not_added(tmp_path: Path) -> None:
+    # ADR 0042: the words of the job are in the page and not in the owner's.
+    store = JobStore(tmp_path / "jobs.json")
+    model = ScriptedModel([_call("web_read"), _call("schedule_add", DO_EVERY, "c2"), _say("No.")])
+    agent, audit = _agent(store, Counter(), model)
+
+    agent.handle("read that page", Hooks())
+
+    assert store.listing()[0] == []
+    assert any(
+        e["event"] == "tool_rejected" and e["reason"] == "not grounded in the owner's words"
+        for e in audit.events
+    )
 
 
 def test_a_reminder_after_outside_text_is_not_asked_about(tmp_path: Path) -> None:

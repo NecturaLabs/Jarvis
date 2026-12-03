@@ -8,11 +8,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import paths, wording
-from jarvis.agent.constants import HEARD_NEVER_CHANGES, MAX_AUDIT_TEXT, NO_ACTION, SWITCH_MODEL
+from jarvis.agent.constants import (
+    BY_EFFECT,
+    HEARD_NEVER_CHANGES,
+    MAX_AUDIT_TEXT,
+    NO_ACTION,
+    PATH_ARG,
+    SWITCH_MODEL,
+)
 from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
+from jarvis.grounding import asked_amount, listed, repeats, split_numbers, taken_from
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
@@ -25,7 +33,7 @@ from jarvis.operations import (
     contained_call,
     validate_args,
 )
-from jarvis.policy import TRUSTED_ORIGINS, Verdict, action_hash, decide
+from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
 from jarvis.toolgroups import CORE_NAME, group_name
 
@@ -111,6 +119,43 @@ _SERIOUS_HEARD = Result(
     ok=False,
     spoken="Only the owner can ask me for that.",
 )
+# Where outside text came from, as it is said ("That came from a web page"); an origin not here
+# is "outside text".
+_SOURCES = {
+    Origin.WEB.value: "a web page",
+    Origin.FILE.value: "a file",
+    Origin.SHELL.value: "a command's output",
+    Origin.PROCESS.value: "a program or window name",
+    Origin.PICTURE.value: "a picture",
+    Origin.PC_AUDIO.value: "PC audio",
+    Origin.SPOTIFY.value: "Spotify",
+    Origin.TRANSCRIPT.value: "an earlier session",
+    Origin.OS_SKILL.value: "a guide",
+    Origin.PLUGIN_SKILL.value: "a plugin's skill",
+}
+NOT_GROUNDED = "not grounded in the owner's words"
+AFTER_OUTSIDE = "after outside text"
+
+
+def _came_from(origin: str, *, target: bool) -> Result:
+    """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
+
+    With `target` what the call acts on was in that text; else it is an effect (power, a volume
+    level) the owner's request did not run before the text came in. A statement, never a question.
+    """
+    source = _SOURCES.get(origin, "outside text")
+    what = "what this call acts on" if target else "this effect"
+    return Result(
+        wording.line(
+            wording.REFUSED,
+            f"{what} came from {source} this request read, not from the owner's own words",
+            "Say that, and that the owner can say it themselves if they want it.",
+        ),
+        ok=False,
+        spoken=f"That came from {source}, not from you; say it yourself if you want it.",
+    )
+
+
 _HEARD_UNGRANTED = Result(
     "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
     "there. Say that only the owner can ask for this.",
@@ -298,6 +343,7 @@ class AgentGate(AgentWords):
         if isinstance(screened, Result):
             return screened
         op, args, asked_for, serious = screened
+        said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self._overrides)
         if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(op, turn):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
@@ -305,6 +351,8 @@ class AgentGate(AgentWords):
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
+        if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
+            return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
             with self._contained_scope(op):
                 bound = self._attempt(op.prepare, op, args, asked_for)
@@ -327,7 +375,10 @@ class AgentGate(AgentWords):
             **({"serious": serious} if serious else {}),
             **({"contained": True} if turn.foreign and self._grants_contained(op) else {}),
         )
-        return stopped or self._over_limit(op, digest) or ApprovedCall(op, args, digest)
+        held = stopped or self._over_limit(op, digest)
+        if held is None and turn.request is not None and op.side_effect:
+            turn.request.ran(op.name, said)  # before outside text: the owner's request asked
+        return held or ApprovedCall(op, args, digest)
 
     @staticmethod
     def _grants_contained(op: Operation) -> bool:
@@ -382,6 +433,43 @@ class AgentGate(AgentWords):
         if serious and (refused := self._serious_refused(op, turn)) is not None:
             return refused
         return op, args, asked_for, serious
+
+    def _outside_refused(
+        self, op: Operation, args: dict[str, Any], turn: TurnState
+    ) -> Result | None:
+        """Refuse a side effect that outside text steered; None when it may be weighed (ADR 0042).
+
+        Once outside text came into the request, a call is refused when an argument naming what it
+        acts on (`Operation.target_args`) was taken from that text and is not the owner's own, or
+        when it is an effect with no target (`BY_EFFECT`) that the owner's request did not run
+        before the text came in and whose numbers the owner did not say. Statements, never
+        questions, for every channel; a scheduled job and PC audio keep their own refusals too.
+        """
+        request = turn.request
+        if request is None or not op.side_effect or not request.read_outside:
+            return None
+        owner = request.words
+        for key in op.target_args:
+            value = args.get(key)
+            if not isinstance(value, str):
+                continue
+            # A path a listing printed is not refused by the listing's own text, only by the rest.
+            printed = key == PATH_ARG and listed(value, request.printed)
+            heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            if origin := taken_from(value, owner, heard):
+                self._audit.record(
+                    "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
+                )
+                return _came_from(origin, target=True)
+        if (
+            op.name in BY_EFFECT
+            and not repeats(args, request.before.get(op.name, ()), owner)
+            and not asked_amount(split_numbers(args)[0].values(), owner)
+        ):
+            origin = request.first_outside[0]
+            self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
+            return _came_from(origin, target=False)
+        return None
 
     def _serious_refused(self, op: Operation, turn: TurnState) -> Result | None:
         """Refuse a serious call that may not be the owner's own; None when it may be weighed."""

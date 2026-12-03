@@ -12,7 +12,8 @@ says which parts are built.
   setup (#5), the agent loop (#6) and Spotify control (#7). Whether the local model can drive Jarvis's tools
   is measured in #17, and which speech-to-text model serves Jarvis best in #28.
 - **Install and maintenance**: the one-line installer (#16), updater and failed-update rollback (#21)
-  await a clean install and update with real services. Uninstall is manual. Desktop session commands
+  await a clean install and update with real services; `jarvis uninstall` (#118) awaits the owner's
+  install-then-uninstall run. Desktop session commands
   live in #22.
 - **Operating the PC**: typed PC operations (#9; stats, files, stopping and opening programs, the PC's volume and
   other media players are built; workspaces and Omarchy's commands are not), and an off-by-default shell

@@ -17,6 +17,7 @@ from jarvis.cli.parser import build_parser, cmd_help
 from jarvis.cli.run import cmd_run
 from jarvis.cli.settings import (
     all_tool_settings,
+    cmd_language,
     cmd_pc_audio,
     cmd_speed,
     cmd_tools,
@@ -34,6 +35,7 @@ from jarvis.cli.status import (
     cmd_status,
     cmd_unload,
 )
+from jarvis.cli.uninstall import cmd_uninstall
 from jarvis.longterm import cli as memory_cli
 
 if TYPE_CHECKING:
@@ -68,6 +70,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "run": cmd_run,
     "doctor": cmd_doctor,
     "update": lambda args: update.command(args, launch_for_update, _update_plugins),
+    "uninstall": cmd_uninstall,
     "status": cmd_status,
     "pause": cmd_pause,
     "resume": cmd_resume,
@@ -79,6 +82,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "speed": cmd_speed,
     "voice": cmd_voice,
     "wake": cmd_wake,
+    "language": cmd_language,
     "model": cmd_model,
     "env": cmd_env,
     "speech-test": cmd_speech_test,
@@ -214,15 +218,28 @@ def _agent_env(_args: argparse.Namespace) -> dict[str, object]:
     return environment.status_fields() | {"chosen": environment.chosen()}
 
 
+def _agent_language(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", args.language_answer)
+
+
+def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
+    return cast("dict[str, object]", getattr(args, "uninstall_answer", {}))
+
+
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
     "env": _agent_env,
+    "language": _agent_language,
     "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "speed": _agent_speed,
     "voice": _agent_voice,
     "tools": _agent_tools,
+    "uninstall": _agent_uninstall,
 }
+# Commands whose own fields are given when they fail or are refused too: what an uninstall would
+# remove is the answer an agent asks for before it gives `--yes`.
+FIELDS_ON_FAILURE = frozenset({"uninstall"})
 
 
 def answer_agent(args: argparse.Namespace) -> int:
@@ -268,7 +285,7 @@ def _run_for_agent(name: str, args: argparse.Namespace, answer: dict[str, object
     if _live_only(name):
         return 2
     code = COMMANDS[name](args)
-    if code == 0 and name in AGENT_FIELDS:
+    if name in AGENT_FIELDS and (code == 0 or name in FIELDS_ON_FAILURE):
         answer |= AGENT_FIELDS[name](args)
     return code
 

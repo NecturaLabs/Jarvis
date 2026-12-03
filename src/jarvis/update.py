@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from jarvis import config, modes, paths, ramguard, services, strataupdate
+from jarvis import config, installed, modes, paths, ramguard, services, strataupdate
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
 
@@ -761,6 +761,7 @@ SuccessExitStatus={BUSY}
 """
         write_atomic(job, job_text)
         write_atomic(timer, _TIMER_TEXT)
+        _recorded(installed.record, units=(TIMER, JOB))
         _systemctl(root, "daemon-reload")
         _systemctl(root, "enable", "--now", TIMER)
     elif timer.exists() or job.exists() or cfg.update.auto:
@@ -769,12 +770,21 @@ SuccessExitStatus={BUSY}
             _systemctl(root, "disable", "--now", TIMER)
         timer.unlink(missing_ok=True)
         job.unlink(missing_ok=True)
+        _recorded(installed.drop_units, TIMER, JOB)
         _systemctl(root, "daemon-reload")
     saved = config.load()
     config.save(
         saved.model_copy(update={"update": saved.update.model_copy(update={"auto": on})}),
         base=saved,
     )
+
+
+def _recorded(change: Callable[..., None], *args: object, **kwargs: object) -> None:
+    """Change the install record; one that cannot be written is said, not a failed update."""
+    try:
+        change(*args, **kwargs)
+    except OSError as exc:
+        print(f"jarvis: the install record could not be written: {exc}", file=sys.stderr)
 
 
 def command(args: Namespace, launch: Launch, before_apply: BeforeApply | None = None) -> int:
