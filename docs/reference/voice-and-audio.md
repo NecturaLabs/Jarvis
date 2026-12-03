@@ -188,7 +188,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `levels.py`
 
-**Owns.** The sound levels of one capture (`levels`): peak, speech level, room floor, signal-to-noise ratio, how loud its first 20 ms already were, and the share of clipped samples. `voice.py` logs them as one `levels:` line before each transcription, numbers only.
+**Owns.** The sound levels of one capture (`levels`): peak, speech level, room floor, signal-to-noise ratio, how loud its first 20 ms already were, and the share of clipped samples. `voice/request.py` logs them as one `levels:` line before each transcription, numbers only.
 
 **Must not.** Keep or log the sound itself.
 
