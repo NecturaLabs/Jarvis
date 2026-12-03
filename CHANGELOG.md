@@ -78,7 +78,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in
   `~/.local/state/jarvis/wake-clips/`, readable by you only. They expire with `privacy.keep_days` and
   `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept; speaker sound the microphone
-  picks up around a wake is saved with it.
+  picks up around a wake is saved with it. The tries before a wake that fell short of its score are kept too:
+  while idle, Jarvis follows each wake word's score, and a wake brings up to three tries from 1 to 15 s before
+  it that peaked between 0.15 and the threshold (about 2 s of audio around each, `near-*` files with `kind`
+  `near_miss`, the newest 200 apart from the wakes). Each try is logged at debug level and counted in the audit
+  log as `wake_near_miss` (numbers only, at most one every 5 s). `tools/wake_clips_export.py` lists the clips
+  and copies them for a retrain.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
   same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
