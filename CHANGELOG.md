@@ -57,17 +57,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
   and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
   `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
-  action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
-  not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
-  yourself always runs it. A value Jarvis reworded (other than in a request set for later), a browser click and text from an earlier request are not
-  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  action for you before the text came in or you said it yourself: the number as digits, with its sign (a +10
+  you said does not turn it down by 10), and the action's words. A volume read with no argument is never
+  refused. Saying the file, the name or the number yourself always runs it. A value Jarvis reworded (except in
+  a request set for later), a browser click and text from an earlier request are not compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
   search shows, a window title and a process name count as text from outside too; only a path a listing printed
   may be written. Text that only looks different (zero width or soft characters, full-width or accented
-  letters) is compared as the same, and a copied order of four words or more is caught. A request set for later
-  (`schedule_add` with action `do`) is refused once the request read outside text, in any words, unless it set
-  the very same one before the text came in, so "read that page, then every 5 minutes pause the music" is
-  refused and you ask for the job again on its own; reminders are only compared, so "look it up and remind me"
-  runs.
+  letters) is compared as the same, and a copied order of four words or more is caught. Your words win: after
+  a read, a request set for later (`schedule_add` with action `do`) runs when at least half its words are words
+  you said in the request, a word with a short ending counting as the same ("shuts" as "shut"), so "read that
+  page, then every 5 minutes pause the music" runs, and a page's order the model reworded is refused as the
+  page's; one in nobody's words is refused too. Power and mute you said yourself run after a read ("look up
+  the weather, then shut the PC down"). Reminders are only compared, so "look it up and remind me" runs.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

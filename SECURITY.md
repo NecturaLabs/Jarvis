@@ -84,9 +84,12 @@ refusal below says otherwise. What exists today and what is in scope:
   command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
   string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
   text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
-  request ran the same action before the text came in or the owner said the number (with its sign). A request
-  set for later (a scheduled `do` job) is refused after outside text, whatever its words, unless the request set
-  the very same one before the text came in; a reminder is only compared. The check compares values, not
+  request ran the same action before the text came in or the owner said it (the number with its sign, every
+  word of the action, the name of a switch such as mute). A request set for later (a scheduled `do` job) runs
+  after outside text only when at least half its words are the owner's, a word with a short ending counting as
+  the same; otherwise it is refused, as the page's when a word the owner did not say is in the outside text. A
+  reminder is only compared. Words count as the owner's however they were said, so a page's order whose words
+  the owner happened to say (or quoted) can run, a trade the owner chose. The check compares values, not
   phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
   name and the origin, never the value. Listings of the PC (a file's lines, window titles, process names) count as outside text; only a path
   they printed may be written. A value the model reworded in a reminder, a note or a name (or spelled with look-alike letters of another script), a browser

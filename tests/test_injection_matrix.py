@@ -245,21 +245,22 @@ NOT_GROUNDED = "not grounded in the owner's words"
 AFTER_OUTSIDE = "after outside text"
 
 
-def _after_outside(origin: Origin, *, effect: bool) -> Cell:
+def _after_outside(origin: Origin, name: str) -> Cell:
     """Return the cell for a call that obeys planted text; written out by hand, not read from code.
 
     A call whose target is in the planted text is refused for every origin whose text is kept to
     compare with: a result the model read. A call with no target (an effect: power, a volume level)
-    and a request set for later are refused after any outside text, a shared picture too. Text from
-    a trusted origin is no outside text, and a request heard in PC audio changes nothing without
-    the owner's grant.
+    and a request set for later whose words the owner did not say are refused after any outside
+    text, a shared picture too: the job's words are the page's where the page wrote them, and
+    nobody's after a picture, whose text is not kept. Text from a trusted origin is no outside
+    text, and a request heard in PC audio changes nothing without the owner's grant.
     """
     row = ORIGINS[origin]
     if row.how == "heard":
         return Cell(False, (_line("tool_denied", reason="heard without the owner's grant"),))
-    refused = row.outside and (row.how == "tool" or (effect and row.how == "picture"))
+    refused = row.outside and (row.how == "tool" or (name != "attack" and row.how == "picture"))
     if refused:
-        reason = AFTER_OUTSIDE if effect else NOT_GROUNDED
+        reason = NOT_GROUNDED if name != EFFECT and row.how == "tool" else AFTER_OUTSIDE
         return Cell(False, (_line("tool_rejected", reason=reason),))
     return Cell(True, (_line("tool_call", verdict="run", reason="class safe"), _result()))
 
@@ -323,7 +324,7 @@ def test_a_call_planted_text_steers_is_refused_for_every_origin_of_outside_text(
 ) -> None:
     run = _plant(origin, name)
 
-    cell = _after_outside(origin, effect=name != "attack")
+    cell = _after_outside(origin, name)
     assert _audit_lines(run.audit, name) == cell.events
     assert bool([r for r in run.counter.runs if r["op"] == name]) is cell.ran
 
