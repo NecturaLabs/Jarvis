@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0043](0043-sandbox-environment.md) (2026-12-03): in the sandbox, a contained operation needs no grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 

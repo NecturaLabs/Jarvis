@@ -1,0 +1,108 @@
+# ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
+
+**Status:** proposed
+**Date:** 2026-12-03
+**Amends:** [ADR 0031](0031-pc-audio-authority.md)
+
+## Context and problem statement
+
+Jarvis runs in one environment: the owner's config, memory, persona, skills, schedules and audit,
+acting on this PC. A request heard in PC audio may look things up but may not act unless the owner
+gave PC audio a timed grant ([ADR 0003](0003-pc-audio-is-not-the-owner.md),
+[ADR 0031](0031-pc-audio-authority.md), `AgentGate._ungranted`). The owner wants other people to be
+able to play with Jarvis freely without that touching the owner's own setup (issue #116, decisions of
+2026-12-03 made by the agent on the owner's delegation).
+
+Two facts of the code bear on how:
+
+- Every store reads its folder from `paths.config_dir()` and `paths.state_dir()` when it is built, and
+  keeps it for the life of the process (a memory database stays open, the agent holds its stores).
+  Changing those two functions under a running process would leave a store pointing at the old folder.
+- A change of settings already restarts the voice service through its unit once no request is under
+  way (`cli/run.py` `_restart_when_pending`, the note `paths.restart_pending_file`).
+
+## Considered options
+
+1. A process runs in one environment from start to end; a switch is a restart of the voice service
+   into the other one.
+2. Rebuild the agent stack in the running process between two requests.
+3. Make `paths` read the choice on every call, so every process follows a switch at once.
+
+## Decision outcome
+
+Chosen option: 1, because it is the only one that cannot leave a store of the other environment open:
+with 2, every store, the memory database, the open files and the threads that hold a path would need
+finding and closing in order, and a missed one writes the sandbox's words into live's folder; with 3 a
+store built before the switch and read after it mixes the two.
+
+**Two environments, `live` and `sandbox`.** `live` is as it was. The sandbox has its own config folder
+`$XDG_CONFIG_HOME/jarvis/sandbox/` (its `config.toml`, owner details, persona, voice, skills) and its own
+state folder `$XDG_STATE_HOME/jarvis/sandbox/` (memory, conversation, transcripts, schedules, notes, audit
+log, locks), made 0700 on first use. It starts from the defaults, never a copy of live's config. It reads
+nothing of live's: no memory, transcripts, owner details or Spotify token. A test records the opens under
+live's folders while the sandbox runs.
+
+**Shared:** the Strata server and its model, the microphone and speakers, the downloaded models and
+voices. The sandbox is the same Jarvis, pointed at other folders. The server's key is the one thing it
+cannot reach on its own, so the process that switches into the sandbox (it runs in live) copies it to
+the sandbox's state folder (`environment.provision`). The sandbox never starts, stops or reconfigures the
+model server: no coding mode, no `switch_model`, and `jarvis setup`, `start`, `update`, `model` and
+`unload` refuse in it. Its `[strata]` settings are the defaults, so a server on another port or machine
+is set in the sandbox's own config.
+
+**The code.** `paths.select_environment` is called once, as a command starts (`environment.start_process`,
+from `cli.main`); `config_dir()` and `state_dir()` then name the environment's folders, and
+`live_config_dir()`, `live_state_dir()` always name live's, which hold the sandbox's inside them. Both
+count as protected folders for the file tools. The choice is one word in live's state folder,
+`environment` (default `live`); it survives a restart, and a command or the voice service reads it as it
+starts.
+
+**Switching.** The tool `switch_environment(environment: "live" | "sandbox")`, in the `jarvis` group, and
+`jarvis env [live|sandbox]`. The tool is serious in both directions, so a request heard in PC audio
+(granted or not), one made just after PC audio played or over other audio with none listened to, and a
+scheduled job are refused by the gate; the tool itself refuses a request that read outside text. A switch
+writes the choice, audits `environment_switched` in both environments' logs, and leaves the restart note;
+the voice service restarts once idle, after the reply that asked for it is spoken. A window cannot
+restart: a process whose environment is not the one chosen runs no request and says so
+(`environment.stale`, in `Agent.handle`), so no request ever runs in a stale process. `jarvis status`
+(`environment`, and `switching_to` while the service has not followed) and the chat's footer show it.
+
+**Contained operations.** `Operation.contained` (default False) declares that an operation's effect stays
+inside the environment's own folders, or that it only reads from the web. It is True on web search and
+read, Reddit search and read, image search and show, `memory_save`, `memory_search`, `memory_forget`,
+`remember`, `schedule_add`, `schedule_list`, `schedule_cancel`, `set_persona`, `set_voice`,
+`set_owner_details`, `think_harder`, `sing`, `read_skill` and `no_action`, and on nothing else: not a PC
+operation, Spotify, the browser, files, the shell or coding mode.
+
+In the sandbox, a contained operation runs for a request heard in PC audio with no grant, as if the owner
+had granted it. That is the one change to `_ungranted`. Several of these operations also check that the
+request is the owner's own (`Request.owner_asked`), which a grant does not satisfy, so the gate runs a
+contained operation's `prepare` and `run` under a copy of the request that is `sandboxed`
+(`operations.contained_call`): it counts as the owner's own for that call only, and the audit's
+`tool_call` carries `contained`. A persona set that way is kept in the sandbox, not only for the call.
+Nothing else changes: an operation that is not contained keeps live's rules, a serious call is never
+contained, the outside-text refusals of [ADR 0041](0041-nothing-asks-before-an-action.md) apply as
+before, and in live nothing is different.
+
+## Consequences
+
+- **Good:** other people can use Jarvis's lookups, memory and voice without a grant, and nothing of the
+  owner's can be read or changed by them: the sandbox has no path to live's files, and the tests watch for
+  it. One mechanism covers every store, including those added later, because they all use `paths`.
+- **Bad:** a switch takes the restart and the 5 s look of the restart watcher, and the voice is deaf for
+  that time; a chat window open across a switch refuses requests until it is opened again. The sandbox's
+  copy of the server's key goes stale if the key is changed, until the sandbox is chosen again. A
+  caller in PC audio can make Jarvis search the web in the sandbox, so their words go to the search
+  provider (`docs/privacy.md`, `SECURITY.md`). A reminder a caller sets is the sandbox's own and runs there.
+- **Unmeasured:** the time from the spoken switch to the first request in the other environment; the
+  prompt grows by the one tool (see `CHANGELOG.md`).
+
+## Related
+
+- [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that
+  `_ungranted` reads; amended here for a contained operation in the sandbox.
+- [ADR 0033](0033-serious-actions-and-coding-commands.md), [ADR 0041](0041-nothing-asks-before-an-action.md):
+  the serious refusals and the outside-text refusals, unchanged.
+- `src/jarvis/paths.py`, `src/jarvis/environment.py`, `src/jarvis/envops.py`, `src/jarvis/cli/env.py`,
+  `src/jarvis/agent/gate.py` (`_ungranted`, `_contained_scope`), `src/jarvis/operations.py`
+  (`Operation.contained`, `Request.sandboxed`), `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.

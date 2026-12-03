@@ -108,7 +108,18 @@ out over the network. It still runs as you, so it can read your files and local 
 reach the network ([ADR 0010](adr/0010-azure-keyword-wake-word.md)).
 Jarvis sends no telemetry and checks for no updates.
 
+The sandbox environment ([ADR 0043](adr/0043-sandbox-environment.md)) keeps its own copy of all of this in
+`~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/` (mode 0700): its memory, conversation,
+transcripts, reminders, notes, persona and audit log. It reads nothing from yours, apart from the
+`environment` file that records which one is in use and a copy of the model server's key made when it is
+chosen. `jarvis forget` and `jarvis archive` act on the environment in use.
+
 ## What leaves your PC
+
+In the sandbox, a caller heard in PC audio can make Jarvis search the web, read a page or search Reddit
+without the owner's grant, so the words that reach those tools go to the search provider, as any search of
+yours does. This is accepted and documented here and in [SECURITY.md](../SECURITY.md). Nothing of yours can
+leave this way: the sandbox reads none of your data.
 
 With [a remote Strata model](configuration.md#model-on-another-machine), the model request goes to
 your backend. It can include the system prompt, transcribed or typed requests, remembered conversation,

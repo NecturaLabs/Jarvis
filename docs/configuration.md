@@ -8,6 +8,8 @@ Every setting lives in one TOML file, validated when Jarvis reads it. This page 
 | What | Where (default) | Set by |
 |---|---|---|
 | Config file | `~/.config/jarvis/config.toml` (`$XDG_CONFIG_HOME/jarvis/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvis setup`, `jarvis pc-audio`, or by hand |
+| The environment in use: `live` or `sandbox` | `~/.local/state/jarvis/environment`, one word; default `live` | `jarvis env`, or ask Jarvis |
+| The sandbox's own config and state | `~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/`, both mode 0700 ([ADR 0043](adr/0043-sandbox-environment.md)) | made when the sandbox is first chosen |
 | Strata profile (generated) | `~/.config/jarvis/strata-profile.json` | `jarvis setup` |
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis/voxtype.toml`, and `voxtype-speech-test.toml` for `jarvis speech-test` | `jarvis run`, at each start; `jarvis speech-test` |
 | Your own skills | `~/.config/jarvis/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvis restart` or chat window |
@@ -49,6 +51,40 @@ adds each request's sound levels and timings. Set it for the service with
 `systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvis restart`.
 An unknown level logs a warning and keeps INFO. HTTP request lines and wake model loads from the libraries
 Jarvis uses are left out at every level; their warnings and errors still show.
+
+## The sandbox environment
+
+Jarvis runs in one environment at a time. `live` is yours, everything above. The `sandbox` is a second one
+for letting other people try Jarvis freely without touching yours ([ADR 0043](adr/0043-sandbox-environment.md)).
+Ask Jarvis to switch in any words, or run `jarvis env sandbox` and `jarvis env live`; `jarvis env` shows which
+is in use. Only your own request switches: one heard in PC audio (granted or not), a scheduled job, one made
+just after PC audio played and one that read outside text are refused. Each switch is written to the audit log
+of both environments, and the voice service restarts once no request is under way, so the next request runs
+entirely in the other one. A chat window open across a switch runs nothing until it is opened again.
+The choice is kept in the `environment` file and survives a restart. `jarvis status` and the chat's footer
+show the environment.
+
+- **Its own everything.** The sandbox has its own `config.toml`, owner details, persona, voice and skills
+  (`~/.config/jarvis/sandbox/`) and its own memory, conversation, transcripts, reminders, notes and audit log
+  (`~/.local/state/jarvis/sandbox/`). It starts from the defaults, never a copy of your config. It reads none
+  of yours: no memory, transcripts, owner details or Spotify login, and Spotify, the browser and coding mode
+  are not set up in it unless you do so in the sandbox's own config.
+- **Shared, read-only.** The Strata server and its model, the microphone and speakers, and the downloaded
+  models and voices. The sandbox never starts, stops or reconfigures the model server, so `jarvis setup`,
+  `start`, `update`, `model` and `unload` refuse in it (run `jarvis env live` first). Its `[strata]` section is
+  the defaults: a server on another port or machine is set in the sandbox's own `config.toml`. The server's key
+  is copied into the sandbox's state folder each time the sandbox is chosen, so after the key changes, choose
+  the sandbox again.
+- **What PC audio may do in it.** In the sandbox, a request heard in PC audio with no grant may use the
+  operations whose effect stays inside the environment's own folders or only reads the web: web search and
+  read, Reddit, image search and show, the memory tools, notes and reminders, persona, voice and owner-detail
+  changes, `think_harder`, `sing`, `read_skill` and the plain reply. Everything else (power, volume, apps,
+  windows, processes, files, shell, screenshots, watches, media, Spotify, the browser, coding mode) is refused
+  to it exactly as in live, unless you grant PC audio your authority; a serious call is refused to it always.
+  In live nothing changes. A caller's words that reach a web search leave the PC as any search does
+  ([privacy.md](privacy.md#what-leaves-your-pc)).
+- **Its settings.** Listening to PC audio is a setting like any other, so it is off in a fresh sandbox:
+  switch it on with the sandbox's own `jarvis pc-audio on` while it is chosen, or in its chat window.
 
 ## Which changes need a restart
 

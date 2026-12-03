@@ -24,7 +24,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `chat/base.py`
 
-**Owns.** `ChatBase`, the bottom of `ChatApp`'s chain of layers (each in its own module, each subclassing the one below: base, feed, status, configure, asking, requests, prompt, slash): the window's state, set in `__init__`, and what every layer draws with: the transcript (`Transcript`, entries kept to `MAX_ENTRIES`, following the end, the row that counts entries below), notes, the footer, the toolbar and working line, and handing work to and from worker threads.
+**Owns.** `ChatBase`, the bottom of `ChatApp`'s chain of layers (each in its own module, each subclassing the one below: base, feed, status, configure, asking, requests, prompt, slash): the window's state, set in `__init__`, and what every layer draws with: the transcript (`Transcript`, entries kept to `MAX_ENTRIES`, following the end, the row that counts entries below), notes, the footer (it names the environment, the sandbox in yellow), the toolbar and working line, and handing work to and from worker threads.
 
 **Must not.** Call into a layer above it; a layer calls only itself and those below.
 

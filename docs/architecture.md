@@ -6,11 +6,10 @@ does not repeat them.
 
 Jarvis is one Python process, `jarvis run`, started as a systemd user unit. One thread owns the
 microphone and runs the whole request path: wake word, speech capture, transcription, the agent, the
-spoken reply. There is one agent and no subagents. Strata runs as a separate service on loopback
-by default. It can also serve the model from another machine you own. Every tool call goes
+spoken reply. There is one agent and no subagents. Strata runs as a separate service, on loopback
+by default or on another machine you own. Every tool call goes
 through a typed operation and a policy decision before it runs, and
-every step is written to an audit log. The tools are Spotify's, and the time, the weather, web search,
-Reddit and a headless browser (`web/`).
+every step is written to an audit log.
 
 ```text
  jarvis.service (jarvis run)                          jarvis-strata.service
@@ -37,13 +36,13 @@ Reddit and a headless browser (`web/`).
 In remote mode the HTTP arrow leads to the owner's Strata backend, normally through an SSH
 tunnel. The client still owns wake, speech-to-text, the agent loop, policy, tools, audit and
 speech. It sends a bearer key and the model's conversation input, which can include tool results
-and pictures. Backend-only setup installs the Strata unit under the user's `default.target`.
-The remote voice unit has no dependency on Strata. See
+and pictures. Backend-only setup installs the Strata unit under the user's `default.target`; the remote
+voice unit does not depend on Strata. See
 [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
-All paths are under `src/jarvis/`. Each row says what a module owns and what it must not do; the detail is in the reference page each section links to.
+All paths are under `src/jarvis/`. Each row says what a module owns and must not do; each section links its reference page.
 
 ### Voice pipeline
 
@@ -232,7 +231,8 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `paths.py` | XDG folders and the fixed file names. |  |
+| `paths.py` | XDG folders and the fixed file names; the environment's folders (ADR 0043). |  |
+| `environment.py`, `envops.py`, `cli/env.py` | Live or sandbox: the choice, `switch_environment`, `jarvis env`. | Switch for PC audio, a job or outside text. |
 | `files.py` | `write_atomic`: temp file and rename. |  |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. |  |
 | `redact.py` | `redact`: token-shaped secrets masked in the audit log. | Mask what the model reads. |
@@ -244,15 +244,15 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of every transition and what triggers it is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; every transition is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 
-Wake word, capture, transcription, the agent's model and tool calls through policy, then the reply spoken sentence by sentence while it is written. The step-by-step path, with its timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
+Wake word, capture, transcription, the agent's model and tool calls through policy, then the reply spoken sentence by sentence while it is written. Steps and timings: [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
 
 ## Threads and processes
 
-Besides the voice loop's thread, short-lived worker threads speak, watch for barge-in, warm and pin the speech model, transcribe early, run look-ups side by side and keep Spotify fresh; Voxtype, `pw-record`, `pw-play` and Strata are separate processes. Each thread and lock is listed in [threads and processes](reference/support-and-state.md#threads-and-processes).
+Besides the voice loop's thread, short-lived workers speak, watch for barge-in, warm the speech model, transcribe early, run look-ups and keep Spotify fresh; Voxtype, `pw-record`, `pw-play` and Strata are separate processes. Each thread and lock is listed in [threads and processes](reference/support-and-state.md#threads-and-processes).
 
 ## Voice and chat as two channels
 
@@ -260,13 +260,13 @@ The voice service and the chat window are two front ends of one agent design, ea
 
 ## Where state lives
 
-`paths.py` alone knows the folders: config in `~/.config/jarvis/`, state (keys, tokens, the audit log, conversations) in `~/.local/state/jarvis/`, models in `data_dir`. Jarvis's JSON state files go through `statefile.py`; each file, its version and what happens to a bad one is in [where state lives](reference/support-and-state.md#where-state-lives).
+`paths.py` alone knows the folders: config in `~/.config/jarvis/`, state in `~/.local/state/jarvis/`, models in `data_dir`; the sandbox has its own inside the first two. JSON state files go through `statefile.py`; each one, its version and what a bad one becomes: [where state lives](reference/support-and-state.md#where-state-lives).
 
 ## Security-sensitive code
 
 AGENTS.md ("Boundaries") names the security-sensitive areas, and
-[`.github/CODEOWNERS`](../.github/CODEOWNERS) lists most of their files by path (every other file
-falls under its catch-all entry, so a change anywhere still asks for review). The code:
+[`.github/CODEOWNERS`](../.github/CODEOWNERS) lists most of their files by path (a catch-all entry
+covers every other file). The code:
 
 - the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent/`;
@@ -275,6 +275,7 @@ falls under its catch-all entry, so a change anywhere still asks for review). Th
 - the audit log: `audit.py` with its secret masking, `redact.py`, and its transcript and WAV export, `archivezip.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
+- the environments, which keep the sandbox from the owner's own files: `paths.py`, `environment.py`, `envops.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`;

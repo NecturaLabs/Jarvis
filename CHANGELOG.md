@@ -8,6 +8,24 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A sandbox environment beside `live` (#116, [ADR 0043](docs/adr/0043-sandbox-environment.md)), for letting
+  other people try Jarvis without touching yours. It has its own config folder
+  (`~/.config/jarvis/sandbox/`) and state folder (`~/.local/state/jarvis/sandbox/`, mode 0700): memory,
+  persona, owner details, skills, reminders, notes, conversation, transcripts and audit log, all empty at
+  first and none read from yours. The model server, the microphone and speakers and the downloaded models
+  stay shared; the sandbox never manages the server (`setup`, `start`, `update`, `model` and `unload` refuse
+  in it). Switch by asking Jarvis (the new tool `switch_environment`, in the `jarvis` group) or with
+  `jarvis env [live|sandbox]`; only your own request switches, never PC audio (granted or not), a scheduled
+  job, a request made just after PC audio played or one that read outside text. Each switch is audited in both
+  logs, the voice service restarts once idle, the choice (`~/.local/state/jarvis/environment`) survives a
+  restart, and `jarvis status` and the chat's footer show the environment. A window open across a switch
+  refuses requests until it is opened again. New: `Operation.contained`, declared on web search and read,
+  Reddit, image search and show, the memory tools, notes and reminders, persona, voice and owner-detail
+  changes, `think_harder`, `sing`, `read_skill` and the plain reply. In the sandbox a request heard in PC audio
+  with no grant runs those; everything else, and every serious call, is refused to it as in live, and in live
+  nothing changes. A caller's words that reach a web search in the sandbox leave the PC as any search does
+  ([privacy](docs/privacy.md)). The new tool adds 173 tokens (measured, with its description) to the tool list when its group is loaded
+  (the voice's first call grows by 173, 17,476 to 17,649; see `tests/test_prompt_size.py`).
 - Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
   offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
   so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken

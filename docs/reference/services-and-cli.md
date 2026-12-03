@@ -64,9 +64,15 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Write a value the config refuses.
 
+### `cli/env.py`
+
+**Owns.** `jarvis env [live|sandbox]`: show the environment, or choose one and restart the voice service into it once no request is under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload` refuse, since the sandbox only shares the model server (`cli/entry.py`, `LIVE_ONLY`).
+
+**Must not.** Switch without the audit in both logs.
+
 ### `cli/status.py`
 
-**Owns.** `jarvis` alone, `status`, `model`, `pause`, `resume`, `hush` and `unload`.
+**Owns.** `jarvis` alone, `status`, `model`, `pause`, `resume`, `hush` and `unload`. `status` also says the environment (`environment`, and `switching_to` while the voice service has not followed a switch).
 
 **Must not.** Start or stop the voice service.
 

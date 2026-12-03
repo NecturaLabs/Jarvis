@@ -74,6 +74,14 @@ exists today and what is in scope:
   for everything that is not serious, and for a serious call when it was quiet when Jarvis looked (at the wake
   word and as the request ended) and PC audio is not listened to; headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
   other apps' speech") close that gap.
+- **The sandbox.** [ADR 0043](docs/adr/0043-sandbox-environment.md): a second environment with its own
+  config and state folders, switched to only by the owner's own request (never PC audio, granted or not,
+  a scheduled job, a request made just after PC audio played or one that read outside text). In it, a
+  request heard in PC audio with no grant may run only the operations declared `contained`: they change
+  only the sandbox's own files or read the web. Everything else, and every serious call, is refused to it as
+  in live. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
+  In scope: any way for the sandbox to read or write a file of live's, for a contained operation to act
+  on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as
   data and marked with their origin, and the audit log marks a call made while such text was in the
   conversation. Some tools refuse after it: a shell command and stopping a program run only on the

@@ -20,6 +20,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   trained yourself, each turned on or off with `jarvis wake --words`. Your own Azure
   custom keyword model can listen instead, still on the PC with no network (`jarvis wake azure`; setup in
   [Azure wake word](docs/configuration.md#azure-wake-word)). Silero VAD finds the end of your request.
+- **Sandbox:** a second environment with its own config, memory and persona, for letting other people try
+  Jarvis; switch with `jarvis env` or by asking ([configuration](docs/configuration.md#the-sandbox-environment)).
 - **Speech to text:** Voxtype, run with Jarvis's own settings file. Your own Voxtype configuration is never
   edited.
 - **Reasoning:** one agent on a local model served by Strata, whichever Strata's run config names
@@ -267,6 +269,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
 | `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry. |
+| `jarvis env [live\|sandbox]` | Show the environment Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-environment)). |
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |
 | `jarvis archive PATH.zip` | Export retained session transcripts and existing recordings to a private ZIP without starting Jarvis. Add `--input-recordings DIR` for microphone WAVs saved for debugging. |
