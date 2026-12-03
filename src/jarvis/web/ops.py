@@ -39,7 +39,7 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
 from jarvis.web.openmeteo import Day, Forecast, OpenMeteo, Place, WeatherUnavailableError
-from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader
+from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader, site_of
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
@@ -250,13 +250,11 @@ def _canonical(url: str) -> str:
 def _hostname(url: str) -> str:
     """Return the host of an address as one spelling, or "" when it has none.
 
-    Lower case and without the trailing dot of a fully qualified name, so `Blocked.example.` and
-    `blocked.example` are one site.
+    The host as the request reaches it (IDNA-decoded, so `xn--` and Unicode spellings and the
+    ideographic and fullwidth dots are one), in lower case and without the trailing dot of a fully
+    qualified name, so `Blocked.example.` and `blocked.example` are one site.
     """
-    try:
-        return (urlsplit(url).hostname or "").rstrip(".")
-    except ValueError:
-        return ""
+    return site_of(url)
 
 
 def _and(parts: list[str], last: str = " and ") -> str:

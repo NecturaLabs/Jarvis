@@ -167,6 +167,18 @@ def _decoded(data: bytes, encoding: str) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+def site_of(url: str) -> str:
+    """Return the host `url` reaches, as one spelling of its site, or "" when it has none.
+
+    IDNA-decoded as the request itself sends it, so `xn--` and Unicode names and the ideographic
+    and fullwidth dots are one site, in lower case and without a fully qualified name's dot.
+    """
+    try:
+        return httpx.URL(url).host.rstrip(".")
+    except httpx.InvalidURL, ValueError, TypeError:
+        return ""
+
+
 def check_url(url: str) -> str:
     """Return `url` when it is a plain http or https address Jarvis may open.
 

@@ -1582,6 +1582,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Where the channel offers `browser_open`, a page with no readable text now says it may build its text
   with scripts and that `browser_open` can show it. Where the browser is not offered, the message is as
   before. `web_read` still runs no page scripts (#88).
+- A site that answered 403 is known by its host however an address spells it (an `xn--` or Unicode
+  name, an ideographic or fullwidth dot), so a page cannot reach it again by spelling it another way (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).
