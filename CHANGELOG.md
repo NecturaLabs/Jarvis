@@ -1031,6 +1031,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The sandbox has a workspace of its own, `~/Documents/Jarvis-sandbox`, where your requests there can write,
+  list and read files ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended). It is fixed, whatever the
+  sandbox's config says, and none of your other files are reachable from the sandbox.
 - The spoken reply starts sooner ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md), amended).
   A dash that sets off a clause (an em dash, or an en dash with spaces round it, before a word) now ends a
   long first sentence's first clause as a comma does, so a shorter first piece is made and heard first; a

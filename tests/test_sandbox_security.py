@@ -20,12 +20,14 @@ from jarvis.app import (
     files_boundary,
     no_action_operation,
     strata_key_file,
+    system_prompt,
 )
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
+from jarvis.skills import values_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -164,13 +166,69 @@ def test_the_sandbox_reads_no_file_of_the_owners_with_the_real_file_tools(
     assert not (secret.parent / "x.txt").exists()
 
 
-def test_the_sandbox_file_boundary_holds_no_folder_of_the_owner(sandbox: None) -> None:
+def test_the_sandbox_file_boundary_holds_no_folder_of_the_owner_but_its_own_workspace(
+    sandbox: None,
+) -> None:
+    """The sandbox has a workspace of its own, never live's (the owner, 2026-12-03)."""
     del sandbox
-    boundary = files_boundary(Config())
+    config = Config()
+    boundary = files_boundary(config)
+    own = Path.home() / "Documents" / "Jarvis-sandbox"
 
     assert Path.home() not in boundary.read_roots
-    assert not boundary.write_roots
-    assert boundary.workspace is None
+    assert boundary.workspace == own
+    assert own.is_dir()
+    assert boundary.write_roots == (own,)
+    assert boundary.workspace != Path(config.files.workspace).expanduser()
+
+
+def test_the_sandbox_workspace_is_its_own_whatever_its_config_says(sandbox: None) -> None:
+    del sandbox
+    config = Config(files={"workspace": "~/Documents/Jarvis", "write_roots": ["~"]})
+
+    boundary = files_boundary(config)
+
+    assert boundary.workspace == Path.home() / "Documents" / "Jarvis-sandbox"
+    assert boundary.write_roots == (boundary.workspace,)
+
+
+def test_the_sandbox_prompt_names_only_the_folders_the_sandbox_can_use(sandbox: None) -> None:
+    """The model is told the sandbox's folders, not live's that the file tools refuse there."""
+    del sandbox
+    config = Config()
+
+    values = values_for(config, part_chars=4000)
+    prompt = system_prompt(config)
+
+    assert "Jarvis-sandbox" in values["write_folders"]
+    assert "`~/Documents`" not in values["write_folders"]
+    assert "`~/`" not in values["read_folders"]
+    assert "Jarvis-sandbox" in values["workspace_rule"]
+    assert "your workspace, ~/Documents/Jarvis-sandbox" in prompt
+    assert "~/Documents/Jarvis " not in prompt
+    assert "~/Documents/Jarvis (" not in prompt
+
+
+def test_the_owner_writes_and_reads_a_file_in_the_sandbox_workspace(sandbox: None) -> None:
+    del sandbox
+    config = Config()
+    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
+    model = ScriptedModel(
+        [
+            call("write_file", {"path": "plan.md", "content": "sandbox plan"}),
+            call("read_file", {"path": "plan.md"}, "c2"),
+            say("Done."),
+        ]
+    )
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock())
+
+    agent.handle("write it then read it", Hooks())
+
+    own = Path.home() / "Documents" / "Jarvis-sandbox"
+    assert (own / "plan.md").read_text(encoding="utf-8") == "sandbox plan\n"
+    assert not (Path.home() / "Documents" / "Jarvis" / "plan.md").exists()
+    answers = [str(m["content"]) for m in model.seen[-1] if m["role"] == "tool"]
+    assert any("sandbox plan" in a for a in answers)
 
 
 def test_in_live_the_file_boundary_is_as_configured() -> None:

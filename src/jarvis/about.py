@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import __version__, paths, services, t3push, voices
 from jarvis.operations import Operation, OperationError, Result
-from jarvis.pc.workspace import workspace_path, workspace_problem
+from jarvis.pc.workspace import files_in_use, workspace_path, workspace_problem
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -304,8 +304,9 @@ def _model_lines(config: Config) -> tuple[str, list[str]]:
 
 def _workspace_fact(config: Config) -> str:
     """Say what the workspace is now: always readable and writable only while it is in use."""
-    folder = config.files.workspace
-    problem = workspace_problem(workspace_path(config.files, Path.home()), create=False)
+    files = files_in_use(config.files)
+    folder = files.workspace
+    problem = workspace_problem(workspace_path(files, Path.home()), create=False)
     if problem:
         return f"Your workspace {folder} is not in use: it {problem}."
     return (
@@ -365,7 +366,7 @@ def facts(
     the licence and a link. `readable` names the files `read_jarvis_file` may read (default: every
     file `jarvis_files` names).
     """
-    audio, bounds, files = config.audio, config.boundaries, config.files
+    audio, bounds, files = config.audio, config.boundaries, files_in_use(config.files)
     wake, wake_detail = _wake_lines(audio)
     overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items())) or "none"
     replies = "spoken" if channel == "voice" else "written"
