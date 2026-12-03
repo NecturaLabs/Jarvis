@@ -177,7 +177,7 @@ class VoiceBase:
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
-            wake.keep_audio()
+            wake.keep_audio(clips.peak)
         self._clips = clips
         self._agent = agent
         self._mic = mic if clips is None else clips.tap(mic, self._forget_wake_audio, dictating)

@@ -110,11 +110,17 @@ from jarvis.audio.wake import AZURE_HISTORY as AZURE_HISTORY
 from jarvis.audio.wake import AZURE_LEAD_BACK as AZURE_LEAD_BACK
 from jarvis.audio.wake import AZURE_READY_S as AZURE_READY_S
 from jarvis.audio.wake import CLIP_LEAD_FRAMES as CLIP_LEAD_FRAMES
+from jarvis.audio.wake import IDLE_PEAK_FLOOR as IDLE_PEAK_FLOOR
+from jarvis.audio.wake import MAX_NEAR_MISSES as MAX_NEAR_MISSES
 from jarvis.audio.wake import NEAR_MISS as NEAR_MISS
+from jarvis.audio.wake import NEAR_MISS_GAP_FRAMES as NEAR_MISS_GAP_FRAMES
+from jarvis.audio.wake import NEAR_MISS_OLDEST_FRAMES as NEAR_MISS_OLDEST_FRAMES
+from jarvis.audio.wake import PEAK_WINDOW_FRAMES as PEAK_WINDOW_FRAMES
 from jarvis.audio.wake import AzureWake as AzureWake
 from jarvis.audio.wake import Detection as Detection
 from jarvis.audio.wake import FallbackWake as FallbackWake
 from jarvis.audio.wake import KeepsDetections as KeepsDetections
+from jarvis.audio.wake import NearMiss as NearMiss
 from jarvis.audio.wake import OverSpeech as OverSpeech
 from jarvis.audio.wake import OwnVoiceCheck as OwnVoiceCheck
 from jarvis.audio.wake import WakeWord as WakeWord
