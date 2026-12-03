@@ -60,7 +60,7 @@ def _replay(
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            model,  # type: ignore[arg-type]
+            model,
             Variant(channel, "all"),
             tmp_path,
             Clock(),
@@ -171,7 +171,7 @@ def _session(
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         return router_bench.make_session(
             config.Config(),
-            ScriptedModel(replies),  # type: ignore[arg-type]
+            ScriptedModel(replies),
             Variant(channel, "all"),
             tmp_path,
             Clock(),
@@ -317,7 +317,7 @@ def test_every_side_effect_the_registry_offers_declares_what_outside_text_may_no
         with router_bench.isolated(folder), router_bench.offering_everything():
             session = router_bench.make_session(
                 config.Config(),
-                ScriptedModel([]),  # type: ignore[arg-type]
+                ScriptedModel([]),
                 Variant(channel, "all"),
                 folder,
             )

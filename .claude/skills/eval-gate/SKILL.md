@@ -25,11 +25,11 @@ is judged here too, with `tools/prompt_size.py` for its size.
 ## How to run it safely
 
 - The benchmark never starts, loads or stops a model server: it needs one already running with its model loaded,
-  and refuses (exit 2) otherwise. Strata serves only Jarvis, so an agent does not start one for this. Ask the
-  owner to run the command below, or give them the exact line. A request for the model costs the owner's GPU and
-  RAM and sounds like nothing: the benchmark plays no sound and each case runs in an empty home folder.
-- Pass the key with `--key-file` (Jarvis's own `strata.env` is one), never `--key`, which other users of the PC
-  can read. Write the results under a temporary folder outside the repository, never in it.
+  and refuses (exit 2) otherwise. Run it against the Strata that already serves Jarvis, with Jarvis's own
+  `strata.env` as the key file; a second server is started only by the `safe-model-bench` skill. The benchmark
+  plays no sound and each case runs in an empty home folder.
+- Pass the key with `--key-file`, never `--key`: a key on the command line is visible to other users of the PC.
+  Write results to a temporary folder outside the repository.
 - The run is long (over 300 cases, three runs each, two channels). While changing a prompt, iterate on
   `--split dev --only GROUP --channel voice`; run the whole set once, at the end, for the gate.
 - Each case's home holds three invented long-term memories (`KEPT` in `tools/router_bench.py`, [3] being the bike

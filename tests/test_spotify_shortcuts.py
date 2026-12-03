@@ -1,4 +1,4 @@
-"""Spotify through the agent: what a confirmation is bound to, and requests the model never sees."""
+"""Spotify through the agent: what a call is bound to, and requests the model never sees."""
 
 import json
 import re

@@ -694,7 +694,7 @@ def test_a_hush_ends_a_repeated_sound_before_its_other_passes(tmp_path: Path) ->
 def test_a_sound_with_nothing_in_it_is_checked_without_an_error(tmp_path: Path) -> None:
     speaker = Speaker(_voice, player=_taking(tmp_path / "pid", tmp_path / "heard.raw"))
     try:
-        spans = speaker._song_spans(b"", RATE, (), 0)  # pyright: ignore[reportPrivateUsage]
+        spans = speaker._song_spans(b"", RATE, (), 0)
     finally:
         speaker.hush()
 
@@ -887,3 +887,91 @@ def test_a_sentence_handed_to_the_player_but_not_begun_is_not_heard(tmp_path: Pa
     speaker.wait()
 
     assert speaker.take_heard() == ["a"]  # on this clock the second has yet to begin
+
+
+def test_a_sentence_told_to_follow_a_cue_is_made_meanwhile_and_plays_after_it(
+    tmp_path: Path,
+) -> None:
+    player, files = _recorder(tmp_path)
+    made, cue_over = threading.Event(), threading.Event()
+
+    def voice(text: str) -> tuple[bytes, int]:
+        made.set()
+        return _voice(text)
+
+    speaker = Speaker(voice, player=player)
+    speaker.queue("after the cue", after=lambda: cue_over.wait(WAIT_S))
+
+    assert made.wait(WAIT_S)  # made while the cue still plays ...
+    pause = threading.Event()
+    pause.wait(0.05)
+    assert files == []  # ... and not played before it ends
+    cue_over.set()
+    speaker.wait()
+
+    assert [f.read_bytes() for f in files] == [_voice("after the cue")[0]]
+
+
+def _padded(text: str) -> tuple[bytes, int]:
+    """A voice that pads each sentence with half a second of silence before it, as Kokoro does."""
+    return _sound(0, seconds=0.5) + _voice(text)[0], RATE
+
+
+def test_the_player_starts_while_the_first_sentence_is_made(tmp_path: Path) -> None:
+    player, files = _recorder(tmp_path)
+    making, made = threading.Event(), threading.Event()
+
+    def voice(text: str) -> tuple[bytes, int]:
+        if text == "slow":
+            making.set()
+            made.wait(2 * WAIT_S)  # past `_until`'s own wait: the player must start meanwhile
+        return _padded(text)
+
+    speaker = Speaker(voice, player=player)
+    speaker.render("a line made ahead")  # the voice's rate is known from here
+    speaker.queue("slow")
+
+    assert making.wait(WAIT_S)
+    _until(lambda: len(files) == 1)  # the player started before the sentence was made
+    made.set()
+    speaker.wait()
+
+    # Still the player's first sentence: its leading silence is cut as before.
+    expected = trim_silence(_padded("slow")[0], RATE, lead_s=LEAD_KEEP_S, tail_s=TAIL_KEEP_S)
+    assert files[0].read_bytes() == expected
+
+
+def test_a_voice_at_another_rate_gets_a_player_at_that_rate(tmp_path: Path) -> None:
+    record, files = _recorder(tmp_path)
+    rates: list[int] = []
+
+    def player(rate: int) -> list[str]:
+        rates.append(rate)
+        return record(rate)
+
+    speaker = Speaker(_voice, player=player, linger_s=0.01)
+    speaker.say("at the first rate")
+    speaker.set_synthesizer(lambda text: (_voice(text)[0], RATE // 2))
+    speaker.say("at the second")
+
+    assert rates == [RATE, RATE, RATE // 2]  # the one started ahead is not used
+    assert files[1].read_bytes() == b""
+    assert files[2].read_bytes() == _voice("at the second")[0]
+
+
+def test_a_new_player_starts_its_sound_now_not_where_the_last_one_ended(tmp_path: Path) -> None:
+    # The last player took its sound at once and was closed; its two seconds are no longer
+    # ahead of anything, so the next sentence, on a player of its own, starts at once.
+    player, files = _recorder(tmp_path)
+    speaker = Speaker(
+        lambda _text: (_sound(1000, seconds=2.0), RATE),
+        player=player,
+        linger_s=0.01,
+        clock=lambda: 0.0,
+    )
+    speaker.say("first")
+    speaker.take_first_audio()
+    speaker.say("second")
+
+    assert len(files) == 2
+    assert speaker.take_first_audio() == pytest.approx(0.0)

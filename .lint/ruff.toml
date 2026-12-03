@@ -73,7 +73,7 @@ convention = "google"
 [lint.per-file-ignores]
 # A test asserts, compares to literals, builds fixtures with positional arguments, reads private
 # members, is not a package module, and needs no docstring to be understood. It does need its
-# annotations: pyright strict has no per-file relaxation, so an unannotated test fails there.
+# annotations: ANN is not relaxed for tests, so the type checker sees every test typed.
 "**/tests/**" = ["S101", "PLR2004", "PLR0913", "D", "SLF001", "S105", "S106", "FBT", "INP001", "N999"]
 "**/test_*.py" = ["S101", "PLR2004", "PLR0913", "D", "SLF001", "S105", "S106", "FBT", "INP001"]
 "**/*_test.py" = ["S101", "PLR2004", "PLR0913", "D", "SLF001", "S105", "S106", "FBT", "INP001"]

@@ -218,6 +218,7 @@ class ChatConfig(AgentConfig):
     while_working: Literal["steer", "queue"] = "steer"
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
+    reply_text: Literal["animated", "instant"] = "animated"  # typed out, or each piece at once
     # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
     # closes and the model goes on with the safest course that needs no answer, and how long a
     # yes or no about an action waits before it is a no; 0 waits forever.

@@ -1,15 +1,13 @@
 """Guards read from the tree: private access in the tests, and the threads Jarvis starts.
 
-Each guard is a scanner function that takes one file's source and returns what it found, so it is
-tested on small snippets (it flags what it should and passes what it should), and one test per
-guard runs it over the tree.
+The private-access guard uses Ruff and checks imports directly.
+The thread guards scan Python syntax.
 """
 
 import ast
-import io
 import json
-import re
-import tokenize
+import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,9 +24,8 @@ SOURCE = REPOSITORY / "src" / "jarvis"
 # src/jarvis with why. Every other thread is a daemon, so none can keep Jarvis from exiting.
 JOINED_THREADS: dict[str, str] = {}
 
-# The `reportPrivateUsage` suppressions in tests/. It only falls: give a test a public name to go
-# through, remove the suppressions that frees and set this to the new count.
-PRIVATE_USAGE_CEILING = 259
+# Private accesses and imports in tests/. This ceiling only falls.
+PRIVATE_USAGE_CEILING = 267
 
 # Lines a module under src/jarvis may hold (#95): past it, split the module along a seam (the
 # split-module skill). The modules above it today each have their own ceiling, which only falls:
@@ -44,145 +41,99 @@ MODULE_LINES_ABOVE: dict[str, int] = {
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
 
-# Pyright's own pattern for an ignore comment, at the start of a comment or after another hash.
-# Without rule names it silences every rule on its line, private usage among them.
-_IGNORE = re.compile(r"#\s*pyright:\s*ignore(?:\s*\[(?P<rules>[^\]]*)\]|(?=\s|$))")
-# Any other pyright comment sets rules for the whole file.
-_FILE_SETTINGS = re.compile(r"#\s*pyright:(?!\s*ignore\b)(?P<settings>[^#]*)")
-# What turns private usage off there: the rule itself, or a looser checking mode.
-_SILENCING = re.compile(r"\b(?:reportPrivateUsage|basic|standard)\b")
-# Keys of pyrightconfig.json that can silence private usage in tests with no comment to count.
-_SILENCING_KEYS = frozenset(
-    {
-        "reportPrivateUsage",
-        "executionEnvironments",
-        "typeCheckingMode",
-        "enableTypeIgnoreComments",
-        "ignore",
-        "exclude",
-    }
-)
 
-
-def _comments(source: str) -> Iterator[tuple[int, str]]:
-    """Yield each comment with its line; a string that looks like one is not a comment."""
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.COMMENT:
-            yield token.start[0], token.string
-
-
-def scan_private_ignores(source: str) -> list[int]:
-    """Return the line of each `# pyright: ignore` that silences `reportPrivateUsage`."""
-    found: list[int] = []
-    for line, comment in _comments(source):
-        for match in _IGNORE.finditer(comment):
-            rules = match["rules"]
-            if rules is None or "reportPrivateUsage" in (rule.strip() for rule in rules.split(",")):
-                found.append(line)
-    return found
-
-
-def scan_private_switches(source: str) -> list[int]:
-    """Return the line of each comment that turns `reportPrivateUsage` off for the whole file."""
-    return [
-        line
-        for line, comment in _comments(source)
-        if any(_SILENCING.search(m["settings"]) for m in _FILE_SETTINGS.finditer(comment))
-    ]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "a._b  # pyright: ignore[reportPrivateUsage]",
-        "a._b  # pyright: ignore[reportPrivateUsage] - the seam under test",
-        "a._b = 1  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]",
-        "a._b = 1  # pyright: ignore[reportAttributeAccessIssue,reportPrivateUsage]",
-        "from a import _b  # ruff: ignore[a-rule] # pyright: ignore[reportPrivateUsage]",
-        "a._b  #pyright:ignore[reportPrivateUsage]",
-        "a._b  # pyright: ignore",
-        "a._b  # pyright: ignore - why",
-    ],
-)
-def test_a_suppression_of_private_usage_is_counted(source: str) -> None:
-    assert scan_private_ignores(source) == [1]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "a.b  # pyright: ignore[reportAttributeAccessIssue]",
-        "a.b  # the reportPrivateUsage rule",
-        'text = "a._b  # pyright: ignore[reportPrivateUsage]"',
-        '"""\n# pyright: ignore[reportPrivateUsage]\n"""',
-    ],
-)
-def test_another_comment_or_a_string_is_not_counted(source: str) -> None:
-    assert scan_private_ignores(source) == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "# pyright: reportPrivateUsage=false",
-        "# pyright: reportUnknownMemberType=false, reportPrivateUsage = none",
-        "# pyright: basic",
-        "# pyright: standard",
-    ],
-)
-def test_a_file_wide_switch_is_flagged(source: str) -> None:
-    assert scan_private_switches(source) == [1]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "# pyright: strict",
-        "# pyright: reportUnknownMemberType=false",
-        "a._b  # pyright: ignore[reportPrivateUsage] - the standard seam",
-        'text = "# pyright: basic"',
-    ],
-)
-def test_a_comment_that_keeps_private_usage_checked_passes(source: str) -> None:
-    assert scan_private_switches(source) == []
-
-
-def test_private_usage_suppressions_in_the_tests_only_fall() -> None:
-    count = sum(
-        len(scan_private_ignores(path.read_text(encoding="utf-8"))) for path in TESTS.rglob("*.py")
+def _is_private(name: str) -> bool:
+    return any(
+        part.startswith("_") and not (part.startswith("__") and part.endswith("__"))
+        for part in name.split(".")
     )
+
+
+def _private_imports(path: Path) -> int:
+    """Count private imports, including those used only in type annotations."""
+    count = 0
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            count += _is_private(node.module)
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            count += sum(_is_private(alias.name) for alias in node.names)
+    return count
+
+
+def _private_uses(path: Path) -> int:
+    """Count private uses even in ignored paths or under a Ruff suppression."""
+    files = [path] if path.is_file() else sorted(path.rglob("*.py"))
+    if not files:
+        return 0
+    checked = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--isolated",
+            "--select",
+            "SLF001",
+            "--ignore-noqa",
+            "--no-cache",
+            "--output-format",
+            "json",
+            "--",
+            *map(str, files),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=REPOSITORY,
+    )
+    assert checked.returncode in {0, 1}, checked.stderr
+    return len(json.loads(checked.stdout)) + sum(_private_imports(file) for file in files)
+
+
+def test_private_uses_count_even_with_an_ignore(tmp_path: Path) -> None:
+    source = tmp_path / "test_example.py"
+    source.write_text(
+        "from package import _helper  # noqa: PLC2701\n"
+        "widget._answer()  # noqa: SLF001\n"
+        'text = "widget._answer()"\n',
+        encoding="utf-8",
+    )
+
+    assert _private_uses(source) == 2
+
+
+def test_private_type_imports_count(tmp_path: Path) -> None:
+    source = tmp_path / "test_example.py"
+    source.write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from package import _Helper\n"
+        "def consume(item: _Helper) -> None: ...\n",
+        encoding="utf-8",
+    )
+
+    assert _private_uses(source) == 1
+
+
+def test_private_uses_count_in_ignored_directories(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "test_example.py").write_text("widget._answer()\n", encoding="utf-8")
+
+    assert _private_uses(tmp_path) == 1
+
+
+def test_private_uses_in_the_tests_only_fall() -> None:
+    count = _private_uses(TESTS)
 
     assert count <= PRIVATE_USAGE_CEILING, (
-        f"tests/ has {count} `reportPrivateUsage` suppressions, over the ceiling of "
-        f"{PRIVATE_USAGE_CEILING}. Test through a public name, or give the module one, instead of "
-        "reaching into a private one."
+        f"tests/ has {count} private uses, over the ceiling of {PRIVATE_USAGE_CEILING}. "
+        "Test through a public name, or give the module one."
     )
     assert count == PRIVATE_USAGE_CEILING, (
-        f"tests/ is down to {count} `reportPrivateUsage` suppressions: lower "
-        f"PRIVATE_USAGE_CEILING in tests/test_guards.py to {count}, so they cannot come back."
-    )
-
-
-def test_no_test_file_turns_private_usage_off_as_a_whole() -> None:
-    switched = [
-        f"{path.relative_to(REPOSITORY).as_posix()}:{line}"
-        for path in sorted(TESTS.rglob("*.py"))
-        for line in scan_private_switches(path.read_text(encoding="utf-8"))
-    ]
-
-    assert not switched, (
-        "suppress `reportPrivateUsage` on the line that needs it, where it is counted: "
-        + ", ".join(switched)
-    )
-
-
-def test_the_type_checker_config_keeps_private_usage_checked_in_the_tests() -> None:
-    config = json.loads((REPOSITORY / "pyrightconfig.json").read_text(encoding="utf-8"))
-
-    assert config["extends"] == ".lint/pyrightconfig.json"  # strict mode comes from it
-    assert "tests" in config["include"]
-    assert not _SILENCING_KEYS & config.keys(), (
-        "these keys can silence `reportPrivateUsage` in tests/ with no comment to count"
+        f"tests/ is down to {count} private uses. Lower PRIVATE_USAGE_CEILING to {count}."
     )
 
 

@@ -1,9 +1,11 @@
 """Speech to text through `voxtype transcribe`, Voxtype's status, and the lock screen's state."""
 
+import contextvars
 import json
 import logging
 import os
 import re
+import signal
 import stat
 import struct
 import subprocess
@@ -11,16 +13,17 @@ import tempfile
 import threading
 import time
 import wave
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
-from jarvis.audio.base import RATE, AudioError
+from jarvis.audio.base import RATE, AudioError, AudioProgramStoppedError
 from jarvis.audio.textlang import other_language
 from jarvis.jsonutil import obj, objs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from typing import IO
 
     import numpy as np
@@ -565,6 +568,103 @@ class VoxtypeWatch:
             self._complained = True
 
 
+class StopRun:
+    """Stops a transcription run from another thread: its `voxtype transcribe` ends at once.
+
+    A run inside `stoppable(stop)` registers its process here. `stop` kills that process's group
+    (Voxtype and the model worker it started), or the run as it starts when `stop` came first.
+    Only a run Jarvis started is ever stopped, by the process group it was started in.
+    """
+
+    def __init__(self) -> None:
+        """A stop not asked for yet."""
+        super().__init__()
+        self._lock = threading.Lock()
+        self._stopped = False
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    @property
+    def stopped(self) -> bool:
+        """Whether `stop` was called."""
+        return self._stopped
+
+    def stop(self) -> None:
+        """End the run, now or as soon as its process starts."""
+        with self._lock:
+            self._stopped = True
+            proc = self._proc
+        if proc is not None and proc.returncode is None:  # never a group already gone
+            _kill_group(proc)
+
+    def adopt(self, proc: subprocess.Popen[bytes]) -> bool:
+        """Keep `proc` as the run's process; False when the stop already came."""
+        with self._lock:
+            if self._stopped:
+                return False
+            self._proc = proc
+            return True
+
+    def release(self) -> None:
+        """Forget the run's process: it has ended."""
+        with self._lock:
+            self._proc = None
+
+
+_STOP: contextvars.ContextVar[StopRun | None] = contextvars.ContextVar(
+    "jarvis_stt_stop", default=None
+)
+
+
+@contextmanager
+def stoppable(stop: StopRun) -> Generator[None]:
+    """Let `stop` end the transcription runs made on this thread (`transcribe`) meanwhile."""
+    token = _STOP.set(stop)
+    try:
+        yield
+    finally:
+        _STOP.reset(token)
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the process group `proc` leads (it was started in a session of its own)."""
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def run_stoppable(
+    cmd: list[str], *, timeout: float, capture_output: bool = True, check: bool = False
+) -> subprocess.CompletedProcess[bytes]:
+    """`subprocess.run` for a transcription, in a process group of its own that can be stopped.
+
+    The program and everything it starts (Voxtype's model worker) are killed together on a
+    timeout or by the `StopRun` of the `stoppable` block around the call.
+
+    Raises:
+        AudioProgramStoppedError: the run was stopped.
+        subprocess.TimeoutExpired: it ran past `timeout`.
+    """
+    del capture_output, check  # always captured, never checked: `transcribe` reads both
+    stop = _STOP.get()
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+    ) as proc:
+        if stop is not None and not stop.adopt(proc):
+            _kill_group(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            proc.communicate()
+            raise
+        finally:
+            if stop is not None:
+                stop.release()
+    if stop is not None and stop.stopped:
+        msg = "the transcription was stopped: its speech went on"
+        raise AudioProgramStoppedError(msg)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 def transcribe(  # ruff: ignore[too-many-arguments] - Voxtype's options plus a test seam
     samples: NDArray[np.int16],
     engine: str = "",
@@ -573,12 +673,14 @@ def transcribe(  # ruff: ignore[too-many-arguments] - Voxtype's options plus a t
     timeout_s: float = 60.0,
     *,
     settings: Path | None = None,
-    run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess[bytes]] = run_stoppable,
 ) -> str:
     """Transcribe an utterance with `voxtype transcribe` on a private temporary WAV.
 
     `prompt` hints Whisper with words it should expect (the owner's artist names); `settings` is
-    Jarvis's own Voxtype config file. `run` replaces `subprocess.run` in tests.
+    Jarvis's own Voxtype config file. Inside a `stoppable` block the run can be ended from
+    another thread (`StopRun`), and raises `AudioProgramStoppedError` then. `run` replaces
+    `run_stoppable` in tests.
 
     Raises:
         AudioError: Voxtype is missing, could not be started with these options, failed or timed

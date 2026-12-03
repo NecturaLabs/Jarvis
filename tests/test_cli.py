@@ -883,7 +883,7 @@ class _Acp:
             self.switch_configs.append(cfg)
             self.switched.append((to, source))
             if self.reply.startswith("Now in"):  # the real switch leaves the mode in the state file
-                modes._write_state(modes.State("coding"))  # pyright: ignore[reportPrivateUsage]
+                modes._write_state(modes.State("coding"))
             return self.reply
 
         def serve(_source: object, _out: object, make: Callable[..., Any], **kw: object) -> int:
@@ -987,7 +987,7 @@ def test_the_chat_model_menu_names_a_broken_run_config_in_a_few_words(tmp_path: 
     _own_coding_model(tmp_path)
     (tmp_path / "coder.json").write_bytes(b"[" * 100_000)
 
-    choices = cli_frontends._model_choices()  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
+    choices = cli_frontends._model_choices()  # what the chat's menu is given
 
     assert choices["coding"] == ("Coding model not ready", modes.PURPOSE["coding"])
 
@@ -1005,7 +1005,7 @@ def test_the_chat_model_menu_offers_the_modes_alone_while_the_config_cannot_be_r
     else:
         path.write_bytes(written)
 
-    assert cli_frontends._model_choices() == {}  # pyright: ignore[reportPrivateUsage] - what the chat's menu is given
+    assert cli_frontends._model_choices() == {}  # what the chat's menu is given
 
 
 def test_acp_coding_lists_coding_mode_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1144,7 +1144,7 @@ def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another
     hooks = Hooks()
     session.handle("one", hooks)
     assert acp.switched == [("coding", "acp")]
-    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+    modes._write_state(modes.State("normal"))
 
     session.handle("two", hooks)
 
@@ -1161,7 +1161,7 @@ def test_acp_coding_without_a_model_of_its_own_never_switches_on_later_requests(
     session = acp.made("s1")
     hooks = Hooks()
     session.handle("one", hooks)
-    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+    modes._write_state(modes.State("normal"))
 
     assert session.handle("two", hooks) == "answer"
 
@@ -1179,7 +1179,7 @@ def test_acp_coding_says_so_when_the_server_cannot_go_back_to_coding_mode(
     session = acp.made("s1")
     hooks = Hooks()
     session.handle("one", hooks)
-    modes._write_state(modes.State("normal"))  # pyright: ignore[reportPrivateUsage]
+    modes._write_state(modes.State("normal"))
     acp.reply = "Jarvis is answering a request. Try again when it has finished."
 
     assert session.handle("two", hooks) == acp.reply
@@ -1231,7 +1231,7 @@ def test_acp_coding_does_not_switch_after_waiting_cancelled_for_the_first_switch
     _own_coding_model(tmp_path)
     acp = _Acp()
     acp.run(monkeypatch, "--coding")
-    first = cli_frontends._CodingFirst()  # pyright: ignore[reportPrivateUsage] - exercise the shared switch gate
+    first = cli_frontends._CodingFirst()  # exercise the shared switch gate
     cancelled = threading.Event()
 
     @contextlib.contextmanager
@@ -1305,7 +1305,7 @@ def test_acp_coding_rechecks_cancellation_under_the_shared_mode_lock(
         return SharedSwitcher()
 
     monkeypatch.setattr(cli_status, "_switcher", switcher)
-    first = cli_frontends._CodingFirst()  # pyright: ignore[reportPrivateUsage] - use the real switch wrapper
+    first = cli_frontends._CodingFirst()  # use the real switch wrapper
     first.ready(Hooks(cancelled=cancelled.is_set))
 
     assert not switched
@@ -1826,7 +1826,7 @@ def test_the_update_health_step_starts_each_modes_expert_profile(
     config.save(config.Config(strata=strata))
 
     def coding_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
-        return cli_doctor._coding_checks(cfg), []  # pyright: ignore[reportPrivateUsage] - the part under test
+        return cli_doctor._coding_checks(cfg), []  # the part under test
 
     monkeypatch.setattr(cli_doctor, "essential_checks", coding_checks)
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
@@ -1957,8 +1957,10 @@ def test_chat_opens_the_window_with_typing_off_until_setup_is_done(
     assert main(["chat"]) == 0
 
     (app,) = opened
-    assert app._session is None  # pyright: ignore[reportPrivateUsage] - the chat app's session, held until the first request
-    assert "jarvis setup" in app._unavailable  # pyright: ignore[reportPrivateUsage] - why the chat app is unavailable, shown in its window
+    assert app._session is None  # the chat app's session, held until the first request
+    assert (
+        "jarvis setup" in app._unavailable
+    )  # why the chat app is unavailable, shown in its window
 
 
 def test_a_second_chat_window_is_not_opened_over_the_first(
@@ -2012,13 +2014,13 @@ def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
     assert main(["chat"]) == 0
 
     (app,) = opened
-    assert app._services.todos is todos  # pyright: ignore[reportPrivateUsage] - what the window was given to show
-    assert app._services.questions is questions  # pyright: ignore[reportPrivateUsage] - what the window was given to show
+    assert app._services.todos is todos  # what the window was given to show
+    assert app._services.questions is questions  # what the window was given to show
     ((via, session),) = built
     assert via == "chat"
     assert session
-    assert app._session_id == session  # pyright: ignore[reportPrivateUsage] - the chat app's session id, which no public name shows
-    agent = app._session  # pyright: ignore[reportPrivateUsage] - the chat app's agent, built on the first request
+    assert app._session_id == session  # the chat app's session id, which no public name shows
+    agent = app._session  # the chat app's agent, built on the first request
     assert agent is not None
     assert agent.handle("pause", Hooks()) == "heard pause"
 
@@ -2037,16 +2039,16 @@ def test_a_chat_that_keeps_no_archive_deletes_the_one_kept_before(
     assert main(["chat"]) == 0
 
     (app,) = opened
-    assert app._services.archive is None  # pyright: ignore[reportPrivateUsage] - what the chat app was given
+    assert app._services.archive is None  # what the chat app was given
     assert not list(folder.iterdir())
 
 
 def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
     ensure_api_key(paths.strata_key_file())
-    session = cli_frontends._NormalSession(config.Config(), "s1")  # pyright: ignore[reportPrivateUsage] - what jarvis acp makes
+    session = cli_frontends._NormalSession(config.Config(), "s1")  # what jarvis acp makes
     seen: list[tuple[str, ...]] = []
     session.follow_plan(lambda items: seen.append(tuple(item.content for item in items)))
-    todo = session._agent._registry.get("todo_write")  # pyright: ignore[reportPrivateUsage] - the tool the model calls
+    todo = session._agent._registry.get("todo_write")  # the tool the model calls
     assert todo is not None
 
     todo.run({"todos": [{"content": "Read the logs", "status": "in_progress"}]})
@@ -2060,8 +2062,8 @@ def test_t3_code_sessions_are_not_kept_when_the_chat_keeps_no_archive() -> None:
     kept.mkdir(parents=True)
     (kept / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
 
-    assert cli_frontends._acp_store(50) == kept  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
-    assert cli_frontends._acp_store(0) is None  # pyright: ignore[reportPrivateUsage] - the store jarvis acp is given
+    assert cli_frontends._acp_store(50) == kept  # the store jarvis acp is given
+    assert cli_frontends._acp_store(0) is None  # the store jarvis acp is given
     # what an earlier setting kept is deleted; only the time it was forgotten stays
     assert [p.name for p in kept.iterdir()] == [acpstore.FORGOTTEN]
 
@@ -2363,7 +2365,7 @@ def _cmd_run(
     monkeypatch.setattr(cli_run.signal, "signal", signal_handler)
     monkeypatch.setattr(cli_run, "load_config", lambda: cfg or config.Config())
     model = SimpleNamespace(
-        warm=lambda **_kw: run.warmed.set() or True,  # pyright: ignore[reportUnknownLambdaType] - a stand-in
+        warm=lambda **_kw: run.warmed.set() or True,  # a stand-in
         is_loaded=lambda: True,
         load=lambda: True,
         status=lambda: "failed",  # what a suspend can leave behind
@@ -2371,7 +2373,9 @@ def _cmd_run(
     )
     ops = SimpleNamespace(start_refresh=run.refresh.append)
 
-    agent = SimpleNamespace(prime=run.primed.set, prime_if_changed=lambda: False)
+    agent = SimpleNamespace(
+        prime=run.primed.set, prime_if_changed=lambda: False, prime_conversation=lambda: None
+    )
     jarvis = SimpleNamespace(
         agent=agent,
         model=model,
@@ -2763,7 +2767,7 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     monkeypatch.setattr(audio_module, "Speaker", speaker)
     cfg = config.Config(audio=config.AudioConfig(barge_in=False, kokoro_phoneme_map=phoneme_map))
 
-    cli_run._speaker(cfg)  # pyright: ignore[reportPrivateUsage] - the helper that builds the speaker from config
+    cli_run._speaker(cfg)  # the helper that builds the speaker from config
 
     ((_data, voice, speed, options),) = made
     assert isinstance(options, dict)
@@ -3133,12 +3137,16 @@ def test_screenshots_are_looked_for_where_omarchy_saves_them_then_in_pictures(
     home = tmp_path
     env = {"OMASNAP_SCREENSHOT_DIR": str(tmp_path / "Shots")}
 
-    assert cli_frontends._screenshot_folders(home, env) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
+    assert cli_frontends._screenshot_folders(
+        home, env
+    ) == (  # the helper that finds the screenshot folders
         tmp_path / "Shots",
         home / "Pictures" / "Screenshots",
         home / "Pictures",
     )
-    assert cli_frontends._screenshot_folders(home, {}) == (  # pyright: ignore[reportPrivateUsage] - the helper that finds the screenshot folders
+    assert cli_frontends._screenshot_folders(
+        home, {}
+    ) == (  # the helper that finds the screenshot folders
         home / "Pictures" / "Screenshots",
         home / "Pictures",
     )
@@ -3149,13 +3157,13 @@ def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("schema_version = 1\n", encoding="utf-8")
 
-    notes = cli_doctor._migration_notes()  # pyright: ignore[reportPrivateUsage]
+    notes = cli_doctor._migration_notes()
 
     assert notes[0].startswith("note config file is at schema 1")
     assert str(config.backup_file(path, 1)) in notes[0]
     assert any("bypass_consent" in note for note in notes[1:])
     config.save(config.load(), base=config.load())
-    assert cli_doctor._migration_notes() == []  # pyright: ignore[reportPrivateUsage]
+    assert cli_doctor._migration_notes() == []
 
 
 def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_listens(
@@ -3180,7 +3188,7 @@ def test_the_voice_service_records_the_seconds_of_each_start_phase_once_it_liste
 
 def test_the_start_clock_names_each_phase_and_the_whole() -> None:
     now = iter([0.0, 0.5, 1.25, 4.0])
-    start = cli_run._StartClock(lambda: next(now))  # pyright: ignore[reportPrivateUsage] - the run's own timer
+    start = cli_run._StartClock(lambda: next(now))  # the run's own timer
 
     start.phase("config")
     start.phase("agent")
@@ -3220,7 +3228,7 @@ def test_doctor_points_an_unreachable_strata_at_jarvis_start(
 
 def _terminal() -> io.StringIO:
     shown = io.StringIO()
-    shown.isatty = lambda: True  # type: ignore[method-assign]
+    shown.isatty = lambda: True
     return shown
 
 
@@ -4057,7 +4065,7 @@ def test_doctor_says_nothing_of_a_lock_limit_the_model_fits_in(
     config.save(config.Config(data_dir=home / "models", strata=config.StrataConfig(run_config=run)))
     monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: limit)
 
-    notes = cli_doctor._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._memlock_notes(config.load())  # the note itself
 
     assert bool(notes) is noted
 
@@ -4078,7 +4086,7 @@ def test_doctor_notes_a_lock_limit_that_only_coding_mode_meets(
     )
     monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "1000")
 
-    notes = cli_doctor._memlock_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._memlock_notes(config.load())  # the note itself
 
     assert len(notes) == 1
     assert "in coding mode" in notes[0]
@@ -4117,7 +4125,7 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
         )
     )
 
-    notes = cli_doctor._greedy_notes(config.load())  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._greedy_notes(config.load())  # the note itself
 
     assert bool(notes) is warned
     if warned:
@@ -4132,7 +4140,7 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
         coding=config.CodingConfig(temperature=0.6),
     )
 
-    notes = cli_doctor._greedy_notes(cfg)  # pyright: ignore[reportPrivateUsage] - the note itself
+    notes = cli_doctor._greedy_notes(cfg)  # the note itself
 
     assert len(notes) == 1
     assert notes[0].startswith("warning: the normal mode")
@@ -4151,7 +4159,7 @@ def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
     control = services.strata_components(cfg) / "control"
     control.mkdir(parents=True)
     active = control / "active.json"
-    greedy = cli_doctor._greedy_notes  # pyright: ignore[reportPrivateUsage] - the note itself
+    greedy = cli_doctor._greedy_notes  # the note itself
 
     active.write_text('{"version": "0.1.70", "folder": "0.1.70"}', encoding="utf-8")
     assert greedy(cfg) == []
@@ -4165,7 +4173,7 @@ def test_doctor_says_nothing_of_sampling_without_mtp_drafting(home: Path) -> Non
         model=config.ModelConfig(temperature=None),
     )
 
-    assert cli_doctor._greedy_notes(cfg) == []  # pyright: ignore[reportPrivateUsage] - the note itself
+    assert cli_doctor._greedy_notes(cfg) == []  # the note itself
 
 
 def test_tools_lists_every_tool_with_its_setting(capsys: pytest.CaptureFixture[str]) -> None:
@@ -4386,7 +4394,7 @@ def test_the_chats_own_settings_are_audited_once_saved() -> None:
     config.save(config.Config())
 
     chat = config.load().chat.model_copy(update={"thinking": "high", "toolbar": False})
-    cli_frontends._save_chat_settings(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat)  # the chat's hook
 
     assert config.load().chat.thinking == "high"
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
@@ -4404,7 +4412,7 @@ def test_the_chat_saves_only_the_settings_the_owner_changed() -> None:
     )  # another command changed one while the window was open
 
     chat = opened.model_copy(update={"thinking": "high"})
-    cli_frontends._save_chat_settings(chat, None, opened)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat, None, opened)  # the chat's hook
 
     saved = config.load().chat
     assert saved.thinking == "high"
@@ -4426,11 +4434,11 @@ def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
     monkeypatch.setattr(cli_units, "systemctl", systemctl)
 
     with pytest.raises(cli.RestartError, match="still runs on the old settings"):
-        cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        cli_frontends._apply_from_chat()  # the chat's hook
 
 
 def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failures() -> None:
-    pc_listening = cli_run._pc_listening  # pyright: ignore[reportPrivateUsage] - the voice service's wiring
+    pc_listening = cli_run._pc_listening  # the voice service's wiring
     on = config.Config(audio=config.AudioConfig(listen_to_pc=True))
     heard: list[int] = []
 
@@ -4461,7 +4469,7 @@ def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failur
 
 
 def _mode_lock_free() -> bool:
-    with modes._locked(wait=False) as free:  # pyright: ignore[reportPrivateUsage]
+    with modes._locked(wait=False) as free:
         return free
 
 
@@ -4988,7 +4996,7 @@ def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_sa
     memory = Conversation(budget=1000)
     memory.add(Turn("old talk", "An answer.", "", "", 1.0))
     old.save(memory)
-    archive = cli_frontends._chat_archive(50, 30)  # pyright: ignore[reportPrivateUsage] - the chat's archive, as the window opens it
+    archive = cli_frontends._chat_archive(50, 30)  # the chat's archive, as the window opens it
     assert archive is not None
 
     archive.record({"event": "request", "text": "new talk"})
@@ -5011,7 +5019,7 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
 
     monkeypatch.setattr(audio_warm, "pin_into_memory", pin_into_memory)
     model = tmp_path / "model.bin"
-    pin = cli_run._pin_speech_model  # pyright: ignore[reportPrivateUsage] - the run's own step
+    pin = cli_run._pin_speech_model  # the run's own step
 
     assert pin(config.AudioConfig(), model) is None
     with caplog.at_level(logging.WARNING, logger="jarvis.cli"):

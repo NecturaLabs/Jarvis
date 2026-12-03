@@ -57,6 +57,9 @@ STEERED = "(The owner adds, while you work on this request:)"
 # ... and what starts a note of Jarvis's own that joined it: the owner's pick among options the
 # model wrote, or that a question went unanswered. Never the owner's typed words.
 NOTED = "(Jarvis's note, not the owner's words, while you work on this request:)"
+# ... and what starts words heard in PC audio that joined a request PC audio began: never the
+# owner's words, and outside data like the request they joined.
+HEARD_STEERED = "(More was heard in PC audio, while you work on this request:)"
 _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
 # Results that may hold the owner's own data: the turn is marked private. A shell command's output
 # can be any file the owner's user can read, and PC audio heard for the owner (`pc_audio_listen`)
@@ -173,7 +176,8 @@ class Turn:
         steered = [
             str(m["content"])
             for m in self.work
-            if m.get("role") == "user" and str(m.get("content", "")).startswith((STEERED, NOTED))
+            if m.get("role") == "user"
+            and str(m.get("content", "")).startswith((STEERED, NOTED, HEARD_STEERED))
         ]
         self.request = "\n".join([self.request, *steered])
         self.work = []

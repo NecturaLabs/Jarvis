@@ -49,10 +49,12 @@ def _epoch(value: object) -> float | None:
 def _commits(raw: object) -> list[str] | None:
     if not isinstance(raw, list):
         return None
-    found = cast("list[object]", raw)
-    if not all(isinstance(c, str) and is_commit(c) for c in found):
-        return None
-    return cast("list[str]", found)
+    found: list[str] = []
+    for commit in raw:
+        if not isinstance(commit, str) or not is_commit(commit):
+            return None
+        found.append(commit)
+    return found
 
 
 def _seen(raw: object) -> list[tuple[str, float]] | None:

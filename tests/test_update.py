@@ -61,7 +61,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: Path) -> tupl
 @pytest.fixture
 def called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
-    original = update._run  # pyright: ignore[reportPrivateUsage] - keep real Git within the fixture
+    original = update._run  # keep real Git within the fixture
 
     def fake(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -220,7 +220,7 @@ def test_failure_restores_checkout_and_locked_environment(
 ) -> None:
     remote, local, previous = checkout
     _commit(remote, "new upstream")
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the fixture stub
+    original = update._run  # extends the fixture stub
     attempted = False
 
     def fail_once(
@@ -332,7 +332,7 @@ def test_apply_preserves_running_strata_unless_its_profile_needs_reloading(
     def active(_folder: Path, _unit: str) -> str:
         return "active"
 
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+    original = update._run  # extends the service stub
 
     def start_time(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -357,7 +357,7 @@ def test_rollback_refuses_to_move_a_branch_checked_out_mid_update(
 ) -> None:
     remote, local, _previous = checkout
     target = _commit(remote, "release")
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+    original = update._run  # extends the service stub
 
     def change_branch(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -418,7 +418,7 @@ def test_apply_does_not_restart_a_stale_strata_into_too_little_memory(
     def active(_folder: Path, _unit: str) -> str:
         return "active"
 
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+    original = update._run  # extends the service stub
 
     def stale(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -658,7 +658,7 @@ def test_a_game_that_starts_while_the_services_stop_holds_the_strata_update_off(
 
 def _answering(monkeypatch: pytest.MonkeyPatch, *, fail: tuple[str, ...]) -> None:
     """Every unit counts as running; a command containing all of `fail` exits 1."""
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+    original = update._run  # extends the service stub
 
     def run(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -740,7 +740,7 @@ def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
     (remote / "extra").write_text("release", encoding="utf-8")
     _git(remote, "add", "extra")
     _commit(remote, "release adds a file")
-    original = update._run  # pyright: ignore[reportPrivateUsage] - extends the service stub
+    original = update._run  # extends the service stub
 
     def edit_before_merge(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
@@ -770,8 +770,8 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
     config.save(config.Config())
     real = config.load
 
-    def load_then_another_save(*args: object, **kwargs: object) -> config.Config:
-        snapshot = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+    def load_then_another_save(path: Path | None = None) -> config.Config:
+        snapshot = real(path)
         monkeypatch.setattr(config, "load", real)
         other = real()
         bounds = other.boundaries.model_copy(update={"max_actions": 20})
@@ -780,7 +780,7 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
 
     monkeypatch.setattr(config, "load", load_then_another_save)
 
-    update._timer(config.Config(), on=False)  # pyright: ignore[reportPrivateUsage] - the save itself
+    update._timer(config.Config(), on=False)  # the save itself
 
     saved = config.load()
     assert saved.boundaries.max_actions == 20

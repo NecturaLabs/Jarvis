@@ -1,4 +1,3 @@
-# Minimal stub for the parts of praat-parselmouth Jarvis uses (the package ships no type hints).
-from typing import Any
+# The dynamic result of a Praat command depends on its command string.
 
-def call(*args: Any) -> Any: ...
+def call(command_or_selection: object, /, *args: str | float) -> object: ...

@@ -8,6 +8,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The chat shows a reply from the model's first words, typed out smoothly as it is written (`chat.reply_text =
+  "animated"`, the default) or each piece whole as it arrives (`"instant"`); `/config` sets it under Chat. It
+  keeps up with the model, a moment behind at most, shows the rest at once when the reply is whole, and draws
+  frames only while words are left to show. Before, a reply showed a sentence (or a first clause) at a time: the
+  agent passed the window only sentences that had passed the checks for speech, and held a reply's start until
+  its first clause ended in case it opened with "Sure!". The window now gets the words as they stream
+  (`Hooks.preview`), still without a call written as text, and the final reply takes their place as before.
+- The wake word has the model read the conversation ahead (#91): at the microphone's wake word, after the
+  prewarm, the model reads the prompt, the tools and the remembered conversation as the request will send
+  them (`conversation_primed` in the audit log), while the request is said. Before, every spoken request
+  read the whole remembered conversation again before its first word, 600 to 7,200 tokens (0.6 to 6 s),
+  since the conversation is remembered in a form the model's checkpoint cannot continue. The request's
+  first model call waits for a read still under way; a plain command does not. `voice_timing` gains
+  `audio_s`, `stt_runs`, `model_cached`, `primed` and `first_read_tokens`, and `tools/audit_stats.py
+  --latency` prints the numeric ones.
+
 - Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
   `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
   each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its
@@ -236,9 +252,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   were only prose into checks on every Bash call: no process stopped by name, no sweeping git commands, no
   `--no-verify`, no `jarvis` command that acts on the owner's services, and the silent audio environment added to
   the audio commands it allows.
-- `docs/playbook/owner-runs.md`: the owner's ten-minute checks in order (voice latency, wake feedback,
-  interruption, confirmation, then the hardware checks the roadmap lists as open), and a rule in CONTRIBUTING.md
-  that a new feature area starts after the previous area's run is recorded or waived.
 - The practices audit (`docs/playbook/practices-audit.md`) is now run at each release, has a result column so
   its last cell is always the date, and names the sources for voice experience, agent evaluation, coding-agent
   setup, retention and releases; the areas the 2026-12-01 audit covered carry that date.
@@ -986,6 +999,44 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The spoken reply starts sooner ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md), amended).
+  A dash that sets off a clause (an em dash, or an en dash with spaces round it, before a word) now ends a
+  long first sentence's first clause as a comma does, so a shorter first piece is made and heard first; a
+  dash beside a figure stays a range. The line for a request taken ("Sure, on it.") is not said once the
+  model has begun writing the answer, and an answer that arrives while a line or cue plays is made
+  meanwhile and follows it at once, where it used to wait for the line before it was made. The player starts
+  while the first sentence is made rather than after. `tools/voice_first_audio.py` times the voice from the
+  model's first token to the first sample played, with a paced stand-in model and player and the real voice:
+  with spoken acknowledgements and the first token 0.35 s into the work, the median fell from 1.40 to 0.83 s
+  for a short reply, 2.14 to 1.17 s for a long one and 0.97 to 0.87 s after a tool (the ADR has the table).
+- Reply audio and follow-up cues wait for any cue or spoken acknowledgement already playing.
+  The wake word can still interrupt during the cue in speech barge-in mode. Steering clears old
+  speech before Jarvis queues the corrected reply. Streamed subtraction stays together even if an
+  operand has Markdown formatting. The first-audio benchmark turns off working lines and thinking
+  sounds, skips replies that produce no audio, reports unavailable spoken acknowledgements and
+  uses nearest-rank percentiles.
+- Use ty 1.0.0 for Python type checking in local lint and CI. The test guard counts private
+  member accesses with Ruff and checks private imports, including imports used only in annotations.
+
+- Words said over Jarvis steer the request instead of replacing it (owner, 2026-12-03; ADR 0008 amended): the
+  wake word while Jarvis works or speaks pauses the reply and the work, and what is said after it joins the
+  request in flight, with whose words they are, before the model's next step. The model decides whether the rest
+  of the reply changes, more tools are needed, or it stops; what was heard stays said, and only what was heard is
+  shown to it. Words said while the reply plays continue the same request. The owner steers any request; PC audio
+  steers only a request PC audio began, and never pauses or steers the owner's (`steer_refused` in the audit
+  log). The owner's words over a request PC audio began make it the owner's (`taken_over`): their own words act,
+  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come with a mark their request
+  lacks (PC audio just played, or other audio no check could hear), or that the request ended before taking, are
+  answered as a request of their own, as before. The audit log keeps each steer as `steered` with its origin.
+
+- The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
+- The chat window reads more like Claude Code's: a long tool result shows its first two rows and "… +N lines
+  (ctrl+o to expand)" until every detail is shown; a failed call's result sits under its step's elbow, in yellow,
+  and the step's dot turns red; passing notices (Ctrl+O's new verbosity, "Press ctrl+c again to leave", a setting
+  that could not be saved) show in the footer's place for a few seconds instead of a box over the input; the
+  command menu says how many commands are out of sight ("↓ 9 more"); the todo list lines up with the
+  transcript's marks and words; with typed requests off, the welcome card says so instead of "Ask anything"; and a
+  request that failed says so once, without "The request ended without a reply." after it.
 - Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
   [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh
   --ungated` and `tools/wake_ungated.py` are removed; a `WORK` an old `--ungated` run marked is still refused.
@@ -1611,6 +1662,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that. A paste is your own words at any length.
 
 ### Fixed
+
+- The chat window drew its words black on black with `NO_COLOR` set: Textual chose its no-colour filter before
+  the window took the terminal's colours. Every word now keeps the terminal's own colour, and bold, reverse and
+  strike-through still mark what they marked.
+- At the `replies` verbosity, the chat showed the result of a step whose own line was hidden, under the request
+  with nothing above it; it now shows with its step, at `steps` and `everything`.
+- A request with a pause in it no longer pays for two transcriptions one after the other (#91): the early
+  transcription made at a pause the owner spoke on after is stopped as the speech goes on (its `voxtype
+  transcribe` process group, Voxtype's model worker with it), where it was waited out before the next pause's
+  run, or the request's own, could start. A transcription that runs past its time is now ended with its
+  worker too.
 
 - Pause and resume clicks in the Omarchy bar have no effect when Jarvis is stopped or unavailable, or when
   the status check fails (#14). The tooltip marks both actions as disabled. For an existing setup, replace both

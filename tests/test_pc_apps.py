@@ -396,7 +396,7 @@ def test_a_fullscreen_window_matching_the_program_is_never_taken_for_it_or_moved
         fake.open.append(full)  # a fullscreen window of the same class shows during the wait
         return True
 
-    fake.run = appears_fullscreen  # type: ignore[method-assign]
+    fake.run = appears_fullscreen
     with request_scope(foreign=False):
         result = op.run(validate_args(op, {"app": "spotify", "where": "4"}))
 
@@ -421,13 +421,13 @@ def test_a_fullscreen_client_with_odd_fields_is_still_seen(monkeypatch: pytest.M
 def test_a_stray_is_never_moved_onto_a_workspace_that_turned_fullscreen() -> None:
     fake = FakeHyprland(opens_on="5", shown={"1"})
     ops = _ops(fake)
-    mine = ops._mine(ops._resolve("spotify")[1])  # pyright: ignore[reportPrivateUsage] - the matcher under test
+    mine = ops._mine(ops._resolve("spotify")[1])  # the matcher under test
     fake.open = [
         Placed("0xs", "5", "Spotify", "Spotify"),
         Placed("0xg", "4", "a_game", "A game", fullscreen=True),  # came fullscreen meanwhile
     ]
 
-    strays = ops._gather(mine, "4")  # pyright: ignore[reportPrivateUsage] - the mover under test
+    strays = ops._gather(mine, "4")  # the mover under test
 
     assert strays == [Placed("0xs", "5", "Spotify", "Spotify")]
     assert fake.ran == []
@@ -444,7 +444,7 @@ def test_an_unreadable_read_back_is_not_claimed_as_opened() -> None:
             raise OperationError("Hyprland did not give its window list")
         return original()
 
-    fake.windows = flaky  # type: ignore[method-assign]
+    fake.windows = flaky
     result = _opened(ops, "4")
 
     assert not result.ok
@@ -724,7 +724,7 @@ def test_a_search_result_is_bound_to_its_address_before_the_owner_is_asked() -> 
     assert fake.ran == []  # nothing opens before the yes
 
 
-def test_an_address_that_may_not_be_opened_is_refused_before_the_question() -> None:
+def test_an_address_that_may_not_be_opened_is_refused_before_it_runs() -> None:
     fake = FakeHyprland(opens_on=None)
 
     def refused(_args: dict[str, object]) -> str:

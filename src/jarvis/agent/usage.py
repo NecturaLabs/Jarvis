@@ -67,6 +67,7 @@ class AgentUsage(AgentMemory):
             {"type": "text", "text": f"{WATCH_NOTE}\nCondition: {condition}"},
         ]
         forced = self._reply_allowed()
+        self._primed = ""  # the server's cache now holds this check's prompt
         with self._modes.answering():  # no mode switch restarts the model under this call
             message = self._model.chat(
                 [

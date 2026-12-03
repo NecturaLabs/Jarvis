@@ -1034,6 +1034,39 @@ def test_a_wake_word_has_a_loaded_model_read_instructions_that_changed(
     assert len(read) == reads
 
 
+@pytest.mark.parametrize(("state", "reads"), [("loaded", 1), ("unloaded", 0)])
+def test_a_wake_word_has_a_loaded_model_read_the_conversation_ahead(state: str, reads: int) -> None:
+    # #91: read while the request is being said, so the request reads only its own words.
+    read: list[None] = []
+
+    def prime() -> bool:
+        read.append(None)
+        return True
+
+    controls = control.Controls(Loop(), Mic(), Model(state), prime_conversation=prime)
+
+    assert controls.prime_conversation() is (True if reads else None)
+    assert len(read) == reads
+
+
+def test_a_paused_or_remote_model_reads_no_conversation_ahead() -> None:
+    read: list[None] = []
+
+    def prime() -> bool:
+        read.append(None)
+        return True
+
+    paused = control.Controls(Loop(), Mic(), Model("loaded"), prime_conversation=prime)
+    paused("pause")
+    remote = control.Controls(
+        Loop(), Mic(), Model("loaded"), prime_conversation=prime, remote_status=dict
+    )
+
+    assert paused.prime_conversation() is None
+    assert remote.prime_conversation() is None
+    assert read == []
+
+
 def test_a_wake_word_heard_as_a_pause_came_loads_nothing() -> None:
     model, later = Model("unloaded"), Later()
     controls = control.Controls(Loop(), Mic(), model, background=later)

@@ -8,15 +8,12 @@ import contextlib
 import threading
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
+import pytest
 from waiting import wait_until
 
 from jarvis.cli import run as cli_run
 from jarvis.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
-
-if TYPE_CHECKING:
-    import pytest
 
 
 @dataclass
@@ -76,44 +73,25 @@ STOPPED = UnitState("inactive", "success", condition=True)
 RUNNING = UnitState("active", "success", condition=True)
 
 
-def test_a_server_stopped_by_its_start_limit_is_started_again() -> None:
-    units, clock, told = _Units([LIMIT]), _Clock(), _Told()
+@pytest.mark.parametrize(
+    ("state", "starts"),
+    [(LIMIT, 1), (FAILED, 1), (SKIPPED, 1), (STOPPED, 0), (RUNNING, 0)],
+    ids=[
+        "stopped-by-its-start-limit-is-started-again",
+        "killed-for-memory-is-started-again",
+        "start-skipped-for-short-memory-is-tried-again",
+        "stopped-by-the-owner-stays-stopped",
+        "running-is-left-alone",
+    ],
+)
+def test_a_server_is_started_again_only_after_a_failure_or_a_skipped_start(
+    state: UnitState, starts: int
+) -> None:
+    units, clock, told = _Units([state]), _Clock(), _Told()
 
     _keeper(units, clock, told).check()
 
-    assert units.starts == 1
-
-
-def test_a_server_killed_for_memory_is_started_again() -> None:
-    units, clock, told = _Units([FAILED]), _Clock(), _Told()
-
-    _keeper(units, clock, told).check()
-
-    assert units.starts == 1
-
-
-def test_a_start_skipped_for_short_memory_is_tried_again_later() -> None:
-    units, clock, told = _Units([SKIPPED]), _Clock(), _Told()
-
-    _keeper(units, clock, told).check()
-
-    assert units.starts == 1
-
-
-def test_a_server_the_owner_stopped_stays_stopped() -> None:
-    units, clock, told = _Units([STOPPED]), _Clock(), _Told()
-
-    _keeper(units, clock, told).check()
-
-    assert units.starts == 0
-
-
-def test_a_running_server_is_left_alone() -> None:
-    units, clock, told = _Units([RUNNING]), _Clock(), _Told()
-
-    _keeper(units, clock, told).check()
-
-    assert units.starts == 0
+    assert units.starts == starts
 
 
 def test_nothing_is_started_during_a_switch_of_modes() -> None:
@@ -243,7 +221,7 @@ def test_a_short_memory_skip_never_gives_up() -> None:
 
 def test_an_unknown_state_starts_nothing() -> None:
     units, clock, told = _Units([]), _Clock(), _Told()
-    units.state = lambda: None  # type: ignore[method-assign]
+    units.state = lambda: None
 
     _keeper(units, clock, told).check()
 
@@ -280,8 +258,8 @@ def test_the_model_server_is_not_started_again_while_jarvis_is_paused(
             return paused.is_set()
 
     thread = threading.Thread(
-        target=cli_run._back_when_idle,  # pyright: ignore[reportPrivateUsage]
-        args=(switcher, Loop(), stop, lambda: None, cli_run._Notices()),  # pyright: ignore[reportPrivateUsage]
+        target=cli_run._back_when_idle,
+        args=(switcher, Loop(), stop, lambda: None, cli_run._Notices()),
         kwargs={"local": True},
         daemon=True,
     )

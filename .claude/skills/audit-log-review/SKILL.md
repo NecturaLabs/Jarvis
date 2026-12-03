@@ -32,13 +32,20 @@ holds transcripts too: the same rule applies.
 - **Cold prompt reads:** a first `model_call` whose `reused_tokens` is 0 or far below `prompt_tokens` read the
   prompt again; list what came just before it (`set_persona`, `set_voice`, `remember`, `service_started`,
   `memory_*`, `reply_cut`), since a change at the head of the prompt costs the next request the whole read.
+  A `reused_tokens` equal to the pinned prompt and tools on every request, with the rest growing with the
+  conversation, is the conversation read again each time (#91); a `conversation_primed` event (`seconds`,
+  `messages`) just before the request is the wake word's read-ahead that prevents it, and the request's
+  `voice_timing` holds `primed` and `first_read_tokens`.
 - **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
   `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
 - **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).
 - **Refusals and safety:** `tool_denied` and `tool_rejected` with their `reason` (a switched-off tool, PC audio
   without the grant, a serious call heard in PC audio, just after it or from a scheduled job), and the `serious`
   mark on `tool_call`. Nothing asks before an action (ADR 0041), so there are no `confirmation` events after
-  2026-12-02; older ones in the log are from before.
+  2026-12-02; older ones in the log are from before. Words said over a running request are `steered` (with
+  their `origin`) or `steer_refused` (PC audio over the owner's request, `reason` `owner_request`, or refused by
+  the agent), `taken_over` marks a request PC audio began that the owner's words made theirs, and
+  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03).
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
   `conversation_merged`, `request_too_long`.
 

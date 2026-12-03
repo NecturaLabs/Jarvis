@@ -3,7 +3,7 @@
 import contextlib
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from jarvis.model import Delta, Thinking
 
 HOOKS = Hooks()
-_coding_checks = cli_doctor._coding_checks  # pyright: ignore[reportPrivateUsage] - the doctor's checks for coding mode
+_coding_checks = cli_doctor._coding_checks  # the doctor's checks for coding mode
 
 
 def _call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -742,7 +742,7 @@ def test_a_switch_stopped_by_only_if_is_not_reported_as_already_there(
     # The state is out of step (a killed switch's note) with its mode the one asked for: the
     # request was cancelled before the switch, which is not "Already in normal mode".
     cfg = config.load()
-    modes._write_state(modes.State("normal", pending="coding"))  # pyright: ignore[reportPrivateUsage]
+    modes._write_state(modes.State("normal", pending="coding"))
     said: list[str] = []
 
     line = cli.switch_model(cfg, "normal", said.append, "chat", only_if=lambda: False)
@@ -757,7 +757,7 @@ def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Con
     assert main(["model", "coding"]) == 0
     services.strata_profile_file().unlink()
 
-    cli_lifecycle._refresh_strata()  # pyright: ignore[reportPrivateUsage] - what `jarvis restart` runs first
+    cli_lifecycle._refresh_strata()  # what `jarvis restart` runs first
 
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     assert (
@@ -821,7 +821,7 @@ def _followed(made: list[str]) -> AgentModes:
             channel_limits(cfg, "chat"),
         )
 
-    return AgentModes(cast("modes.Switcher", None), make)  # no switch is made here
+    return AgentModes(None, make)
 
 
 def test_a_mode_change_keeps_what_the_chat_set_since_it_started() -> None:
@@ -850,7 +850,7 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
     followed.setup("normal")
     chat = config.ChatConfig(thinking="high", thinking_max="high")
 
-    cli_frontends._save_chat_settings(chat, followed)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    cli_frontends._save_chat_settings(chat, followed)  # the chat's hook
 
     assert followed.setup("normal").limits == channel_limits(Config(chat=chat), "chat")
     assert config.load().chat.thinking == "high"
@@ -859,10 +859,10 @@ def test_saving_the_chats_settings_tells_the_running_chats_modes() -> None:
 @pytest.mark.usefixtures("stopped_server")
 def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"response_format": "verbose"})
-    usual = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    usual = cli_frontends._chat_prompt(chat)  # the chat's hook
     assert main(["model", "coding"]) == 0
 
-    coding = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    coding = cli_frontends._chat_prompt(chat)  # the chat's hook
 
     assert "You are in coding mode" not in usual
     assert "You are in coding mode" in coding
@@ -875,7 +875,7 @@ def test_the_chat_renders_its_prompt_for_the_mode_jarvis_is_in(installed: Config
 def test_the_chat_prompt_has_the_toolbox_when_routed(installed: Config) -> None:
     chat = installed.chat.model_copy(update={"tools": "routed"})
 
-    prompt = cli_frontends._chat_prompt(chat)  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    prompt = cli_frontends._chat_prompt(chat)  # the chat's hook
 
     served = modes.effective(installed.model_copy(update={"chat": chat}), "normal")
     tools = offered_registry(served, [], "chat", coding=False, via="chat", can_switch=True)
@@ -972,7 +972,11 @@ class _Up:
 def _process(cfg: Config, unit: _Unit) -> AgentModes:
     """The modes of one Jarvis process: its own switcher and mark, the shared state and unit."""
     switcher = modes.Switcher(cfg, unit, lambda _cfg: _Up(), AuditLog(None), sleep=lambda _s: None)
-    return AgentModes(switcher, lambda _mode, _chat: cast("Setup", None))
+
+    def unexpected_setup(_mode: modes.Mode, _chat: config.ChatConfig | None) -> Setup:
+        pytest.fail("switching modes here must not build an agent")
+
+    return AgentModes(switcher, unexpected_setup)
 
 
 def test_a_switch_never_cuts_a_request_another_jarvis_process_is_answering(

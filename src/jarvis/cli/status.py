@@ -138,6 +138,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return _split_status(cfg, as_json=args.json)
     reply = control.send("status")
     running = reply is not None
+    shown: dict[str, object]
     if reply is not None and reply.get("ok"):
         shown = {key: value for key, value in reply.items() if key != "ok"}
     else:

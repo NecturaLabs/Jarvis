@@ -2131,10 +2131,10 @@ def test_queueing_with_no_player_does_not_launch_spotify(tmp_path: Path) -> None
         build_ops(fake, tmp_path, SpotifyConfig()).queue({"query": "low tide"})
 
 
-# --- Binding what a confirmation is about (6) ---
+# --- Binding what a call acts on (6) ---
 
 
-def test_like_binds_the_track_that_is_playing_when_it_is_asked_about(tmp_path: Path) -> None:
+def test_like_binds_the_track_that_is_playing_when_it_is_prepared(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state())
     like = find_op(build_ops(fake, tmp_path), "spotify_like")
     assert like.prepare is not None
@@ -2912,7 +2912,7 @@ def test_every_shipped_operation_is_pinned(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("name", "args", "summary"), SUMMARIES)
-def test_every_confirmation_summary_is_pinned(
+def test_every_spoken_summary_is_pinned(
     tmp_path: Path, name: str, args: dict[str, Any], summary: str
 ) -> None:
     operation = find_op(build_ops(FakeSpotify(), tmp_path), name)
@@ -3099,12 +3099,6 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _asked(args: dict[str, Any], name: str, tmp_path: Path) -> str:
-    """Return the question the agent asks for `name` with `args` (`Agent._question`'s shape)."""
-    operation = find_op(build_ops(FakeSpotify(), tmp_path), name)
-    return f"Should I {operation.spoken_summary(args)}?"
-
-
 _SEEKS: list[tuple[str, dict[str, Any]]] = [
     ("spotify_seek", {"by_s": 30, "position_ms": 30000}),
     ("spotify_seek", {"by_s": -90, "position_ms": 0}),
@@ -3127,11 +3121,9 @@ _SYMBOLS = re.compile(r"[%:/\\_<>{}\[\]|~^*=+#@]|\bNone\b|…|\b[0-9A-Za-z]{22}\
     ids=[f"{name}-{n}" for n, (name, _args, _s) in enumerate(SUMMARIES)]
     + [f"{name}-{n}" for n, (name, _args) in enumerate(_SEEKS, start=len(SUMMARIES))],
 )
-def test_every_question_reads_as_a_sentence_without_symbols_or_ids(
+def test_every_summary_reads_without_symbols_or_ids(
     tmp_path: Path, name: str, args: dict[str, Any]
 ) -> None:
-    question = _asked(args, name, tmp_path)
+    summary = find_op(build_ops(FakeSpotify(), tmp_path), name).spoken_summary(args)
 
-    assert not _SYMBOLS.search(question), question
-    assert question.startswith("Should I ")
-    assert question.endswith("?")
+    assert not _SYMBOLS.search(summary), summary

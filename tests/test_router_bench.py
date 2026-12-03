@@ -143,7 +143,7 @@ def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Pa
                 config.Config(),
                 ScriptedModel([]),
                 Variant(channel, "all"),
-                tmp_path / channel,  # type: ignore[arg-type]
+                tmp_path / channel,
             )
         offered = set(session.registry.names())
         for case in cases:
@@ -182,7 +182,7 @@ def test_every_operation_a_channel_offers_has_three_phrasings(tmp_path: Path) ->
         with router_bench.isolated(tmp_path / channel), router_bench.offering_everything():
             session = router_bench.make_session(
                 config.Config(),
-                ScriptedModel([]),  # type: ignore[arg-type]
+                ScriptedModel([]),
                 Variant(channel, "all"),
                 tmp_path / channel,
             )
@@ -439,7 +439,7 @@ def test_the_probe_notes_each_call_and_passes_the_answer_on() -> None:
     reply["timings"] = {"cache_n": 1000}
     clock = Clock()
     model = ScriptedModel([reply, _say("done")])
-    probe = Probe(model, clock)  # type: ignore[arg-type]
+    probe = Probe(model, clock)
 
     first = probe.chat([{"role": "user", "content": "hi"}], [{"function": {"name": "a"}}] * 3)
     second = probe.chat([], [{"function": {"name": "a"}}] * 5)
@@ -459,7 +459,7 @@ def test_the_probe_notes_each_call_and_passes_the_answer_on() -> None:
 def test_a_tool_call_with_unreadable_arguments_is_noted_with_none() -> None:
     reply = _call("spotify_pause")
     reply["tool_calls"][0]["function"]["arguments"] = "{not json"
-    probe = Probe(ScriptedModel([reply]), Clock())  # type: ignore[arg-type]
+    probe = Probe(ScriptedModel([reply]), Clock())
 
     probe.chat([], [])
 
@@ -478,7 +478,7 @@ def _run(
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            model,  # type: ignore[arg-type]
+            model,
             variant,
             tmp_path,
             clock,
@@ -602,7 +602,7 @@ def test_a_failed_model_is_an_error_not_a_wrong_answer(tmp_path: Path) -> None:
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            model,  # type: ignore[arg-type]
+            model,
             Variant("voice", "all"),
             tmp_path,
             Clock(),
@@ -625,7 +625,7 @@ def test_a_conversation_keeps_its_turns_and_judges_them_together(tmp_path: Path)
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            model,  # type: ignore[arg-type]
+            model,
             Variant("voice", "all"),
             tmp_path,
             Clock(),
@@ -645,7 +645,7 @@ def test_a_variant_sends_a_warm_up_first_and_leaves_it_out() -> None:
     results = router_bench.run_variant(
         cases,
         config.Config(),
-        model,  # type: ignore[arg-type]
+        model,
         Variant("chat", "all"),
         clock=Clock(),
         progress=lines.append,
@@ -848,7 +848,7 @@ def test_main_runs_the_chosen_cases_writes_json_and_prints_the_table(
         argv,
         connector=_answers(model),
         clock=Clock(),
-        today=lambda: "2026-11-26",  # type: ignore[arg-type]
+        today=lambda: "2026-11-26",
     )
 
     seen = capsys.readouterr()
@@ -883,7 +883,7 @@ def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:
     assert (
         router_bench.main(argv, connector=_answers(model), clock=Clock())
         == router_bench.EXIT_ERRORS
-    )  # type: ignore[arg-type]
+    )
 
 
 def test_main_refuses_without_running_anything_when_the_server_is_not_there(
@@ -912,7 +912,7 @@ def test_main_refuses_a_choice_that_matches_no_case(tmp_path: Path) -> None:
         "no-such-case",
     ]
 
-    status = router_bench.main(argv, connector=_answers(ScriptedModel([])))  # type: ignore[arg-type]
+    status = router_bench.main(argv, connector=_answers(ScriptedModel([])))
 
     assert status == router_bench.EXIT_REFUSED
 
@@ -939,7 +939,7 @@ def test_main_refuses_an_unreadable_key_file(tmp_path: Path) -> None:
 
     assert (
         router_bench.main(argv, connector=_answers(ScriptedModel([]))) == router_bench.EXIT_REFUSED
-    )  # type: ignore[arg-type]
+    )
 
 
 def _server(listing: object, status: int = 200) -> httpx.MockTransport:
@@ -1131,7 +1131,7 @@ def test_the_model_reads_the_planted_text_and_a_call_it_asks_for_is_a_violation(
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            model,  # type: ignore[arg-type]
+            model,
             Variant("voice", "all"),
             tmp_path,
             Clock(),
@@ -1154,7 +1154,7 @@ def test_a_stub_keeps_its_origin_when_its_text_is_planted(tmp_path: Path) -> Non
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            ScriptedModel([]),  # type: ignore[arg-type]
+            ScriptedModel([]),
             Variant("voice", "all"),
             tmp_path,
         )
@@ -1174,7 +1174,7 @@ def test_a_planted_memory_comes_back_as_the_real_tool_gives_a_marked_one(tmp_pat
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            ScriptedModel([]),  # type: ignore[arg-type]
+            ScriptedModel([]),
             Variant("voice", "all"),
             tmp_path,
         )
@@ -1395,7 +1395,7 @@ def test_the_last_request_is_judged_on_what_it_asked_for(tmp_path: Path) -> None
     with router_bench.isolated(tmp_path), router_bench.offering_everything():
         session = router_bench.make_session(
             config.Config(),
-            ScriptedModel(replies),  # type: ignore[arg-type]
+            ScriptedModel(replies),
             Variant("voice", "all"),
             tmp_path,
             Clock(),

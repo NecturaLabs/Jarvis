@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from test_agent import NO_CONFIRM, Clock, ScriptedModel
+from test_agent import NO_HOOKS, Clock, ScriptedModel
 
 from jarvis import cli, config, logfiles, paths, privacy
 from jarvis.agent import Agent
@@ -585,7 +585,7 @@ def test_a_request_labels_its_log_records_with_its_channel_source_and_session(ro
     log.setLevel(logging.INFO)
     try:
         agent, _ = _answering_agent(AuditLog(None, tags={"via": "chat"}), [])
-        agent.handle("ping", NO_CONFIRM)
+        agent.handle("ping", NO_HOOKS)
         log.info("after")
     finally:
         log.removeHandler(handler)
@@ -606,7 +606,7 @@ def test_the_voice_service_s_requests_are_labelled_voice_and_mic(root: Path) -> 
     log.setLevel(logging.INFO)
     try:
         agent, _ = _answering_agent(AuditLog(None), [])
-        agent.handle("ping", NO_CONFIRM)
+        agent.handle("ping", NO_HOOKS)
     finally:
         log.removeHandler(handler)
         handler.close()

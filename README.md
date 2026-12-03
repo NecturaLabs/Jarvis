@@ -53,7 +53,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   You can also apply an [RVC voice model](docs/models.md#rvc-voice-conversion) to speech from either engine.
   Voice requests get spoken replies, with no desktop notifications.
   Tell Jarvis to be quiet, in any words, and it stops without a word. Say the wake word while it speaks
-  or works and it stops to listen: ask something else, or say nothing and it goes on. Say the wake word
+  or works and it pauses to listen: correct or add to what you asked and the reply in progress takes it
+  in, ask something else and that is answered next, or say nothing and it goes on. A wake word heard in
+  PC audio steers only a request PC audio began, never yours; your own words take over a request PC
+  audio began ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)). Say the wake word
   and wait, and it answers aloud before you ask.
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   (played again and again when you ask for it on a loop, up to five minutes),
@@ -153,8 +156,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
   Your tool settings still apply to their requests, and a serious action (a power change, a scheduled
   request, a change to memory) is never theirs to make.
-- **Talking:** Jarvis starts speaking as soon as the first sentence of its reply is written. Say "Hey Jarvis"
-  while it talks and it stops and listens to your new request. See
+- **Talking:** Jarvis starts speaking as soon as the first clause of its reply is written, making the
+  speech while a cue still plays. Say "Hey Jarvis" while it talks and it pauses and listens. See
   [the ADR](docs/adr/0008-speak-while-writing-and-barge-in.md).
 
 Not built yet: switching workspaces and running Omarchy's commands. The plan marks each
@@ -279,7 +282,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files kept for 3 days instead, by `--since`, `--level` and `--request`. |
 | `jarvis help` | List the commands by group, each with what it does (the same as `jarvis --help`); `jarvis <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
 | `jarvis ask <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
-| `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live. Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. One window opens at a time. |
+| `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live; a reply shows from the model's first words, typed out or in pieces (`chat.reply_text`). Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. One window opens at a time. |
 | `jarvis acp` | Serve Jarvis to a coding app over the Agent Client Protocol on stdin and stdout; the app starts it, see [Using Jarvis in T3 Code](#using-jarvis-in-t3-code). |
 | `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |

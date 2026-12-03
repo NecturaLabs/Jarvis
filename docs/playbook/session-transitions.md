@@ -4,9 +4,9 @@ What Jarvis does when the desktop session changes under it, what was seen on the
 how to check each one. The code paths have fake-environment tests (`tests/test_voice.py`,
 `tests/test_control.py`, `tests/test_audio.py`, `tests/test_model.py`, `tests/test_transitions.py`);
 `tests/test_transitions_local.py` checks the real pieces those fakes stand in for
-(`uv run pytest -m local tests/test_transitions_local.py`, with the owner: one test opens the microphone for
-two seconds and one pauses the running Jarvis and resumes it). The [test matrix](#test-matrix) at the end
-says which command and transition is checked how, and what is not.
+(`uv run pytest -m local tests/test_transitions_local.py`). These optional tests use live services.
+One opens the microphone for two seconds and one pauses and resumes the running Jarvis.
+The [test matrix](#test-matrix) shows the evidence for each command and transition.
 
 Read the outcome of each step in the voice log: `jarvis logs`, or
 `journalctl --user -u jarvis.service -u jarvis-strata.service -f`.
@@ -27,14 +27,14 @@ stops at a lock: by default it keeps listening, and anyone at the locked PC can 
 
 With `audio.listen_when_locked = false`, Jarvis asks the shell (`omarchy-shell lock isLocked`, a few
 milliseconds) before it takes a request: after the wake word, once a follow-up is heard, for a request
-spoken over a reply, and for a PC-audio request. While locked it takes none; the wake word still stops its
-speech. The log says `the wake word was ignored: the screen is locked`. An answer that cannot be read
+spoken over a reply (words that would steer it included), and for a PC-audio request. While locked it takes
+none; the wake word still stops its speech. The log says `the wake word was ignored: the screen is locked`. An answer that cannot be read
 counts as locked.
 
 - Check: `uv run pytest -m local tests/test_transitions_local.py -k unlocked` at an unlocked screen
   (asks the shell; locks nothing). Seen passing on 2026-11-22.
-- With the owner: set the key to `false`, `jarvis restart`, lock, say the wake word, and look for the log
-  line; unlock and it answers again. Not run yet.
+- Optional check on your own setup. Set the key to `false`, run `jarvis restart`, lock, say the wake word
+  and look for the log line. Unlock and check that Jarvis answers again.
 
 ## PipeWire restart, microphone unplugged
 
@@ -50,8 +50,8 @@ The log says `the microphone stopped (...); opening it again`. Meanwhile `jarvis
 `unavailable`; a pause still wins and shows `paused`. A request the lost microphone cuts short ends without
 an apology. The stall time counts only while the loop waits for a frame, not while it answers.
 
-- With the owner: `systemctl --user restart pipewire` while Jarvis runs, then say the wake word. Unplug
-  the microphone, wait 10 s, plug it back, say the wake word. Not run yet.
+- Optional check on your own setup. Run `systemctl --user restart pipewire` while Jarvis runs, then say
+  the wake word. Unplug the microphone, wait 10 s, plug it back in and say the wake word again.
 - A microphone set by serial (`audio.source`) gets a new serial when it is plugged back in, so the
   reopened capture falls back to PipeWire's default. Set it by node name to keep it.
 
@@ -69,7 +69,7 @@ waking is not taken as a request without the wake word, and speech kept before t
 either.
 
 - Not seen yet: no kept boot of this PC has suspended (`journalctl -k | grep 'PM: suspend'`).
-- With the owner: suspend, wake, say the wake word; look for the log line and check
+- Optional check on your own setup. Suspend, wake, say the wake word and look for the log line. Check that
   `jarvis status --json` shows the model `loaded`.
 
 ## Model drive missing
@@ -137,8 +137,8 @@ all in `test_transitions_local.py`.
   `test_a_capture_tool_that_cannot_start_is_tried_again_later`; audio
   `test_a_microphone_that_sends_nothing_counts_as_ended_after_its_stall_time`; cli
   `test_the_run_reopens_a_lost_microphone_and_notices_one_gone_silent`.
-- `run`, L: `test_the_microphone_sends_frames_without_stalling` (a healthy microphone, with the owner;
-  not run yet). It does not unplug anything.
+- `run`, L: `test_the_microphone_sends_frames_without_stalling` opens a healthy microphone and leaves it
+  connected. It has yet to run on the reference setup.
 - `run`, O\*: 2026-11-21 at 15:13 and 15:15, PipeWire restarted and `jarvis run` exited.
 - `status`, F: control `test_the_lost_microphone_state_is_the_voice_loops`, `test_the_public_state_is_one_of_the_bars_states`.
 - `pause`, F: control `test_a_pause_while_waiting_for_the_microphone_frees_the_model_at_once`,

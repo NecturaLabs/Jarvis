@@ -359,10 +359,15 @@ def test_a_slot_is_taken_before_a_thread_is_made(
 
     class Counted(real):
         def __init__(
-            self, *, target: Callable[..., object] | None = None, **kwargs: object
+            self,
+            *,
+            target: Callable[..., object] | None = None,
+            args: tuple[object, ...] = (),
+            name: str | None = None,
+            daemon: bool | None = None,
         ) -> None:
             made.append(getattr(target, "__name__", ""))
-            super().__init__(target=target, **kwargs)  # pyright: ignore[reportArgumentType] - passed through
+            super().__init__(target=target, args=args, name=name, daemon=daemon)
 
     egress = EgressProxy(resolve=_resolve, max_connections=1)
     egress.start()
@@ -419,7 +424,7 @@ def test_an_oversized_request_head_is_refused_even_in_one_read() -> None:
             b"GET / HTTP/1.1\r\nX-Example: " + b"a" * proxy_module.MAX_HEAD + b"\r\n\r\n"
         )
         with pytest.raises(proxy_module.RefusedError, match="too long"):
-            proxy_module._head(receiver)  # pyright: ignore[reportPrivateUsage] - head framing
+            proxy_module._head(receiver)  # head framing
 
 
 def test_a_request_head_at_the_limit_can_arrive_with_a_body() -> None:
@@ -428,7 +433,7 @@ def test_a_request_head_at_the_limit_can_arrive_with_a_body() -> None:
     head = prefix + b"a" * (proxy_module.MAX_HEAD - len(prefix) - 4)
     with sender, receiver:
         sender.sendall(head + b"\r\n\r\nbody")
-        assert proxy_module._head(receiver) == (head, b"body")  # pyright: ignore[reportPrivateUsage]
+        assert proxy_module._head(receiver) == (head, b"body")
         assert receiver.gettimeout() == proxy_module.CONNECT_TIMEOUT_S
 
 

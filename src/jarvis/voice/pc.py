@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from jarvis import modes
@@ -28,6 +28,7 @@ from jarvis.voice.constants import (
     NO_SPEECH,
     PAUSED_POLL_S,
     PC_PROMPT_WAIT_S,
+    RESUME_AFTER_S,
     State,
 )
 from jarvis.voice.parts import (
@@ -285,7 +286,14 @@ class VoicePc(VoiceServe):
             threading.Thread(target=self._pc_wake_ack, name="jarvis-chime", daemon=True).start()
         handed = False
         try:
-            handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
+            if not prompted and self._pc_may_steer():
+                # Said over a request PC audio began: its speech and work wait to hear it out.
+                with self._held_for_pc() as steered:
+                    handed = self._take_pc_request(
+                        pc, frames, wake_at, barge=barge, prompted=prompted, steered=steered
+                    )
+            else:
+                handed = self._take_pc_request(pc, frames, wake_at, barge=barge, prompted=prompted)
         finally:
             if self._pc_recording is not None and self._pc_recording.wake_at == wake_at:
                 self._close_pc_recording()  # the activation ended without a request: cut off
@@ -326,7 +334,7 @@ class VoicePc(VoiceServe):
         self._audit.record("voice_state", state=state.value, origin=Origin.PC_AUDIO.value)
         return True
 
-    def _take_pc_request(
+    def _take_pc_request(  # ruff: ignore[too-many-arguments] - the capture and how it is taken
         self,
         pc: PcListener,
         frames: Iterator[NDArray[np.int16]],
@@ -334,20 +342,26 @@ class VoicePc(VoiceServe):
         *,
         barge: bool,
         prompted: bool,
+        steered: list[bool] | None = None,
     ) -> bool:
         """`_capture_pc`'s work; whether the loop now has it (a request, or a greeting).
 
         A request carries its activation's recording (`PcRequest.recording`), for the library.
+        With `steered` (`_held_for_pc`), the words may steer the request PC audio began
+        (`_pc_steer`); the flag is set when they do, and they are heard for no longer than
+        `RESUME_AFTER_S` after the wake word, as over the owner's held speech.
         """
         threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
         capture = _PcCapture(self._pc_generation)
         tapped = self._pc_tap(pc, frames, capture)
         tap, lead = (tapped, 0) if prompted else with_lead(pc.wake, tapped)
         tap = self._pc_recorded(wake_at, tap)  # the request recording: every frame read
-        wake_window_s = 0.0 if lead else self._cfg.no_speech_timeout_s
-        heard = capture_utterance(
-            tap, pc.vad, self._cfg, lead_frames=lead, wake_window_s=wake_window_s
-        )
+        cfg = self._cfg
+        if steered is not None:
+            timeout_s = min(cfg.no_speech_timeout_s, RESUME_AFTER_S)
+            cfg = cfg.model_copy(update={"no_speech_timeout_s": timeout_s})
+        wake_window_s = 0.0 if lead else cfg.no_speech_timeout_s
+        heard = capture_utterance(tap, pc.vad, cfg, lead_frames=lead, wake_window_s=wake_window_s)
         if not capture.blocked:
             pc.wake.reset()
         if self._paused():
@@ -376,11 +390,23 @@ class VoicePc(VoiceServe):
                     target=self._chime, args=("dropped",), name="jarvis-chime", daemon=True
                 ).start()
             return False
+        recording, self._pc_recording = self._pc_recording, None
+        request = PcRequest(heard.samples, wake_at, capture.generation, recording=recording)
+        return self._hand_on_pc(request, barge=barge, steered=steered)
+
+    def _hand_on_pc(self, request: PcRequest, *, barge: bool, steered: list[bool] | None) -> bool:
+        """Have the request PC audio began take the words, or queue them; whether either was done.
+
+        With `steered` (`_held_for_pc`) they may steer it, and the flag says they did. Queued over
+        a reply to PC audio (`barge`), they stop it.
+        """
+        unrecorded = replace(request, recording=None)  # kept once steering took it
+        if steered is not None and self._pc_steer(request, lambda: self._requeue_pc(unrecorded)):
+            steered[0] = True
+            return True
         if barge and not self._pc_heard.full() and self._pc_can_interrupt(self.state):
             log.info("PC-audio request spoke over Jarvis")
             self.hush()
-        recording, self._pc_recording = self._pc_recording, None
-        request = PcRequest(heard.samples, wake_at, capture.generation, recording=recording)
         queued = self._queue_pc(request)
         if not queued:
             self._keep_pc_unanswered(request)
@@ -408,6 +434,11 @@ class VoicePc(VoiceServe):
                 capture.blocked = True
                 return
             yield frame
+
+    def _requeue_pc(self, request: PcRequest) -> None:
+        """Queue words PC audio said over its request, which ended before it took them."""
+        if not self._queue_pc(request):
+            log.info("dropped words PC audio said over its request: it ended meanwhile")
 
     def _queue_pc(self, request: PcRequest) -> bool:
         if request.generation != self._pc_generation:

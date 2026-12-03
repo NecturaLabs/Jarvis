@@ -50,14 +50,14 @@ body:
   id: procedure
   attributes:
     label: Procedure and environment
-    description: Describe the hardware, services and steps needed. State any accounts or owner involvement without supplying secrets. Run audio checks silently, or say how they were kept quiet.
+    description: Describe the hardware, services and steps a contributor needs. Omit secrets. Keep agent audio checks silent.
   validations:
     required: true
 - type: textarea
   id: acceptance
   attributes:
     label: Acceptance criteria
-    description: Describe expected observable results. Leave checks open until evidence exists.
+    description: Describe observable results a contributor can verify without asking the owner to perform or approve a check.
     placeholder: '- [ ] First checkable outcome
 
       - [ ] Second checkable outcome'

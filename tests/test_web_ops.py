@@ -529,10 +529,10 @@ def test_the_weather_now_leaves_out_what_says_nothing() -> None:
     calm = Forecast(Now(21.6, 22.4, "overcast", 2.2, 0.0), (), "celsius", "kmh")
     wet = Forecast(Now(8.2, 4.1, "light rain", 30.4, 1.2), (), "celsius", "kmh")
 
-    assert web_ops._weather_result(calm, "now", "Berlin").text == (  # pyright: ignore[reportPrivateUsage]
+    assert web_ops._weather_result(calm, "now", "Berlin").text == (
         "Weather in Berlin now: 22 degrees Celsius, overcast."
     )
-    assert web_ops._weather_result(wet, "now", "Berlin").text == (  # pyright: ignore[reportPrivateUsage]
+    assert web_ops._weather_result(wet, "now", "Berlin").text == (
         "Weather in Berlin now: 8 degrees Celsius, light rain, feels like 4 degrees Celsius, "
         "wind 30 kilometres per hour."
     )
@@ -767,7 +767,7 @@ def test_searches_at_the_same_time_get_numbers_of_their_own() -> None:
     assert sorted(numbers) == [1, 2, 3, 4]
     for text in texts:  # each number is followed by the address it stands for
         for number, address in re.findall(r"^(\d+)\. .*\n\s+(\S+)", text, re.MULTILINE):
-            assert ops._found.listed.items[int(number)] == address  # pyright: ignore[reportPrivateUsage]
+            assert ops._found.listed.items[int(number)] == address
 
 
 def test_a_search_that_finds_nothing_leaves_the_numbers_of_the_one_before() -> None:
@@ -818,7 +818,7 @@ def test_a_read_names_a_result_or_an_address_not_neither_or_both(args: dict[str,
         _run(ops, "web_read", **args)
 
 
-def test_the_question_before_a_read_by_number_names_the_site() -> None:
+def test_the_summary_of_a_read_by_number_names_the_site() -> None:
     ops = _ops(Net())
     summary = _op(ops, "web_read").spoken_summary
     assert summary({"result": 1}) == "read a page"  # nothing searched yet
@@ -851,7 +851,7 @@ def test_a_result_number_opens_nothing_an_address_could_not() -> None:
     net = Net()
     ops = _ops(net)
     _run(ops, "web_search", query="kettle")
-    ops._found.listed.items[1] = "http://127.0.0.1:8080/admin"  # pyright: ignore[reportPrivateUsage]
+    ops._found.listed.items[1] = "http://127.0.0.1:8080/admin"
 
     with pytest.raises(OperationError):
         _run(ops, "web_read", result=1)
@@ -1666,7 +1666,7 @@ def test_an_owner_deny_runs_nothing_and_is_audited() -> None:
     assert [(e["op"], e["verdict"]) for e in calls] == [("web_search", "deny")]
 
 
-def test_weather_does_not_make_the_next_action_need_a_yes() -> None:
+def test_weather_does_not_stop_the_next_action() -> None:
     runs: list[str] = []
     model = Model(
         [
@@ -1860,10 +1860,11 @@ def test_forgetting_the_conversation_makes_an_earlier_search_result_unreadable(
         _web_run(registry, "reddit_read", post_id="abc123")
 
 
+@pytest.mark.parametrize("channel", ["chat", "voice"])
 def test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, channel: app_module.Channel
 ) -> None:
-    registry = _wired(monkeypatch, Net())
+    registry = _wired(monkeypatch, Net(), channel)
     now = [1000.0]
     model = Model(
         [{"role": "assistant", "content": "Hi."}, {"role": "assistant", "content": "Hi."}]
@@ -1888,25 +1889,6 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
     assert _web_run(registry, "web_read", url="https://kettles.example/descale").ok
 
     agent.forget()
-
-    with pytest.raises(OperationError, match="Search for"):
-        _web_run(registry, "web_read", url="https://kettles.example/descale")
-
-
-def test_the_voice_registry_forgets_search_results_after_the_idle_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    registry = _wired(monkeypatch, Net(), "voice")
-    now = [1000.0]
-    model = Model(
-        [{"role": "assistant", "content": "Hi."}, {"role": "assistant", "content": "Hi."}]
-    )
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=lambda: now[0])
-    agent.handle("hello", Hooks())
-    _web_run(registry, "web_search", query="kettle")
-
-    now[0] += 7200
-    agent.handle("hello again", Hooks())
 
     with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
@@ -1965,7 +1947,7 @@ def test_the_weather_service_error_names_no_status_number() -> None:
         return original(request)
 
     ops = _ops(net)
-    ops._weather._http = httpx.Client(transport=httpx.MockTransport(failing))  # pyright: ignore[reportPrivateUsage]
+    ops._weather._http = httpx.Client(transport=httpx.MockTransport(failing))
     with pytest.raises(OperationError) as caught:
         _run(ops, "weather")
 
@@ -1979,18 +1961,18 @@ def test_the_missing_hour_names_its_cause() -> None:
     no_hours = Forecast(sun, (), "celsius", "kmh", local_now="2026-11-21T15:00")
 
     with pytest.raises(OperationError, match="does not say what day"):
-        web_ops._hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+        web_ops._hour_result(no_clock, ("today", 5), "Berlin", twelve_hour=False)
     with pytest.raises(OperationError, match="date could not be read"):
-        web_ops._hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+        web_ops._hour_result(broken, ("today", 5), "Berlin", twelve_hour=False)
     with pytest.raises(OperationError, match="no data for hour 17 of today"):
-        web_ops._hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)  # pyright: ignore[reportPrivateUsage]
+        web_ops._hour_result(no_hours, ("today", 17), "Berlin", twelve_hour=False)
 
 
 def test_a_missing_day_names_the_day() -> None:
     forecast = Forecast(Now(1.0, 1.0, "clear", 1.0, 0.0), (), "celsius", "kmh")
 
     with pytest.raises(OperationError, match="no data for tomorrow"):
-        web_ops._weather_result(forecast, "tomorrow", "Berlin")  # pyright: ignore[reportPrivateUsage]
+        web_ops._weather_result(forecast, "tomorrow", "Berlin")
 
 
 def test_the_week_starts_with_a_one_line_summary_and_rain_only_where_it_matters() -> None:
@@ -2008,23 +1990,23 @@ def test_wind_and_rain_amounts_come_only_when_strong_or_asked_for() -> None:
     calm = Forecast(Now(8.0, 8.0, "overcast", 5.0, 0.4), (), "celsius", "kmh")
     windy = Forecast(Now(8.0, 8.0, "overcast", 45.0, 0.0), (), "celsius", "kmh")
 
-    plain = web_ops._weather_result(calm, "now", "Berlin").text  # pyright: ignore[reportPrivateUsage]
-    asked = web_ops._weather_result(calm, "now", "Berlin", details=True).text  # pyright: ignore[reportPrivateUsage]
+    plain = web_ops._weather_result(calm, "now", "Berlin").text
+    asked = web_ops._weather_result(calm, "now", "Berlin", details=True).text
 
     assert plain == "Weather in Berlin now: 8 degrees Celsius, overcast."
     assert asked == (
         "Weather in Berlin now: 8 degrees Celsius, overcast, wind 5 kilometres per hour, "
         "0.4 millimetres of precipitation."
     )
-    assert "wind 45 kilometres per hour" in web_ops._weather_result(windy, "now", "Berlin").text  # pyright: ignore[reportPrivateUsage]
+    assert "wind 45 kilometres per hour" in web_ops._weather_result(windy, "now", "Berlin").text
 
 
 def test_a_spoken_weather_line_is_a_whole_sentence_for_a_state_and_for_what_falls() -> None:
     state = Forecast(Now(7.0, 7.0, "overcast", 1.0, 0.0), (), "celsius", "kmh")
     falling = Forecast(Now(7.0, 7.0, "light rain", 1.0, 0.0), (), "celsius", "kmh")
 
-    assert web_ops._weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."  # pyright: ignore[reportPrivateUsage]
-    assert web_ops._weather_result(falling, "now", "Berlin").spoken == (  # pyright: ignore[reportPrivateUsage]
+    assert web_ops._weather_result(state, "now", "Berlin").spoken == "It's 7 degrees and overcast."
+    assert web_ops._weather_result(falling, "now", "Berlin").spoken == (
         "It's 7 degrees, with light rain."
     )
 
@@ -2043,8 +2025,8 @@ _STATE_CONDITIONS = {
 def test_every_condition_reads_well_in_both_spoken_forms(condition: str) -> None:
     now = Forecast(Now(7.0, 7.0, condition, 1.0, 0.0), (), "celsius", "kmh")
 
-    said = web_ops._weather_result(now, "now", "Berlin").spoken  # pyright: ignore[reportPrivateUsage]
-    will = web_ops._will_be(condition)  # pyright: ignore[reportPrivateUsage]
+    said = web_ops._weather_result(now, "now", "Berlin").spoken
+    will = web_ops._will_be(condition)
 
     assert said.startswith("It's 7 degrees")
     assert said.endswith(f"{condition}.")
@@ -2097,11 +2079,11 @@ def test_an_unknown_place_asks_which_one_was_meant() -> None:
         _run(_ops(net), "weather", place="Atlantis")
 
 
-def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
+def test_the_web_summaries_are_sentences_without_cut_words_or_none() -> None:
     ops = {op.name: op for op in _ops(Net(), shown=PictureCache(Path("/nonexistent"))).operations()}
     long_query = "how do i descale a kettle that has a thick white crust inside it after years"
 
-    questions = [
+    summaries = [
         ops["web_search"].spoken_summary({"query": long_query}),
         ops["reddit_search"].spoken_summary({"query": long_query}),
         ops["image_search"].spoken_summary({"query": long_query}),
@@ -2114,15 +2096,14 @@ def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
         ops["show_image"].spoken_summary({}),
     ]
 
-    for summary in questions:
-        question = f"Should I {summary}?"
-        assert "None" not in question
-        assert not any(ch in question for ch in "%:/\\_<>{}[]|~^*=+#@…")
+    for summary in summaries:
+        assert "None" not in summary
+        assert not any(ch in summary for ch in "%:/\\_<>{}[]|~^*=+#@…")
     assert (
-        questions[0] == "search the web for how do i descale a kettle that has a thick white crust"
+        summaries[0] == "search the web for how do i descale a kettle that has a thick white crust"
     )
-    assert questions[3] == "read that page"
-    assert questions[5] == "read kettles.example"
+    assert summaries[3] == "read that page"
+    assert summaries[5] == "read kettles.example"
 
 
 def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
@@ -2130,8 +2111,8 @@ def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:
     day = Day("2026-11-28", "cloudy", 6.0, 1.0, None)
     forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (day, day), "celsius", "kmh")
 
-    result = web_ops._weather_result(forecast, "today", "Berlin", details=True)  # pyright: ignore[reportPrivateUsage]
-    week = web_ops._weather_result(forecast, "week", "Berlin", details=True)  # pyright: ignore[reportPrivateUsage]
+    result = web_ops._weather_result(forecast, "today", "Berlin", details=True)
+    week = web_ops._weather_result(forecast, "week", "Berlin", details=True)
 
     assert "chance of rain" not in result.text
     assert "chance" not in result.spoken
@@ -2145,7 +2126,7 @@ def test_an_hour_without_a_rain_chance_says_nothing_about_rain() -> None:
         Now(4.0, 3.0, "cloudy", 5.0, 0.0), (), "celsius", "kmh", (hour,), "2026-11-28T09:00"
     )
 
-    hour_result = web_ops._hour_result  # pyright: ignore[reportPrivateUsage]
+    hour_result = web_ops._hour_result
     result = hour_result(forecast, ("today", 15), "Berlin", twelve_hour=False, details=True)
 
     assert "chance" not in result.text
@@ -2157,7 +2138,7 @@ def test_a_week_with_some_days_unknown_does_not_claim_little_rain() -> None:
     unknown = Day("2026-11-29", "cloudy", 6.0, 1.0, None)
     forecast = Forecast(Now(4.0, 3.0, "cloudy", 5.0, 0.0), (dry, unknown), "celsius", "kmh")
 
-    week = web_ops._weather_result(forecast, "week", "Berlin")  # pyright: ignore[reportPrivateUsage]
+    week = web_ops._weather_result(forecast, "week", "Berlin")
 
     assert "little rain" not in week.text
 

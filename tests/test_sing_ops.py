@@ -114,7 +114,11 @@ def test_the_song_stops_when_its_request_is_cut_short_or_hushed(signal: str) -> 
     op = _op(singer)
     stopped = [False]
 
-    with request_scope(foreign=False, **{signal: lambda: stopped[0]}):  # pyright: ignore[reportArgumentType]
+    with request_scope(
+        foreign=False,
+        cancelled=lambda: signal == "cancelled" and stopped[0],
+        hushed=lambda: signal == "hushed" and stopped[0],
+    ):
         op.run(validate_args(op, {"song": "", "notes": rows(LINE)}))
     (budget,) = singer.budgets
     before = budget.stopped()
@@ -295,7 +299,7 @@ def test_the_model_is_told_to_write_the_words_in_latin_letters() -> None:
     assert "Latin letters" in _op(Singer()).description
 
 
-def test_the_question_before_a_song_holds_all_of_its_words() -> None:
+def test_the_summary_of_a_song_holds_all_of_its_words() -> None:
     op = _op(Singer())
     # The same harmless start; what follows differs.
     first = "Sun- C4 1, ny E4 1, days G4 1, are C4 1, here D4 1, a- E4 1, gain F4 1, friend G4 2"
@@ -344,7 +348,7 @@ def test_a_song_plays_once_unless_asked_for_more() -> None:
     assert result.sound.times == 1
 
 
-def test_the_question_before_a_repeated_song_says_how_often_it_plays() -> None:
+def test_the_summary_of_a_repeated_song_says_how_often_it_plays() -> None:
     op = _op(Singer())
 
     asked = op.spoken_summary({"song": "", "notes": rows(LINE), "times": 4})
@@ -352,7 +356,7 @@ def test_the_question_before_a_repeated_song_says_how_often_it_plays() -> None:
     assert asked == "sing a 2-second song 4 times with these words: Morning light"
 
 
-def test_a_loop_longer_than_the_limit_is_refused_before_anyone_is_asked() -> None:
+def test_a_loop_longer_than_the_limit_is_refused_before_it_runs() -> None:
     singer = Singer()
     op = _op(singer)
     assert op.prepare is not None
@@ -598,7 +602,7 @@ def test_the_doctor_leaves_the_runner_alone_when_soulx_is_not_used(
 
 
 def test_the_phoneme_cache_is_bounded() -> None:
-    assert soulx._phones.cache_info().maxsize is not None  # pyright: ignore[reportPrivateUsage]
+    assert soulx._phones.cache_info().maxsize is not None
 
 
 def test_numbers_in_the_lyrics_belong_to_the_syllables_not_to_the_beats() -> None:
@@ -797,7 +801,7 @@ def test_a_song_a_little_too_long_is_sung_up_to_its_last_whole_word_that_fits() 
     assert op.prepare(bound) == bound  # bound once: what was agreed to is what is sung
 
 
-def test_the_question_before_a_song_too_long_names_only_the_words_it_sings() -> None:
+def test_the_summary_of_a_song_too_long_names_only_the_words_it_sings() -> None:
     op = _op(Singer())
     assert op.prepare is not None
     assert op.spoken_summary is not None

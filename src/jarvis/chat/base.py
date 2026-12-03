@@ -6,7 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from rich.table import Table
 from rich.text import Text
@@ -20,16 +20,19 @@ from textual.widgets import Static
 from jarvis import paths
 from jarvis.activity import Shown, when_said, working_line
 from jarvis.chat.commands import VERBOSITY
+from jarvis.chat.reveal import Reveal
 from jarvis.chat.services import Announcements, Services, Session, Tail
 from jarvis.chat.settings import Pending, SettingsPanel
 from jarvis.chat.widgets import (
     DOWN_ARROW,
     SEPARATOR,
     STAR,
+    UP_ARROW,
     Chain,
     Entry,
     FooterItem,
     Note,
+    PointerList,
     PromptArea,
     Request,
     TodoPanel,
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from rich.console import RenderableType
+    from textual.notifications import SeverityLevel
     from textual.timer import Timer
     from textual.widget import Widget
 
@@ -87,6 +91,10 @@ MENU_HINTS = (
 FOOTER_MARGIN = 6  # the rows under the input: from its text column to the content's right edge
 
 
+NOTICE_S = 5.0  # how long a notice stays in the footer's place, unless it says otherwise
+NOTICE_STYLES: dict[SeverityLevel, str] = {"information": "", "warning": "yellow", "error": "red"}
+
+
 @dataclass(slots=True)
 class Work:
     """The request that runs now: what it says it does, its draft, and words waiting for it."""
@@ -98,7 +106,10 @@ class Work:
     step: int = 0  # the model call the request is on, and the last action it did (`Progress`)
     last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
-    draft: str = ""
+    draft: str = ""  # the reply as far as its draft shows it
+    reveal: Reveal = field(default_factory=lambda: Reveal(time.monotonic))
+    typing: bool = False  # frames of the draft run: words are left to show
+    done: bool = False  # the request settled: its draft is gone, no frame draws one again
     # (words, source, the row showing them) typed or spoken meanwhile, not yet taken
     steering: list[tuple[str, str, Request]] = field(
         default_factory=list[tuple[str, str, "Request"]]
@@ -162,12 +173,14 @@ class ChatBase(App[None]):
         of this window's own agent, which the window shows as they happen instead. `clock` times
         the working line, the question's arming and the second Ctrl+C.
         """
-        super().__init__()
+        # The terminal's own colours from the start: Textual picks its NO_COLOR filter as the
+        # window is made, and before the ANSI theme it took one that drew every word in black.
+        super().__init__(ansi_color=True)
         self.theme = "ansi-dark"
         self._tail = tail
         self._session = session
         self._unavailable = unavailable
-        self._name = name
+        self._persona_name = name
         self._settings = settings or ChatConfig()
         self._services = services or Services()
         self._chain: Chain | None = None  # the calls of one tool in a row, shown as one step
@@ -214,6 +227,8 @@ class ChatBase(App[None]):
         self._attached: dict[int, Picture] = {}  # by the number in their `[Image #N]` tag
         self._pastes: list[str] = []  # text pasted into the input since it was last empty
         self._picture_number = 0
+        self._notice: tuple[str, SeverityLevel] | None = None  # said in the footer's place now
+        self._notices = 0  # counts them: an older one's timer leaves a newer one be
 
     def _close_archive(self) -> None:
         """Archive the conversation, with the log's last events, as the window closes."""
@@ -228,16 +243,51 @@ class ChatBase(App[None]):
         finally:
             self._tail.close()
 
+    @override
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Say `message` in the footer's place for `timeout` seconds, as Claude Code does.
+
+        Textual's toast would cover the input and the toolbar and draw on the terminal's black.
+        The words are shown as they are, never as markup; a warning is yellow, an error red.
+        """
+        del title, markup
+        self._notices += 1
+        number = self._notices
+        self._notice = (message, severity)
+        self._tick()
+
+        def done() -> None:
+            if self._notices == number:
+                self._notice = None
+                self._tick()
+
+        self.set_timer(NOTICE_S if timeout is None else timeout, done)
+
     def _input(self) -> PromptArea:
         return self.query_one("#input", PromptArea)
 
     def _welcome(self) -> RenderableType:
-        lines = [
-            Text(
-                "Ask anything, or tell me what to do. /help lists the commands and keys.",
-                style="bright_black",
-            )
-        ]
+        lines = (
+            [
+                Text(f"Typed requests are off: {self._unavailable}", style="yellow"),
+                Text("/help lists the commands and keys.", style="bright_black"),
+            ]
+            if self._unavailable
+            else [
+                Text(
+                    "Ask anything, or tell me what to do. /help lists the commands and keys.",
+                    style="bright_black",
+                )
+            ]
+        )
         memory = self._session.memory if self._session is not None else None
         if memory is not None and (memory.turns or memory.summary):
             when = (
@@ -258,9 +308,7 @@ class ChatBase(App[None]):
                     (" · /clear starts a new one", "bright_black"),
                 )
             )
-        if self._unavailable:
-            lines.append(Text(f"Typed requests are off: {self._unavailable}", style="yellow"))
-        return welcome(self._name, lines)
+        return welcome(self._persona_name, lines)
 
     @staticmethod
     def _labelled(label: str, text: str) -> Table:
@@ -387,6 +435,28 @@ class ChatBase(App[None]):
         if toolbar.display != wanted:
             toolbar.display = wanted
             self.call_after_refresh(self._follow_down)
+        self._draw_menu_more()
+
+    def _draw_menu_more(self, _scroll_y: float = 0.0) -> None:
+        """Say under the command menu how many of its rows are out of sight, above and below.
+
+        Claude Code's menus count them the same way: "↓ 9 more".
+        """
+        with contextlib.suppress(NoMatches):  # a timer's or a scroll's call, as the window closes
+            menu = self.query_one("#menu", PointerList)
+            more = self.query_one("#menu-more", Static)
+            rows = menu.scrollable_content_region.height
+            above = round(menu.scroll_y)
+            below = max(0, menu.option_count - above - rows)
+            parts = [
+                f"{UP_ARROW} {above} more" if above else "",
+                f"{DOWN_ARROW} {below} more" if below else "",
+            ]
+            more.update(SEPARATOR.join(part for part in parts if part))
+            wanted = bool(menu.display and rows and (above or below))
+            if more.display != wanted:
+                more.display = wanted
+                self.call_after_refresh(self._follow_down)
 
     def _tick(self) -> None:
         """Redraw the working line, the hints and the footer.
@@ -409,7 +479,11 @@ class ChatBase(App[None]):
             if self.query_one("#menu").display
             else None
         )
-        if keys is None:
+        if self._notice is not None:
+            message, severity = self._notice
+            notice, said = footer_line((message,), self._status, width)
+            left, right = Text(notice, style=NOTICE_STYLES[severity]), status_text(said)
+        elif keys is None:
             left, right = fit_footer(self._identity(), width)
         else:
             hint, said = footer_line(keys, self._status, width)

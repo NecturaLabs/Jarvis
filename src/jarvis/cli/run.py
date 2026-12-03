@@ -520,6 +520,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         Vad,
         VoxtypeWatch,
         audio_playing_elsewhere,
+        in_memory,
         screen_locked,
     )
     from jarvis.voice import PcListener, VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
@@ -613,6 +614,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         cfg.audio,
         request,
         prewarm=prewarm,
+        prime=lambda: handler.prime_conversation(),  # ruff: ignore[unnecessary-lambda] - `handler` is built below
+        speech_model_cached=lambda: None if model_file is None else in_memory(model_file),
         pc=None
         if pc_audio is None
         else PcListener(
@@ -649,6 +652,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.audit,
         prime=jarvis.agent.prime,
         prime_if_changed=jarvis.agent.prime_if_changed,
+        prime_conversation=jarvis.agent.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
         songs=songs,
     )

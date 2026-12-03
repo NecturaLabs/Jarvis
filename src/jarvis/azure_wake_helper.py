@@ -1,10 +1,5 @@
 # SPDX-FileCopyrightText: NecturaLabs and the Jarvis contributors
 # SPDX-License-Identifier: MIT
-# Microsoft's Speech SDK is installed only in the helper's own environment, not Jarvis's, and ships
-# no type stubs, so pyright cannot resolve or type what it returns; these rules are off here only.
-# pyright: reportMissingImports=false, reportUnknownMemberType=false, reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false, reportMissingTypeStubs=false
-# pyright: reportAttributeAccessIssue=false
 """Listen for an Azure custom keyword in raw audio: the helper behind `audio.wake_engine = "azure"`.
 
 Jarvis never imports this file. It runs as its own program, with the Python of a separate
@@ -25,7 +20,7 @@ tries the model and exits.
 
 import sys
 import threading
-from typing import TYPE_CHECKING, BinaryIO, TextIO
+from typing import TYPE_CHECKING, BinaryIO, Protocol, TextIO
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -40,7 +35,29 @@ SILENCE_SAMPLES = int(SILENCE_S * RATE)
 SILENCE_BYTES = SILENCE_SAMPLES * 2
 
 
-def _failure(sdk: ModuleType, result: object) -> str | None:
+class _Cancellation(Protocol):
+    @property
+    def reason(self) -> object: ...
+
+    @property
+    def error_details(self) -> str: ...
+
+
+class _Result(Protocol):
+    @property
+    def reason(self) -> object: ...
+
+    @property
+    def cancellation_details(self) -> _Cancellation: ...
+
+
+class _PushStream(Protocol):
+    def write(self, chunk: bytes, /) -> None: ...
+
+    def close(self) -> None: ...
+
+
+def _failure(sdk: ModuleType, result: _Result) -> str | None:
     """Return why a recognition ended in an error, or None when it ended normally."""
     if result.reason != sdk.ResultReason.Canceled:
         return None
@@ -62,7 +79,7 @@ class PushedStream:
     reports in its stream can be told as a position in the input.
     """
 
-    def __init__(self, stream: object) -> None:
+    def __init__(self, stream: _PushStream) -> None:
         """Wrap the SDK's push stream."""
         super().__init__()
         self._stream = stream

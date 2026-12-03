@@ -14,7 +14,7 @@ from jarvis.audit import AuditLog
 from jarvis.operations import Operation, OperationError, Registry, Result, current_request
 from jarvis.policy import Origin
 
-NO_CONFIRM = Hooks()
+NO_HOOKS = Hooks()
 WAIT_S = 5.0
 
 
@@ -133,7 +133,7 @@ def test_two_look_ups_of_one_message_run_side_by_side() -> None:
     model = ScriptedModel([_message(("a", {"q": "x"}), ("b", {"q": "y"})), _say("Both.")])
     agent, _ = _agent(model, [_lookup(board, "a", meet=meet), _lookup(board, "b", meet=meet)])
 
-    assert agent.handle("look both up", NO_CONFIRM) == "Both."
+    assert agent.handle("look both up", NO_HOOKS) == "Both."
 
     assert not meet.broken
     assert board.most == 2
@@ -152,7 +152,7 @@ def test_results_keep_the_order_of_the_calls_whichever_finishes_first() -> None:
     ]
     agent, audit = _agent(model, ops)
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     assert board.log.index("end quick") < board.log.index("end slow")
     tools = _tool_messages(model)
@@ -169,7 +169,7 @@ def test_every_call_is_decided_and_audited_before_any_look_up_runs() -> None:
     model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
     agent, audit = _agent(model, [_lookup(board, "a"), _lookup(board, "b")])
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     events = [e["event"] for e in audit.events if e["event"] in {"tool_call", "tool_result"}]
     assert events == ["tool_call", "tool_call", "tool_result", "tool_result"]
@@ -182,7 +182,7 @@ def test_an_action_never_runs_beside_a_look_up() -> None:
     ops = [_lookup(board, "a"), _lookup(board, "b"), _action(board, "act"), _lookup(board, "c")]
     agent, _ = _agent(model, ops)
 
-    agent.handle("look up, act, look up", NO_CONFIRM)
+    agent.handle("look up, act, look up", NO_HOOKS)
 
     start, end = board.log.index("start act"), board.log.index("end act")
     assert end == start + 1  # nothing started or ended while it ran
@@ -197,7 +197,7 @@ def test_a_look_up_not_marked_concurrent_runs_on_its_own() -> None:
     ops = [_lookup(board, "a", concurrent=False), _lookup(board, "b", concurrent=False)]
     agent, _ = _agent(model, ops)
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     assert board.most == 1
 
@@ -209,7 +209,7 @@ def test_a_refused_look_up_runs_nothing_and_the_others_still_run() -> None:
         model, [_lookup(board, "a"), _lookup(board, "b")], overrides={"a": "deny"}
     )
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     assert "start a" not in board.log
     assert "start b" in board.log
@@ -226,7 +226,7 @@ def test_a_failing_look_up_is_reported_for_itself_only() -> None:
         model, [_lookup(board, "a", error="the site is down"), _lookup(board, "b")]
     )
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     tools = _tool_messages(model)
     assert tools[0]["content"] == "Failed: the site is down."
@@ -254,7 +254,7 @@ def test_a_look_up_sees_the_request_it_runs_for() -> None:
     model = ScriptedModel([_message(("a", {}), ("b", {})), _say("Done.")])
     agent, _ = _agent(model, [op("a"), op("b")])
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     assert len(seen) == 2
     first, second = seen
@@ -290,7 +290,7 @@ def test_no_more_look_ups_run_at_once_than_the_cap() -> None:
 
     helper = threading.Thread(target=release, daemon=True)
     helper.start()
-    agent.handle("look them all up", NO_CONFIRM)
+    agent.handle("look them all up", NO_HOOKS)
     helper.join(WAIT_S)
 
     assert board.most == MAX_SIDE_BY_SIDE
@@ -302,7 +302,7 @@ def test_a_look_up_that_crashes_is_reported_as_an_internal_error() -> None:
     model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
     agent, _ = _agent(model, [_lookup(board, "a", crash=True), _lookup(board, "b")])
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     tools = _tool_messages(model)
     assert tools[0]["content"] == (
@@ -318,7 +318,7 @@ def test_a_group_over_the_cap_on_tool_calls_runs_only_what_fits() -> None:
         model, [_lookup(board, "a"), _lookup(board, "b")], limits=Limits(max_tool_calls=1)
     )
 
-    agent.handle("look both up", NO_CONFIRM)
+    agent.handle("look both up", NO_HOOKS)
 
     assert "start a" in board.log
     assert "start b" not in board.log
@@ -336,7 +336,7 @@ def test_a_look_up_repeated_from_an_earlier_message_is_not_run_again() -> None:
     )
     agent, _ = _agent(model, [_lookup(board, "a"), _lookup(board, "b")])
 
-    agent.handle("look it up", NO_CONFIRM)
+    agent.handle("look it up", NO_HOOKS)
 
     assert board.log.count("start a") == 1
     assert "start b" in board.log

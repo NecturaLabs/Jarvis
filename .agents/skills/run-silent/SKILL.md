@@ -28,10 +28,16 @@ maintainer's PC").
     link, with `--remove-*` the config, the state or the models; `uninstall --agent` without `--yes` only
     reads what would go.
 
-  Agents never run these against the owner's live setup; the owner does. To try one, point `XDG_CONFIG_HOME`,
+  Keep agent runs away from the owner's live setup. To try one, point `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `wake`, `pc-audio`,
   `language add|remove` and `uninstall` still call `systemctl --user`, so do not run them even then.
 - A Textual window (`jarvis chat`) runs headless in tests through Textual's `run_test`; never open it on screen.
+  To look at it as drawn, build `ChatApp` on a fake session and audit tail (as `tests/test_chat.py` does; never
+  requests to Strata) and run that script in a detached tmux session on a socket of its own: `tmux -L <socket>
+  new-session -d -s <name> -x 120 -y 40 env PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent
+  XDG_CONFIG_HOME=<scratch> XDG_STATE_HOME=<scratch> ...`. Read it with `tmux -L <socket> capture-pane -t <name>
+  -e -p` (with its colours) and end it with `tmux -L <socket> kill-session -t <name>`. Textual draws on standard
+  error, so leave that alone. Look at a narrow width and at `NO_COLOR=1` too.
 - Record the PID of anything you start in the background and stop only that PID. Never stop a process by name.
-- Tests marked `local` use this PC's real services or hardware: they run only with the owner
-  (`uv run pytest -m local`).
+- Tests marked `local` use real services or hardware. For optional checks on your own setup, see
+  [Manual checks](../../../docs/playbook/owner-runs.md). Base issue acceptance on checks contributors can complete.

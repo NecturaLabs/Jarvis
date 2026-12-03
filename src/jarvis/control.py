@@ -170,6 +170,7 @@ class Controls:
         *,
         prime: Callable[[], object] = lambda: None,
         prime_if_changed: Callable[[], object] = lambda: None,
+        prime_conversation: Callable[[], bool | None] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
         songs: handover.SongQueue | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
@@ -180,11 +181,14 @@ class Controls:
         """Act on `loop`, `mic` and `model`; slow work (unloading, loading) goes to `background`.
 
         `prime` has the model read its prompt once it is loaded at start or on resume
-        (`Agent.prime`), so the first request does not wait for that. `songs` is where the songs
+        (`Agent.prime`), so the first request does not wait for that; `prime_if_changed` and
+        `prime_conversation` read ahead at a wake word what the request will start with
+        (`Agent.prime_if_changed`, `Agent.prime_conversation`). `songs` is where the songs
         the chat hands over wait for the voice loop (`play_song`); without it none is taken.
         """
         super().__init__()
         self._prime, self._prime_if_changed = prime, prime_if_changed
+        self._prime_conversation = prime_conversation
         self._remote_status = remote_status
         self._songs = songs
         self._loop = loop
@@ -291,7 +295,7 @@ class Controls:
         # order would deadlock, and would hold requests off for the length of a model load.
         while pause == self._pauses and self._mic.paused:
             with self._model_turn, self._nobody_answering() as free:
-                if free and pause == self._pauses and self._mic.paused:
+                if free and pause == self._pauses and self._mic.paused:  # ty: ignore[redundant-condition-strict] - the mic can resume while acquiring the locks
                     log.info("paused: unloading the model")
                     self._model.unload()
                     return
@@ -329,6 +333,22 @@ class Controls:
                 # Instructions changed since the model read them (a style, a note): read them
                 # now, while the request is being said, not at its start.
                 self._prime_if_changed()
+
+    def prime_conversation(self) -> bool | None:
+        """Have a loaded model read what the owner's request will start with, conversation and all.
+
+        Called after `prewarm` at the microphone's wake word, on the same thread, so a model it
+        loaded is in by then. Nothing is read while paused, for a remote server or with no model
+        in; the result is `Agent.prime_conversation`'s, None for nothing done.
+        """
+        if self._remote_status is not None:
+            return None
+        with self._commands:
+            resume = self._pauses
+        with self._model_turn:
+            if resume != self._pauses or self._mic.paused or not self._model.is_loaded():
+                return None
+            return self._prime_conversation()
 
     def after_sleep(self) -> None:
         """After a suspend: check the model server, and load the model again if its load failed.

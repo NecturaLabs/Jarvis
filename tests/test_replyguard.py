@@ -11,6 +11,7 @@ from jarvis.replyguard import (
     is_offer,
     lead_trimmed,
     may_lead,
+    may_open_with_lead,
     opener_bias,
     trimmed,
 )
@@ -156,3 +157,26 @@ def test_without_a_vocab_it_can_read_there_is_no_bias(tmp_path: Path, vocab: str
 
     assert opener_bias(tmp_path) == {}
     assert opener_bias(None) == {}
+
+
+@pytest.mark.parametrize(
+    ("start", "may"),
+    [
+        ("", True),
+        ("S", True),
+        ("Sur", True),
+        ("Sure", True),
+        ("Sure, ", True),
+        ("Oh, of cou", True),
+        ("Great ", True),  # "great question" is still possible
+        ("He", False),
+        ("Great B", False),  # "Great Britain"
+        ("Sure you", False),  # no stop after it: the answer itself
+        ("Paused.", False),
+        ("The train", False),
+    ],
+)
+def test_a_window_waits_only_while_the_words_may_still_be_an_interjection(
+    start: str, *, may: bool
+) -> None:
+    assert may_open_with_lead(start) is may

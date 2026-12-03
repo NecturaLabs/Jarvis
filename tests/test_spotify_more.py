@@ -66,7 +66,7 @@ def _positions(fake: FakeSpotify) -> list[str]:
         ({"to_s": 900}, "199000", "jump to the end of this track"),
     ],
 )
-def test_seeking_is_bound_to_its_position_before_any_question(
+def test_seeking_is_bound_to_its_position_before_it_runs(
     tmp_path: Path, args: dict[str, Any], position: str, summary: str
 ) -> None:
     fake = FakeSpotify(state=_state())
@@ -403,7 +403,7 @@ def test_someone_elses_request_is_refused_before_spotify_is_asked(tmp_path: Path
 
 # Without the grant, a request heard in PC audio never reaches the tool, whatever this switch
 # says: the agent denies its side effect first (`tests/test_agent.py`,
-# `test_with_consent_bypassed_pc_audio_without_the_owners_grant_changes_nothing`).
+# `test_pc_audio_without_the_owners_grant_changes_nothing`).
 @pytest.mark.parametrize("who", sorted(set(_SOMEONE_ELSE) - {"pc_audio"}))
 def test_someone_else_changes_a_playlist_only_with_its_own_switch(tmp_path: Path, who: str) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
@@ -459,22 +459,22 @@ def test_unliking_stays_open_to_any_request_the_tool_runs_for(tmp_path: Path) ->
     assert fake.calls("DELETE", "/me/library")
 
 
-# --- a yes is for what was bound ---------------------------------------------------------------
+# --- a call acts on what was bound -------------------------------------------------------------
 
 
-def test_a_confirmed_seek_goes_where_it_was_bound_though_the_track_moved_on(tmp_path: Path) -> None:
+def test_a_seek_goes_where_it_was_bound_though_the_track_moved_on(tmp_path: Path) -> None:
     fake = FakeSpotify(state=_state(progress_s=60))
     seek = find_op(build_ops(fake, tmp_path), "spotify_seek")
     assert seek.prepare is not None
     bound = seek.prepare(validate_args(seek, {"by_s": 30}))
-    fake.state = _state(progress_s=120)  # the track played on while the owner was asked
+    fake.state = _state(progress_s=120)  # the track played on before the call ran
 
     seek.run(bound)
 
     assert _positions(fake) == ["90000"]
 
 
-def test_a_confirmed_move_goes_to_the_device_it_was_bound_to(tmp_path: Path) -> None:
+def test_a_move_goes_to_the_device_it_was_bound_to(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state(), devices=[dict(PC), dict(KITCHEN)])
     resume = find_op(build_ops(fake, tmp_path), "spotify_resume")
     assert resume.prepare is not None
@@ -487,7 +487,7 @@ def test_a_confirmed_move_goes_to_the_device_it_was_bound_to(tmp_path: Path) -> 
     assert fake.transfers == [{"device_ids": ["d2"], "play": True}]
 
 
-def test_a_confirmed_unlike_removes_the_song_it_was_bound_to(tmp_path: Path) -> None:
+def test_an_unlike_removes_the_song_it_was_bound_to(tmp_path: Path) -> None:
     fake = FakeSpotify(state=playing_state())
     library = find_op(build_ops(fake, tmp_path), "spotify_library")
     assert library.prepare is not None

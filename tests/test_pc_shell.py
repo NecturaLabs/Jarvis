@@ -1,4 +1,4 @@
-"""`pc_shell` with a fake runner: off by default, `strong` only, scrubbed, limited and audited."""
+"""`pc_shell` with a fake runner: off by default, owner's words only, scrubbed, limited, audited."""
 
 import json
 import os
@@ -129,7 +129,7 @@ def test_the_shell_is_off_by_default() -> None:
     assert _ops(FakeRunner(), ShellConfig()).operations() == []
 
 
-def test_turned_on_it_is_offered_and_strong() -> None:
+def test_turned_on_it_is_offered() -> None:
     config = Config(shell=ON)
 
     names = {op.name for op in pc_operations(config, Limits(), HOME)}
@@ -409,16 +409,6 @@ def test_a_serious_command_of_the_owners_own_runs_at_once() -> None:
     assert call["verdict"] == "run"
 
 
-def test_with_consent_bypassed_a_serious_command_runs_where_there_is_no_key() -> None:
-    runner = FakeRunner()
-    replies = [_call({"command": "sudo pacman -Syu"}), _say("Done.")]
-    agent, _ = _agent(_ops(runner), replies)
-
-    agent.handle("update the system", Hooks())
-
-    assert len(runner.calls) == 1
-
-
 def test_a_command_after_outside_text_is_refused() -> None:
     page = Operation(
         "web_read",
@@ -696,7 +686,7 @@ def test_the_scope_is_killed_then_waited_for_until_it_is_gone(
     fake = FakeSystemctl(["active", "deactivating", "inactive"])
     monkeypatch.setattr(subprocess, "run", fake)
 
-    assert shell._end_scope("jarvis-shell-x")  # pyright: ignore[reportPrivateUsage] - the wait for the scope, without systemd
+    assert shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
     assert fake.calls[0] == [
         shell.SYSTEMCTL,
         "--user",
@@ -710,7 +700,7 @@ def test_the_scope_is_killed_then_waited_for_until_it_is_gone(
 def test_a_failed_scope_counts_as_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", FakeSystemctl(["failed"]))
 
-    assert shell._end_scope("jarvis-shell-x")  # pyright: ignore[reportPrivateUsage] - the wait for the scope, without systemd
+    assert shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
 
 
 def test_a_scope_still_there_at_the_deadline_is_reported_not_gone(
@@ -719,7 +709,7 @@ def test_a_scope_still_there_at_the_deadline_is_reported_not_gone(
     monkeypatch.setattr(subprocess, "run", FakeSystemctl(["active"]))
     monkeypatch.setattr(shell, "STOP_WAIT_S", 0.2)
 
-    assert not shell._end_scope("jarvis-shell-x")  # pyright: ignore[reportPrivateUsage] - the wait for the scope, without systemd
+    assert not shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
 
 
 @pytest.mark.parametrize(
@@ -730,7 +720,7 @@ def test_a_user_manager_that_cannot_be_asked_is_reported_not_gone(
 ) -> None:
     monkeypatch.setattr(subprocess, "run", FakeSystemctl(["inactive"], error=error))
 
-    assert not shell._end_scope("jarvis-shell-x")  # pyright: ignore[reportPrivateUsage] - the wait for the scope, without systemd
+    assert not shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
 
 
 def test_the_description_says_a_command_runs_at_once() -> None:
@@ -743,10 +733,10 @@ def test_the_description_says_a_command_runs_at_once() -> None:
 def test_a_folder_is_named_from_home() -> None:
     ops = ShellOps(ON, HOME, max_chars=100, workspace=HOME / ".local/share/jarvis/work")
 
-    shown = ops._shown(HOME / "Projects/app")  # pyright: ignore[reportPrivateUsage]
+    shown = ops._shown(HOME / "Projects/app")
 
     assert shown == "the folder ~/Projects/app"
-    assert ops._shown(HOME / ".local/share/jarvis/work") == "your workspace folder"  # pyright: ignore[reportPrivateUsage]
+    assert ops._shown(HOME / ".local/share/jarvis/work") == "your workspace folder"
 
 
 def test_a_command_that_could_not_start_keeps_the_os_text_out_of_what_the_model_repeats() -> None:

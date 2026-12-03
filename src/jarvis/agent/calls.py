@@ -15,6 +15,7 @@ from jarvis.agent.constants import (
     MAX_SOUND_PARTS,
     NO_ACTION,
     NO_SOUND,
+    NOT_RUN_STEERED,
     PART_SECONDS,
     PRINTS_PATHS,
     SEEN_NEXT,
@@ -101,6 +102,12 @@ class AgentCalls(AgentGate):
                 for call, result in zip(calls, ran, strict=True)
             ]
         for group in self._side_by_side(calls):
+            if hooks.steering():
+                # Words were said while an earlier call ran: these wait for the model to read
+                # them (`Hooks.steering`). They never ran, so they are no actions tried.
+                waits = Result(NOT_RUN_STEERED, ok=False)
+                results += (self._record(call, waits, turn, tried=False) for call in group)
+                continue
             ran = self._run_group(group, hooks, turn)
             results += (
                 self._record(call, self._play(result, hooks, turn), turn)

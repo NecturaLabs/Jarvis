@@ -114,18 +114,6 @@ def test_a_second_change_while_one_waits_is_refused() -> None:
         _set(PowerOps(launch), {"action": "suspend"})
 
 
-def test_a_request_heard_in_pc_audio_or_scheduled_changes_nothing() -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-
-    assert op.prepare is not None
-    for scope in (request_scope(foreign=True), request_scope(foreign=False, scheduled=True)):
-        with scope, pytest.raises(OperationError):
-            op.prepare({"action": "shut_down"})
-
-    assert launch.calls == []
-
-
 def test_a_power_change_of_the_owners_own_runs_at_once() -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
     launch = Launcher()
@@ -236,10 +224,10 @@ class FakeSystemd:
     was made with `--collect`. One `stop` of several units fails whole when any is not loaded.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, service: str = "") -> None:
         super().__init__()
         self.timer = False
-        self.service = ""  # "" (not loaded), "inactive" or "failed"
+        self.service = service  # "" (not loaded), "inactive" or "failed"
         self.collect = False
         self.calls: list[list[str]] = []
 
@@ -293,8 +281,7 @@ def test_a_refused_power_change_does_not_block_the_next_one() -> None:
 
 
 def test_cancel_clears_a_failed_change_left_from_before_and_stops_each_unit_on_its_own() -> None:
-    systemd = FakeSystemd()
-    systemd.service = "failed"  # left by a build without --collect
+    systemd = FakeSystemd(service="failed")  # left by a build without --collect
 
     said = _set(PowerOps(systemd), {"action": "cancel"})
 

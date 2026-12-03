@@ -60,7 +60,7 @@ def test_anything_but_a_region_is_left_to_the_other_lookups(said: str) -> None:
 
 
 def test_every_region_has_a_real_zone_and_a_point_in_its_hemisphere() -> None:
-    for row in regions._ROWS:  # pyright: ignore[reportPrivateUsage] - the table itself
+    for row in regions._ROWS:  # the table itself
         region = regions.Region(*row)
         zoneinfo.ZoneInfo(region.zone)  # raises for a zone the database does not know
         north = region.country != "AU"

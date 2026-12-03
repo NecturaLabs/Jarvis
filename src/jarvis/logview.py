@@ -33,9 +33,12 @@ def _message(value: object) -> str:
         return value
     # Journal JSON represents messages containing non-printable or non-UTF-8 bytes as octets.
     if isinstance(value, list):
-        octets = cast("list[object]", value)
-        if all(isinstance(octet, int) and 0 <= octet <= _MAX_OCTET for octet in octets):
-            return bytes(cast("list[int]", octets)).decode("utf-8", errors="replace")
+        octets = bytearray()
+        for octet in value:
+            if not isinstance(octet, int) or not 0 <= octet <= _MAX_OCTET:
+                return ""
+            octets.append(octet)
+        return octets.decode("utf-8", errors="replace")
     return ""
 
 

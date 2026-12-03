@@ -9,6 +9,7 @@ import threading
 import time
 from io import BytesIO
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 from PIL import Image
@@ -552,12 +553,13 @@ def test_history_and_cookie_files_are_secrets_anywhere(home: Path, path: str) ->
         _read(_ops(home), path)
 
 
-def test_a_hidden_folder_opened_by_the_owner_can_be_read(home: Path) -> None:
+@pytest.mark.parametrize("allowed", [".notes", ".notes/"], ids=["plain", "trailing-slash"])
+def test_a_hidden_folder_opened_by_the_owner_can_be_read(home: Path, allowed: str) -> None:
     notes = home / ".notes"
     notes.mkdir()
     (notes / "today.md").write_text("call mum\n", encoding="utf-8")
 
-    assert "call mum" in _read(_ops(home, hidden_allow=[".notes"]), "~/.notes/today.md")
+    assert "call mum" in _read(_ops(home, hidden_allow=[allowed]), "~/.notes/today.md")
 
 
 def test_a_pattern_narrows_the_listing(home: Path) -> None:
@@ -730,7 +732,7 @@ def test_a_link_in_the_write_root_cannot_carry_a_write_out(home: Path) -> None:
     assert "alias" in (home / ".bashrc").read_text(encoding="utf-8")
 
 
-def test_the_yes_is_for_the_resolved_path_and_a_changed_one_is_refused(home: Path) -> None:
+def test_the_call_is_bound_to_the_resolved_path_and_a_changed_one_is_refused(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/plan.md", "content": "x", "mode": "replace"})
     assert op.prepare is not None
@@ -738,7 +740,7 @@ def test_the_yes_is_for_the_resolved_path_and_a_changed_one_is_refused(home: Pat
     assert bound["path"] == str(home / "Documents" / "plan.md")
     assert "plan.md in Documents" in op.spoken_summary(bound)
 
-    # Between the question and the yes, the name turns into a link to a file outside.
+    # Between binding and running, the name turns into a link to a file outside.
     (home / "Documents" / "plan.md").symlink_to(home / ".bashrc")
 
     with pytest.raises(OperationError):
@@ -746,7 +748,7 @@ def test_the_yes_is_for_the_resolved_path_and_a_changed_one_is_refused(home: Pat
     assert "alias" in (home / ".bashrc").read_text(encoding="utf-8")
 
 
-def test_the_question_names_the_file_and_how(home: Path) -> None:
+def test_the_summary_names_the_file_and_how(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/todo.md", "content": "x", "mode": "append"})
     assert op.prepare is not None
@@ -816,14 +818,6 @@ def test_a_folder_too_big_to_read_whole_is_listed_from_what_was_read(
 
     assert text.startswith("Folder ~/Projects (more than 50 items):")
     assert len(text.splitlines()) == 1 + 50
-
-
-def test_an_allowed_folder_written_with_a_trailing_slash_still_opens(home: Path) -> None:
-    notes = home / ".notes"
-    notes.mkdir()
-    (notes / "today.md").write_text("call mum\n", encoding="utf-8")
-
-    assert "call mum" in _read(_ops(home, hidden_allow=[".notes/"]), "~/.notes/today.md")
 
 
 # --- races between the check and the open (issue #30, P6) -------------------------------------
@@ -898,7 +892,7 @@ def test_a_folder_swapped_for_a_link_after_the_check_is_not_listed(
     assert swapped
 
 
-def test_the_question_names_the_folders_a_write_would_create(home: Path) -> None:
+def test_the_summary_names_the_folders_a_write_would_create(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/work/2026/plan.md", "content": "x"})
     assert op.prepare is not None
@@ -910,7 +904,7 @@ def test_the_question_names_the_folders_a_write_would_create(home: Path) -> None
     )
 
 
-def test_a_write_creates_no_folder_the_question_did_not_name(home: Path) -> None:
+def test_a_write_creates_no_folder_the_summary_did_not_name(home: Path) -> None:
     (home / "Documents" / "work").mkdir()
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/work/plan.md", "content": "x"})
@@ -954,7 +948,7 @@ def test_a_hard_linked_file_is_not_replaced_or_edited(home: Path, mode: str) -> 
     assert (home / ".bashrc").read_text(encoding="utf-8") == "alias ll='ls -l'\n"
 
 
-def test_a_file_given_a_second_name_after_the_question_is_not_edited(home: Path) -> None:
+def test_a_file_given_a_second_name_after_it_was_bound_is_not_edited(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = {"path": "~/Documents/todo.md", "content": "x", "mode": "edit", "find": "milk"}
     bound = op.prepare(args) if op.prepare else args
@@ -977,10 +971,10 @@ def test_a_hard_linked_file_outside_home_is_read(home: Path) -> None:
     )
 
 
-# --- what the owner is asked about a write (issue #30, P5) ------------------------------------
+# --- what the summary of a write says (issue #30, P5) ------------------------------------------
 
 
-def test_the_question_for_a_replace_names_the_old_size(home: Path) -> None:
+def test_the_summary_for_a_replace_names_the_old_size(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(
         op, {"path": "~/Documents/todo.md", "content": "x" * 400, "mode": "replace"}
@@ -992,7 +986,7 @@ def test_the_question_for_a_replace_names_the_old_size(home: Path) -> None:
     assert summary == "replace todo.md in Documents"
 
 
-def test_a_replace_of_a_file_that_changed_size_since_the_question_is_refused(home: Path) -> None:
+def test_a_replace_of_a_file_that_changed_size_since_it_was_bound_is_refused(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(op, {"path": "~/Documents/todo.md", "content": "x", "mode": "replace"})
     assert op.prepare is not None
@@ -1012,7 +1006,7 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
     locked = home / "Documents" / "locked"
     locked.mkdir()
     (locked / "a.md").write_text("x\n", encoding="utf-8")
-    real = files_module._open_inner  # pyright: ignore[reportPrivateUsage] - the walk's opener, wrapped to refuse one folder
+    real = files_module._open_inner  # the walk's opener, wrapped to refuse one folder
 
     def denied(fd: int, name: str, *, make: bool) -> int:
         if name == "locked":
@@ -1101,7 +1095,7 @@ def test_a_file_swapped_for_another_of_the_same_size_and_time_is_not_replaced(ho
     assert todo.read_text(encoding="utf-8") == "- beer\n- wine\n"
 
 
-def test_a_file_rewritten_to_the_same_size_since_the_question_is_not_replaced(home: Path) -> None:
+def test_a_file_rewritten_to_the_same_size_since_it_was_bound_is_not_replaced(home: Path) -> None:
     todo = home / "Documents" / "todo.md"
     op, bound = _bound_replace(home)
     old = todo.stat()
@@ -1174,7 +1168,9 @@ def test_a_file_is_writable_by_the_bit_that_applies_to_this_user(
     groups = {os.getegid(), *os.getgroups()}
     gid = os.getegid() if my_group else max(groups) + 1
 
-    assert files_module._writable(_stat(mode, uid, gid)) is writable  # pyright: ignore[reportPrivateUsage] - the bits for users this test cannot be
+    assert (
+        files_module._writable(_stat(mode, uid, gid)) is writable
+    )  # the bits for users this test cannot be
 
 
 # --- edit: one passage changed in place --------------------------------------------------------
@@ -1204,7 +1200,7 @@ def test_an_edit_changes_the_one_passage_and_keeps_the_rest_as_it_was(home: Path
         ("- eggs\n- eggs\n", "- eggs", "2 times"),
     ],
 )
-def test_an_edit_whose_passage_is_missing_or_not_unique_is_refused_before_any_question(
+def test_an_edit_whose_passage_is_missing_or_not_unique_is_refused_before_it_runs(
     home: Path, text: str, find: str, said: str
 ) -> None:
     (home / "Documents" / "todo.md").write_text(text, encoding="utf-8")
@@ -1231,7 +1227,7 @@ def test_an_edit_needs_a_file_and_a_passage(home: Path) -> None:
     assert not (home / "Documents" / "new.md").exists()
 
 
-def test_an_edit_of_a_file_that_changed_since_the_question_is_refused(home: Path) -> None:
+def test_an_edit_of_a_file_that_changed_since_it_was_bound_is_refused(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(
         op, {"path": "~/Documents/todo.md", "find": "- eggs", "content": "- tea", "mode": "edit"}
@@ -1260,7 +1256,7 @@ def test_an_edit_of_text_that_is_not_utf8_is_refused(home: Path) -> None:
         _edit(_ops(home), "~/Documents/blob.md", "- eggs", "- tea")
 
 
-def test_the_question_for_an_edit_names_the_file_and_both_sizes(home: Path) -> None:
+def test_the_summary_for_an_edit_names_the_file_and_both_sizes(home: Path) -> None:
     op = _op(_ops(home), "write_file")
     args = validate_args(
         op, {"path": "~/Documents/todo.md", "find": "- eggs", "content": "- tea", "mode": "edit"}
@@ -1857,7 +1853,7 @@ def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path)
 
 def test_a_conditional_group_is_read_not_tripped_over() -> None:
     """Regression: `(?(1)a|b)` was not seen as a group, so its `)` popped the root and raised."""
-    problem = files_module._regex_problem  # pyright: ignore[reportPrivateUsage] - the check itself
+    problem = files_module._regex_problem  # the check itself
 
     assert not problem("(x)?(?(1)a|b)")
     assert not problem("(?P<n>x)?(?(n)a|b)")
@@ -1870,6 +1866,17 @@ def test_a_comment_with_a_stray_bracket_does_not_stop_a_search(tree: Path) -> No
     assert "milk" in text or "No match" in text
 
 
+class _MatcherPipes(TypedDict):
+    stdin: int
+    stdout: int
+    stderr: int
+    cwd: str
+    env: dict[str, str]
+    text: bool
+    encoding: str
+    errors: str
+
+
 def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1877,8 +1884,8 @@ def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
     started: list[subprocess.Popen[str]] = []
     real = subprocess.Popen
 
-    def popen(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
-        process = real(command, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType] - passed on as it came
+    def popen(command: list[str], **kwargs: Unpack[_MatcherPipes]) -> subprocess.Popen[str]:
+        process = real(command, **kwargs)
         started.append(process)
         return process
 
@@ -1894,21 +1901,21 @@ def test_a_matcher_child_that_cannot_be_started_is_not_left_running(
     assert started[0].poll() is not None
 
 
-def test_a_write_question_names_a_folder_outside_home_without_an_empty_part(
+def test_a_write_summary_names_a_folder_outside_home_without_an_empty_part(
     home: Path, tmp_path: Path
 ) -> None:
     notes = tmp_path / "data" / "notes"
     (notes / "sub").mkdir(parents=True)
     ops = _ops(home, write_roots=[str(notes)])
 
-    said = ops._said_file(notes / "sub" / "todo.md")  # pyright: ignore[reportPrivateUsage]
+    said = ops._said_file(notes / "sub" / "todo.md")
 
     assert said.startswith("todo.md in sub in notes in data in ")
     assert all(part.strip() for part in said.split(" in "))  # no empty folder name
 
 
-def test_a_write_question_for_a_file_in_the_root_folder_has_no_empty_part(home: Path) -> None:
-    said = _ops(home)._said_file(Path("/todo.md"))  # pyright: ignore[reportPrivateUsage]
+def test_a_write_summary_for_a_file_in_the_root_folder_has_no_empty_part(home: Path) -> None:
+    said = _ops(home)._said_file(Path("/todo.md"))
 
     assert said == "todo.md"
 

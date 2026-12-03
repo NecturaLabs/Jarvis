@@ -11,8 +11,8 @@ import pathlib
 import stat
 import threading
 import time
-from datetime import UTC, datetime, timedelta, tzinfo
-from typing import TYPE_CHECKING, Any, Literal, cast, override
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jarvis import audit
 from jarvis.audit import AuditLog
@@ -213,32 +213,26 @@ def test_writers_in_several_processes_lose_nothing_and_rotate_each_full_log_once
     assert all(file.stat().st_size <= 2000 for file in files if file.exists())
 
 
-class _Clock(datetime):
-    """A clock stopped at a moment with microseconds, so `isoformat` always gives one length."""
-
-    @classmethod
-    @override
-    def now(cls, tz: tzinfo | None = None) -> datetime:
-        return datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=tz or UTC)
-
-
 def test_a_log_filled_by_others_while_one_writer_rotated_is_rotated_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Under load, other writers could fill the new log before the rotating writer reopened it;
     its line then went in without a size check, past `max_bytes`."""
-    monkeypatch.setattr(audit, "datetime", _Clock)  # every line exactly as long
+
+    def clock() -> datetime:
+        return datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
+
     path = tmp_path / "audit.jsonl"
     limit = 400
-    rotating = AuditLog(path, max_bytes=limit, generations=5)
-    other = AuditLog(path, max_bytes=limit, generations=5)
+    rotating = AuditLog(path, max_bytes=limit, generations=5, clock=clock)
+    other = AuditLog(path, max_bytes=limit, generations=5, clock=clock)
     rotating.record("request", text="first")
     line = path.stat().st_size  # every line here is as long: same clock, event and text lengths
     firsts = 1
     while path.stat().st_size + line <= limit:
         rotating.record("request", text="first")
         firsts += 1
-    real = rotating._rotate  # pyright: ignore[reportPrivateUsage] - the step the race falls in
+    real = rotating._rotate  # the step the race falls in
     others = limit // line
 
     def rotate_then_others_fill(target: Path) -> None:
