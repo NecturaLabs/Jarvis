@@ -17,6 +17,7 @@ from jarvis.agent.constants import CONTEXT_FULL as CONTEXT_FULL
 from jarvis.agent.constants import CONTEXT_MARGIN as CONTEXT_MARGIN
 from jarvis.agent.constants import CUT_SHORT as CUT_SHORT
 from jarvis.agent.constants import FAILED_REMINDER as FAILED_REMINDER
+from jarvis.agent.constants import HEARD_JUST_BEFORE_S as HEARD_JUST_BEFORE_S
 from jarvis.agent.constants import HEARD_NEVER_CHANGES as HEARD_NEVER_CHANGES
 from jarvis.agent.constants import LOOKED_REMINDER as LOOKED_REMINDER
 from jarvis.agent.constants import MAX_CALLS_PER_TURN as MAX_CALLS_PER_TURN

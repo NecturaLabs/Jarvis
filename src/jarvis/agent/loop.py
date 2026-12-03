@@ -12,7 +12,14 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import environment, logfiles, shortcuts
 from jarvis.agent.claims import copied_head
-from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, PRIME_S, STOPPED
+from jarvis.agent.constants import (
+    HEARD_JUST_BEFORE,
+    HEARD_JUST_BEFORE_S,
+    MAX_AUDIT_TEXT,
+    MAX_LOOK_UPS_KEPT,
+    PRIME_S,
+    STOPPED,
+)
 from jarvis.agent.content import (
     ON_THE_PC_VALUES,
     failed_note,
@@ -348,6 +355,7 @@ class Agent(AgentSteps):
         remembered = self._remembered(plain=hit is not None, call=foreign)
         if remembered:
             self._note_remembered(request, call=foreign)
+        remembered = [*remembered, *self._heard_just_before(request, foreign=foreign)]
         self._note_numbers(request, remembered, text)
         turn = TurnState(
             [
@@ -627,6 +635,25 @@ class Agent(AgentSteps):
         if memory.holds_private_text:
             # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
             request.saw(REMEMBERED_PRIVATE)
+
+    def _heard_just_before(self, request: Request, *, foreign: bool) -> list[dict[str, Any]]:
+        """Show the owner's request the call's last exchange, when it came just before.
+
+        The owner hears what Jarvis answers PC audio and may speak of it next ("answer without
+        emojis"), but the call's conversation is its own (ADR 0003). Its newest turn, made after
+        the owner's own last one and within `HEARD_JUST_BEFORE_S`, joins this request alone as
+        heard text: never kept in the owner's conversation, and anything it names is refused as
+        coming from PC audio unless the owner's own words say it (ADR 0042).
+        """
+        if foreign or not request.owner_asked or request.scheduled or not self._call.turns:
+            return []
+        last = self._call.turns[-1]
+        owners = self._memory.turns[-1].at if self._memory.turns else 0.0
+        if last.at <= owners or self._clock() - last.at > HEARD_JUST_BEFORE_S:
+            return []
+        request.saw(Origin.PC_AUDIO.value, f"{last.request}\n{last.reply}")
+        said = f"<said>{inert(last.reply)}</said>"
+        return [{"role": "user", "content": f"{HEARD_JUST_BEFORE}\n{last.request}\n{said}"}]
 
     @staticmethod
     def _deliver(reply: str, hooks: Hooks, turn: TurnState) -> None:
