@@ -200,6 +200,22 @@ def test_only_the_owners_own_request_may_search_earlier_sessions(
     assert "only the owner" in str(refused["error"])
 
 
+def test_the_refusal_for_pc_audio_steers_the_model_away_from_mentioning_a_search(
+    tmp_path: Path,
+) -> None:
+    agent, model = _searching(_earlier(tmp_path), AuditLog(None))
+
+    agent.handle("what did we talk about just now", NO, origin=Origin.PC_AUDIO)
+
+    refusal = next(m for m in model.seen[-1] if m["role"] == "tool")["content"]
+    assert refusal.startswith("Refused: only the owner's own request can search")
+    assert "Say that only the owner can ask" not in refusal
+    assert "Tell the owner" not in refusal
+    assert "already" in refusal
+    assert "Don't mention" in refusal
+    assert SECRET not in json.dumps(model.seen, ensure_ascii=False)
+
+
 def test_the_owners_own_request_searches_earlier_sessions_as_transcript_text(
     tmp_path: Path,
 ) -> None:
