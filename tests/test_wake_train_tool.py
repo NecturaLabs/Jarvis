@@ -1,9 +1,9 @@
-"""tools/wake_train.sh and tools/wake_ungated.py against a fake trainer and a fake bench package.
+"""tools/wake_train.sh against a fake trainer.
 
-The fake trainer is a small Python script standing in for `livekit-wakeword` (and for the trainer's
-`python` with `--ungated`). It records each call (arguments, folder, the LiveKit variables it
-could see) and behaves as a file in its control folder says: succeed, run out of speech credit,
-fail. Everything lives under `tmp_path`; no real trainer, key or network is touched.
+The fake trainer is a small Python script standing in for `livekit-wakeword`. It records each call
+(arguments, folder, the LiveKit variables it could see) and behaves as a file in its control folder
+says: succeed, run out of speech credit, fail. Everything lives under `tmp_path`; no real trainer,
+key or network is touched.
 """
 
 import json
@@ -23,7 +23,6 @@ pytestmark = pytest.mark.usefixtures("shell_userland")
 
 TOOLS = Path(__file__).resolve().parent.parent / "tools"
 SCRIPT = TOOLS / "wake_train.sh"
-UNGATED = TOOLS / "wake_ungated.py"
 
 URL = "wss://project-one.example.invalid"
 KEY = "key-one"
@@ -37,16 +36,12 @@ from pathlib import Path
 
 control = Path({control!r})
 args = sys.argv[1:]
-ungated = bool(args) and args[0].endswith("wake_ungated.py")
-if ungated:
-    args = args[1:]
 command = args[0]
 calls = control / "calls"
 calls.mkdir(exist_ok=True)
 record = {{
     "command": command,
     "args": args,
-    "ungated": ungated,
     "cwd": os.getcwd(),
     "credentials": {{n: os.environ.get(n) for n in {names!r}}},
 }}
@@ -96,10 +91,9 @@ class Rig:
         body = _FAKE_TRAINER.format(
             python=sys.executable, control=str(self.control), names=CREDENTIALS, quota=QUOTA_LINE
         )
-        for name in ("livekit-wakeword", "python"):
-            fake = self.trainer / "bin" / name
-            fake.write_text(body, encoding="utf-8")
-            fake.chmod(0o755)
+        fake = self.trainer / "bin" / "livekit-wakeword"
+        fake.write_text(body, encoding="utf-8")
+        fake.chmod(0o755)
 
     def mode(self, command: str, mode: str) -> None:
         (self.control / f"mode-{command}").write_text(mode, encoding="utf-8")
@@ -387,40 +381,31 @@ def test_training_that_writes_no_model_is_an_error_not_a_pass(rig: Rig) -> None:
     assert "eval" not in rig.commands()
 
 
-def test_the_ungated_flag_runs_the_wrapper_with_the_trainer_python_and_marks_the_folder(
-    rig: Rig,
-) -> None:
-    done = rig.run(rig.key(), "jarvis", "--ungated")
-
-    assert done.returncode == 0, output(done)
-    assert [call["ungated"] for call in rig.calls()] == [True, True, True]
-    assert (rig.cwd / "work" / ".ungated").exists()
-
-
-def test_a_full_run_in_a_folder_that_holds_an_ungated_test_set_is_refused(rig: Rig) -> None:
-    assert rig.run(rig.key(), "jarvis", "--ungated").returncode == 0
-    calls = len(rig.calls())
+def test_a_folder_marked_by_an_old_ungated_run_is_refused(rig: Rig) -> None:
+    work = rig.cwd / "work"
+    work.mkdir()
+    (work / ".ungated").touch()
 
     done = rig.run(rig.key(), "jarvis")
 
     assert done.returncode == 2, output(done)
     assert "fresh WORK" in done.stderr
-    assert len(rig.calls()) == calls
+    assert rig.calls() == []
 
 
-def test_an_ungated_run_may_repeat_and_a_full_run_in_a_fresh_folder_is_fine(rig: Rig) -> None:
-    assert rig.run(rig.key(), "jarvis", "--ungated").returncode == 0
-    assert rig.run(rig.key(), "jarvis", "--ungated").returncode == 0
+def test_a_fresh_folder_is_fine_beside_one_marked_by_an_old_ungated_run(rig: Rig) -> None:
+    (rig.cwd / "old").mkdir()
+    (rig.cwd / "old" / ".ungated").touch()
 
     done = rig.run(rig.key(), "jarvis", work="fresh")
 
     assert done.returncode == 0, output(done)
+    assert rig.commands() == ["setup", "train", "eval"]
     assert not (rig.cwd / "fresh" / ".ungated").exists()
-    assert rig.calls()[-1]["ungated"] is False
 
 
 @pytest.mark.parametrize(
-    "arguments", [[], ["keys/a.env"], ["k", "p", "--other"], ["k", "p", "--ungated", "x"]]
+    "arguments", [[], ["keys/a.env"], ["k", "p", "--other"], ["k", "p", "--ungated"]]
 )
 def test_wrong_arguments_print_the_usage_and_exit_two(rig: Rig, arguments: list[str]) -> None:
     done = subprocess.run(
@@ -443,114 +428,3 @@ def test_a_missing_trainer_is_refused_before_anything_is_written(rig: Rig) -> No
     assert done.returncode == 2, output(done)
     assert "no-trainer" in done.stderr
     assert not (rig.cwd / "work").exists()
-
-
-# --- tools/wake_ungated.py ---------------------------------------------------------------------
-
-_FAKE_CLI = """import json, os, sys
-from pathlib import Path
-from livekit_wakeword_bench.sources import SOURCES
-
-seen = {"argv": sys.argv[1:], "sources": sorted(SOURCES)}
-Path(os.environ["FAKE_MARKER"]).write_text(json.dumps(seen))
-
-
-def main():
-    return None
-"""
-
-
-def _fake_bench(root: Path, *, version: str = "2.1.3", sources: tuple[str, ...]) -> Path:
-    """A stand-in `livekit_wakeword_bench` and `livekit.wakeword._cli` on a path of their own."""
-    site = root / "site"
-    (site / "livekit" / "wakeword").mkdir(parents=True)
-    (site / "livekit" / "__init__.py").write_text("")
-    (site / "livekit" / "wakeword" / "__init__.py").write_text("")
-    (site / "livekit" / "wakeword" / "_cli.py").write_text(_FAKE_CLI)
-    package = site / "livekit_wakeword_bench"
-    package.mkdir()
-    (package / "__init__.py").write_text("")
-    entries = ", ".join(f"{name!r}: object()" for name in sources)
-    (package / "sources.py").write_text(f"SOURCES = {{{entries}}}\n")
-    info = site / f"livekit_wakeword_bench-{version}.dist-info"
-    info.mkdir()
-    (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: livekit-wakeword-bench\nVersion: {version}\n"
-    )
-    return site
-
-
-def _ungated(site: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(UNGATED), *arguments],
-        env={
-            **os.environ,
-            "PYTHONPATH": str(site),
-            "FAKE_MARKER": str(site.parent / "cli-ran.json"),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-
-
-def test_the_wrapper_drops_only_the_two_gated_sources_and_passes_the_arguments_on(
-    tmp_path: Path,
-) -> None:
-    site = _fake_bench(tmp_path, sources=("esc50", "gtzan", "librispeech", "fsd"))
-
-    done = _ungated(site, "setup", "--wakeword", "jarvis")
-
-    assert done.returncode == 0, output(done)
-    ran = json.loads((tmp_path / "cli-ran.json").read_text())
-    assert ran == {"argv": ["setup", "--wakeword", "jarvis"], "sources": ["fsd", "librispeech"]}
-
-
-@pytest.mark.parametrize("version", ["2.1.2", "2.1.4", "2.2.0", "3.0.0"])
-def test_the_wrapper_refuses_a_bench_version_it_was_not_checked_against(
-    tmp_path: Path, version: str
-) -> None:
-    site = _fake_bench(tmp_path, version=version, sources=("esc50", "gtzan", "fsd"))
-
-    done = _ungated(site, "setup")
-
-    assert done.returncode == 2, output(done)
-    assert "2.1.3" in done.stderr
-    assert version in done.stderr
-    assert not (tmp_path / "cli-ran.json").exists()
-
-
-@pytest.mark.parametrize("missing", ["esc50", "gtzan"])
-def test_the_wrapper_refuses_when_a_gated_name_is_gone_from_the_sources(
-    tmp_path: Path, missing: str
-) -> None:
-    site = _fake_bench(
-        tmp_path, sources=tuple(n for n in ("esc50", "gtzan", "fsd") if n != missing)
-    )
-
-    done = _ungated(site, "setup")
-
-    assert done.returncode == 2, output(done)
-    assert missing in done.stderr
-    assert not (tmp_path / "cli-ran.json").exists()
-
-
-def test_the_wrapper_refuses_when_the_bench_is_not_installed(tmp_path: Path) -> None:
-    site = _fake_bench(tmp_path, sources=("esc50", "gtzan"))
-    for path in site.glob("livekit_wakeword_bench-*.dist-info/METADATA"):
-        path.unlink()
-        path.parent.rmdir()
-
-    done = _ungated(site, "setup")
-
-    assert done.returncode == 2, output(done)
-    assert "livekit-wakeword-bench" in done.stderr
-
-
-def test_the_docstring_claims_no_more_than_the_gated_sources_being_test_only() -> None:
-    text = UNGATED.read_text(encoding="utf-8")
-
-    assert "trained without them" in text
-    assert "private" in text
-    assert "is the same" not in text
