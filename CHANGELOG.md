@@ -1453,6 +1453,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A shell command is no longer read as harmless when the shell would change a word by brace expansion
+  (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
+  word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,
+  `pdm run`, `hatch run`, `conda run`, `npx`, `pnpm exec`, `npm exec`, `yarn dlx`, `bunx`, `bun run`,
+  `corepack`, `mise exec` and `python -m uv run` have the command they start judged as `uv run`'s is (`poetry run sudo reboot` is serious, `poetry run
+  pytest` and `npm test` are not) ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #110).
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
   correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
   baseline needs a new run to record that.
