@@ -4214,11 +4214,14 @@ def test_a_serious_call_is_refused_when_other_audio_played_and_none_was_listened
     model = ScriptedModel([_call("press"), _say("Pause the music first.")])
     agent, audit = _agent(model, [_serious_op(counter)])
 
-    agent.handle("press it", Hooks(other_audio=True))
+    agent.handle("press it", Hooks(unchecked_audio=True))
 
     assert counter.runs == []
+    told = str(model.seen[1][-1]["content"])
+    assert "or could not be told" in told  # the cause, unknown included, never a question
+    assert "?" not in told
     assert any(
-        e["event"] == "tool_rejected" and e["reason"] == "serious, other audio playing"
+        e["event"] == "tool_rejected" and e["reason"] == "serious, other audio unchecked"
         for e in audit.events
     )
 
@@ -4228,7 +4231,7 @@ def test_a_serious_call_runs_when_no_other_audio_played() -> None:
     model = ScriptedModel([_call("press"), _say("Done.")])
     agent, _ = _agent(model, [_serious_op(counter)])
 
-    agent.handle("press it", Hooks(other_audio=False))
+    agent.handle("press it", Hooks(unchecked_audio=False))
 
     assert counter.runs == [{"op": "press"}]
 
@@ -4238,13 +4241,13 @@ def test_a_call_that_is_not_serious_runs_while_other_audio_plays() -> None:
     model = ScriptedModel([_call("close", {"q": "x"}), _say("Done.")])
     agent, _ = _agent(model, [counter.op("close")])
 
-    agent.handle("close x", Hooks(other_audio=True))
+    agent.handle("close x", Hooks(unchecked_audio=True))
 
     assert counter.runs == [{"op": "close", "q": "x"}]
 
 
-@pytest.mark.parametrize("other_audio", [True, False])
-def test_other_audio_does_not_mark_the_request_as_beside_pc_audio(other_audio: bool) -> None:
+@pytest.mark.parametrize("unchecked_audio", [True, False])
+def test_other_audio_does_not_mark_the_request_as_beside_pc_audio(unchecked_audio: bool) -> None:
     # `pc_overlap` keeps its meaning (what the echo check saw): the playlist and shell refusals
     # read it, and music playing must not trigger them (#114).
     seen: list[tuple[bool, bool]] = []
@@ -4253,14 +4256,14 @@ def test_other_audio_does_not_mark_the_request_as_beside_pc_audio(other_audio: b
     def note() -> None:
         request = current_request()
         assert request is not None
-        seen.append((request.pc_overlap, request.other_audio))
+        seen.append((request.pc_overlap, request.unchecked_audio))
 
     ops = [counter.op("look", side_effect=False, then=note)]
     agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
 
-    agent.handle("look", Hooks(other_audio=other_audio))
+    agent.handle("look", Hooks(unchecked_audio=unchecked_audio))
 
-    assert seen == [(False, other_audio)]
+    assert seen == [(False, unchecked_audio)]
 
 
 def test_a_request_heard_in_pc_audio_does_not_carry_the_other_audio_mark() -> None:
@@ -4270,12 +4273,12 @@ def test_a_request_heard_in_pc_audio_does_not_carry_the_other_audio_mark() -> No
     def note() -> None:
         request = current_request()
         assert request is not None
-        seen.append(request.other_audio)
+        seen.append(request.unchecked_audio)
 
     ops = [counter.op("look", side_effect=False, then=note)]
     agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
 
-    agent.handle("look", Hooks(other_audio=True), Origin.PC_AUDIO)
+    agent.handle("look", Hooks(unchecked_audio=True), Origin.PC_AUDIO)
 
     assert seen == [False]  # refused as heard in PC audio already; the mark is the owner's
 
@@ -4283,12 +4286,12 @@ def test_a_request_heard_in_pc_audio_does_not_carry_the_other_audio_mark() -> No
 def test_the_request_event_says_when_other_audio_played_beside_a_microphone_request() -> None:
     agent, audit = _agent(ScriptedModel([_say("Done."), _say("Done.")]), [])
 
-    agent.handle("what time is it", Hooks(other_audio=True))
+    agent.handle("what time is it", Hooks(unchecked_audio=True))
     agent.handle("what time is it", Hooks())
 
     first, second = (e for e in audit.events if e["event"] == "request")
-    assert first["other_audio"] is True
-    assert "other_audio" not in second
+    assert first["unchecked_audio"] is True
+    assert "unchecked_audio" not in second
 
 
 def test_pc_audio_just_before_leaves_a_call_that_is_not_serious_to_run() -> None:

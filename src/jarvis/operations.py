@@ -141,7 +141,7 @@ class Request:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
     audio source during an explicit owner grant, without changing who spoke. `pc_overlap` marks
     one kept as the owner's that came just after PC audio played (#86): a caller's echo the check
-    missed may be what asked, so what would pass the owner's words on refuses it. `other_audio`
+    missed may be what asked, so what would pass the owner's words on refuses it. `unchecked_audio`
     marks a microphone request made while another program played audio and PC audio is not
     listened to, so no echo check ran (#114): only a serious call refuses it. Tools that can
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
@@ -161,7 +161,7 @@ class Request:
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
-    other_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
+    unchecked_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
@@ -303,7 +303,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     noted: str = "",
     delegated: bool = False,
     pc_overlap: bool = False,
-    other_audio: bool = False,
+    unchecked_audio: bool = False,
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
     request = Request(
@@ -317,7 +317,7 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
         noted=noted,
         delegated=delegated,
         pc_overlap=pc_overlap,
-        other_audio=other_audio,
+        unchecked_audio=unchecked_audio,
     )
     token = _CURRENT.set(request)
     try:

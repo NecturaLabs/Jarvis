@@ -279,4 +279,4 @@ A serious call is never asked about now (ADR 0041). It is refused where no owner
 The places a serious call is refused (heard in PC audio, just after PC audio, scheduled) gain one: a
 microphone request made while another program plays audio, or that cannot be told, when PC audio is not
 listened to, so no echo check ran (#114; [ADR 0041](0041-nothing-asks-before-an-action.md), amendment of
-the same date). It is refused with the reason `serious, other audio playing`, as a statement, never a question.
+the same date). It is refused with the reason `serious, other audio unchecked`, as a statement, never a question.

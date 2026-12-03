@@ -420,7 +420,7 @@ def test_a_playlist_change_made_over_other_audio_is_not_refused_for_it(tmp_path:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])
     library = _with_scopes(fake, tmp_path, ALL_SCOPES)
 
-    with request_scope(foreign=False, words="add this to road trip", other_audio=True):
+    with request_scope(foreign=False, words="add this to road trip", unchecked_audio=True):
         _run(library, _ROAD_TRIP)
 
     assert fake.calls("POST", "/playlists/p1/items")
