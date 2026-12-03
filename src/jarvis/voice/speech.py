@@ -195,6 +195,7 @@ class VoiceSpeech(VoiceWatch):
         if not words or self._silent():
             return
         self._note_first_words()
+        self._said(f"{self._saying} {text.strip()}".strip())
         chiming = self._begin_speaking(wait=False)
         after = None if chiming is None else chiming.join
         for sentence in split_sentences(words):
@@ -217,8 +218,20 @@ class VoiceSpeech(VoiceWatch):
         if self._silent():  # spoken over or hushed while it was being queued
             self._speaker.hush()
 
+    def _said(self, text: str) -> None:
+        """Log the reply's words as far as they were passed to the speaker (`saying`).
+
+        The chat window types them out while they play, so a spoken reply shows as it is said,
+        not only once it has played; the reply event that follows replaces them. "" drops them.
+        """
+        self._saying = text
+        if self._audit is not None:
+            self._audit.record("saying", text=text)
+
     def _hush(self) -> None:
         """Drop the reply's words not heard yet (the agent's `hush` hook)."""
+        if self._saying:
+            self._said("")
         self._speaker.hush()
         if self.state is State.SPEAK:
             self.state = State.THINK

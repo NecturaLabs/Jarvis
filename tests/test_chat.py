@@ -5745,3 +5745,46 @@ def test_frames_run_only_while_words_are_left_to_show() -> None:
         await _until(pilot, lambda: _has(app, STREAMED))
 
     _run(test, app)
+
+
+def test_a_spoken_reply_is_written_out_while_the_voice_says_it() -> None:
+    """The window showed only "Speaking" until the reply had played: its words show as said."""
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    def replies() -> list[Reply]:
+        return [w for w in _transcript(app) if isinstance(w, Reply)]
+
+    async def test(pilot: Pilot[None]) -> None:
+        tail.entries.append(_moved("speak", origin="owner_speech"))
+        tail.entries.append({"event": "saying", "text": "Sunny.", **VOICE})
+        tail.entries.append({"event": "saying", "text": "Sunny. Warm later.", **VOICE})
+        await _until(pilot, lambda: [r.text for r in replies()] == ["Sunny. Warm later."])
+        assert replies()[0].has_class("saying")
+        tail.entries.append(
+            {"event": "reply", "text": "Sunny. Warm later.", "seconds": 2.0, **VOICE}
+        )
+        await _until(pilot, lambda: not any(r.has_class("saying") for r in replies()))
+        assert [r.text for r in replies()] == ["Sunny. Warm later."]  # the reply, once
+
+    _run(test, app)
+
+
+def test_words_the_voice_took_back_or_a_request_that_ended_leave_no_spoken_draft() -> None:
+    tail = FakeTail()
+    app = _app(tail, FakeSession(), services=Services(show_voice=True))
+
+    def spoken() -> list[str]:
+        return [w.text for w in _transcript(app) if isinstance(w, Reply) and w.has_class("saying")]
+
+    async def test(pilot: Pilot[None]) -> None:
+        tail.entries.append({"event": "saying", "text": "Let me check.", **VOICE})
+        await _until(pilot, lambda: spoken() == ["Let me check."])
+        tail.entries.append({"event": "saying", "text": "", **VOICE})  # hushed: a call came
+        await _until(pilot, lambda: not spoken())
+        tail.entries.append({"event": "saying", "text": "Done.", **VOICE})
+        await _until(pilot, lambda: spoken() == ["Done."])
+        tail.entries.append(_moved("idle"))  # ended with no reply logged
+        await _until(pilot, lambda: not spoken())
+
+    _run(test, app)

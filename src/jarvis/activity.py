@@ -464,7 +464,7 @@ _EVENTS = {
 # Shown on the working line as they happen, never as rows: each move of the voice's loop.
 ON_THE_WORKING_LINE = frozenset({"voice_state"})
 # Counted in the audit log only, as numbers: a try at the wake word that fell short.
-NOT_SHOWN = frozenset({"wake_near_miss"})
+NOT_SHOWN = frozenset({"wake_near_miss", "saying"})  # "saying": the chat types it out itself
 
 
 def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | None:

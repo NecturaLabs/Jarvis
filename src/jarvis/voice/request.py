@@ -569,6 +569,7 @@ class VoiceRequest(VoiceAcknowledge):
         self.state = State.THINK
         started = time.perf_counter()
         self._first_words = None
+        self._saying = ""
         self._answering = False
         self._said_nothing = False
         self._speaker.take_heard()

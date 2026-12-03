@@ -310,6 +310,7 @@ class VoiceBase:
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
+        self._saying = ""  # the words passed to the speaker so far, for the chat (`_said`)
         self._answering = False  # the model began writing the answer's words (`Hooks.answering`)
         # The working line (`audio.working_line_s`): said under `_words_lock`, which also guards
         # the first words, so it is never queued after the answer's.

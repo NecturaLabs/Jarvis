@@ -1705,6 +1705,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- While the voice spoke a reply, the chat window showed only "Speaking" until it had played. The reply's
+  words are now typed out there as they are said, and the whole reply replaces them when it ends.
 - The calculator refused a big number a result had just printed in scientific notation, such as
   1.268869322e+89 for 64!, as one it made up. A number now counts by its significant digits, not by how long
   it is written out.
