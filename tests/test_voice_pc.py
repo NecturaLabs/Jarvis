@@ -621,11 +621,14 @@ class PausesOnFeed:
     wants: bool = True
     fed: int = 0
     closed: threading.Event = field(default_factory=threading.Event)
+    kept: Callable[[], int] = lambda: 0
+    kept_at_pause: int = 0
 
     def feed(self, frame: NDArray[np.int16]) -> None:
         del frame
         self.fed += 1
         if self.fed == self.n:
+            self.kept_at_pause = self.kept()
             self.pause.set()
 
     def forget(self) -> None:
@@ -654,10 +657,12 @@ def test_a_pause_that_comes_as_a_frame_is_read_drops_the_pc_audio_kept_at_once()
     )
     echo = loop.pc_echo
     assert echo is not None
+    hearing.kept = lambda: echo.snapshot().size
     runner = threading.Thread(target=loop.run, args=(audio.stop.is_set,), daemon=True)
     runner.start()
     try:
         assert hearing.closed.wait(5), "the PC stream was never closed by the pause"
+        assert hearing.kept_at_pause > 0, "the ring kept nothing before the pause"
 
         assert wait_until(lambda: echo.snapshot().size == 0 and echo.copies == 0, 2), (
             "kept PC audio"
