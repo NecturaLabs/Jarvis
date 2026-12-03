@@ -56,9 +56,9 @@ latest release and `dev` are.
 
 Of particular interest: anything that lets speech, outside text or Spotify metadata get an action past a
 refusal. Jarvis asks nothing before an action ([ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md)),
-so outside text that steers the model into an action the boundaries allow (a file written in the write
-roots, a search, a browser click, a memory changed) is a known, accepted risk, not a vulnerability. What
-exists today and what is in scope:
+so outside text that steers the model into an action the boundaries allow (a browser click, a memory
+changed, a note reworded from a page) is a known, accepted risk, not a vulnerability, except where a
+refusal below says otherwise. What exists today and what is in scope:
 
 - **Whose speech is whose.** Speech from the microphone is the owner's. Speech heard in PC audio (a call, a
   video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, it changes
@@ -80,6 +80,14 @@ exists today and what is in scope:
   owner's own words. A chat paste is the owner's own words. Forgetting the conversation, or its expiry
   after the idle time, also forgets the addresses its searches returned, so a page from before can no longer
   be read, by a PC-audio request either.
+- **A call outside text steered is refused in code.** Once a request has read outside text (a page, a file,
+  command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
+  string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
+  text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
+  request ran that tool before the text came in or the owner said the number. The check compares values, not
+  phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
+  name and the origin, never the value. A value the model reworded, a browser click and text from an earlier
+  request are not compared ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following
   a link, so a folder swapped for a link after the check is refused. A file under home with a second hard

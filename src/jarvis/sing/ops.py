@@ -408,6 +408,7 @@ class SingOps:
                     "additionalProperties": False,
                 },
                 self._sing,
+                targets=("song",),  # the lyrics are the model's own work
                 clamped=frozenset({"tempo_bpm", "times"}),
                 spoken_summary=_summary,
                 prepare=_checked,

@@ -8,6 +8,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A call that outside text steered is refused in code ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md),
+  #98). Once a request has read a page, a file, command output, a skill, Spotify, PC audio or a shared
+  picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
+  and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
+  `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless you asked for
+  that tool before the text came in or said the number as digits. Saying the file, the name or the number
+  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`).
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

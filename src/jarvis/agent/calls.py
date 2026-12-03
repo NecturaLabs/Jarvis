@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
+    LISTS_NAMES,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
@@ -203,7 +204,7 @@ class AgentCalls(AgentGate):
             ):
                 turn.outside = result.origin.value
             if turn.request is not None:
-                turn.request.saw(result.origin.value)
+                turn.request.saw(result.origin.value, "" if name in LISTS_NAMES else result.text)
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
             body = wrapped_data(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper
