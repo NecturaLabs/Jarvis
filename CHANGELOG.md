@@ -14,10 +14,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   at all for a scheduled request or one heard in PC audio; a step without one gets the fixed lines as before. A line with
   an address or markup, or one that claims something was done that was not, is not said, and the audit log marks
   a line written after a page or thread was read with where that text came from.
-- Research as deep as you ask (#120): when you want a deep look, the model searches with `depth` thorough, and
+- Research as deep as you ask (#120): when you ask it to look deeper, the model searches with `depth` thorough, and
   that request may then make `agent.thorough_lookups` look-ups (15) in `agent.thorough_seconds` (300 s), with as
   many more model calls and tool calls; other requests keep `max_lookups` (5) and `max_seconds`. The voice's
-  first model call grows by about 255 tokens ([ADR 0045](docs/adr/0045-model-narrates-its-research.md)).
+  first model call grows by about 250 tokens ([ADR 0045](docs/adr/0045-model-narrates-its-research.md)). A simple request is
+  still one look-up: the prompt asks for only what the request needs, and depth only when you ask for it.
 - Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
   `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
   each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its

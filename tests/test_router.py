@@ -197,7 +197,7 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
 # lines about its research (`progress`) and for a thorough look (`depth`).
 _PROMPT_SHA256 = {
-    "voice": "a87c4f928ccb584290f1997585eb8ebbf7ba78bf4259e23d524d36b366fc957d",
+    "voice": "c9d412c68cd7d893d42754d62c870ecf6f01c481b7aed030cf0c01678a8ae792",
     "chat": "6921ec1becc8ef2f98b7efeb64a377766e017baf4a61cad5380395c176fcf418",
 }
 

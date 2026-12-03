@@ -158,7 +158,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md`
 
-**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget. `voice.md` tells the model to put one short line in a look-up's `progress` during research of several look-ups, in its own words and style, new each time and never a page's words, and to search with `depth` thorough when the owner wants a deep look (#120).
+**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget. `voice.md` tells the model to look up only what the request asks for, to put one short line in a look-up's `progress` when a request takes several look-ups anyway, in its own words and style and never a page's words, and to search with `depth` thorough only when the owner asks it to look deeper (#120).
 
 **Must not.** Be the only guard: boundaries are enforced in code, not in this prompt.
 

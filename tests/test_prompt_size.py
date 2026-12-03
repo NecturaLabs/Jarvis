@@ -34,7 +34,7 @@ from jarvis.memory import tokens
 # Raised to 17,550 for the rule to say only what was seen (owner, 2026-12-02; measured 17,531), and
 # to 17,800 for the model's own lines about its research and a thorough look when asked (#120, the
 # owner's ask): `progress` on the four web and Reddit look-ups, `depth` on the two searches and the
-# voice prompt's rule for both, measured 17,799 on 2026-12-03 (dev 17,544 before: 255 more).
+# voice prompt's rule for both, measured 17,794 on 2026-12-03 (dev 17,544 before: 250 more).
 VOICE_FIRST_CALL_CEILING = 17_800
 
 

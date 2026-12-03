@@ -69,12 +69,19 @@ first call, and is told from the reply by its place, not by guessing.
   as many more steps and tool calls as it gets look-ups (`Limits.deeper`), audited as
   `research_deepened`. A request heard in PC audio keeps the quick ceilings. The owner can still stop it
   by voice.
-- **Cost.** The voice's first call grows by 255 estimated tokens, 17,544 to 17,799
+- **Cost.** The voice's first call grows by 250 estimated tokens, 17,544 to 17,794
   (`tools/prompt_size.py`, 2026-12-03): the two arguments' schemas and one rule in `prompts/voice.md`.
   No model call, thread or timer is added, and nothing runs between requests.
 
 Jarvis will not keep a list of narration phrases, call the model again for a line, narrate in the chat,
 or read a page's text aloud.
+
+The prompt (`prompts/voice.md`, the web research skill) holds the model to the request: look up only
+what it asks for, a line only when it takes several look-ups anyway, and `depth` thorough only when the
+owner asks for a deeper look. A first wording that asked for research "as deep as the request needs" and
+named phrasings of a deep look made the model add calls to simple requests in the router benchmark
+(2026-12-03: voice right 79.2% against 80.1% on dev, 18 planted calls against 17, mostly `extra`); it
+was replaced before landing.
 
 ## Consequences
 
