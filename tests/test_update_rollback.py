@@ -153,6 +153,13 @@ def _results() -> list[str]:
     return [row["result"] for row in rows if row["event"] == "update"]
 
 
+def _audit_error() -> str:
+    """The `error` the last `update` row of the audit log carries."""
+    path = paths.audit_file()
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return str([row for row in rows if row["event"] == "update"][-1].get("error", ""))
+
+
 def _running(host: Host, *units: str) -> None:
     for unit in units:
         host.units[unit] = "active"
@@ -470,16 +477,47 @@ def test_a_rollback_whose_services_will_not_start_says_so_with_the_checkout_alre
     assert _results() == ["rollback failed"]
 
 
-def test_a_rollback_whose_sync_fails_says_so_and_keeps_the_old_commit(
+def test_a_rollback_whose_sync_fails_says_so_keeps_the_old_commit_and_still_starts_the_services(
+    remote_and_local: tuple[Path, Path, str], host: Host, capsys: pytest.CaptureFixture[str]
+) -> None:
+    remote, local, previous = remote_and_local
+    _commit(remote, "new release")
+    _running(host, VOICE, STRATA)
+    host.fail("uv sync", times=2)
+
+    said = _update_fails(capsys, rolled_back=False)
+
+    assert f"previous commit was {previous}" in said
+    assert "uv sync --locked failed" in said
+    assert _git(local, "rev-parse", "HEAD") == previous
+    assert host.log == [
+        f"stop {VOICE}",
+        "uv sync",
+        "uv sync",  # fails: the old environment is not known to work
+        f"start {VOICE}",  # the service the owner had running gets its attempt all the same
+        "worker ready strata voice",
+    ]
+    assert host.units == {VOICE: "active", STRATA: "active"}
+    assert _results() == ["rollback failed"]
+    assert "uv sync --locked failed" in _audit_error()
+
+
+def test_a_rollback_that_fails_to_sync_and_to_start_reports_both_failures(
     remote_and_local: tuple[Path, Path, str], host: Host, capsys: pytest.CaptureFixture[str]
 ) -> None:
     remote, local, previous = remote_and_local
     _commit(remote, "new release")
     _running(host, VOICE)
     host.fail("uv sync", times=2)
+    host.fail(f"start {VOICE}")
 
     said = _update_fails(capsys, rolled_back=False)
 
+    assert "uv sync --locked failed" in said
+    assert "systemd could not start" in said
     assert f"previous commit was {previous}" in said
     assert _git(local, "rev-parse", "HEAD") == previous
     assert _results() == ["rollback failed"]
+    error = _audit_error()
+    assert "uv sync --locked failed" in error
+    assert "systemd could not start" in error

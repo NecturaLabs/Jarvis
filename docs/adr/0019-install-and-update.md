@@ -31,7 +31,9 @@ active voice request, including capture or playback, defers the update. A runnin
 keeps its model loaded when its settings stay the same.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
-and restores generated service files and prior running services. This covers a failed sync,
+and restores generated service files and prior running services. A failed sync of the old
+environment does not stop that: each service that ran is still started, and the result and the audit
+record both failures. This covers a failed sync,
 essential local checks and failed service startup. Concurrent checkout edits can prevent rollback of the checkout, but not of the services: an update that stopped
 before it moved HEAD or wrote a generated file (a merge an edit blocked) only brings the stopped services back.
 A power loss or forced kill can leave an incomplete update. `jarvis doctor` reports the most
