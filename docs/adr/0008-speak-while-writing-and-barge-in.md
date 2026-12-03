@@ -168,7 +168,7 @@ of this record no longer describe the code (#41):
 
 - "The loop joins the watcher before reading either kind of confirmation and starts it again when work
   resumes" (issue #41's paragraph). There is no confirmation to read. What remains is the join before
-  the loop takes the microphone back: `VoiceSpeech._end_speaking` sets the watcher's `done` event and
+  the loop takes the microphone back: `VoiceWatch._end_speaking` sets the watcher's `done` event and
   joins its thread, under `_watch_lock`, before the loop reads frames for the next request, and a cue or
   a song's `making_sound` hook starts a watcher again for the rest of the request (`_watch`).
 - "A confirmation question spoken over still ends at once and counts as no" (issue #60's paragraph) and
