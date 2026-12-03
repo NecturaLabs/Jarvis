@@ -14,7 +14,8 @@ description: How to research a question on the web and Reddit and answer it with
 4. When the pages disagree or don't answer, search again with other words (a synonym, the
    official name, fewer words). Answer from what an earlier reply found; read a page again only
    for a detail it lacks. By voice, answer after a few look-ups (three at most by default): a spoken answer that
-   keeps searching keeps the owner waiting.
+   keeps searching keeps the owner waiting. Only when the owner asks you to look deeper, search with depth
+   thorough: you may then read a few more pages.
 5. For opinions and experiences ("is X worth it", "what do people think"), browse Reddit:
    - reddit_search with the key words, and the subreddit when there is an obvious one (the
      game's, the band's, the product's). Search again with other words when no title is about

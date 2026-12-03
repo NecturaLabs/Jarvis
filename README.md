@@ -139,8 +139,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   from Open-Meteo, free and without an account. Set your home in [`[weather]`](docs/configuration.md).
 - **Research:** questions it can't answer on its own go to a web search through a local SearXNG; it reads
   the best pages and says where the answer came from. Asked what Reddit thinks, it finds Reddit threads and
-  reads their top comments from the Arctic Shift archive. Start the search container once as
-  [`[research]`](docs/configuration.md) says. What these send, and to whom, is in
+  reads their top comments from the Arctic Shift archive. By voice it tells you, in its own words, what it is
+  checking and finding as it goes, and digs longer when you ask for a deep look. Start the search container
+  once as [`[research]`](docs/configuration.md) says. What these send, and to whom, is in
   [docs/privacy.md](docs/privacy.md).
 - **Browser:** through [agent-browser](https://github.com/vercel-labs/agent-browser), which the installer requires, the chat opens
   pages that need a real browser (built by scripts, or used through a search box), reads them and shows you a

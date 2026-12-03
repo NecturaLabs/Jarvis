@@ -9,6 +9,7 @@ from jarvis import wording
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
+    LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
@@ -27,6 +28,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES, handed_body, wrapped_data
 from jarvis.agent.endings import tally
 from jarvis.agent.gate import AgentGate
 from jarvis.agent.limits import call_name, tell_owner
+from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.grounding import printed_paths
 from jarvis.jsonutil import obj, objs
@@ -38,9 +40,10 @@ from jarvis.todos import Status
 from jarvis.toolgroups import USE_TOOLS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from jarvis.agent.hooks import Hooks
+    from jarvis.operations import Operation
 
 _UNKNOWN = "unknown operation"
 _NOT_LOOK_UPS = frozenset(
@@ -101,18 +104,21 @@ class AgentCalls(AgentGate):
                 self._record(call, result, turn, tried=alone)
                 for call, result in zip(calls, ran, strict=True)
             ]
-        for group in self._side_by_side(calls):
+        for group in self._side_by_side(calls, turn):
             if hooks.steering():
                 # Words were said while an earlier call ran: these wait for the model to read
                 # them (`Hooks.steering`). They never ran, so they are no actions tried.
                 waits = Result(NOT_RUN_STEERED, ok=False)
-                results += (self._record(call, waits, turn, tried=False) for call in group)
+            elif self._lookups_left(turn) == 0 and call_name(group[0]) != NO_ACTION:
+                waits = Result(LOOKED_ENOUGH, ok=False)
+            else:
+                ran = self._run_group(group, hooks, turn)
+                results += (
+                    self._record(call, self._play(result, hooks, turn), turn)
+                    for call, result in zip(group, ran, strict=True)
+                )
                 continue
-            ran = self._run_group(group, hooks, turn)
-            results += (
-                self._record(call, self._play(result, hooks, turn), turn)
-                for call, result in zip(group, ran, strict=True)
-            )
+            results += (self._record(call, waits, turn, tried=False) for call in group)
         turn.stuck = any(result is REPEATED for result in results)
         return results
 
@@ -195,6 +201,7 @@ class AgentCalls(AgentGate):
             result = self._load_groups(turn, result, call) if name == USE_TOOLS else result
         else:
             turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {call_outcome(result)}")
+        self._deepen(turn, op if result.ok else None, call)
         if op is not None and not op.side_effect and result.ok and name not in _NOT_LOOK_UPS:
             asked = asked_args(obj(call.get("function")))
             turn.lookups += result.origin is Origin.WEB  # a search or a page: off the PC
@@ -259,11 +266,22 @@ class AgentCalls(AgentGate):
             )
         return result
 
-    def _side_by_side(self, calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-        """Split one message's calls, in order, into the groups that run together.
+    def _lookups_left(self, turn: TurnState) -> int | None:
+        """Return the remaining look-ups, or None when the request has no cap."""
+        cap = self._limits.max_lookups
+        if cap and turn.thorough:
+            deep = self._limits.thorough_lookups
+            cap = max(cap, deep) if deep else 0
+        return max(0, cap - turn.lookups) if cap else None
+
+    def _side_by_side(
+        self, calls: list[dict[str, Any]], turn: TurnState
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Yield batches in message order.
 
         Neighbouring calls of `concurrent` (read-only) operations form one group; every other
-        call is a group of its own, so an action never runs beside anything.
+        call runs alone. A batch fits within the remaining look-ups, since the results tell
+        us which calls count. At the cap, yield the rest of each group for refusal.
         """
         groups: list[list[dict[str, Any]]] = []
         together = False
@@ -275,23 +293,27 @@ class AgentCalls(AgentGate):
             else:
                 groups.append([call])
             together = joins
-        return groups
+        for group in groups:
+            start = 0
+            while start < len(group):
+                size = self._lookups_left(turn) or len(group)
+                yield group[start : start + size]
+                start += size
 
     def _run_group(
         self, group: list[dict[str, Any]], hooks: Hooks, turn: TurnState
     ) -> list[Result]:
         """Run one group of calls and return their results in the order of the calls.
 
-        Every call of the group is decided (and asked about, where the policy says so) before any
-        of them runs; the allowed ones then run side by side, and their outcomes are audited in
-        the order of the calls, not the order they finished in.
+        The gate decides each call before any run. The allowed calls then run side by side and
+        are audited in the order they were issued.
         """
         if len(group) == 1:
             return [self._guarded(group[0], hooks, turn)]
         admitted = [self._admitted(call, hooks, turn) for call in group]
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
-        if ready and hooks.cancelled():  # stopped while a later call of the group was asked about
+        if ready and hooks.cancelled():  # stopped before the group started
             stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
             return [
                 item if isinstance(item, Result) else self._finished(item, stopped)
@@ -300,7 +322,7 @@ class AgentCalls(AgentGate):
         if ready:
             slow = next((item.op.name for item in ready.values() if item.op.slow), None)
             if slow is not None:
-                hooks.started_slow(slow)
+                self._tell_slow(hooks, turn, slow)
             workers = min(len(ready), MAX_SIDE_BY_SIDE)
             with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
                 # Each run gets its own copy of the request's context (`current_request`).
@@ -350,6 +372,23 @@ class AgentCalls(AgentGate):
         return Result(
             f"From now on in this request you think at {wanted.effort} effort. Work the request "
             "out again, then call the tools it needs or answer."
+        )
+
+    def _deepen(self, turn: TurnState, op: Operation | None, call: dict[str, Any]) -> None:
+        """Give the rest of the request the thorough ceilings `call` asked `op` for (#120).
+
+        More look-ups, steps, tool calls and time, each still capped by `Limits`, once the call
+        ran (`op` is None for one that did not). Only the owner's own request: one heard in PC
+        audio keeps the quick ceilings.
+        """
+        if op is None or turn.foreign or turn.thorough or not asks_thorough(op, call):
+            return
+        turn.thorough = True
+        turn.limit_s += max(0.0, self._limits.thorough_seconds - self._limits.max_seconds)
+        self._audit.record(
+            "research_deepened",
+            lookups=self._limits.thorough_lookups,
+            seconds=self._limits.thorough_seconds,
         )
 
     def _look_hard(self, turn: TurnState) -> None:

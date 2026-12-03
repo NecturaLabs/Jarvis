@@ -56,3 +56,7 @@ pausing, skipping, changing the volume, queuing a song and asking what is playin
 ## Research
 
 Ask for a sourced answer. Open the cited sources and check that they support the answer.
+
+Ask for an in-depth voice search. Listen for two or three short updates in your chosen persona
+while Jarvis searches and reads. Each should report a different checkpoint and finish before the
+answer starts. Compare with a quick question that needs one look-up.

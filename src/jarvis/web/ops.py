@@ -505,13 +505,16 @@ class WebOps:
         uptime: Callable[[], float] = boot_clock,
         found: Found | None = None,
         browser_offered: bool = False,
+        spoken: bool = False,
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
         With `shown`, where the chat's pictures are kept, the pictures operations are offered too.
         With `found`, the results are those of the channel's other modes (`Found`).
         `browser_offered` says the channel offers `browser_open` (the registry sets it once it has
-        its tools), which a page that builds its text with scripts is pointed to.
+        its tools), which a page that builds its text with scripts is pointed to. A `spoken`
+        channel's web and Reddit look-ups take the model's line about its work, and its searches
+        a depth (`Operation.narrated`, `Operation.deepens`, #120).
         """
         super().__init__()
         self._clock_config = config.clock
@@ -529,6 +532,7 @@ class WebOps:
         self._shown = shown
         self._found = found or Found()
         self.browser_offered = browser_offered
+        self._spoken = spoken
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
@@ -1310,6 +1314,8 @@ class WebOps:
                 first_note=SEARCH_NOTE,
                 concurrent=True,
                 slow=True,
+                narrated=self._spoken,
+                deepens=self._spoken,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
                 contained=True,
@@ -1335,6 +1341,7 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 slow=True,
+                narrated=self._spoken,
                 spoken_summary=self._read_summary,
                 contained=True,
             ),
@@ -1362,6 +1369,8 @@ class WebOps:
                 first_note=REDDIT_NOTE,
                 concurrent=True,
                 slow=True,
+                narrated=self._spoken,
+                deepens=self._spoken,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
                 contained=True,
@@ -1383,6 +1392,7 @@ class WebOps:
                 side_effect=False,
                 concurrent=True,
                 slow=True,
+                narrated=self._spoken,
                 spoken_summary=lambda _a: "read that Reddit thread",
                 contained=True,
             ),

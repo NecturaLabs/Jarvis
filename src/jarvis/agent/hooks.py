@@ -171,6 +171,7 @@ class Hooks:
     commands: shortcuts.Reach = shortcuts.Reach.NONE
     # Told the name of an operation marked `slow` as it starts.
     started_slow: Callable[[str], None] = lambda _op: None
+    narrate: Callable[[str], bool] = lambda _line: False
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

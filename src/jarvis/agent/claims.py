@@ -16,6 +16,7 @@ from jarvis.agent.constants import (
 from jarvis.jsonutil import obj
 from jarvis.memory import ANSWERED, HOW
 from jarvis.model import ModelMemoryError, ModelMissingError, RemoteModelError
+from jarvis.operations import AGENT_ARGS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -389,8 +390,13 @@ def asked_args(function: Mapping[str, Any]) -> str:
     except ValueError, RecursionError:
         return ""
     # Words only: a count or a yes-or-no says nothing a follow-up needs, and a value too long is
-    # left out whole, since an address cut short leads nowhere.
-    values = [v for v in args.values() if isinstance(v, str) and 0 < len(v) <= MAX_ASKED]
+    # left out whole, since an address cut short leads nowhere. The agent's own arguments (the
+    # model's line about its work, the depth) are not what was looked up.
+    values = [
+        v
+        for k, v in args.items()
+        if k not in AGENT_ARGS and isinstance(v, str) and 0 < len(v) <= MAX_ASKED
+    ]
     return ", ".join(values)
 
 

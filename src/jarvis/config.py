@@ -162,9 +162,9 @@ class AgentConfig(_Section):
     """
 
     max_steps: int = Field(default=8, ge=1, le=100)  # model calls in one request
-    # Look-ups (searches, page reads) in one request before the model must answer from what it
-    # found: a spoken answer that keeps searching keeps the owner waiting. 0: no cap.
-    max_lookups: int = Field(default=5, ge=0, le=100)
+    max_lookups: int = Field(default=5, ge=0, le=100)  # web searches and reads; 0 means no cap
+    thorough_lookups: int = Field(default=15, ge=0, le=100)
+    thorough_seconds: float = Field(default=300.0, ge=10, le=3600)
     max_tool_calls: int = Field(default=12, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
     reply_tokens: int = Field(default=1024, ge=64, le=8192)

@@ -60,7 +60,11 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/acknowledge.py`
 
-**Owns.** `VoiceAcknowledge`: how a wake word and a request taken are acknowledged (`audio.acknowledge`, #119). With `"spoken"` and the lines made, a wake word at the microphone, or in the follow-up window, gets a wake line in place of the chime, naming the owner unless PC audio said it too (`_start_wake_ack`), and `WakeLine.cut` makes what the microphone hears while it plays, and `LINE_TAIL_S` (0.25 s) after, silent before speech detection and transcription, while the wait for the request grows by as much and no greeting follows; a wake word in PC audio gets a line with no name (`_pc_wake_ack`). A request taken at the microphone gets a line on the waiting ladder's thread `TAKEN_LINE_S` (0.5 s) into the agent's work (`_say_taken`), only while `_still_quiet` holds, no cue plays and the model has not begun writing the answer's words (`Hooks.answering`, `_note_answering`): a quick answer is never held back for it. An answer whose words come while the line or a cue plays is made meanwhile and played once it ends (`Speaker.queue`'s `after`). Otherwise, and until the lines are made, the cues play; `"off"` keeps only the wake chime, and the wake word said over Jarvis's own speech keeps it too. `say_progress` queues a line about the work while the request may say working lines and its answer has not started: the seam for the model's own narration (#120).
+**Owns.** `VoiceAcknowledge`: how a wake word and a request taken are acknowledged (`audio.acknowledge`, #119). With `"spoken"` and the lines made, a wake word at the microphone, or in the follow-up window, gets a wake line in place of the chime, naming the owner unless PC audio said it too (`_start_wake_ack`), and `WakeLine.cut` makes what the microphone hears while it plays, and `LINE_TAIL_S` (0.25 s) after, silent before speech detection and transcription, while the wait for the request grows by as much and no greeting follows; a wake word in PC audio gets a line with no name (`_pc_wake_ack`). A request taken at the microphone gets a line on the waiting ladder's thread `TAKEN_LINE_S` (0.5 s) into the agent's work (`_say_taken`), only while `_still_quiet` holds, no cue plays and the model has not begun writing the answer's words (`Hooks.answering`, `_note_answering`): a quick answer is never held back for it. An answer whose words come while the line or a cue plays is made meanwhile and played once it ends (`Speaker.queue`'s `after`). Otherwise, and until the lines are made, the cues play; `"off"` keeps only the wake chime, and the wake word said over Jarvis's own speech keeps it too.
+
+`say_progress` queues the model's research update while the agent continues to the tool call.
+Playback follows any cue already playing. The update takes the place of a timed working line
+and suppresses any later spoken acknowledgement for the request. [ADR 0045](../adr/0045-model-narrates-its-research.md)
 
 **Must not.** Make a line on the wake word's path, or speak for a request heard in PC audio or a scheduled one beyond the wake line.
 
@@ -370,8 +374,9 @@ speech that was not interrupted, `_end_speaking` drains the capture so Jarvis ca
 waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`. After
 `audio.working_line_s` with nothing said, the ladder can queue a working line while the loop stays
 in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
-operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
-line back. They are skipped after a waiting line or a request for silence. With spoken
+operation marked `slow` is named as it starts (the agent's `started_slow` hook, once a step and not
+in a step the model's own line told), which puts the next line back. The model's own line
+(`say_progress`) takes a fixed line's place. They are skipped after a waiting line or a request for silence. With spoken
 acknowledgements the same thread says the line for a request taken, once, at `TAKEN_LINE_S` (0.5 s),
 when nothing was said and nothing plays (`VoiceAcknowledge._say_taken`).
 With `audio.thinking_sound` (off by default) the same ladder thread also plays the `thinking` cue, a soft note, from `THINKING_FIRST_S` (1 s) and each `THINKING_EVERY_S` (2.5 s) after, but only while `_still_quiet` holds: no words on their way, no waiting line, not hushed or paused and nothing playing, so it waits while a working line plays and goes on after it. It waits on the ladder's event between notes, so an idle loop runs nothing for it, and its thread ends with the request. It is not played for PC-audio or scheduled requests, nor while every PC output is listened to.

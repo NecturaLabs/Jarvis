@@ -262,6 +262,38 @@ def test_a_raised_thinking_effort_is_shown_with_the_effort() -> None:
     assert shown.level == "everything"
 
 
+@pytest.mark.parametrize(
+    ("entry", "text"),
+    [
+        (
+            {"event": "narrated", "op": "web_search", "text": "Checking the web.", "said": True},
+            "said while working: Checking the web.",
+        ),
+        (
+            {"event": "narrated", "op": "web_search", "text": "Checking.", "said": False},
+            "a line about the work was not said",
+        ),
+        (
+            {"event": "narration_dropped", "op": "web_read", "reason": "too long"},
+            "a line about the work was left out: too long",
+        ),
+        (
+            {"event": "research_deepened", "lookups": 15, "seconds": 300.0},
+            "a thorough look: up to 15 look-ups",
+        ),
+    ],
+)
+def test_the_models_lines_and_a_thorough_look_are_shown_as_steps(
+    entry: dict[str, object], text: str
+) -> None:
+    # #120: what the model said while it worked, and when it asked for a deeper look.
+    shown = describe(entry)
+
+    assert shown is not None
+    assert shown.text == text
+    assert shown.level == "everything"
+
+
 def test_a_call_shows_the_gist_of_its_arguments_quietly() -> None:
     shown = describe(
         {"event": "tool_call", "op": "web_search", "args": {"query": "moonveil"}, "verdict": "run"}

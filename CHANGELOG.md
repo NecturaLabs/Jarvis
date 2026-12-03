@@ -8,6 +8,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis says what it is doing during research in its own words (#120): a web or Reddit look-up may carry one
+  short line the model wrote ("Most people like them, so I'm checking what they say about back pain"), said while
+  it runs, in the style you set. It takes a fixed working line's place and is never said over the answer, and not
+  at all for a scheduled request or one heard in PC audio; a step without one gets the fixed lines as before. A line with
+  an address or markup, or one that claims something was done that was not, is not said, and the audit log marks
+  a line written after a page or thread was read with where that text came from.
+- Research as deep as you ask (#120): when you ask it to look deeper, the model searches with `depth` thorough, and
+  that request may then make `agent.thorough_lookups` look-ups (15) in `agent.thorough_seconds` (300 s), with as
+  many more model calls and tool calls; other requests keep `max_lookups` (5) and `max_seconds`. The voice's
+  first model call grows by about 250 tokens ([ADR 0045](docs/adr/0045-model-narrates-its-research.md)). A simple request is
+  still one look-up: the prompt asks for only what the request needs, and depth only when you ask for it.
+  Parallel look-ups share the same per-request limit.
 - The chat shows a reply from the model's first words, typed out smoothly as it is written (`chat.reply_text =
   "animated"`, the default) or each piece whole as it arrives (`"instant"`); `/config` sets it under Chat. It
   keeps up with the model, a moment behind at most, shows the rest at once when the reply is whole, and draws

@@ -24,7 +24,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/hooks.py`
 
-**Owns.** `Hooks`: everything a front end gives one request (speech, progress, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
+**Owns.** `Hooks`: everything a front end gives one request (speech, progress, the model's own lines about its work through `narrate`, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
 
 **Must not.** Hold state between requests.
 
@@ -36,7 +36,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/limits.py`
 
-**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helpers that tell the owner a line or name a call.
+**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helpers that tell the owner a line or name a call. A request the model made thorough (`depth`, [ADR 0045](../adr/0045-model-narrates-its-research.md)) may look up `thorough_lookups` in `thorough_seconds`, never fewer than a quick one, with as many more steps and tool calls as it gets look-ups (`Limits.deeper`).
 
 **Must not.** Raise a limit on its own.
 
@@ -86,19 +86,31 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** `AgentGate`: the checks a call passes before it runs: parsing and validation, the tools offered, policy, the serious refusals, the cap on actions in a window, and the audit of each, and the refusals for a side effect that outside text steered ([ADR 0042](../adr/0042-outside-text-steers-no-side-effect.md), `_outside_refused`, after the serious refusals, the PC-audio grant and the owner's switch, for every channel): once outside text came into the request itself, a call is refused (`tool_rejected`, reason `not grounded in the owner's words` with the argument's name and the origin) when a part of one of its `targets` occurs in the outside text the request read (`Request.heard_text`, every result as the model read it, listings of the PC too; a `path` a listing printed is compared with the rest only) and not in the owner's words (`Request.words`), and a call named in `BY_EFFECT` (power, a volume level) is refused (reason `after outside text`) unless it does again what an earlier call of the tool ran before any outside text (`Request.before` keeps those calls; `grounding.repeats`: the same action, each number the same argument's or one the owner said), or the owner said it themselves (`grounding.owns_effect`: every number as digits, with its sign, every word of each choice such as `shut_down`, and the name of each switch turned on such as `mute`); a call with no arguments reads and is never refused. A `schedule_add` with action `do` (a request carried out later, `_job_refused`) runs after outside text when at least half its words are the owner's (`grounding.owned`) or it is the very call the request made before any outside text (`Request.before`); otherwise it is refused as the page's (reason `not grounded in the owner's words`, argument `text`) when a word the owner did not say is in the outside text (`grounding.word_from`), else as nobody's (reason `after outside text`); a reminder keeps the target refusal alone. The target and effect refusals answer with a statement ("That came from a web page, not from you; say it yourself if you want it."), never a question; text the request only remembers (`REMEMBERED_ORIGINS`) starts neither. `_ungranted` decides whether a side effect heard in PC audio lacks the owner's grant; in the sandbox a `contained` operation counts as granted, and its `prepare` and `run` go under `contained_call`, which shows the operation the request as the owner's own (`Request.sandboxed`) for that call only ([ADR 0043](../adr/0043-sandbox-environment.md)). The audit's `tool_call` then carries `contained`. In the sandbox `_sandbox_refused` lets a request heard in PC audio, granted or not, use only a `contained` operation or one of `SANDBOX_CALLER_READS` (`tool_denied`, reason `not available to PC audio in the sandbox`), read-only or not; `_PRIVATE_OUT` refuses an operation that is `sends_out` for a caller heard in PC audio (the sandbox's, or live's with no grant) once the turn holds private text ([ADR 0043](../adr/0043-sandbox-environment.md)). Once a tool result of an earlier session (`Origin.TRANSCRIPT`) was read, `_outside_refused` holds a side-effect call with no string target (`memory_forget`, `schedule_cancel`) to the `BY_EFFECT` rule too.
 
+Calls that differ only in `progress` or `depth` count as duplicates within a step. The gate calls
+`started_slow` at most once per step and skips it when the model's own progress line was queued.
+
 **Must not.** Run an operation that policy refused, or one that was not offered.
 
 ### `agent/calls.py`
 
-**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, loading tool groups, thinking harder, and switching model.
+**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, loading tool groups, thinking harder, making a request thorough when a search that ran asked for it (`depth`; never one heard in PC audio, audited `research_deepened`), and switching model.
+
+Each parallel batch fits within the remaining look-ups. Jarvis counts the web results before
+admitting another batch, so several calls in one message still respect the request's limit.
 
 **Must not.** Run a call without passing it through the gate.
 
 ### `agent/steps.py`
 
-**Owns.** `AgentSteps`: one model call after another: streaming an answer, taking the owner's steering, the last step, replying in words, and carrying on open tasks.
+**Owns.** `AgentSteps` runs the model loop, streams the answer, and takes the owner's steering. For an owner request, it hands a look-up's `progress` line to `Hooks.narrate` before the calls run. Pending steering suppresses the old line along with the calls. The `narrated` event records the origin of any outside text the request held. The `narration_dropped` event records why an invalid line was dropped.
 
 **Must not.** End a request without its reply; talk to the owner except through `Hooks`.
+
+### `agent/narration.py`
+
+**Owns.** `narration_of`: the first line the narrated calls of a model message carry, cut to whole sentences within `MAX_PROGRESS` (120 characters), or why it is not said: an address, a tag, brackets or a call written as text, or a claim of more deeds than the request's actions that succeeded. `asks_thorough`: whether a call asks a deepening search for a thorough look ([ADR 0045](../adr/0045-model-narrates-its-research.md)).
+
+**Must not.** Let the line run a call, join the request as the owner's words, or reach the operation.
 
 ### `policy.py`
 
@@ -152,7 +164,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md`
 
-**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget.
+**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget. `voice.md` tells the model to look up only what the request asks for, to put one short line in a look-up's `progress` when a request takes several look-ups anyway, in its own words and style and never a page's words, and to search with `depth` thorough only when the owner asks it to look deeper (#120).
 
 **Must not.** Be the only guard: boundaries are enforced in code, not in this prompt.
 

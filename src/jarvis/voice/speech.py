@@ -143,22 +143,33 @@ class VoiceSpeech(VoiceWatch):
         """Say the working lines, and play the thinking sound, while quiet, until `done` is set.
 
         Each line is due its gap after the request began or the last line said, whichever is
-        later, so a line said when a slow operation started puts the next one back. `lines`
-        says the working lines are on. With `thinking`, a soft sound plays from `THINKING_FIRST_S`
-        and each `THINKING_EVERY_S` after while the request has said nothing and nothing plays;
-        it waits on the same event as the lines, so it uses no time between its sounds. `taken`
-        says the line for a request taken, once, at `TAKEN_LINE_S` (`_say_taken`).
+        later, so a line said when a slow operation started puts the next one back. The model's
+        own line (`say_progress`) takes a fixed line's place: the next one is due the gap after
+        that. `lines` says the working lines are on. With `thinking`, a soft sound plays from
+        `THINKING_FIRST_S` and each `THINKING_EVERY_S` after while the request has said nothing
+        and nothing plays; it waits on the same event as the lines, so it uses no time between
+        its sounds. `taken` says the line for a request taken, once, at `TAKEN_LINE_S`
+        (`_say_taken`).
         """
         began = time.monotonic()
-        gaps = iter((self._cfg.working_line_s, *PROGRESS_AGAIN_S) if lines else ())
-        gap = next(gaps, None)
+        gaps = (self._cfg.working_line_s, *PROGRESS_AGAIN_S) if lines else ()
+        fired = 0  # the fixed lines that fell due, said or not
         sound_at = began + THINKING_FIRST_S if thinking else None
         taken_at = began + TAKEN_LINE_S if taken is not None else None
-        while gap is not None or sound_at is not None or taken_at is not None:
+
+        def next_gap() -> float | None:  # the model's own lines take fixed lines' places
+            due_line = fired + self._narrated
+            return gaps[due_line] if due_line < len(gaps) else None
+
+        while True:
+            gap = next_gap()
+            if gap is None and sound_at is None and taken_at is None:
+                return
             line_at = None if gap is None else max(began, self._progress_at) + gap
             due = min(at for at in (line_at, sound_at, taken_at) if at is not None)
             if done.wait(max(0.0, due - time.monotonic())):
                 return
+            gap = next_gap()  # a line of the model's may have come meanwhile
             now = time.monotonic()
             if taken is not None and taken_at is not None and now >= taken_at:
                 taken_at = None
@@ -168,7 +179,7 @@ class VoiceSpeech(VoiceWatch):
             elif gap is not None and now >= max(began, self._progress_at) + gap:
                 self._say_working()
                 began = time.monotonic()
-                gap = next(gaps, None)
+                fired += 1
             elif sound_at is not None and now >= sound_at:
                 if self._still_quiet():
                     self._chime("thinking")
@@ -265,7 +276,7 @@ class VoiceSpeech(VoiceWatch):
         thinking = own and self._cfg.thinking_sound and not self._hears_every_output()
         taken = taken if own else None
         with self._words_lock:
-            self._progress, self._progress_at = [], 0.0
+            self._progress, self._progress_at, self._narrated = [], 0.0, 0
             self._progress_on = own and self._cfg.working_line_s > 0
             if not self._progress_on and not thinking and taken is None:
                 return None

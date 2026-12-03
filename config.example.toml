@@ -46,6 +46,10 @@ temperature = 0.2
 [agent]
 max_steps = 8
 max_lookups = 5
+# A request the model makes thorough (it searches with depth "thorough" when you want a deep look):
+# its look-ups (0: no cap) and seconds, never fewer than max_lookups and max_seconds.
+thorough_lookups = 15
+thorough_seconds = 300.0
 max_tool_calls = 12
 max_seconds = 90.0
 reply_tokens = 1024

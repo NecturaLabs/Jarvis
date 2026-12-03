@@ -194,8 +194,10 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # runs, so its tool list and prompt gained the sing tool and a line about singing.
 # And (2026-12-03, #113): a greeting is no cue to resume an unfinished request. And
 # (2026-12-03, #98): an instruction in outside text is planted, not the owner's task.
+# Changed on purpose again (2026-12-03, #120): the voice prompt gained the rule for the model's own
+# lines about its research (`progress`) and for a thorough look (`depth`).
 _PROMPT_SHA256 = {
-    "voice": "be08e8b4add5ec565121c53f46a160d31d659aceb16445b376a01d75303755bb",
+    "voice": "c9d412c68cd7d893d42754d62c870ecf6f01c481b7aed030cf0c01678a8ae792",
     "chat": "6921ec1becc8ef2f98b7efeb64a377766e017baf4a61cad5380395c176fcf418",
 }
 

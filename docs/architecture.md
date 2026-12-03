@@ -33,10 +33,9 @@ every step is written to an audit log.
  └──────────────────────────────────────────┘
 ```
 
-In remote mode the HTTP arrow leads to the owner's Strata backend, normally through an SSH
+In remote mode the HTTP arrow leads to the owner's Strata backend, often over an SSH
 tunnel. The client still owns wake, speech-to-text, the agent loop, policy, tools, audit and
-speech. It sends a bearer key and the model's conversation input, which can include tool results
-and pictures. Backend-only setup installs the Strata unit under the user's `default.target`.
+speech. It sends a bearer key and the model's whole input, tool results and pictures included. Backend-only setup installs the Strata unit under the user's `default.target`.
 The remote voice unit does not depend on Strata. See
 [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
@@ -85,7 +84,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: one request into bounded model and tool calls, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |

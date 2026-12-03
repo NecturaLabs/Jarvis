@@ -680,13 +680,13 @@ def voice_busy() -> bool:
 
 
 def web_ops(
-    config: Config, shown: PictureCache | None = None, found: Found | None = None
+    config: Config,
+    shown: PictureCache | None = None,
+    found: Found | None = None,
+    *,
+    spoken: bool = False,
 ) -> WebOps:
-    """Return the time, weather, web and Reddit operations' owner, with clients made on first use.
-
-    With `shown`, where the chat keeps the pictures it shows, the picture operations come too.
-    With `found`, they reach what the channel's other mode found (`Found`).
-    """
+    """Build the channel's web tools with lazy clients, shared findings, pictures and speech."""
     return WebOps(
         config,
         Clients(
@@ -697,6 +697,7 @@ def web_ops(
         ),
         shown=shown,
         found=found,
+        spoken=spoken,
     )
 
 
@@ -1061,7 +1062,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         return skills.skill_operation(found, max_chars=limits.tool_text_chars, values=skill_values)
 
     shown = chat_pictures() if channel == "chat" else None
-    online = web_ops(web, shown, found)
+    online = web_ops(web, shown, found, spoken=channel == "voice")
     browsing = browser_ops(
         config, online, channel, page_chars=pages, shown=shown, sessions=browsers, coding=coding
     )

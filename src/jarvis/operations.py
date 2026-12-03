@@ -22,6 +22,21 @@ if TYPE_CHECKING:
     from jarvis.shortcuts import Shortcut
 
 MAX_STRING = 200
+# The agent's own arguments of a look-up, never the operation's (#120): a line the model says
+# about its work while the call runs, and how deep the request's research goes.
+PROGRESS = "progress"
+DEPTH = "depth"
+THOROUGH = "thorough"
+MAX_PROGRESS = 120  # characters of one such line
+AGENT_ARGS = frozenset({PROGRESS, DEPTH})
+# How the voice prompt tells the model to use them (`prompts/voice.md`): each schema stays short,
+# since every narrated look-up carries it in every first call.
+_DEPTH_ARG = {"type": "string", "enum": ["quick", THOROUGH]}
+_PROGRESS_ARG = {
+    "type": "string",
+    "maxLength": MAX_PROGRESS,
+    "description": "Said aloud as it runs",
+}
 MAX_INTEGER = 2**31 - 1
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
 DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for origin in Origin)
@@ -571,6 +586,10 @@ class Operation:
     `answer_of` reads, in an operation whose result begins by repeating the model's own arguments
     (`calculate`: "2 * 3 = 6"), the part that is the operation's own: only that part can be a
     number someone gave the model (`Request.sources`).
+    `narrated` offers the model `PROGRESS` beside the operation's own arguments: a line it says
+    aloud about its work while the call runs (#120). `deepens` offers `DEPTH`, which raises the
+    request's ceilings on look-ups and time when "thorough". Both are the agent's arguments:
+    `validate_args` takes them out, so the operation, its hash and the audit never see them.
     `contained` declares that the operation's effect stays inside the environment's own folders,
     or that it only reads from the web (ADR 0043). In the sandbox such an operation runs for a
     request heard in PC audio with no grant, as if the owner had granted it; in live, and for
@@ -605,6 +624,8 @@ class Operation:
     in_parts: str = ""
     cut_args: Callable[[str], dict[str, Any] | None] | None = None
     answer_of: Callable[[str], str] | None = None
+    narrated: bool = False
+    deepens: bool = False
     contained: bool = False
     sends_out: bool = False
     targets: tuple[str, ...] | None = None
@@ -646,15 +667,28 @@ class Operation:
                 raise ValueError(msg)
 
     def tool_schema(self) -> dict[str, Any]:
-        """Return the OpenAI tool definition."""
+        """Return the OpenAI tool definition, with the agent's own arguments it offers last."""
+        parameters = self.parameters
+        extra = {
+            **({DEPTH: _DEPTH_ARG} if self.deepens else {}),
+            **({PROGRESS: _PROGRESS_ARG} if self.narrated else {}),
+        }
+        if extra:
+            parameters = {**parameters, "properties": {**parameters.get("properties", {}), **extra}}
         return {
             "type": "function",
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": self.parameters,
+                "parameters": parameters,
             },
         }
+
+    def agent_args(self) -> frozenset[str]:
+        """Return the agent's own arguments this operation offers (`narrated`, `deepens`)."""
+        return frozenset(
+            name for name, offered in ((PROGRESS, self.narrated), (DEPTH, self.deepens)) if offered
+        )
 
 
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -770,6 +804,9 @@ def _check_value(name: str, spec: dict[str, Any], value: object) -> object:
 def validate_args(op: Operation, args: object) -> dict[str, Any]:
     """Return the arguments cleaned against the operation's schema, with its defaults filled in.
 
+    The agent's own arguments the operation offers (`Operation.agent_args`) are left out: the agent
+    reads them from the call itself, and the operation never gets them.
+
     Raises:
         ArgumentError: the arguments are not an object, miss a required key, have an unknown key or
             a value of the wrong type or range (a `clamped` number out of range is brought in).
@@ -779,7 +816,9 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
     props: dict[str, dict[str, Any]] = op.parameters.get("properties", {})
     required: list[str] = op.parameters.get("required", [])
     cleaned: dict[str, Any] = {}
-    for key, value in cast("dict[str, object]", args).items():
+    theirs = op.agent_args()
+    given = {k: v for k, v in cast("dict[str, object]", args).items() if k not in theirs}
+    for key, value in given.items():
         if key not in props:
             raise ArgumentError(f"unknown argument {key!r}")
         kind = props[key].get("type")

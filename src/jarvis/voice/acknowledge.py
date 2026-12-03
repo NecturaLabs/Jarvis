@@ -120,6 +120,7 @@ class VoiceAcknowledge(VoiceSpeech):
             chiming = self._chiming
             if (
                 self._answering
+                or self._progress
                 or not self._still_quiet()
                 or (chiming is not None and chiming.is_alive())
             ):
@@ -135,26 +136,30 @@ class VoiceAcknowledge(VoiceSpeech):
         playing.join()
 
     def say_progress(self, text: str) -> bool:
-        """Say `text` about the work in hand; whether it was queued.
+        """Say `text`, the model's own line about the work in hand (#120); whether it was queued.
 
         Only while a request that may say working lines runs (`audio.working_line_s`), its
-        answer has not started, the owner did not ask for quiet and it is not hushed. It counts
-        as a working line: the next one waits its gap after it. A seam for the model's own
-        narration of what it does (#120); the working lines stand in until then.
+        answer has not started, the owner did not ask for quiet and it is not hushed. It takes a
+        working line's place: the next fixed one waits the gap after it that follows its own
+        (`_progress_ladder`), and the line for a request taken is not said after it. Playback
+        follows any cue or line still playing, while the agent carries on with its work.
         """
         line = speakable(text)
+        if not line:
+            return False
         with self._words_lock:
             if (
-                not line
-                or not self._progress_on
+                not self._progress_on
                 or self._first_words is not None
                 or self._told
                 or self._silent()
             ):
                 return False
+            chiming = self._playing_cue()
             self._progress.append(line)
+            self._narrated += 1
             self._progress_at = time.monotonic()
-            self._speaker.queue(line)
+            self._speaker.queue(line, after=None if chiming is None else chiming.join)
             if self._silent():  # spoken over or hushed while it was being queued
                 self._speaker.hush()
         return True

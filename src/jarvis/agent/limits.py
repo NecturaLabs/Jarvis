@@ -41,7 +41,9 @@ class Limits:
     before each answer, within its cap, and the window keeps room for that too (`answer_tokens`).
     `raised` are the efforts the model may raise itself to for the rest of a request
     (`think_harder`), least first, each with its own cap; the window keeps room for the largest cap
-    of all.
+    of all. A request the model made thorough (`depth`, #120) may look up `thorough_lookups` (0: no
+    cap) in `thorough_seconds`, with as many more steps and tool calls as it gets look-ups
+    (`deeper`).
     """
 
     max_steps: int = MAX_STEPS
@@ -57,6 +59,15 @@ class Limits:
     raised: tuple[Thinking, ...] = ()
     tools: ToolMode = "all"
     max_lookups: int = 0  # look-ups before the model must answer; 0: no cap
+    thorough_lookups: int = 0  # look-ups of a thorough request; 0: no cap
+    thorough_seconds: float = MAX_SECONDS
+
+    @property
+    def deeper(self) -> int:
+        """The steps and tool calls a thorough request gets on top of the others."""
+        if not (self.max_lookups and self.thorough_lookups):
+            return 0
+        return max(0, self.thorough_lookups - self.max_lookups)
 
     @property
     def answer_tokens(self) -> int:
@@ -68,7 +79,8 @@ class Limits:
     def of(cls, section: AgentConfig, context_tokens: int) -> Limits:
         """Return the limits a config section sets, for a model with this context window.
 
-        A raised effort never thinks less than the one each request starts at.
+        A raised effort never thinks less than the one each request starts at, and a thorough
+        request never looks up less or has less time than any other.
         """
         started = 0 if section.thinking == "none" else section.thinking_tokens
         return cls(
@@ -92,6 +104,10 @@ class Limits:
             ),
             section.tools,
             section.max_lookups,
+            max(section.thorough_lookups, section.max_lookups)
+            if section.thorough_lookups and section.max_lookups
+            else 0,
+            max(section.thorough_seconds, section.max_seconds),
         )
 
 

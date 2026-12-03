@@ -284,14 +284,26 @@ class AgentGate(AgentWords):
         item = self._admitted(call, hooks, turn)
         if isinstance(item, Result):
             return item
-        if hooks.cancelled():  # stopped after the yes, before the action started
+        if hooks.cancelled():  # stopped after admission, before the action started
             return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
         if item.op.slow:
-            hooks.started_slow(item.op.name)
+            self._tell_slow(hooks, turn, item.op.name)
         outcome = self._run_counted(item.op, item.args, item.digest)
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
         return self._finished(item, outcome)
+
+    @staticmethod
+    def _tell_slow(hooks: Hooks, turn: TurnState, name: str) -> None:
+        """Tell the front end a slow call starts, once a step, unless the model's line told it."""
+        if not turn.told:
+            turn.told = True
+            hooks.started_slow(name)
+
+    def _call_cap(self, turn: TurnState) -> int:
+        """Return how many tool calls the request may make (`Limits.deeper` when thorough)."""
+        deeper = self._limits.deeper if turn.thorough else 0
+        return self._limits.max_tool_calls + turn.earned + deeper
 
     def _admitted(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState
@@ -307,7 +319,7 @@ class AgentGate(AgentWords):
         if str(obj(call.get("function")).get("name")) == NO_ACTION:
             return self._decided(call, turn)
         turn.calls += 1
-        if turn.calls > self._limits.max_tool_calls + turn.earned:
+        if turn.calls > self._call_cap(turn):
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. Tell the owner "
@@ -321,15 +333,25 @@ class AgentGate(AgentWords):
         return self._decided(call, turn)
 
     def _unique(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Drop exact copies of a call within one reply (the model sometimes sends ten at once)."""
+        """Drop exact copies of a call within one reply (the model sometimes sends ten at once).
+
+        Copies that differ only in the agent's own arguments (`Operation.agent_args`) are copies.
+        """
         unique: list[dict[str, Any]] = []
         keys: set[str] = set()
         for number, call in enumerate(calls):
             function = obj(call.get("function"))
+            op = self._registry.get(str(function.get("name", "")))
+            theirs = op.agent_args() if op is not None else frozenset[str]()
             try:
-                key = json.dumps(
-                    [function.get("name"), self._arguments(function)], sort_keys=True, default=str
+                raw = self._arguments(function)
+                fields = obj(raw)  # a call is the same whatever line it carries
+                args = (
+                    {k: v for k, v in fields.items() if k not in theirs}
+                    if theirs and isinstance(raw, dict)
+                    else raw
                 )
+                key = json.dumps([function.get("name"), args], sort_keys=True, default=str)
             except ValueError, TypeError, RecursionError:
                 key = f"unreadable {number}"
             if key not in keys:

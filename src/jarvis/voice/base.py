@@ -320,6 +320,7 @@ class VoiceBase:
         # said.
         self._told = False
         self._progress: list[str] = []  # the working lines said in this request
+        self._narrated = 0  # ... of them the model's own (`say_progress`, #120)
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
         self._progress_on = False  # this request may say working lines at all
         self._failed_cue = False  # this request's failure plays the failed cue

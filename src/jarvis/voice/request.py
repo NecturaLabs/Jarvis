@@ -629,6 +629,7 @@ class VoiceRequest(VoiceAcknowledge):
                     pc_audio_at=pc_audio_at,
                     commands=commands,
                     started_slow=self._started_slow,
+                    narrate=self.say_progress,
                     pc_overlap=None if beside is None else beside.overlap,
                     pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
                     pc_echo="" if beside is None else beside.echo,

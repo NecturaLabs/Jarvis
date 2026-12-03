@@ -1,16 +1,18 @@
 """Spoken acknowledgements (#119): a line on the wake word and when a request is taken.
 
 The lines are made ahead with a fake synthesizer and played by a fake player, so each test reads
-which line played, and that nothing was synthesized while a request ran.
+which line played, and that nothing was synthesized while a request ran. The model's own lines
+about its work (#120) go through the same voice, in the waiting lines' place.
 """
 
 import itertools
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 import numpy as np
 import pytest
+from scripted_model import ScriptedModel, call, say
 from test_voice import (
     CFG,
     REQUEST,
@@ -31,8 +33,12 @@ from test_voice import (
     until,
 )
 
+from jarvis.agent import Agent as RealAgent
+from jarvis.app import no_action_operation
 from jarvis.audio import FRAME
+from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
+from jarvis.operations import PROGRESS, Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.schedule import Due, Job
 from jarvis.voice import GREETINGS, PcListener, VoiceLoop
@@ -108,7 +114,7 @@ def _acks(
 
 
 def _voice_loop(
-    agent: Agent,
+    agent: Agent | RealAgent,
     mic: Mic,
     speaker: Speaker,
     acks: Acknowledgements | None,
@@ -665,6 +671,166 @@ def test_no_progress_line_outside_a_request() -> None:
     loop = _voice_loop(Agent(), Mic(), Speaker(), None)
 
     assert loop.say_progress("Checking.") is False
+
+
+# The model's own lines about its work (#120), handed over by the agent (`Hooks.narrate`).
+
+
+@dataclass
+class _Ordered(Speaker):
+    """A speaker that notes each line queued in `order`, beside what the test notes there."""
+
+    order: list[str] = field(default_factory=list[str])
+
+    @override
+    def queue(
+        self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+    ) -> None:
+        super().queue(text, track_reply=track_reply, after=after)
+        self.order.append(f"said: {text}")
+
+
+def test_the_models_line_is_said_and_takes_the_waiting_lines_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Said in the fixed line's place: the next one waits the gap after it, not the first gap.
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (30.0, 30.0))
+    speaker = Speaker()
+    soon = SPOKEN.model_copy(update={"working_line_s": 0.05})
+    said: list[bool] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        said.append(hooks.narrate("Let me look into that."))
+        threading.Event().wait(0.3)  # well past when the first fixed line was due
+        return "Here it is."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(Lines()), cfg=soon))
+
+    assert said == [True]
+    assert speaker.said == ["Let me look into that.", "Here it is."]
+
+
+def test_a_step_without_the_models_line_still_gets_the_fixed_one() -> None:
+    speaker = Speaker()
+    soon = SPOKEN.model_copy(update={"working_line_s": 0.05})
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "model_call"})
+        until(lambda: len(speaker.said) == 1)()
+        return "Here it is."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(Lines()), cfg=soon))
+
+    assert speaker.said == ["Still thinking.", "Here it is."]
+
+
+def test_no_taken_line_follows_the_models_own_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_speech, "TAKEN_LINE_S", 0.1)
+    lines = Lines()
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        hooks.narrate("Checking the web for that.")
+        threading.Event().wait(0.3)  # past when the taken line was due
+        return "Done."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1  # the wake line only
+    assert speaker.said == ["Checking the web for that.", "Done."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_models_line_is_queued_during_the_taken_line_and_plays_after_it() -> None:
+    lines = HeldTakenLine()
+    speaker = Speaker()
+    gate_held: list[bool] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert lines.playing.wait(WAIT_S)
+        try:
+            assert hooks.narrate("Checking the web for that.")
+            assert not lines.release.is_set()
+            assert len(speaker.gates) == 1
+            gate = threading.Thread(target=speaker.gates[0], daemon=True)
+            gate.start()
+            gate.join(0.05)
+            gate_held.append(gate.is_alive())
+        finally:
+            lines.release.set()
+        gate.join(WAIT_S)
+        gate_held.append(gate.is_alive())
+        return "Done."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert lines.played[1] in TAKEN_LINES
+    assert gate_held == [True, False]
+    assert speaker.said == ["Checking the web for that.", "Done."]
+
+
+def test_a_scheduled_request_says_no_line_of_the_models() -> None:
+    speaker = Speaker()
+    said: list[bool] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        said.append(hooks.narrate("Checking the web for that."))
+        return "Done."
+
+    agent = Agent(reply)
+    job = Job(2, "do", "look it up", "none", "", (), 0, 1000.0)
+
+    _run(_voice_loop(agent, Mic(SILENCE), speaker, _acks(Lines()), due=DueJobs([Due(job, 1.0)])))
+
+    assert agent.scheduled == [True]
+    assert said == [False]
+    assert "Checking the web for that." not in speaker.said
+
+
+def test_a_research_request_says_the_models_lines_while_its_look_ups_run() -> None:
+    # The real agent, a scripted model: each line is said before its look-up runs, the answer
+    # after the last, and no line over the answer.
+    speaker = _Ordered()
+
+    def run(args: dict[str, Any]) -> Result:
+        speaker.order.append(f"ran: {args['query']}")
+        return Result("Some pages about it.", Origin.WEB)
+
+    search = Operation(
+        "web_search",
+        "Search the web.",
+        {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        run,
+        side_effect=False,
+        concurrent=True,
+        slow=True,
+        narrated=True,
+    )
+    first = "Let me see what people say about standing desks."
+    second = "Most like them, so I'm checking what they say about back pain."
+    answer = "Most people say they help, if you switch between sitting and standing."
+    model = ScriptedModel(
+        [
+            call("web_search", {"query": "standing desks", PROGRESS: first}),
+            call("web_search", {"query": "standing desk back pain", PROGRESS: second}, "c2"),
+            say(answer),
+        ]
+    )
+    agent = RealAgent(
+        model, Registry([search, no_action_operation()]), "system", AuditLog(None), {}
+    )
+    patient = SPOKEN.model_copy(update={"working_line_s": 30.0})
+
+    _run(_voice_loop(agent, Mic(*SAID_AFTER), speaker, _acks(Lines()), cfg=patient))
+
+    assert speaker.order == [
+        f"said: {first}",
+        "ran: standing desks",
+        f"said: {second}",
+        "ran: standing desk back pain",
+        f"said: {answer}",
+    ]
 
 
 # The lines themselves: made ahead on a thread of their own, again when the voice or the name
