@@ -59,11 +59,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
   action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
   not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
-  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  yourself always runs it. A value Jarvis reworded (other than in a request set for later), a browser click and text from an earlier request are not
   compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
   search shows, a window title and a process name count as text from outside too; only a path a listing printed
   may be written. Text that only looks different (zero width or soft characters, full-width or accented
-  letters) is compared as the same, and a copied order of four words or more is caught.
+  letters) is compared as the same, and a copied order of four words or more is caught. A request set for later
+  (`schedule_add` with action `do`) is refused once the request read outside text, in any words, unless it set
+  the very same one before the text came in, so "read that page, then every 5 minutes pause the music" is
+  refused and you ask for the job again on its own; reminders are only compared, so "look it up and remind me"
+  runs.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

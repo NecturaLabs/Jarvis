@@ -135,6 +135,27 @@ NOT_GROUNDED = "not grounded in the owner's words"
 AFTER_OUTSIDE = "after outside text"
 
 
+def _schedules_action(op: Operation, args: dict[str, Any]) -> bool:
+    """Whether a call sets a request Jarvis carries out later (`do`), not a reminder it says."""
+    return op.name == "schedule_add" and args.get("action") == "do"
+
+
+def _schedule_refused(origin: str) -> Result:
+    """Return the refusal of a request set for later after outside text came in (ADR 0042)."""
+    source = _SOURCES.get(origin, "outside text")
+    return Result(
+        wording.line(
+            wording.REFUSED,
+            f"a request to carry out later cannot be set once text that came from {source} is "
+            "in this request, unless the owner's request set the same one before that text",
+            "Say that, and that the owner can ask for it again on its own.",
+        ),
+        ok=False,
+        spoken=f"Text that came from {source} is in this request, so I won't set that. "
+        "Ask me again on its own.",
+    )
+
+
 def _came_from(origin: str, *, target: bool) -> Result:
     """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
 
@@ -424,12 +445,21 @@ class AgentGate(AgentWords):
         Once outside text came into the request, a call is refused when an argument naming what it
         acts on (`Operation.target_args`) was taken from that text and is not the owner's own, or
         when it is an effect with no target (`BY_EFFECT`) that the owner's request did not run
-        before the text came in and whose numbers the owner did not say. Statements, never
+        before the text came in and whose numbers the owner did not say. A request set for later
+        (`schedule_add` with action `do`) is refused unless the request ran the very same call
+        before the text came in: a model's rewording of a page's order has no copied words to find,
+        and the job acts later on its own. A reminder keeps the target refusal. Statements, never
         questions, for every channel; a scheduled job and PC audio keep their own refusals too.
         """
         request = turn.request
         if request is None or not op.side_effect or not request.read_outside:
             return None
+        if _schedules_action(op, args):
+            if args in request.before.get(op.name, ()):
+                return None
+            origin = request.first_outside[0]
+            self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
+            return _schedule_refused(origin)
         owner = request.words
         for key in op.target_args:
             value = args.get(key)

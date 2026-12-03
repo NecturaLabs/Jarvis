@@ -84,10 +84,12 @@ refusal below says otherwise. What exists today and what is in scope:
   command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
   string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
   text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
-  request ran the same action before the text came in or the owner said the number (with its sign). The check compares values, not
+  request ran the same action before the text came in or the owner said the number (with its sign). A request
+  set for later (a scheduled `do` job) is refused after outside text, whatever its words, unless the request set
+  the very same one before the text came in; a reminder is only compared. The check compares values, not
   phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
   name and the origin, never the value. Listings of the PC (a file's lines, window titles, process names) count as outside text; only a path
-  they printed may be written. A value the model reworded (or spelled with look-alike letters of another script), a browser
+  they printed may be written. A value the model reworded in a reminder, a note or a name (or spelled with look-alike letters of another script), a browser
   click, text from an earlier request, the text inside a shared picture and a path's folder (writes stay
   under `files.write_roots`) are not compared, and a digit you said for another reason counts as the number
   of a volume. A refusal names where the text came from, so a model may retry in other words ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
