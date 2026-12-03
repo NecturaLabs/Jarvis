@@ -228,4 +228,5 @@ class NotesStore:
             serious=_serious,
             spoken_summary=self._summary,
             prepare=self._prepare,
+            contained=True,
         )

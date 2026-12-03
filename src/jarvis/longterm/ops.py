@@ -370,6 +370,7 @@ class MemoryOps:
                 prepare=self._prepare_save,
                 hashed=frozenset({"text", "topics", BOUND, HAD}),
                 audit_text=False,
+                contained=True,
             ),
             Operation(
                 "memory_search",  # SEARCH_NAME
@@ -393,6 +394,7 @@ class MemoryOps:
                     else "list long-term memory"
                 ),
                 audit_text=False,
+                contained=True,
             ),
             Operation(
                 "memory_forget",  # FORGET_NAME
@@ -411,5 +413,6 @@ class MemoryOps:
                 prepare=self._prepare_forget,
                 hashed=frozenset({BOUND, HAD}),
                 audit_text=False,
+                contained=True,
             ),
         ]

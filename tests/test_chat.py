@@ -5132,7 +5132,7 @@ def _footer(width: int, status: str, ci: str = "pass") -> tuple[str, str]:
     [
         (
             120,
-            f"{CODER} | effort medium | jarvis | CI \N{CHECK MARK} passing | 8,407 tests",
+            f"{CODER} | effort medium | jarvis | CI \N{CHECK MARK} passing | 8,407 tests | live",
             "voice active | model loaded",
         ),
         (
@@ -5155,7 +5155,7 @@ def test_a_narrower_footer_shortens_then_drops_the_least_important(
     [
         (
             120,
-            f"{CODER} | medium | jarvis | CI \N{BALLOT X} failing | 8,407 tests",
+            f"{CODER} | medium | jarvis | CI \N{BALLOT X} | 8,407 tests | live",
             "voice inactive | model server not running",
         ),
         (80, f"{CODER} | CI \N{BALLOT X}", "voice inactive | model server not running"),

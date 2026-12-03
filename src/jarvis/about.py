@@ -378,7 +378,10 @@ def facts(
     model, model_details = _model_lines(config)
     t3, t3_details = _t3_facts(config)
     plain = [
-        f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, {where}.",
+        (
+            f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, {where}."
+            f" Environment: {paths.environment()}."
+        ),
         persona_line(config.persona),
         f"This conversation: the {channel}; replies are {replies}.",
         model,

@@ -122,7 +122,7 @@ class PersonaStore:
         # Left out, the style and the language each stay as they are; "" ends them.
         style = str(args["style"]).strip() if "style" in args else self.style()
         language = str(args["language"]) if "language" in args else self.language()
-        if request.foreign:  # delegated: for the call only, never saved
+        if request.foreign and not request.sandboxed:  # delegated: for the call only, never saved
             self._call = {"style": style, "language": language if language in LANGUAGES else ""}
             self._call_until = self._clock() + CALL_STYLE_S
             return _changed(args, style, language, for_call=True)
@@ -175,6 +175,7 @@ class PersonaStore:
                 if args.get("style") or args.get("language")
                 else "talk as usual"
             ),
+            contained=True,
         )
 
 

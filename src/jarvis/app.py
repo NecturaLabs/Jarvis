@@ -14,6 +14,7 @@ from jarvis import (
     __version__,
     askowner,
     calc,
+    envops,
     handoff,
     modes,
     osskills,
@@ -172,6 +173,7 @@ def think_operation(limits: Limits) -> Operation | None:
         lambda args: Result("Thinking harder.", effort=str(args["effort"])),
         side_effect=False,
         spoken_summary=lambda args: f"think at {args.get('effort', 'a higher')} effort",
+        contained=True,
     )
 
 
@@ -304,6 +306,7 @@ def no_action_operation(
         answer,
         side_effect=False,
         spoken_summary=lambda _args: "do nothing",
+        contained=True,
     )
 
 
@@ -810,7 +813,7 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     return Boundary.of(
         config.files,
         base,
-        protected=(paths.state_dir(), paths.config_dir(), plugins.plugins_root(config.data_dir)),
+        protected=(*paths.protected_dirs(), plugins.plugins_root(config.data_dir)),
         workspace=not problem,
     )
 
@@ -822,8 +825,8 @@ def _own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
     `about.jarvis_files` names there and masks their secrets. Secret names, `files.deny` and
     Jarvis's state stay refused.
     """
-    config_dir = Path(os.path.realpath(paths.config_dir()))
-    own = replace(boundary, protected=tuple(p for p in boundary.protected if p != config_dir))
+    configs = {Path(os.path.realpath(p)) for p in (paths.config_dir(), paths.live_config_dir())}
+    own = replace(boundary, protected=tuple(p for p in boundary.protected if p not in configs))
     return own.secret
 
 
@@ -1101,6 +1104,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
             refused=_own_files_refused(files_boundary(config)),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
+        envops.operation(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
@@ -1528,8 +1532,8 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     if config.strata.mode == "backend":
         msg = "backend mode only serves the model. Run this command on the Jarvis client."
         raise SetupError(msg)
-    if mode is not None:
-        units = None
+    if mode is not None or paths.environment() == paths.SANDBOX:
+        units = None  # a fixed mode, or the sandbox, which only shares the model server
     config, key, model = _agent_model(config)
     privacy.expire_kept(config.privacy)
     ops = _spotify_ops(config)

@@ -3,10 +3,11 @@
 import hashlib
 import json
 import logging
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import wording
+from jarvis import paths, wording
 from jarvis.agent.constants import HEARD_NEVER_CHANGES, MAX_AUDIT_TEXT, NO_ACTION, SWITCH_MODEL
 from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import Hooks, audit_args
@@ -21,6 +22,7 @@ from jarvis.operations import (
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
+    contained_call,
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Verdict, action_hash, decide
@@ -297,14 +299,15 @@ class AgentGate(AgentWords):
             return screened
         op, args, asked_for, serious = screened
         decision = decide(op, op.name, self._overrides)
-        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(turn):
+        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(op, turn):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
             # PC audio their authority (ADR 0031).
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
         if stopped is None and op.prepare is not None:
-            bound = self._attempt(op.prepare, op, args, asked_for)
+            with self._contained_scope(op):
+                bound = self._attempt(op.prepare, op, args, asked_for)
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
@@ -322,12 +325,27 @@ class AgentGate(AgentWords):
             verdict=decision.verdict.value,
             reason=decision.reason,
             **({"serious": serious} if serious else {}),
+            **({"contained": True} if turn.foreign and self._grants_contained(op) else {}),
         )
         return stopped or self._over_limit(op, digest) or ApprovedCall(op, args, digest)
 
     @staticmethod
-    def _ungranted(turn: TurnState) -> bool:
-        """Whether the request was heard in PC audio, and the owner has not granted PC audio."""
+    def _grants_contained(op: Operation) -> bool:
+        """Whether `op` is a contained operation in the sandbox (ADR 0043)."""
+        return op.contained and paths.environment() == paths.SANDBOX
+
+    def _contained_scope(self, op: Operation) -> AbstractContextManager[None]:
+        """Return the scope `op`'s `prepare` and `run` go in: the sandbox's, for a contained one."""
+        return contained_call() if self._grants_contained(op) else nullcontext()
+
+    def _ungranted(self, op: Operation, turn: TurnState) -> bool:
+        """Whether the request was heard in PC audio, and the owner has not granted PC audio.
+
+        In the sandbox, a contained operation counts as granted: that is the one difference
+        from live (ADR 0043), and `contained_call` lets the operation act on it.
+        """
+        if self._grants_contained(op):
+            return False
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
     def _screened(
@@ -426,7 +444,8 @@ class AgentGate(AgentWords):
         """
         if op.side_effect and not self._actions.take():
             return _Failed(self._limited(op, digest))
-        return self._attempt(op.run, op, args, digest)
+        with self._contained_scope(op):
+            return self._attempt(op.run, op, args, digest)
 
     def _limited(self, op: Operation, digest: str) -> Result:
         """Audit a side effect refused by the cap on actions in a window, and say why."""

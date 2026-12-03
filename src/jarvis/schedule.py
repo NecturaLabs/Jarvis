@@ -885,6 +885,7 @@ class ScheduleOps:
                 clamped=frozenset({"every_minutes", "in_minutes", "in_seconds"}),
                 spoken_summary=self.add_summary,
                 serious=_serious_add,
+                contained=True,
             ),
             Operation(
                 "schedule_list",
@@ -892,6 +893,7 @@ class ScheduleOps:
                 {"type": "object", "properties": {}, "additionalProperties": False},
                 self.list_jobs,
                 side_effect=False,
+                contained=True,
             ),
             Operation(
                 "schedule_cancel",
@@ -904,5 +906,6 @@ class ScheduleOps:
                 },
                 self.cancel,
                 spoken_summary=self.cancel_summary,
+                contained=True,
             ),
         ]

@@ -158,7 +158,7 @@ def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
     if (
         request is None
         or not request.may_act_for_owner
-        or not (request.delegated or request.words.strip())
+        or not (request.delegated or request.sandboxed or request.words.strip())
         or request.scheduled
     ):
         because = ""
@@ -228,6 +228,7 @@ class VoiceControl:
             # The voice is saved in the config: an action like any other.
             side_effect=True,
             spoken_summary=self._summary,
+            contained=True,
         )
 
 

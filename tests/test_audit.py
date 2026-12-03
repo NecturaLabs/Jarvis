@@ -558,6 +558,7 @@ NO_PRIVACY = {
     ("update.py", "_logged"): ("update.py",),
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("run.py", "_back_when_idle"): ("strataguard.py",),
+    ("environment.py", "audit_files"): ("environment.py",),
 }
 
 

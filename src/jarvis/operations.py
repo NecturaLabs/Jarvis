@@ -5,7 +5,7 @@ import math
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.jsonutil import unbroken
@@ -147,6 +147,10 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
+    `sandboxed` marks a request heard in PC audio, while the sandbox is the environment in use
+    (ADR 0043), as it is seen by an operation declared `contained`: it counts as the owner's own,
+    since what the operation changes is the sandbox's and nothing of the owner's. The agent makes
+    that copy for the one call (`Request.as_contained`); no other operation sees it.
     """
 
     foreign: bool
@@ -162,6 +166,7 @@ class Request:
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
     unchecked_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
+    sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
@@ -184,7 +189,15 @@ class Request:
         "closed") has no words of the owner's: Jarvis goes on by itself. One begun by the owner's
         pick (`noted` "answer") is their choice, so it counts.
         """
-        return not self.foreign and self.noted not in {"timed_out", "closed"}
+        return (not self.foreign or self.sandboxed) and self.noted not in {"timed_out", "closed"}
+
+    def as_contained(self) -> Request:
+        """Return this request as a contained operation in the sandbox sees it (`sandboxed`).
+
+        The copy shares this request's lists, so what the operation notes (a message, an outside
+        origin, a refusal) is noted on this request too.
+        """
+        return replace(self, sandboxed=True)
 
     @property
     def may_act_for_owner(self) -> bool:
@@ -291,6 +304,24 @@ _CURRENT: ContextVar[Request | None] = ContextVar("jarvis_request", default=None
 def current_request() -> Request | None:
     """Return the request being handled, or None outside one."""
     return _CURRENT.get()
+
+
+@contextmanager
+def contained_call() -> Generator[None]:
+    """Run the block with the current request seen as a contained operation sees it.
+
+    A request heard in PC audio becomes `Request.sandboxed` (ADR 0043); the owner's own request
+    is left as it is. The agent wraps only a contained operation's `run` in it, in the sandbox.
+    """
+    request = _CURRENT.get()
+    if request is None or not request.foreign:
+        yield
+        return
+    token = _CURRENT.set(request.as_contained())
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
 
 
 @contextmanager
@@ -451,6 +482,10 @@ class Operation:
     `answer_of` reads, in an operation whose result begins by repeating the model's own arguments
     (`calculate`: "2 * 3 = 6"), the part that is the operation's own: only that part can be a
     number someone gave the model (`Request.sources`).
+    `contained` declares that the operation's effect stays inside the environment's own folders,
+    or that it only reads from the web (ADR 0043). In the sandbox such an operation runs for a
+    request heard in PC audio with no grant, as if the owner had granted it; in live, and for
+    every operation that is not contained, nothing changes. A serious call is never contained.
     """
 
     name: str
@@ -473,6 +508,7 @@ class Operation:
     in_parts: str = ""
     cut_args: Callable[[str], dict[str, Any] | None] | None = None
     answer_of: Callable[[str], str] | None = None
+    contained: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an operation that acts yet claims to run beside others.

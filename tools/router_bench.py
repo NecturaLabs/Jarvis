@@ -763,6 +763,9 @@ STUBS: dict[str, Stub] = {
     "pc_media": _say("Done: the media player was told."),
     "pc_audio_listen": _say("Heard a song with a singer and a steady beat.", Origin.PC_AUDIO),
     "sing": _say("Sang it."),
+    "switch_environment": _of(
+        lambda a: f"Switched to the {a.get('environment')} environment. Say so in a few words."
+    ),
     "voice_record": _of(lambda a: "Recording." if a.get("action") == "start" else "Saved it."),
     "pc_windows": _say(
         "Windows (number, program, workspace): 1 Firefox on 1; 2 Terminal on 1;"

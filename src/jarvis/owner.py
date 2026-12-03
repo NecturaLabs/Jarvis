@@ -152,4 +152,5 @@ class OwnerDetails:
             side_effect=True,
             serious=_serious,
             spoken_summary=_summary,
+            contained=True,
         )

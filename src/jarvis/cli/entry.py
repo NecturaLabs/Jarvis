@@ -7,9 +7,10 @@ import sys
 import traceback
 from typing import TYPE_CHECKING, cast
 
-from jarvis import cliout, config, pluginsync, update, voices
+from jarvis import cliout, config, environment, paths, pluginsync, update, voices
 from jarvis.cli.data import cmd_archive, cmd_forget
 from jarvis.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
+from jarvis.cli.env import cmd_env
 from jarvis.cli.frontends import cmd_acp, cmd_ask, cmd_chat
 from jarvis.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
 from jarvis.cli.parser import build_parser, cmd_help
@@ -79,8 +80,25 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "voice": cmd_voice,
     "wake": cmd_wake,
     "model": cmd_model,
+    "env": cmd_env,
     "speech-test": cmd_speech_test,
 }
+
+# The commands that set up, start or change the model server, which the sandbox shares and never
+# manages (ADR 0043): in the sandbox they say so and do nothing.
+LIVE_ONLY = frozenset({"setup", "start", "update", "model", "unload"})
+
+
+def _live_only(command: str | None) -> bool:
+    """Say that `command` runs in live only, when the sandbox was asked for it; return whether."""
+    if command not in LIVE_ONLY or paths.environment() == paths.LIVE:
+        return False
+    print(
+        f"jarvis: `{command}` manages the model server, which the sandbox only shares; "
+        "run `jarvis env live` first.",
+        file=sys.stderr,
+    )
+    return True
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -89,8 +107,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if cliout.agent_mode(asked=any(word in AGENT_FLAGS for word in words)):
         return _agent_main(words)
     args = build_parser().parse_args(words)
+    environment.start_process()
     if args.command is None:
         return cmd_overview(args)
+    if _live_only(args.command):
+        return 2
     try:
         return COMMANDS[args.command](args)
     except TimeoutError as exc:  # the settings stayed locked by another save (`config.save`)
@@ -112,6 +133,7 @@ def _agent_main(words: list[str]) -> int:
         except SystemExit as exc:  # --help, or arguments argparse refused
             code = exc.code if isinstance(exc.code, int) else 2
     if args is not None:
+        environment.start_process()
         return answer_agent(args)
     command = next((word for word in words if word in COMMANDS), None)
     cliout.emit(
@@ -188,8 +210,13 @@ def _agent_archive(args: argparse.Namespace) -> dict[str, object]:
     return cast("dict[str, object]", args.archive_summary)
 
 
+def _agent_env(_args: argparse.Namespace) -> dict[str, object]:
+    return environment.status_fields() | {"chosen": environment.chosen()}
+
+
 AGENT_FIELDS: dict[str, Callable[[argparse.Namespace], dict[str, object]]] = {
     "archive": _agent_archive,
+    "env": _agent_env,
     "memory": memory_cli.agent_fields,
     "plugins": _agent_plugins,
     "speed": _agent_speed,
@@ -238,6 +265,8 @@ def _run_for_agent(name: str, args: argparse.Namespace, answer: dict[str, object
     if name == "status":
         args.json = True
         return cmd_status(args)
+    if _live_only(name):
+        return 2
     code = COMMANDS[name](args)
     if code == 0 and name in AGENT_FIELDS:
         answer |= AGENT_FIELDS[name](args)

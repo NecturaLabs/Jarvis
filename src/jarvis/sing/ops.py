@@ -434,5 +434,6 @@ class SingOps:
                 offered=self._offered,
                 in_parts=VERSES,
                 cut_args=cut_args,
+                contained=True,
             )
         ]

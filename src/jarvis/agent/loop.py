@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jarvis import shortcuts
+from jarvis import environment, shortcuts
 from jarvis.agent.claims import copied_head
 from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, STOPPED
 from jarvis.agent.content import (
@@ -130,6 +130,8 @@ class Agent(AgentSteps):
         Operations run inside the request's scope (`request_scope`), so one can tell this
         request from the next and a request heard in PC audio from the owner's.
         """
+        if environment.stale():
+            return self._stale(hooks)
         foreign = origin not in TRUSTED_ORIGINS
         self._spoken = spoken
         self._noted = noted

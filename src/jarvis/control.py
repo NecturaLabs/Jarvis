@@ -39,7 +39,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from jarvis import announce, modes
+from jarvis import announce, modes, paths
 from jarvis.jsonutil import obj
 from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
@@ -249,6 +249,7 @@ class Controls:
     def _status(self) -> dict[str, Any]:
         report = self._report()
         songs = self._songs
+        report |= {"environment": paths.environment()}
         return report if songs is None else report | {"song_stops": songs.stops}
 
     def _report(self) -> dict[str, Any]:
