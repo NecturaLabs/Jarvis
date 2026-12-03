@@ -185,3 +185,26 @@ class MicWake:
     at: float
     echoed: bool = False
     outcome: WakeEnd = "cut_off"  # how it ended, for its clip; set once known to be otherwise
+
+
+@dataclass(frozen=True, slots=True)
+class Transcription:
+    """What a spoken request's transcription and the model's first read had, for `voice_timing`."""
+
+    audio_s: float  # the request's audio
+    runs: int  # Voxtype runs started early for it, stopped ones too
+    cached: bool | None  # the speech model's file was in memory as the capture ended
+    primed: bool | None  # the model read the request's start ahead (`VoiceRequest._primed`)
+
+    def fields(self, *, own_run: bool) -> dict[str, object]:
+        """Return the fields `voice_timing` holds, leaving out what is not known.
+
+        `own_run` says the request was transcribed on its own too, after the early runs.
+        """
+        runs = self.runs + own_run
+        known: dict[str, object] = {"audio_s": round(self.audio_s, 2), "stt_runs": runs}
+        if self.cached is not None:
+            known["model_cached"] = self.cached
+        if self.primed is not None:
+            known["primed"] = self.primed
+        return known

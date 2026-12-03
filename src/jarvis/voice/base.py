@@ -32,6 +32,7 @@ from jarvis.voice.parts import (
     PcRequest,
     ScreenChecks,
     Steering,
+    Transcription,
     VadModel,
     WakeDetector,
     Watching,
@@ -133,6 +134,8 @@ class VoiceBase:
         prewarm: Callable[[], object] = lambda: None,
         pc: PcListener | None = None,
         *,
+        prime: Callable[[], bool | None] = lambda: None,
+        speech_model_cached: Callable[[], bool | None] = lambda: None,
         clock: Callable[[], float] = boot_clock,
         pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
@@ -158,8 +161,13 @@ class VoiceBase:
     ) -> None:
         """Wire the loop to its parts.
 
-        `pc` also takes requests heard in PC audio. `clock` times wake words for telling one
-        request heard twice from two.
+        `pc` also takes requests heard in PC audio. `prewarm` loads the model and warms the
+        speech model's file at any wake word; after it, at the microphone's wake word only,
+        `prime` has the model read what the owner's request will start with
+        (`Agent.prime_conversation`: True read, False failed, None nothing done).
+        `speech_model_cached` says whether the speech model's file is in memory, for
+        `voice_timing` (None: unknown). `clock` times wake words for telling one request heard
+        twice from two.
         `dictating` says whether the owner's own dictation is recording or transcribing, and None
         when that is not known: a wake word heard meanwhile is ignored (and said to `audit`), and
         no follow-up is taken (also while the answer is unknown). `meeting` says whether a Voxtype
@@ -221,6 +229,15 @@ class VoiceBase:
         self._transcribe = transcribe
         self._early = EarlyTranscript(transcribe)
         self._prewarm = prewarm
+        self._prime = prime
+        self._speech_cached = speech_model_cached
+        # The read-ahead begun at a microphone wake word: when that wake was, and what it gave
+        # once it ended (`prime`).
+        self._read_ahead: tuple[float, list[bool | None]] | None = None
+        # The tokens the first model call of the request in flight read: (prompt, reused).
+        self._first_call: tuple[int, int] | None = None
+        # What the transcription of the request in flight had to work with, for `voice_timing`.
+        self._transcription: Transcription | None = None
         self._pc = pc
         self._clock = clock
         self._pc_retry_s = pc_retry_s

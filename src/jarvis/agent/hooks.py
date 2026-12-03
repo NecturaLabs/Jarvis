@@ -130,6 +130,10 @@ class Hooks:
     `session` is told the transcript session the request is kept in, "" when none is kept (a
     request heard in PC audio, or no transcripts), once the conversation is brought up to date:
     the voice library labels the request's recording with it (ADR 0044).
+    `preview` gets the reply as far as the model has written it, with every streamed piece,
+    before its sentences are checked: only for a window that shows it growing and puts the
+    reply `handle` returns in its place (`draft` gets the checked sentences). It shows no call
+    written as text and stops where speaking would hold back.
     """
 
     waking: Callable[[], None] = lambda: None
@@ -137,6 +141,7 @@ class Hooks:
     cancelled: Callable[[], bool] = lambda: False
     speak: Callable[[str], None] | None = None
     draft: Callable[[str], None] | None = None
+    preview: Callable[[str], None] | None = None
     hush: Callable[[], None] = lambda: None
     quiet: Callable[[], None] = lambda: None
     steer: Callable[[], Sequence[str | Steer]] = tuple

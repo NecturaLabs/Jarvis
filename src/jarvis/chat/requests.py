@@ -11,6 +11,7 @@ from jarvis.agent import Hooks, Progress
 from jarvis.chat.asking import ChatAsking
 from jarvis.chat.base import TICK_S, Work
 from jarvis.chat.feed import joined
+from jarvis.chat.reveal import FRAME_S
 from jarvis.chat.widgets import STAR, Reply, Request, worked_line
 from jarvis.handoff import HandoffError, State
 
@@ -222,7 +223,8 @@ class ChatRequests(ChatAsking):
             waking=lambda: self._relabel(work, "Waking the model; the first answer takes longer"),
             still_waiting=lambda: self._relabel(work, "Still loading the model"),
             cancelled=lambda: self._closing or work.stop.is_set(),
-            draft=lambda text: self._from_worker(self._show_draft, work, text),
+            draft=lambda text: self._take_draft(work, text),
+            preview=lambda text: self._take_draft(work, text),
             hush=lambda: self._from_worker(self._drop_draft, work),
             steer=lambda: self._take_steering(work),
             notices=lambda: self._take_notices(work),
@@ -232,6 +234,7 @@ class ChatRequests(ChatAsking):
         )
         reply = ""
         rate: float | None = None
+        failed = False
         try:
             if session is not None:
                 reply = session.handle(
@@ -246,13 +249,17 @@ class ChatRequests(ChatAsking):
                 )
                 rate = session.last_rate()
         except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
+            failed = True
             self._from_worker(self._note, f"Something went wrong: {type(exc).__name__}", "error")
         finally:
             self._ran(work, changed=True)
             seconds = self._clock() - work.started
             stopped = work.stop.is_set() and not self._closing
             self._from_worker(
-                partial(self._settle, stopped=stopped, rate=rate), work, full_text(reply), seconds
+                partial(self._settle, stopped=stopped, failed=failed, rate=rate),
+                work,
+                full_text(reply),
+                seconds,
             )
             self._finish(work)
 
@@ -275,24 +282,66 @@ class ChatRequests(ChatAsking):
 
         return play
 
-    def _show_draft(self, work: Work, text: str) -> None:
-        work.draft = full_text(text)
+    def _take_draft(self, work: Work, text: str) -> None:
+        """Take the reply as far as it is written, from the worker; start its frames if idle."""
+        with self._lock:
+            work.reveal.take(full_text(text))
+            start = work.reveal.pending and not work.typing and not work.done
+            work.typing = work.typing or start
+        if start:
+            self._from_worker(self._type_frame, work)
+
+    async def _type_frame(self, work: Work) -> None:
+        """Draw one frame of the reply being written; another follows only while words are left.
+
+        So the animation costs nothing while the model thinks or the window is idle.
+        """
+        with self._lock:
+            if work.done:
+                work.typing = False
+                return
+            work.reveal.animated = self._settings.reply_text == "animated"
+            text = work.reveal.frame()
+            more = work.reveal.pending
+            work.typing = more
+        await self._show_draft(work, text)
+        if more:
+            self.set_timer(FRAME_S, partial(self._type_frame, work))
+
+    async def _show_draft(self, work: Work, text: str) -> None:
+        work.draft = text
         try:
             draft = self.query_one(".reply.draft", Reply)
         except NoMatches:
-            self._mount(Reply(work.draft, draft=True))
+            if text:
+                self._mount(Reply(text, draft=True))
             return
-        draft.write(work.draft)
+        await draft.write(text)
+        if self._stick:
+            self.call_after_refresh(self._follow_down)
 
     def _drop_draft(self, work: Work) -> None:
+        with self._lock:
+            work.reveal.clear()
         work.draft = ""
         for draft in self.query(".reply.draft"):
             draft.remove()
 
-    async def _settle(
-        self, work: Work, reply: str, seconds: float, *, stopped: bool, rate: float | None = None
+    async def _settle(  # ruff: ignore[too-many-arguments] - the request and how it ended
+        self,
+        work: Work,
+        reply: str,
+        seconds: float,
+        *,
+        stopped: bool,
+        failed: bool = False,
+        rate: float | None = None,
     ) -> None:
-        # The draft is gone before the whole reply is mounted, so the two never show together.
+        # The draft is gone before the whole reply is mounted, so the two never show together:
+        # what was still to be typed out shows at once, with the rest of the reply.
+        with self._lock:
+            work.done = True
+            work.reveal.flush()
         work.draft = ""
         await self.query(".reply.draft").remove()
         done = datetime.now().astimezone()
@@ -305,7 +354,7 @@ class ChatRequests(ChatAsking):
             self._exchanges.append(("jarvis", reply))
         elif stopped:
             self._note("Stopped.")
-        else:
+        elif not failed:  # a failure already said what became of it
             self._note(NO_REPLY)  # a request never ends with nothing on the screen
         self._archive_now()
         self._draw_toolbar()

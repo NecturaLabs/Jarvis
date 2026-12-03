@@ -32,6 +32,10 @@ holds transcripts too: the same rule applies.
 - **Cold prompt reads:** a first `model_call` whose `reused_tokens` is 0 or far below `prompt_tokens` read the
   prompt again; list what came just before it (`set_persona`, `set_voice`, `remember`, `service_started`,
   `memory_*`, `reply_cut`), since a change at the head of the prompt costs the next request the whole read.
+  A `reused_tokens` equal to the pinned prompt and tools on every request, with the rest growing with the
+  conversation, is the conversation read again each time (#91); a `conversation_primed` event (`seconds`,
+  `messages`) just before the request is the wake word's read-ahead that prevents it, and the request's
+  `voice_timing` holds `primed` and `first_read_tokens`.
 - **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
   `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
 - **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).

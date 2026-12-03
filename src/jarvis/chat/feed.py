@@ -181,7 +181,7 @@ class ChatFeed(ChatBase):
         """Fold a call into the chain of calls of its tool, or start one; True when it is shown.
 
         Calls of one tool in a row, and their results, show as one step that counts them. A result
-        that is not a success and anything else that is shown end the
+        that is not a success turns the step's dot red; it and anything else that is shown end the
         chain and keep their own rows; a detail (shown only with every detail) leaves it open.
         """
         chain = self._chain
@@ -198,12 +198,13 @@ class ChatFeed(ChatBase):
             return True
         if (
             event == "tool_result"
-            and shown.kind == "result"
             and chain is not None
             and (chain.op, chain.session) == (op, session)
         ):
-            chain.add_result(shown)
-            return True
+            if shown.kind == "result":
+                chain.add_result(shown)
+                return True
+            chain.fail()  # the failure is shown in its own row, which ends the chain
         return False
 
     def _show_shown(self, entry: dict[str, object]) -> None:

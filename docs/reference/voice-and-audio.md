@@ -232,7 +232,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `replyguard.py`
 
-**Owns.** `trimmed`: drops a stock interjection before a reply's answer and a last sentence that only offers more help or hopes it helped, never the middle of a reply, a sentence with a figure or a quote, or what would leave it empty; the agent applies it in `_final` and audits what went (`reply_trimmed`). `lead_trimmed` and `may_lead` let the reply stream hold the start of an answer until its first sentence or clause ends, then speak it without the interjection, so what was said stays the start of the final reply; `is_offer` holds such a sentence back. `opener_bias` turns `OPENERS` into Strata's `logit_bias` from the served model's own `vocab.json` (none without one), which `app.strata_model` gives the model client. Its lists are of Jarvis's words, never the owner's.
+**Owns.** `trimmed`: drops a stock interjection before a reply's answer and a last sentence that only offers more help or hopes it helped, never the middle of a reply, a sentence with a figure or a quote, or what would leave it empty; the agent applies it in `_final` and audits what went (`reply_trimmed`). `lead_trimmed` and `may_lead` let the reply stream hold the start of an answer until its first sentence or clause ends, then speak it without the interjection, so what was said stays the start of the final reply; `may_open_with_lead` lets a window's preview start as soon as the words can no longer become one; `is_offer` holds such a sentence back. `opener_bias` turns `OPENERS` into Strata's `logit_bias` from the served model's own `vocab.json` (none without one), which `app.strata_model` gives the model client. Its lists are of Jarvis's words, never the owner's.
 
 **Must not.** Decide what a request means; change the middle of a reply.
 
@@ -337,12 +337,19 @@ wake word would be taken (not while paused, dictating, at the lock screen or dur
 not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues (`listening`, `heard`, `dropped`, `failed`, `thinking`) are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
-line played, a progress line included, and first words the answer's own. `stt_early` says the
+line played, a progress line included, and first words the answer's own. It also holds the request's
+audio seconds (`audio_s`), the Voxtype runs made for it, stopped early ones included (`stt_runs`), whether
+the speech model's file was in memory as the capture ended (`model_cached`), whether the model read the
+request's start ahead at the wake word (`primed`, #91) and the tokens the first model call read anew
+(`first_read_tokens`). `stt_early` says the
 transcript was made early: with `audio.transcribe_early`, `capture_utterance` tells `EarlyTranscript` of each
 0.3 s pause in a request, `EarlyTranscript` transcribes the speech so far on a thread (one at a time), and the
-request uses that transcript only when it ended on the silence of that same pause; otherwise the run
-is waited out and dropped and the request is transcribed as before, so it has one transcript. The
-follow-up window starts none for speech it would drop.
+request uses that transcript only when it ended on the silence of that same pause. A run whose speech
+went on is stopped as the speech resumes (`on_resume`; `StopRun` kills its `voxtype transcribe` process
+group, Voxtype's model worker with it), so the next pause, or the request's own transcription, never
+waits for it (#91); otherwise the request is transcribed as before, so it has one transcript. The
+follow-up window starts none for speech it would drop. At the microphone's wake word the prewarm
+thread then has the model read the request's start ahead (`prime`, `Agent.prime_conversation`).
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.

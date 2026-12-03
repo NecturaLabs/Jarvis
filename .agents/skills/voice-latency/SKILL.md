@@ -32,10 +32,24 @@ event (`src/jarvis/voice/`); check there before comparing numbers across a chang
 | `first_words_s` | The first words of the reply, written and handed to the speaker. |
 | `first_audio_s` | The first samples of the reply reaching the player. |
 | `spoken_s` | The reply spoken to its end. |
+| `stt_early` | True when the transcript was made at the request's last pause, before the end of speech. |
+| `audio_s` | The request's audio, in seconds: transcription time grows with it. |
+| `stt_runs` | Voxtype runs made for the request: early ones (stopped ones too) and its own. |
+| `model_cached` | Whether the speech model's file was in memory as the capture ended; left out when unknown. |
+| `primed` | Whether the model read the request's start ahead at the wake word (`conversation_primed`); left out when it had nothing new to read or none ran (PC audio, over speech). |
+| `first_read_tokens` | The tokens the request's first model call read anew (its prompt less what the server reused). |
 
 `first_audio_s` is the number the owner feels. The others say where it went: a long `stt_s` is the transcription
 model loading, a long `agent_s` is the prompt read (see `tools/prompt_size.py`) or the tools, and a gap between
 `first_words_s` and `first_audio_s` is the voice synthesis and the player.
+
+Splitting the slow ones (#91): `stt_s` by `stt_early`, `stt_runs` and `audio_s` (and `model_cached`, which the
+2026-12-03 split found not to be the cause); `agent_s` by `first_read_tokens`. Before the read-ahead, every
+owner request's first call reused only the pinned prompt and tools and read the whole remembered conversation
+anew (600 to 7,200 tokens). To judge the read-ahead, compare `first_read_tokens` and the first `model_call`'s
+`seconds` for requests with `primed` true against the rest, and against the log before it (median 1,029
+tokens anew at a warm start, 2026-12-01 to 2026-12-02). Strata's own log line per call (`prompt N tokens = R
+reused + X read in T ms`) gives the same split server-side.
 
 ## Targets
 
@@ -56,5 +70,6 @@ From the practices audit of 2026-12-01 (`docs/playbook/practices-audit.md`), the
 
 Say how many requests and which dates the numbers cover, and from which build (the event is recent: older logs have none).
 Compare like with like: the same `--via`, a similar `--last`, and a model cache that is warm or cold in both
-(`prompt_primed` and a first `model_call` with `reused_tokens` of 0 mark a cold read). Report counts and
+(`prompt_primed` and a first `model_call` with `reused_tokens` of 0 mark a cold read; `conversation_primed`
+before a request marks a read-ahead). Report counts and
 percentiles only: nothing the owner said or Jarvis answered.

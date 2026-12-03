@@ -189,13 +189,13 @@ Detail: [The chat window](reference/chat.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py` | The Textual window for `jarvis chat`, a chain of layer classes from `base` up to `ChatApp`; what it is given (`services`); its own `/config` rows (`configrows`). | Trust log text. |
+| `chat/app.py`, `chat/services.py`, `chat/configrows.py`, `chat/base.py`, `chat/feed.py`, `chat/status.py`, `chat/configure.py`, `chat/asking.py`, `chat/requests.py`, `chat/prompt.py`, `chat/slash.py`, `chat/reveal.py` | The Textual window for `jarvis chat`: layers from `base` up to `ChatApp`, what it is given (`services`), its `/config` rows (`configrows`), a reply typed out (`reveal`). | Trust log text. |
 | `chat/commands.py` | The slash commands and their suggestions. | Run anything. |
-| `chat/archive.py` | `ChatArchive`: kept chat conversations. | Load into the model; keep more than `archive_keep`. |
+| `chat/archive.py` | `ChatArchive`: kept conversations. | Load into the model; keep more than `archive_keep`. |
 | `chat/clipboard.py` | `read`: what Ctrl+V pastes, through `wl-paste`. | Pass an offered type on unchecked. |
-| `chat/project.py` | `ProjectLine`: coding mode's footer line, the checked-out branch's CI state and the test count. | Run anything but `git` and `gh` with fixed arguments. |
+| `chat/project.py` | `ProjectLine`: coding mode's footer line, its branch's CI state and test count. | Run anything but `git` and `gh` with fixed arguments. |
 | `chat/settings.py` | The `/config` screen. | Save anything itself. |
-| `chat/history.py` | `InputHistory`: typed lines ↑ brings back. | Keep more than `chat.history_size`. |
+| `chat/history.py` | `InputHistory`: lines ↑ brings back. | Keep more than `chat.history_size`. |
 | `chat/widgets.py` | The window's pieces: requests, replies, steps. | Draw outside the terminal's colours. |
 
 ### PC operations

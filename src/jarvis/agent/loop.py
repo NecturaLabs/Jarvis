@@ -4,6 +4,7 @@ A request that is nothing but a plain command ("pause", "volume 40") takes the s
 call the model writes (validation, policy, audit) without waiting for the model.
 """
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import logfiles, shortcuts
 from jarvis.agent.claims import copied_head
-from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, STOPPED
+from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, PRIME_S, STOPPED
 from jarvis.agent.content import (
     ON_THE_PC_VALUES,
     failed_note,
@@ -27,6 +28,7 @@ from jarvis.agent.turn import Cues, TurnState, count_steered, kept_work
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
+from jarvis.model import Thinking
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
@@ -78,6 +80,11 @@ class _Closed:
     reply: str
     kept: Turn | None  # the remembered turn; None for a request heard in PC audio
     call: Turn | None = None  # the turn a request heard in PC audio left in the call's conversation
+
+
+def _digest(*parts: object) -> str:
+    """Return a digest of what a model call starts with."""
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
 def _log_source(origin: Origin, *, scheduled: bool, spoken: bool, tags: Mapping[str, str]) -> str:
@@ -216,6 +223,68 @@ class Agent(AgentSteps):
             return self.prime()
         finally:
             self._answering.release()
+
+    def prime_conversation(self) -> bool | None:
+        """Have the model read what the owner's next request starts with, while it is said.
+
+        The remembered conversation is written differently from how the model read it in the
+        request that made it (how it was asked, the work it left out), so the server holds
+        nothing of it past the pinned prompt, and a request read it all again before its first
+        word (#91). Called at the microphone's wake word: the model reads the prompt, the tools
+        and the conversation as the request will send them, and the server's checkpoint at their
+        end leaves the request only its own words to read. One token is asked for and dropped;
+        nothing runs and nothing is kept.
+
+        Return True when the model read it, False when that failed (the request reads it
+        itself), and None when there was nothing to do: a request runs (it reads its own), a
+        read-ahead is under way, or the model read this very start last and has read nothing
+        since. A request's model call waits for a read-ahead under way (`_after_prime`); a plain
+        command, which calls no model, never does.
+        """
+        if not self._answering.acquire(blocking=False):
+            return None
+        try:
+            self._follow_mode()
+            self._follow_style()
+            self._expire(self._clock())
+            self._take_shared(foreign=False)
+            self._follow_index()
+            remembered = self._remembered(plain=False)
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": self._instructions(owner=True)},
+                *remembered,
+            ]
+            tools = self._offered(self._start_groups() if remembered else ())
+            thinking = self._limits.thinking
+            digest = _digest(messages, tools, None if thinking is None else thinking.effort)
+            if digest == self._primed or not self._priming.acquire(blocking=False):
+                return None
+            self._read_digest = self._prompt_digest()
+            self._primed = digest
+        finally:
+            self._answering.release()
+        began = self._clock()
+        try:
+            with self._modes.answering():  # no mode switch restarts the model under this call
+                self._model.chat(
+                    messages,
+                    tools,
+                    timeout_s=PRIME_S,
+                    max_tokens=1,
+                    thinking=None if thinking is None else Thinking(thinking.effort, 1),
+                )
+        except Exception as exc:  # ruff: ignore[blind-except] - the request reads it instead
+            self._primed = ""
+            log.warning("the model did not read the conversation ahead of the request: %s", exc)
+            return False
+        finally:
+            self._priming.release()
+        self._audit.record(
+            "conversation_primed",
+            seconds=round(self._clock() - began, 2),
+            messages=len(remembered),
+        )
+        return True
 
     def _answer(
         self,
@@ -482,7 +551,7 @@ class Agent(AgentSteps):
             self.forget()  # asked for in this request: it is forgotten with the rest
         return reply
 
-    def _kept_groups(self, *, call: bool = False) -> tuple[str, ...]:
+    def _start_groups(self, *, call: bool = False) -> tuple[str, ...]:
         """Return the tool groups a request continuing the conversation starts with (routed).
 
         They are the groups the last remembered request had loaded, so a follow-up ("keep going")
@@ -494,7 +563,11 @@ class Agent(AgentSteps):
         if not self._routed or not groups:
             return ()
         have = {group.name for group in self._registry.groups()}
-        kept = tuple(name for name in groups if name in have)
+        return tuple(name for name in groups if name in have)
+
+    def _kept_groups(self, *, call: bool = False) -> tuple[str, ...]:
+        """Return `_start_groups`, audited when there are any (`tools_kept`)."""
+        kept = self._start_groups(call=call)
         if kept:
             self._audit.record("tools_kept", groups=list(kept))
         return kept

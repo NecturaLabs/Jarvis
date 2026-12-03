@@ -13,7 +13,7 @@ from jarvis.agent.claims import (
 from jarvis.agent.constants import MAX_STREAMED_CHARS, NO_ACTION
 from jarvis.agent.hooks import PROGRESS_EVERY_S, Hooks, Progress
 from jarvis.memory import CHARS_PER_TOKEN
-from jarvis.replyguard import is_offer, lead_trimmed, may_lead
+from jarvis.replyguard import is_offer, lead_trimmed, may_lead, may_open_with_lead
 from jarvis.sentences import first_clause_end, looped_at, sentence_end
 
 if TYPE_CHECKING:
@@ -121,6 +121,7 @@ class ReplyStream:
         self.cut = False  # a tool call came after spoken words
         self.audited = False
         self._claimed = False  # a spoken sentence says something was done
+        self._previewed = ""  # the answer as far as `hooks.preview` was last given it
 
     def feed(self, delta: Delta) -> None:
         """Take one streamed piece of the answer.
@@ -151,6 +152,7 @@ class ReplyStream:
             self.stop()  # a tool call: no later word of this message is the reply
             return
         self._speak_ready()
+        self._preview_ready()
 
     def stop(self) -> None:
         """Speak no more of this message; hush the speaker after a reply call's words or a claim.
@@ -215,6 +217,31 @@ class ReplyStream:
         if not self.spoken and may_lead(answer):
             return None  # it may still open with a stock interjection (`replyguard`)
         return lead_trimmed(answer)
+
+    def _preview_ready(self) -> None:
+        """Pass the answer as far as it is written to `hooks.preview`, before it is checked.
+
+        It starts with the first word that cannot be a stock interjection, and nothing goes once
+        speaking holds back. Words from a `<` after the checked sentences wait for their
+        sentence: it may be a call written as text, which is never shown.
+        """
+        preview = self._hooks.preview
+        if preview is None or self._held:
+            return
+        words = self._words()
+        if words is None:
+            return
+        if words.startswith(("<", "[", "(", "&")):
+            words = streamed_words(words)  # memory's marks round a reply are never shown
+        if not words or (not self.spoken and may_open_with_lead(words)):
+            return  # a stock interjection the final reply drops may still be on its way
+        words = lead_trimmed(words)
+        markup = words.find("<", len(self.spoken))
+        if markup >= 0:
+            words = words[:markup].rstrip()
+        if words and words != self._previewed and len(words) <= self._max_chars:
+            self._previewed = words
+            preview(words)
 
     def _speak_ready(self) -> None:
         if self._held:

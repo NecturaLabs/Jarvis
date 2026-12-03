@@ -35,6 +35,7 @@ from jarvis.voice.constants import (
 from jarvis.voice.parts import (
     AudioSample,
     MicWake,
+    Transcription,
 )
 
 if TYPE_CHECKING:
@@ -110,7 +111,9 @@ class VoiceRequest(VoiceAcknowledge):
             self._end_clip(wake.outcome, wake_at)
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
-        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
+        threading.Thread(
+            target=self._warm_and_read_ahead, args=(wake_at,), name="jarvis-prewarm", daemon=True
+        ).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
         # change what Whisper hears even at full level over the first words.
@@ -169,6 +172,31 @@ class VoiceRequest(VoiceAcknowledge):
             capture_s=time.perf_counter() - started,
             commands=commands,
         )
+
+    def _warm_and_read_ahead(self, wake_at: float) -> None:
+        """Warm the model and the speech model, then have the model read the request's start.
+
+        Only at the microphone's wake word, which the loop takes while no request runs: a
+        request in flight holds the agent, which then reads nothing ahead (#91).
+        """
+        got: list[bool | None] = []
+        self._read_ahead = (wake_at, got)
+        self._prewarm()
+        try:
+            got.append(self._prime())
+        except Exception:
+            log.exception("the model could not read the request's start ahead")
+            got.append(False)
+
+    def _primed(self, wake_at: float | None) -> bool | None:
+        """Whether the model read ahead the start of the request woken at `wake_at`.
+
+        None when no read-ahead ended for it, or it had nothing new to read.
+        """
+        ahead = self._read_ahead
+        if wake_at is None or ahead is None or ahead[0] != wake_at or not ahead[1]:
+            return None
+        return ahead[1][0]
 
     def _taken_as(self, origin: Origin, wake_at: float | None, beside: _PcBeside | None) -> Origin:
         """Return the origin a request is answered as: PC audio when PC audio said it too."""
@@ -392,6 +420,12 @@ class VoiceRequest(VoiceAcknowledge):
         heard_at = time.perf_counter(), time.monotonic()
         started = heard_at[0]
         self._speaker.take_first_audio()  # a greeting before the request is not its answer
+        self._transcription = Transcription(
+            samples.size / RATE,
+            self._early.runs if self._cfg.transcribe_early else 0,
+            self._speech_cached() if origin is Origin.OWNER_SPEECH else None,
+            self._primed(wake_at),
+        )
         try:
             early = self._early.take(samples)
             text = self._transcribe(samples) if early is None else early
@@ -477,7 +511,9 @@ class VoiceRequest(VoiceAcknowledge):
         `seconds` are the capture, transcription and agent seconds; `heard_at` is when the
         capture ended, on `time.perf_counter` and on `time.monotonic` (the speaker's clock);
         `first` is when the first words were queued and when the first sound played, on each;
-        `early` says the transcript was made at a pause before the end of speech.
+        `early` says the transcript was made at a pause before the end of speech. What the
+        transcription had to work with (`Transcription`) and what the first model call read
+        come from the request's own run.
         """
         if self._audit is None:
             return
@@ -497,6 +533,11 @@ class VoiceRequest(VoiceAcknowledge):
             timing["first_words_s"] = round(words_at - heard_at[0], 3)
         if audio_at is not None:
             timing["first_audio_s"] = round(audio_at - heard_at[1], 3)
+        if self._transcription is not None:
+            timing.update(self._transcription.fields(own_run=not early))
+        if self._first_call is not None:
+            prompt, reused = self._first_call
+            timing["first_read_tokens"] = prompt - reused  # what the first call read anew
         self._audit.record("voice_timing", **timing)
 
     def _think(  # ruff: ignore[too-many-arguments] - request text, provenance and recording
@@ -547,6 +588,19 @@ class VoiceRequest(VoiceAcknowledge):
             return " ".join(heard) if cut else None
 
         self._work_label, self._work_topic, self._told = None, "", False
+        self._first_call = None
+
+        def recorded(entry: dict[str, object]) -> None:
+            prompt, reused = entry.get("prompt_tokens"), entry.get("reused_tokens")
+            if (
+                entry.get("event") == "model_call"
+                and self._first_call is None
+                and isinstance(prompt, int)
+                and isinstance(reused, int)
+            ):
+                self._first_call = (prompt, reused)
+            self._work_event(entry)
+
         self._arm_failed(origin, scheduled=scheduled)
         self._open_steering(origin, (bool(beside is not None and beside.overlap), unchecked_audio))
         self._watch_work()
@@ -557,7 +611,7 @@ class VoiceRequest(VoiceAcknowledge):
             reply = self._agent.handle(
                 text,
                 Hooks(
-                    recorded=self._work_event,
+                    recorded=recorded,
                     waking=lambda: self._cue(WAKING),
                     still_waiting=lambda: self._cue(STILL_WAITING),
                     cancelled=self._cancelled_once_heard,
