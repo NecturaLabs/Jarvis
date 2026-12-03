@@ -250,11 +250,17 @@ piece (on this PC about 0.11 s plus 5 ms a phoneme, so its length matters most);
 
 - A dash that sets off a clause (an em dash, or an en dash with space on both sides, once a word follows it)
   ends the first clause as a comma, semicolon or colon does; one beside a figure is a range and does not.
+  An en dash after a term such as `x` or `**x**` stays with the next words so a subtraction expression
+  can be read whole.
   Over the owner's 832 spoken replies, the 90th percentile of the first piece fell from 78 to 62 characters
   and the 99th from 151 to 114.
 - The line for a request taken is not said once the model has begun writing the answer's words
   (`Hooks.answering`, told once per answer by the reply stream). An answer whose first piece comes while a
   line or cue plays is synthesized meanwhile and handed to the player as it ends (`Speaker.queue`'s `after`).
+  Each piece waits for the cue to end, even if an earlier piece produced no audio. In speech barge-in
+  mode the microphone keeps listening
+  for the wake word during the cue. When a request is steered, the watcher clears the old speech before
+  the agent can queue the corrected reply.
 - Once the voice's rate is known, a new player is started as the sentence it is for begins to be
   synthesized, so its start-up overlaps the synthesis.
 

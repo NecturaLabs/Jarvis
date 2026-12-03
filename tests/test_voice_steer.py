@@ -6,7 +6,7 @@ request ended before taking are answered as a request of their own.
 """
 
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from scripted_model import ScriptedModel, say
 from test_voice import (
@@ -119,6 +119,36 @@ def test_the_owner_steers_the_reply_being_played_in_the_same_request() -> None:
     assert any("Jarvis's note" in text and "First point." in text for text in sent)
     assert not any("Second point." in text for text in sent)  # never heard, never shown as said
     assert [turn.reply for turn in agent.memory.turns] == ["The first point stands."]
+
+
+def test_the_corrected_reply_is_queued_after_the_old_speech_is_hushed() -> None:
+    corrected = threading.Event()
+    correction_overtook_hush: list[bool] = []
+
+    class SlowHush(Playing):
+        @override
+        def queue(
+            self, text: str, *, track_reply: bool = False, after: Callable[[], object] | None = None
+        ) -> None:
+            super().queue(text, track_reply=track_reply, after=after)
+            if text == "A shorter answer.":
+                corrected.set()
+
+        @override
+        def hush(self) -> None:
+            correction_overtook_hush.append(corrected.wait(0.2))
+            super().hush()
+
+    model = ScriptedModel([say("The original answer."), say("A shorter answer.")])
+    agent = RealAgent(model, Registry([no_action_operation()]), "system", AuditLog(None), {})
+    speaker = SlowHush()
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+    words = iter(("tell me about owls", "make it shorter"))
+
+    _run(_voice(agent, mic, speaker, words))
+
+    assert corrected.is_set()
+    assert correction_overtook_hush == [False]
 
 
 def test_a_wake_word_alone_over_the_reply_lets_it_go_on_unsteered() -> None:

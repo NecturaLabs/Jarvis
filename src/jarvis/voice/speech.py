@@ -24,6 +24,7 @@ from jarvis.voice.watch import VoiceWatch
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from jarvis.audio import Cue
     from jarvis.operations import Sound
 
 log = logging.getLogger(__name__)
@@ -38,7 +39,8 @@ class VoiceSpeech(VoiceWatch):
         With `wait` it is waited for here and None is returned; without, the caller hands it to
         the speaker, which makes the speech meanwhile and plays it once the cue has ended.
         """
-        chiming, self._chiming = self._chiming, None
+        with self._words_lock:
+            chiming = self._playing_cue()
         if chiming is not None and wait:
             chiming.join()
             chiming = None
@@ -185,8 +187,8 @@ class VoiceSpeech(VoiceWatch):
         chiming = self._begin_speaking(wait=False)
         after = None if chiming is None else chiming.join
         for sentence in split_sentences(words):
+            # An earlier piece may yield no audio, so every piece must follow the cue.
             self._speaker.queue(sentence, track_reply=True, after=after)
-            after = None  # the rest follow the first in the queue
         if self._silent():  # spoken over or hushed while these were being queued
             self._speaker.hush()
 
@@ -301,14 +303,18 @@ class VoiceSpeech(VoiceWatch):
         if not self._failed_cue or self._failed_cued or self._silent():
             return
         self._failed_cued = True
-        with self._words_lock:  # the waiting ladder may start a line beside it (`_say_taken`)
-            before = self._chiming
+        self._queue_chime("failed")
+
+    def _queue_chime(self, kind: Cue) -> None:
+        """Play a cue after any cue or acknowledgement already playing."""
+        with self._words_lock:
+            before = self._playing_cue()
             self._chiming = threading.Thread(
-                target=self._chime_after, args=(before,), name="jarvis-chime", daemon=True
+                target=self._chime_after, args=(kind, before), name="jarvis-chime", daemon=True
             )
             self._chiming.start()
 
-    def _chime_after(self, before: threading.Thread | None) -> None:
+    def _chime_after(self, kind: Cue, before: threading.Thread | None) -> None:
         if before is not None:
             before.join()
-        self._chime("failed")
+        self._chime(kind)

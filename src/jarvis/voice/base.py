@@ -359,6 +359,11 @@ class VoiceBase:
         except Exception:
             log.exception("could not play the chime")
 
+    def _playing_cue(self) -> threading.Thread | None:
+        """Return the cue or acknowledgement that is still playing outside the speech queue."""
+        chiming = self._chiming
+        return chiming if chiming is not None and chiming.is_alive() else None
+
     def _listening_chime(self) -> None:
         """Play the wake chime and keep when its player started, for `voice_timing`."""
 

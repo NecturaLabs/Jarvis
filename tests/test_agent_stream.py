@@ -589,6 +589,11 @@ def test_a_sentence_ends_only_where_it_really_ends(text: str, first: str | None)
         ("The shop is open every weekday Mon\u2013Fri and", None),  # unspaced: a range too
         ("The forecast for this week says 5 \u2013 10 degrees", None),  # after a figure
         ("The forecast for this week says it is 5 km \u2013 10 km", None),  # before a figure
+        ("Start the calculation using x \u2013 y", None),  # may be subtraction
+        ("Start the calculation using x \u2013 y = z.", None),
+        ("Start the calculation using **x** \u2013 y = z.", None),
+        ("Start the calculation using `x` \u2013 y = z.", None),
+        ("Start the calculation using **12** \u2013 y = z.", None),
         ("Short — and then", None),  # too short a start
     ],
 )

@@ -3,12 +3,13 @@
 
 A scripted model writes replies at a set pace (`--tokens-per-s`, the owner's decode rate in the
 audit log: a median about 60 on 2026-12-03), after `--first-token-s` of reading the prompt. The
-real agent, reply stream, voice loop, Kokoro or Piper voice (the configured one, on the CPU) and
-own-voice wake check run as in the service, so every wait between the model and the speaker is in
-the figure: the first piece of text, the line for a request taken, the synthesis and the player's
-start. The player is a stand-in that takes the sound at the speed it plays for its first 1.5 s,
-then at once, and notes when the first byte arrives; nothing is played, no model server is used,
-and no audit log is written.
+real agent, reply stream, voice loop and configured Kokoro or Piper voice run on the CPU. The
+measurement includes the first piece of text, the line for a request taken, synthesis and the
+player's start. It uses the LiveKit own-voice check when barge-in is configured and benchmarks
+the base voice with its default language. Working lines and thinking sounds are disabled so
+the first sample measured is from the reply. A stand-in player takes sound at the speed of
+speech for its first 1.5 s, then at once, and notes when the first byte arrives. The benchmark
+plays no sound, uses no model server and writes no audit log.
 
 Three kinds of reply are timed: short (one sentence), long (several, with a long first sentence)
 and after a tool call (timed from the first token of the call that writes the answer). Each row
@@ -18,11 +19,12 @@ gives the median, 95th percentile and largest value, in seconds.
     uv run tools/voice_first_audio.py --runs 10 --first-token-s 0.8 --acknowledge sounds
     uv run tools/voice_first_audio.py --json    # every time, as one JSON object
 
-Exit status: 0 measured, 2 refused (no config, or the voice files are missing).
+Exit status: 0 measured, 2 refused (config, voice or spoken acknowledgements unavailable).
 """
 
 import argparse
 import json
+import math
 import re
 import statistics
 import sys
@@ -251,7 +253,7 @@ def player_command(log: Path) -> Callable[[int], list[str]]:
 
 
 def make_speaker(cfg: config.Config, log: Path) -> Speaker:
-    """Return the speaker the service would make, voice and own-voice check, on the stand-in."""
+    """Return the configured base voice and optional LiveKit guard on the stand-in player."""
     from jarvis.audio import OwnVoiceCheck, Speaker, make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime and the voice only when measuring
     from jarvis.cli.run import livekit_wake  # ruff: ignore[import-outside-top-level] - the service's own wake model, only when measuring
 
@@ -283,16 +285,27 @@ def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-o
     """Return, per kind of reply, the seconds from the model's first token to the first sample.
 
     A reply whose sound never reached the player is left out.
+
+    Raises:
+        ValueError: Spoken acknowledgements were requested but could not be prepared.
     """
     from jarvis.voice import Acknowledgements, VoiceLoop  # ruff: ignore[import-outside-top-level] - loads the audio stack only when measuring
 
-    audio = cfg.audio.model_copy(update={"barge_in": False, "acknowledge": acknowledge})
+    audio = cfg.audio.model_copy(
+        update={
+            "barge_in": False,
+            "acknowledge": acknowledge,
+            "working_line_s": 0,
+            "thinking_sound": False,
+        }
+    )
     acks = Acknowledgements(
         speaker.render, speaker.play_clip, voice=lambda: speaker.voice, name=lambda: ""
     )
     pause = threading.Event()
-    while acknowledge == "spoken" and not acks.refresh():
-        pause.wait(0.05)
+    if acknowledge == "spoken" and not acks.wait_until_ready():
+        msg = "could not prepare spoken acknowledgements"
+        raise ValueError(msg)
     found: dict[Kind, list[float]] = {kind: [] for kind in REPLIES}
     for _ in range(runs):
         for kind, replies in REPLIES.items():
@@ -321,12 +334,12 @@ def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-o
                 think = loop._think  # ruff: ignore[private-member-access] - see above
                 think("a question", Origin.OWNER_SPEECH, taken=acknowledge == "spoken")
                 handed = speaker.take_first_audio()
+                if handed is None:
+                    continue
                 pause.wait(0.05)  # the stand-in writes its log as it exits
                 firsts = [
                     float(at) for at in log.read_text(encoding="utf-8").split()[len(before) :]
                 ]
-                if handed is None:
-                    continue
                 # The reply's first sample: the first byte any player got once it was handed over
                 # (a line for a request taken plays on a player of its own, before it).
                 played = [at for at in firsts if at >= handed - 0.001]
@@ -338,7 +351,7 @@ def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-o
 def percentile(values: Sequence[float], fraction: float) -> float:
     """Return the value at `fraction` of the sorted values (nearest rank, never below the first)."""
     ordered = sorted(values)
-    return ordered[max(0, min(len(ordered) - 1, round(fraction * len(ordered) + 0.5) - 1))]
+    return ordered[max(0, min(len(ordered) - 1, math.ceil(fraction * len(ordered)) - 1))]
 
 
 def report(found: dict[Kind, list[float]], heading: str) -> str:
@@ -415,6 +428,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 first_token_s=args.first_token_s,
                 acknowledge=acknowledge,
             )
+        except ValueError as exc:
+            print(f"voice_first_audio: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
         finally:
             speaker.stop()
     if args.json:

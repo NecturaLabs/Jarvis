@@ -145,7 +145,9 @@ class VoiceWatch(VoiceHearing):
                 return
             if not self._speaker.interruptible:
                 continue
-            speaking = self._speaker.busy
+            # A reply can be in synthesis behind an acknowledgement. Its echo must not
+            # count as speech over the reply, though a wake word can still interrupt.
+            speaking = self._speaker.busy and self._playing_cue() is None
             if self._held_on_speech(run, frame, frames, speaking=speaking):
                 return
             woke = self._heard_over_speech(frame) if speaking else self._wake.heard(frame)
@@ -249,17 +251,21 @@ class VoiceWatch(VoiceHearing):
                     )
                     if self._barged_request is None and end is None:
                         self._end_held_clip(heard, wake_at)  # else its request ends it
-        finally:  # the agent goes on now, and sees what came of it
-            hush = self._barged_request is not None or heard is None or end == "steered"
-            if not hush and end is None:
-                why = (
-                    why_no_request(heard)
-                    if isinstance(heard, Utterance)  # ty: ignore[redundant-condition-strict] - the finally also runs on a failed read
-                    else "microphone failed"
-                )
-                what = "wake" if lead is None else "speech over Jarvis"
-                log.info("%s without a request (%s): going on", what, why)
-            self._release_speech(hush=hush)
+                    if end == "steered":
+                        # Drop the old speech before the agent can queue the corrected reply.
+                        self._release_speech(hush=True)
+        finally:
+            if end != "steered":
+                hush = self._barged_request is not None or heard is None
+                if not hush and end is None:
+                    why = (
+                        why_no_request(heard)
+                        if isinstance(heard, Utterance)  # ty: ignore[redundant-condition-strict] - the finally also runs on a failed read
+                        else "microphone failed"
+                    )
+                    what = "wake" if lead is None else "speech over Jarvis"
+                    log.info("%s without a request (%s): going on", what, why)
+                self._release_speech(hush=hush)
         return self._barged_request is not None
 
     def _end_held_clip(self, heard: Utterance | Literal["failed"] | None, wake_at: float) -> None:

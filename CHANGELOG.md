@@ -983,6 +983,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   model's first token to the first sample played, with a paced stand-in model and player and the real voice:
   with spoken acknowledgements and the first token 0.35 s into the work, the median fell from 1.40 to 0.83 s
   for a short reply, 2.14 to 1.17 s for a long one and 0.97 to 0.87 s after a tool (the ADR has the table).
+- Reply audio and follow-up cues wait for any cue or spoken acknowledgement already playing.
+  The wake word can still interrupt during the cue in speech barge-in mode. Steering clears old
+  speech before Jarvis queues the corrected reply. Streamed subtraction stays together even if an
+  operand has Markdown formatting. The first-audio benchmark turns off working lines and thinking
+  sounds, skips replies that produce no audio, reports unavailable spoken acknowledgements and
+  uses nearest-rank percentiles.
 - Use ty 1.0.0 for Python type checking in local lint and CI. The test guard counts private
   member accesses with Ruff and checks private imports, including imports used only in annotations.
 

@@ -16,6 +16,8 @@ _END = re.compile(r"(?<=[.!?])\s+|\n+")
 # sets off a clause: an em dash, or an en dash with space on both sides, once the word after it
 # has begun. An unspaced en dash, or one before a figure, is a range said "to" (`speakable`).
 _CLAUSE_END = re.compile(r"[,;:](?=\s)|(?:\u2014|(?<=\s)\u2013(?=\s))(?=\s*[^\W\d_])")
+# A subtraction operand can end in emphasis or inline-code marks.
+_TERM_BEFORE_DASH = re.compile(r"(?:(?<![A-Za-z])[A-Za-z]|[\d)])[*_`]*\s*$")
 _WORD_BEFORE = re.compile(r"(\S+)$")
 _ABBREVIATIONS = frozenset(
     {
@@ -97,15 +99,17 @@ def first_clause_end(text: str, start: int = 0) -> int | None:
 
     A clause break is a comma, semicolon or colon followed by white space, or a dash that sets
     off a clause (`_CLAUSE_END`), once at least `MIN_FIRST_CLAUSE_CHARS` of text precede it. Not
-    right after a digit (a list of figures, a range), and not inside brackets or quotes. A
-    reply's first sentence can be long; spoken from its first clause, the first words start
-    sooner. `text[start:end]` ends with the break.
+    right after a digit (a list of figures, a range), and not inside brackets or quotes. An
+    en dash after a variable or closing parenthesis may be subtraction once more text arrives.
+    Speaking a long first sentence from its first clause lets the first words start sooner.
+    `text[start:end]` ends with the break.
     """
     for match in _CLAUSE_END.finditer(text, start):
         before = text[start : match.start()]
         if (
             len(before.strip()) + 1 >= MIN_FIRST_CLAUSE_CHARS
             and not before.rstrip()[-1:].isdigit()
+            and not (match[0] == "\u2013" and _TERM_BEFORE_DASH.search(before))
             and not _opened(before)
         ):
             return match.end()
