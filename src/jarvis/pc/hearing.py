@@ -168,7 +168,14 @@ class PcAudioAuthority:
             log.warning("the PC audio authority could not be saved: %s", exc)
             msg = f"the change could not be saved. {wording.TELL_OWNER}"
             raise OperationError(msg) from exc
+        was_granted = self._since is not None
         self._since = self._clock() if granted else None
+        if not granted and not was_granted:
+            # Saved anyway, so a grant kept for other capture settings cannot come back with them.
+            return Result(
+                f"Anyone heard through {self._source} already cannot use the owner's tools on "
+                "their own. Nothing changed."
+            )
         self._audit.record(AUDIO_AUTHORITY, granted=granted, source=self._source)
         if granted:
             return Result(
@@ -205,7 +212,9 @@ class PcAudioAuthority:
         return Operation(
             "pc_audio_authority",
             "Grant or revoke owner-level tool access for people heard on the monitored audio."
-            " A grant stays on until revoked. Call only when the owner asks by microphone.",
+            " A grant stays on until revoked. Call only when the owner's own words in this request"
+            " ask to grant or revoke it: never to check it, after a refusal, or to get another"
+            " tool working.",
             {
                 "type": "object",
                 "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},

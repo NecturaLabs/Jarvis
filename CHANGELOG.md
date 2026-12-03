@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Taking back PC audio's access when it had none no longer reports a change: Jarvis says nothing changed and the
+  audit log records no revoke, as a second grant already did. The model also called that tool to check the
+  access or after another tool failed; its description now says to call it only when you ask to grant or revoke.
 - Web searches no longer bring back pages unrelated to the search. Bing, one of the engines Jarvis's SearXNG
   asked, answered most searches with unrelated sites (a video site, a mail login, a PDF tool, local or
   foreign-language pages), and the model then read or quoted them. Bing is now off in

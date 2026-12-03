@@ -92,6 +92,20 @@ def test_a_revoke_runs_without_any_question(tmp_path: Path) -> None:
     assert not [e for e in audit.events if e["event"] == "confirmation"]
 
 
+def test_a_revoke_with_nothing_granted_changes_nothing_and_says_so(tmp_path: Path) -> None:
+    path = tmp_path / "authority.json"
+    audit = AuditLog(None)
+    authority = PcAudioAuthority(AudioConfig(), path, audit, clock=Clock())
+
+    with request_scope(foreign=False, words="Take their access back"):
+        result = authority.operation().run({"action": "revoke"})
+
+    assert not result.acted
+    assert "Nothing changed" in result.text
+    assert not saved_authority(AudioConfig(), path)
+    assert not [e for e in audit.events if e["event"] == "pc_audio_authority"]
+
+
 def test_audio_authority_requires_a_direct_owner_request(tmp_path: Path) -> None:
     clock = Clock()
     audit = AuditLog(None)
