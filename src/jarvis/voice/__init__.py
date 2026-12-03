@@ -1,4 +1,15 @@
-"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE."""
+"""The voice loop: IDLE -> CAPTURE -> TRANSCRIBE -> THINK -> SPEAK -> IDLE.
+
+One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
+speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
+the work while the request after it is heard; with one, the request in flight ends and the loop
+answers the new one, and without, Jarvis goes on. A wake word that came alone is greeted aloud. A
+sentence that would trigger the wake word by itself cannot be spoken over, and Jarvis's own voice
+is drained from the capture once it is done. Every state has a timeout, and a request that fails is
+apologised for without ending the loop.
+
+`VoiceLoop` stands on a chain of layer classes, one module each, from `base` up to `loop`.
+"""
 
 from jarvis.voice.base import VoiceBase as VoiceBase
 from jarvis.voice.capture import EarlyTranscript as EarlyTranscript
