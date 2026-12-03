@@ -1,10 +1,12 @@
-"""Which singer sings: made from the config on the first song (`singer_for`)."""
+"""Which singer sings: made from the config on the first song (`singer_for`), and who has it."""
 
 import logging
 import os
 from typing import TYPE_CHECKING
 
 from jarvis.operations import OperationError
+from jarvis.sing import handover
+from jarvis.sing.ops import PLAYS_FROM_CHAT, SingOps
 from jarvis.voices import with_voice
 
 if TYPE_CHECKING:
@@ -76,6 +78,24 @@ def singer_for(cfg: Config, *, voice: Callable[[], str] | None = None) -> Callab
         return soulx.SoulxSinger(found, speech, device=cfg.sing.device)
 
     return make
+
+
+def sing_ops(
+    cfg: Config,
+    channel: str,
+    voice_running: Callable[[], bool],
+    voice: Callable[[], str] | None = None,
+) -> SingOps:
+    """Return the `sing` operation of a channel: the voice sings itself, the chat hands it over.
+
+    The chat has the tool only while the voice service runs (`voice_running`, asked at most once
+    in a few seconds): that service plays what the chat renders, so one process plays all the
+    audio and the wake word, `jarvis hush` and a pause stop the song (ADR 0018). `voice` is
+    the speaking voice the voice's own singer follows.
+    """
+    if channel == "voice":
+        return SingOps(singer_for(cfg, voice=voice), voice=voice)
+    return SingOps(singer_for(cfg), offered=handover.cached(voice_running), plays=PLAYS_FROM_CHAT)
 
 
 def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:

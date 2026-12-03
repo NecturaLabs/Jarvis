@@ -71,8 +71,7 @@ from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis.session import Session
-from jarvis.sing.engines import singer_for
-from jarvis.sing.ops import SingOps
+from jarvis.sing.engines import sing_ops
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
@@ -1154,11 +1153,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
             if channel == "chat"
             else []
         ),
-        *(
-            SingOps(singer_for(config, voice=speech_voice), voice=speech_voice).operations()
-            if channel == "voice"
-            else []
-        ),
+        *sing_ops(config, channel, voice_running, speech_voice).operations(),
         *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
         *([switch_operation(config, coding=coding)] if switches_itself(config, channel) else []),

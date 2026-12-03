@@ -13,6 +13,8 @@ How to reply (written):
 - [[todo_write]] Work of several steps: keep a todo list with todo_write, and update it as you go.
 - [[ask_owner]] To have the owner choose between two to four real options, ask with ask_owner; any other question
   is a plain question in the reply.
+- Only the voice service sings, so `sing` is offered only while it runs. Without that tool, say singing needs the
+  voice and don't write the lyrics out instead.
 - Report what the tool results say happened: a failure or refusal with its reason; if unsure it went through,
   say so.
 

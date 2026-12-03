@@ -5230,6 +5230,39 @@ def test_a_channel_that_cannot_play_sound_tells_the_model_nothing_was_sung() -> 
     assert any(e.get("event") == "reply" for e in audit.events)
 
 
+def test_a_play_hook_that_hands_the_song_to_another_process_can_refuse_it() -> None:
+    # The chat gives a song to the voice service, which may not take it (not running, too many
+    # waiting): the model is told, the request goes on, and nothing counts as played.
+    def refuse(_sound: Sound) -> None:
+        msg = "the voice service is not running"
+        raise OperationError(msg)
+
+    model = ScriptedModel([_call("sing"), _say("It could not sing.")])
+    agent, audit = _agent(model, [_singing()])
+
+    assert agent.handle("sing", Hooks(play=refuse)) == "It could not sing."
+    told = str(model.seen[1][-1]["content"])
+    assert told.startswith("Failed: the voice service is not running.")
+    assert "sound_not_played" in _events(audit)
+
+
+def test_a_play_hook_that_says_the_owner_stopped_the_singing_tells_the_model_it_was_stopped() -> (
+    None
+):
+    def stopped(_sound: Sound) -> None:
+        msg = "the owner stopped the song"
+        raise OperationStoppedError(msg)
+
+    model = ScriptedModel([_call("sing"), _say("Stopped.")])
+    agent, audit = _agent(model, [_singing()])
+
+    agent.handle("sing", Hooks(play=stopped))
+
+    assert str(model.seen[1][-1]["content"]).startswith("Stopped: the owner stopped the song.")
+    stopped_events = [e for e in audit.events if e["event"] == "sound_not_played"]
+    assert [e.get("stopped") for e in stopped_events] == [True]
+
+
 def test_a_sound_is_not_played_once_the_request_was_cancelled() -> None:
     played: list[Sound] = []
     cancelled = [False]

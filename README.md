@@ -56,7 +56,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   (played again and again when you ask for it on a loop, up to five minutes),
   that Jarvis sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local
-  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)).
+  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)). In the chat window it sings
+  too while the voice service runs: the service plays the song, so the wake word and `jarvis hush` stop it, and the chat shows the words.
 - **Recording:** ask Jarvis by voice to record its own output, then ask it to stop. It saves the
   speech and singing sent to playback to a private WAV under `~/.local/state/jarvis/recordings/`.
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump

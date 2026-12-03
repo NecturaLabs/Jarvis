@@ -269,8 +269,10 @@ class VoiceWatch(VoiceHearing):
             if heard.speech_s - held_by >= MIN_REQUEST_SPEECH_S:
                 self._barged_request = (heard.samples, capture_s)
                 self._barged_at = wake_at
+                self._stop_songs()  # the owner took over: no song from the chat plays on
         elif heard is None:
             self._muted = True
+            self._stop_songs()
 
     def _hear_over_held(
         self,

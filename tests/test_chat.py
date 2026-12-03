@@ -53,7 +53,7 @@ from jarvis.chat.widgets import (
 )
 from jarvis.config import ChatConfig, ConfigError
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
-from jarvis.operations import Notice
+from jarvis.operations import Lyric, Notice, OperationError, Sound
 from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
@@ -5241,5 +5241,125 @@ def test_a_question_mark_is_typed_like_any_other_character() -> None:
         await pilot.press("?")
         assert _input(app).text == "?"
         assert not app.query("#shortcuts")
+
+    _run(test, app)
+
+
+# A song the chat renders is played by the voice service (#109)
+
+SONG = Sound(b"\x01\x00" * 2400, 24000, (Lyric(0.0, 0.05, "Twin-"), Lyric(0.05, 0.1, "kle")))
+
+
+def test_a_song_is_handed_to_the_voice_service_and_its_words_show_in_the_chat() -> None:
+    handed: list[tuple[Sound, int | None]] = []
+
+    def sing(sound: Sound, stops: int | None) -> int:
+        handed.append((sound, stops))
+        return 4
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        hooks.play(SONG)  # the next verse of the same request
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        # The first verse carries no count; the next carries what the service answered.
+        assert handed == [(SONG, None), (SONG, 4)]
+        assert sum("Singing: Twin- kle" in line for line in _shown(app)) == 2
+
+    _run(test, app)
+
+
+def test_a_song_the_voice_service_refuses_shows_no_words_and_the_error_reaches_the_agent() -> None:
+    told: list[str] = []
+
+    def sing(_sound: Sound, _stops: int | None) -> int:
+        msg = "the voice service is not running"
+        raise OperationError(msg)
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        try:
+            hooks.play(SONG)
+        except OperationError as exc:
+            told.append(str(exc))
+        return "No song."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "No song."))
+        assert told == ["the voice service is not running"]
+        assert not _has(app, "Singing:")
+
+    _run(test, app)
+
+
+def test_the_first_verse_carries_the_count_read_when_the_request_began() -> None:
+    handed: list[int | None] = []
+
+    def sing(_sound: Sound, stops: int | None) -> int:
+        handed.append(stops)
+        return 5
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        hooks.play(SONG)
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing, sing_stops=lambda: 3))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        assert handed == [3, 5]  # a hush while the first verse was rendered is not missed
+
+    _run(test, app)
+
+
+def test_each_request_starts_its_own_count_of_stops() -> None:
+    seen: list[int | None] = []
+
+    def sing(_sound: Sound, stops: int | None) -> int:
+        seen.append(stops)
+        return 7
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        await _type(pilot, "again")
+        await _until(pilot, lambda: sum("Sung." in line for line in _shown(app)) == 2)
+        assert seen == [None, None]
+
+    _run(test, app)
+
+
+def test_without_a_way_to_hand_a_song_over_the_chat_has_no_sound_to_play_one_on() -> None:
+    plays: list[object] = []
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        plays.append(hooks.play)
+        return "Done."
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Done."))
+        assert plays == [None]  # the agent then tells the model nothing can be played
 
     _run(test, app)

@@ -1,4 +1,4 @@
-"""Reminders, scheduled requests and the service's own lines, said between requests."""
+"""Reminders, scheduled requests, the service's own lines and chat songs, said between requests."""
 
 import functools
 import logging
@@ -15,6 +15,7 @@ from jarvis.voice.constants import (
 from jarvis.voice.pc import VoicePc
 
 if TYPE_CHECKING:
+    from jarvis.operations import Sound
     from jarvis.schedule import Due, Job, Outcome
 
 log = logging.getLogger(__name__)
@@ -70,6 +71,37 @@ class VoiceDue(VoicePc):
         self._mic.drain()
         self._wake.reset()
         return True
+
+    def _served_songs(self) -> bool:
+        """Play each song a chat window handed over, between requests; return whether any played.
+
+        Asked between every two audio frames, so with none waiting it answers at once. A song
+        waits while the owner dictates, a meeting runs or a mode switch or an update holds the
+        voice, and is dropped once it waited too long (`SongQueue`). It plays through the loop's
+        own way of playing (`_play`): a request's wake word held while it plays, `jarvis hush` or
+        a pause ends it, and the follow-up window never opens after it.
+        """
+        songs = self._songs
+        if songs is None or not songs.waiting or self._dictating() is True or self._meeting():
+            return False
+        played = False
+        with modes.voice_request() as admitted:
+            if not admitted:
+                return False
+            while (sound := songs.take()) is not None:
+                self._serve(functools.partial(self._sing, sound))
+                played = True
+        if played:
+            self._mic.drain()
+            self._wake.reset()
+        return played
+
+    def _sing(self, sound: Sound) -> None:
+        """Play a song from the chat and wait for it to end (or be spoken over)."""
+        self._note_activity()
+        self.state = State.SPEAK
+        self._play(sound)
+        self._end_speaking()
 
     def _wanted(self, job: Job) -> bool:
         """Note a job taken to run as started, unless it was cancelled since (then False).

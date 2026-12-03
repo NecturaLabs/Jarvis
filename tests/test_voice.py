@@ -35,6 +35,7 @@ from jarvis.schedule import LATE_S, Due, Job, Outcome
 from jarvis.session import Session
 from jarvis.shortcuts import Reach
 from jarvis.sing import soulx
+from jarvis.sing.handover import SongQueue
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
 from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
@@ -375,6 +376,7 @@ def _loop(
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
+    songs: SongQueue | None = None,
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -401,6 +403,7 @@ def _loop(
         begin=begin,
         watching=watching,
         notices=notices,
+        songs=songs,
     )
 
 
@@ -2787,6 +2790,120 @@ def test_a_song_is_not_played_after_a_hush_or_while_paused() -> None:
 
     assert len(agent.calls) == 2
     assert not speaker.sounds
+
+
+def test_a_song_the_chat_handed_over_is_played_between_requests_without_a_chime() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+    audit = AuditLog(None)
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 4), speaker, songs=songs, audit=audit))
+
+    assert speaker.sounds == [(len(SONG.pcm), SONG.rate, "la la")]
+    assert speaker.chimes == 0
+    assert not speaker.said
+    states = [e["state"] for e in audit.events if e["event"] == "voice_state"]
+    assert "speak" in states
+    assert "follow-up" not in states  # no window opens after a song: it was no request's reply
+    assert not songs.waiting
+
+
+def test_songs_the_chat_handed_over_play_one_after_the_other() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    songs.put(replace(SONG, times=3))
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 4), speaker, songs=songs))
+
+    assert speaker.sound_times == [1, 3]
+
+
+def test_a_song_the_chat_handed_over_waits_while_the_owner_dictates() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+    busy = {"dictating": True}
+    mic = Mic(
+        *[SILENCE] * 5,
+        lambda: _nothing_played(speaker),
+        lambda: busy.update({"dictating": False}),
+        *[SILENCE] * 3,
+    )
+
+    _run(_loop(Agent(), mic, speaker, songs=songs, dictating=lambda: busy["dictating"]))
+
+    assert len(speaker.sounds) == 1
+
+
+def test_a_song_the_chat_handed_over_waits_while_a_meeting_runs() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs, meeting=lambda: True))
+
+    assert not speaker.sounds
+    assert songs.waiting
+
+
+def test_a_song_the_chat_handed_over_is_not_played_while_paused() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs, paused=lambda: True))
+
+    assert not speaker.sounds
+
+
+def test_a_request_is_served_before_the_song_that_waited_behind_it() -> None:
+    songs = SongQueue()
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        songs.put(SONG)  # the chat hands one over while the request is being served
+        return "Paused."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST, *[SILENCE] * 3), speaker, songs=songs))
+
+    assert speaker.queued_in_order == ["Paused.", "sound: la la"]
+
+
+def test_a_hush_drops_the_songs_waiting_and_is_counted() -> None:
+    songs = SongQueue()
+    speaker = Speaker()
+    loop = _loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs)
+    songs.put(SONG)
+
+    loop.hush()  # `jarvis hush`, and a pause (which hushes first)
+    _run(loop)
+
+    assert not speaker.sounds
+    assert songs.stops == 1
+
+
+def test_speaking_over_jarvis_drops_the_songs_waiting() -> None:
+    songs = SongQueue()
+    reply, _ = _replies("Here is a long answer.", "Skipped.")
+    speaker = Playing()
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        lambda: songs.put(SONG),  # the chat hands one over while Jarvis speaks
+        WAKE,
+        *REQUEST[1:],
+    )
+
+    _run(_loop(Agent(reply), mic, speaker, songs=songs))
+
+    assert not speaker.sounds
+    assert songs.stops == 1  # the chat's next verse is refused: the owner took over
+
+
+def _nothing_played(speaker: Speaker) -> None:
+    assert speaker.sounds == []
 
 
 class _SingsOnce:

@@ -30,6 +30,7 @@ MAX_BEATS = 8.0
 LOWEST = 36  # C2
 HIGHEST = 84  # C6
 MAX_SYLLABLE_CHARS = 24
+MAX_WORD_CHARS = 64  # a word handed to the voice service (`sing.handover`) is at most this long
 MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
 # What the `pitch` argument must match: a rest, or a note name in any octave of the piano. A song
@@ -94,16 +95,26 @@ class Score:
     def timed_words(self) -> tuple[tuple[float, float, str], ...]:
         """Each word with the seconds it is sung in: (start, end, word).
 
-        A word runs from its first note's start to its last note's end, its holds included.
+        A word runs from its first note's start to its last note's end, its holds included. A
+        word longer than `MAX_WORD_CHARS` (hyphens can join 64 syllables) is given in parts cut
+        between its syllables, each with its own seconds.
         """
-        spans: dict[int, list[float]] = {}
+        spans: dict[int, list[tuple[float, float, str]]] = {}
         at = 0.0
         for note in self.notes:
             if note.kind is not Kind.REST:
-                span = spans.setdefault(note.word, [at, at])
-                span[1] = at + note.seconds
+                parts = spans.setdefault(note.word, [])
+                end = at + note.seconds
+                if note.kind is Kind.HOLD:  # it holds the syllable before it
+                    start, _, text = parts[-1]
+                    parts[-1] = (start, end, text)
+                elif parts and len(parts[-1][2]) + len(note.text) <= MAX_WORD_CHARS:
+                    start, _, text = parts[-1]
+                    parts[-1] = (start, end, text + note.text)
+                else:
+                    parts.append((at, end, note.text))
             at += note.seconds
-        return tuple((start, end, self.words[w]) for w, (start, end) in sorted(spans.items()))
+        return tuple(part for _, parts in sorted(spans.items()) for part in parts)
 
     def transposed(self, semitones: int) -> Score:
         """Return the same song moved by `semitones` (rests stay rests)."""

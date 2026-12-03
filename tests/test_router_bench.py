@@ -291,7 +291,8 @@ def test_cases_are_chosen_by_channel_id_group_and_set() -> None:
     voice = router_bench.select(cases, channel="voice")
     chat = router_bench.select(cases, channel="chat")
 
-    assert "sing_a_line" in {c.id for c in voice} - {c.id for c in chat}
+    # `sing` is in both channels since #109, so a voice-only case is one of another tool.
+    assert "say_quiet" in {c.id for c in voice} - {c.id for c in chat}
     assert "find_picture" in {c.id for c in chat} - {c.id for c in voice}
     assert {c.group for c in router_bench.select(cases, channel="voice", only=["music"])} == {
         "music"
