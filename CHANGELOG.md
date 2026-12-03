@@ -955,6 +955,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
+  [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh
+  --ungated` and `tools/wake_ungated.py` are removed; a `WORK` an old `--ungated` run marked is still refused.
+  Jarvis's runtime stays on `livekit-wakeword` 2.1.3, which runs models trained with 2.1.4 (scores differ by at
+  most 2.4e-7). The page also records what moved real-speaker recall in the 2026-12-03 round: Gemini
+  text-to-speech voices (30 % of voices held out) and larger noise and room pools.
 - Fewer INFO lines in the service log (#126): the voice loop's and the PC-audio watcher's own "wake word" lines
   (the detector's line, with the score, stays), the echo check when it found none and no PC audio was near, and
   the closest missed wake word while Jarvis speaks are DEBUG now; the chat footer's failed reads are DEBUG too,
