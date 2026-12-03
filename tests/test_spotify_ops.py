@@ -96,6 +96,9 @@ class FakeSpotify:
     ignored_plays: int = 0  # plays Spotify answers but does not start (it happens)
     hidden_context: bool = False  # a started context Spotify's player does not name
     start_lag: int = 0  # player reads after a play that still show what played before it
+    relinked: dict[str, str] = field(
+        default_factory=dict[str, str]
+    )  # a track played -> the copy of it the player shows (Spotify's relinking)
     _arriving: list[dict[str, Any] | None] = field(
         default_factory=list[dict[str, Any] | None], repr=False
     )
@@ -173,6 +176,8 @@ class FakeSpotify:
                 (t for ts in self.search.values() for t in ts if t.get("uri") == uri),
                 {"type": "track", "uri": uri, "name": uri},
             )
+            if uri in self.relinked:
+                item = {**item, "uri": self.relinked[uri]}
             self.state = {"is_playing": True, "item": item, "context": None}
         elif body.get("context_uri"):
             first = {"type": "track", "uri": "spotify:track:first", "name": "First"}
@@ -571,6 +576,22 @@ def test_a_play_spotify_never_starts_says_what_plays_instead(tmp_path: Path) -> 
     assert "Emily by Someone Else" in result.text
     assert result.origin is Origin.SPOTIFY
     assert "did not start" in (result.note or "")
+
+
+def test_a_relinked_copy_of_the_track_counts_as_started(tmp_path: Path) -> None:
+    """Spotify plays another copy of the same recording; the track object has no `linked_from`."""
+    track = {**_track("Low Tide", "Night Circuit", "spotify:track:night")}
+    track["external_ids"] = {"isrc": "XX0000000001"}
+    fake = FakeSpotify(
+        search={"track": [track]},
+        relinked={"spotify:track:night": "spotify:track:night-copy"},
+        state={"is_playing": True, "item": _track("Emily", "Else", "spotify:track:emily")},
+    )
+
+    result = build_ops(fake, tmp_path).play({"query": "Low Tide", "kind": "track"})
+
+    assert result.ok
+    assert len(fake.played) == 1
 
 
 def test_a_play_spotify_starts_slowly_is_not_sent_again(tmp_path: Path) -> None:

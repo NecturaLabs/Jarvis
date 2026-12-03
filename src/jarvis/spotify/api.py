@@ -122,6 +122,13 @@ class _LibraryCache:
     )
 
 
+def isrc_of(track: dict[str, Any]) -> str:
+    """Return the code of the recording a track holds (its ISRC), "" when Spotify gives none."""
+    code = track.get("external_ids")
+    code = code.get("isrc") if isinstance(code, dict) else None
+    return code.strip().upper() if isinstance(code, str) else ""
+
+
 class SpotifyApi:
     """Calls the Web API with the owner's token."""
 

@@ -23,7 +23,7 @@ from jarvis.operations import (
 from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
-from jarvis.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, pick_device
+from jarvis.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, isrc_of, pick_device
 from jarvis.spotify.errors import (
     LOGIN_AGAIN,
     NoDeviceError,
@@ -844,7 +844,8 @@ class SpotifyOps:
             return {**args, "found": "", "uri": "", "name": "", "near": _spoken(closest)}
         item = found.item
         label = _names(item) if found.kind in {"track", "album"} else str(item.get("name", query))
-        return {**args, "found": found.kind, "uri": str(item["uri"]), "name": label}
+        bound = {"found": found.kind, "uri": str(item["uri"]), "name": label, "isrc": isrc_of(item)}
+        return {**args, **bound}
 
     def play(self, args: dict[str, Any]) -> Result:
         """Play what `prepare_play` found, finding it now when it was not prepared.
@@ -880,9 +881,9 @@ class SpotifyOps:
         kind, uri = bound["found"], bound["uri"]
         body: dict[str, Any] = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
         self._start(body)
-        if not self._took(kind, uri):
+        if not self._took(kind, uri, str(bound.get("isrc") or "")):
             self._start(body)  # Spotify answers a play now and then without starting it
-            if not self._took(kind, uri):
+            if not self._took(kind, uri, str(bound.get("isrc") or "")):
                 now = self._read_current()
                 playing = _names(now.item) if now is not None and now.item else "nothing"
                 return Result(
@@ -1410,10 +1411,10 @@ class SpotifyOps:
         except SpotifyError, UncertainOutcomeError:
             return None
 
-    def _took(self, kind: str, uri: str) -> bool:
+    def _took(self, kind: str, uri: str, isrc: str) -> bool:
         """Whether the player shows the `kind` at `uri` started, read up to `PLAY_POLLS` times.
 
-        A track counts by its URI or the one it was relinked from; a playlist, album or artist
+        A track counts by URI or recording (`isrc`: a relinked copy); a playlist, album or artist
         by the context playing, or by none named (Spotify leaves some contexts out). A player
         that cannot be read, or shows an ad or no track, is taken as started: only a state that
         shows something else says it did not.
@@ -1427,10 +1428,9 @@ class SpotifyOps:
             item = obj(state.get("item")) if state else {}
             if state and item.get("uri") and state.get("currently_playing_type") != "ad":
                 read = True
-                linked = obj(item.get("linked_from")).get("uri")
-                shown: set[object] = {item.get("uri"), linked} if kind == "track" else set()
+                shown = {item.get("uri"), isrc_of(item) or None} if kind == "track" else set()
                 context = obj(state.get("context")).get("uri")
-                if uri in shown or (kind != "track" and context in {uri, None}):
+                if {uri, isrc} & shown or (kind != "track" and context in {uri, None}):
                     return True
             self._sleep(SKIP_SETTLE_S)
         return not read

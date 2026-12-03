@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A Spotify track that started as another copy of the same recording (Spotify's relinking) is taken as playing,
+  matched by its ISRC. Since Spotify's February 2026 changes a track no longer says what it was relinked from,
+  so such a play was sent twice and reported as not started.
 - Right after Jarvis starts, the wake word is answered with a spoken line within a fraction of a second instead
   of the chime for the first 2.5 seconds: the lines that name nobody ("Yes?", "Go ahead.") are made first and
   used while the others are still being made.
