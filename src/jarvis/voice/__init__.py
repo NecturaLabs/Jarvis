@@ -11,6 +11,8 @@ apologised for without ending the loop.
 `VoiceLoop` stands on a chain of layer classes, one module each, from `base` up to `loop`.
 """
 
+from jarvis.voice.acklines import Acknowledgements as Acknowledgements
+from jarvis.voice.acknowledge import VoiceAcknowledge as VoiceAcknowledge
 from jarvis.voice.base import VoiceBase as VoiceBase
 from jarvis.voice.capture import EarlyTranscript as EarlyTranscript
 from jarvis.voice.capture import capture_utterance as capture_utterance

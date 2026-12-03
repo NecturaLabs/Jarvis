@@ -5013,10 +5013,12 @@ def test_a_wake_word_heard_while_every_pc_output_is_listened_to_plays_no_wake_ch
     assert speaker.cues == ["heard"]
 
 
-def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard_cue_off() -> None:
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_acknowledgements_off() -> (
+    None
+):
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
     wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
 
     _run(
@@ -5061,10 +5063,10 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_cue_where_requests_
     assert speaker.cues == []
 
 
-def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
+def test_pc_audio_plays_no_heard_or_dropped_cue_with_acknowledgements_off() -> None:
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
 
     _run(
         _loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST), cfg=quiet)
@@ -5076,7 +5078,7 @@ def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None
 def test_the_heard_cue_can_be_turned_off() -> None:
     speaker = Speaker()
 
-    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"heard_cue": False})))
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"acknowledge": "off"})))
 
     assert speaker.heard_cues == 0
 
@@ -5106,9 +5108,9 @@ def test_a_wake_word_with_no_request_plays_the_dropped_cue() -> None:
     assert speaker.cues == ["listening", "dropped"]
 
 
-def test_the_dropped_cue_is_off_with_the_heard_cue() -> None:
+def test_the_dropped_cue_is_off_with_acknowledgements_off() -> None:
     speaker = Speaker()
-    quiet = NO_GREETING.model_copy(update={"heard_cue": False})
+    quiet = NO_GREETING.model_copy(update={"acknowledge": "off"})
 
     _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=quiet))
 
@@ -5720,9 +5722,9 @@ def test_a_request_that_succeeds_plays_no_failed_cue() -> None:
     assert speaker.cues == ["listening", "heard"]
 
 
-def test_the_failed_cue_goes_with_the_heard_cue_setting() -> None:
+def test_the_failed_cue_is_off_with_acknowledgements_off() -> None:
     speaker = Speaker()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
 
     _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker, cfg=quiet))
 

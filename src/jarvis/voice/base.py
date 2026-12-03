@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from jarvis.config import AudioConfig
     from jarvis.schedule import Due, Job, Outcome
     from jarvis.sing.handover import SongQueue
+    from jarvis.voice.acklines import Acknowledgements
     from jarvis.wakeclips import WakeClips, WakeEnd
 
 log = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ class VoiceBase:
         notices: Callable[[], list[str]] = list,
         clips: WakeClips | None = None,
         songs: SongQueue | None = None,
+        acknowledgements: Acknowledgements | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -174,6 +176,8 @@ class VoiceBase:
         a wake PC audio heard too is never kept.
         `songs` holds the songs a chat window handed over (`control`'s `play_song`), played between
         requests; whatever stops the voice (`jarvis hush`, a pause, speech over it) drops them.
+        `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
+        or until they are made, the cues stand in.
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
@@ -203,6 +207,7 @@ class VoiceBase:
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
         self._songs = songs  # songs from the chat window, played between requests
+        self._acks = acknowledgements
         self._screens = None if watching is None else ScreenChecks(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
         self._held: list[tuple[Due, float]] = []  # due jobs waiting for dictation to end, and when

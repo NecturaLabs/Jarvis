@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
+  short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
+  the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
+  in place of the heard cue. The lines are made ahead in the voice in use, at start and after the voice or your
+  name changed, so nothing is synthesized when the wake word comes; the cues play until they are ready. What the
+  microphone hears while the wake line plays is cut from the request, so say your request once it ends. Scheduled
+  requests and requests heard in PC audio get no request line. `"sounds"` keeps the chimes as they were, and
+  `"off"` keeps only the wake chime. `audio.acknowledge` replaces `audio.heard_cue`: config schema 4 turns
+  `heard_cue = false` into `"off"`.
 - A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
   falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
   one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few

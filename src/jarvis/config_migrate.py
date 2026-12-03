@@ -86,8 +86,24 @@ def _drop_asking(raw: Table) -> list[str]:
     return notes
 
 
+def _acknowledge(raw: Table) -> list[str]:
+    """Take a file from 3 to 4: `audio.acknowledge` replaces `audio.heard_cue` (#119).
+
+    A file that turned the cues off keeps them off ("off"); one that left them on gets the new
+    default, spoken lines. An `acknowledge` the file already sets is kept.
+    """
+    audio = raw.get("audio")
+    if not isinstance(audio, MutableMapping) or "heard_cue" not in audio:
+        return []
+    table = cast("Table", audio)
+    if table.pop("heard_cue") is False and "acknowledge" not in table:
+        table["acknowledge"] = "off"
+        return ['audio.heard_cue = false is now audio.acknowledge = "off"']
+    return ['audio.heard_cue removed: audio.acknowledge sets it ("spoken" by default)']
+
+
 # STEPS[n] takes a file at schema_version n + 1 to n + 2.
-STEPS: tuple[Step, ...] = (_keep_consent_bypass, _drop_asking)
+STEPS: tuple[Step, ...] = (_keep_consent_bypass, _drop_asking, _acknowledge)
 SCHEMA_VERSION = len(STEPS) + 1
 FIRST_VERSION = 1  # every release wrote schema_version; a file without it was written by hand
 
