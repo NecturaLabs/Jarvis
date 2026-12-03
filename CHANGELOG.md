@@ -923,6 +923,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The local chat singing test waits for the voice service to take the song file with the shared
+  test wait helper. Nine `time.sleep` calls remain in the test tree, each with a reason (#94).
+
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow

@@ -2,9 +2,9 @@
 
 import math
 import struct
-import time
 
 import pytest
+from waiting import wait_until
 
 from jarvis import control
 from jarvis.operations import Lyric, OperationError, Sound
@@ -41,7 +41,6 @@ def test_a_song_from_the_chat_is_taken_and_played_by_the_running_voice_service()
         pytest.fail(str(exc))
 
     assert stops >= 0
-    deadline = time.monotonic() + 5.0
-    while set(handover.songs_dir().glob("*")) - before and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert set(handover.songs_dir().glob("*")) <= before  # the service read the file and removed it
+    assert wait_until(lambda: set(handover.songs_dir().glob("*")) <= before, 5.0), (
+        "the voice service did not remove the song file"
+    )
