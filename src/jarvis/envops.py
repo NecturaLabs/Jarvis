@@ -63,6 +63,16 @@ def _switch(args: dict[str, Any]) -> Result:
     )
 
 
+def _serious(args: dict[str, Any]) -> str:
+    """Serious only on the way to live: into the sandbox takes power away, never adds it.
+
+    Refused just after PC audio played, a switch into the sandbox kept a request heard there out
+    of the sandbox it was safe in (the owner, 2026-12-03). Only the owner's own request switches,
+    either way (`refuse_unless_owner`).
+    """
+    return SERIOUS if args.get("environment") == paths.LIVE else ""
+
+
 def operation() -> Operation:
     """Return `switch_environment`."""
     return Operation(
@@ -77,6 +87,6 @@ def operation() -> Operation:
             "additionalProperties": False,
         },
         _switch,
-        serious=lambda _args: SERIOUS,
+        serious=_serious,
         spoken_summary=lambda args: f"switch to {args.get('environment', 'the other')}",
     )

@@ -1695,6 +1695,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking to go into the sandbox just after PC audio played was refused as a serious action. Only switching back
+  to live is serious now; either way, only your own request switches.
 - Switching to a sandbox that had no config of its own left the voice service failing to start: it looked for
   its models in the default folder. The first switch now gives the sandbox this PC's own settings from yours
   (models folder, model server, microphone, wake words, speech-to-text, voice) and nothing personal.

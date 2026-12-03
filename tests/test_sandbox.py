@@ -472,6 +472,12 @@ def test_the_owners_own_request_switches_and_it_is_audited_in_both_logs(start: s
     assert paths.restart_pending_file().is_file()  # the voice service restarts once idle
 
 
+def _switch_refusals(audit: AuditLog) -> list[str]:
+    """Return how the switch was stopped: each refusal event with its reason."""
+    stops = {"tool_rejected", "tool_denied", "tool_failed"}
+    return [f"{e['event']}: {e.get('reason')}" for e in audit.events if e["event"] in stops]
+
+
 @pytest.mark.parametrize("granted", [False, True], ids=["no grant", "granted"])
 def test_pc_audio_cannot_switch_in_either_direction_granted_or_not(
     start: str, granted: bool
@@ -485,9 +491,13 @@ def test_pc_audio_cannot_switch_in_either_direction_granted_or_not(
     _hear(agent)
 
     assert environment.chosen() == paths.environment()
-    assert [e["reason"] for e in audit.events if e["event"] == "tool_rejected"] == [
-        "serious, heard in PC audio"
-    ]
+    assert _switch_refusals(audit) == (
+        ["tool_rejected: serious, heard in PC audio"]
+        if _to() == paths.LIVE  # into the sandbox is not serious: only the owner may ask it
+        else ["tool_failed: None"]
+        if granted
+        else ["tool_denied: heard without the owner's grant"]
+    )
     assert not paths.restart_pending_file().exists()
 
 
@@ -501,9 +511,9 @@ def test_a_scheduled_job_cannot_switch_in_either_direction(start: str) -> None:
     agent.handle("a job fell due", Hooks(), scheduled=True)
 
     assert environment.chosen() == paths.environment()
-    assert [e["reason"] for e in audit.events if e["event"] == "tool_rejected"] == [
-        "serious, scheduled"
-    ]
+    assert _switch_refusals(audit) == (
+        ["tool_rejected: serious, scheduled"] if _to() == paths.LIVE else ["tool_failed: None"]
+    )
 
 
 def test_a_request_steered_by_outside_text_cannot_switch_in_either_direction(start: str) -> None:

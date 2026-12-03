@@ -225,6 +225,14 @@ are, the model server, the microphone, the wake words, speech-to-text and the vo
 own is copied (persona, places, accounts, folders, plugins, PC audio, recordings). A config the sandbox has is
 never changed, and with no readable live config the sandbox keeps the defaults.
 
+## Amendment (2026-12-03): only the way back to live is serious
+
+The owner asked to go into the sandbox just after PC audio played and was refused twice as a serious action.
+Going into the sandbox only takes power away, so `switch_environment` is serious only toward live: a switch
+into the sandbox is no longer refused for following PC audio or other audio. It still needs the owner's own
+request naming the environment (`refuse_unless_owner`), so PC audio, granted or not, and a scheduled job still
+cannot switch in either direction.
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that
