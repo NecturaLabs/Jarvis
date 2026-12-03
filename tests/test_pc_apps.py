@@ -724,7 +724,7 @@ def test_a_search_result_is_bound_to_its_address_before_the_owner_is_asked() -> 
     assert fake.ran == []  # nothing opens before the yes
 
 
-def test_an_address_that_may_not_be_opened_is_refused_before_the_question() -> None:
+def test_an_address_that_may_not_be_opened_is_refused_before_it_runs() -> None:
     fake = FakeHyprland(opens_on=None)
 
     def refused(_args: dict[str, object]) -> str:

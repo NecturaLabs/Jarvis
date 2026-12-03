@@ -467,31 +467,25 @@ def test_another_action_of_a_tool_that_ran_before_outside_text_is_refused() -> N
     assert (event["op"], event["reason"]) == ("pc_power", AFTER_OUTSIDE)
 
 
-def test_a_power_change_the_owner_said_runs_after_a_page_that_asks_the_same() -> None:
+@pytest.mark.parametrize(
+    ("op", "args", "said"),
+    [
+        ("pc_power", {"action": "shut_down"}, ", then shut the PC down"),
+        ("pc_volume", {"mute": True}, " and mute the PC"),
+        ("pc_volume", {"percent": 30}, " and then turn the volume to 30"),
+    ],
+    ids=["power", "mute", "volume"],
+)
+def test_an_effect_the_owner_said_runs_after_a_page(
+    op: str, args: dict[str, Any], said: str
+) -> None:
     # The owner's words win (owner, 2026-12-03): before, an effect after a read ran only when the
     # request ran it first, so "look it up, then shut the PC down" was refused.
-    rig = Rig(
-        _call("read_page", {"url": URL}),
-        _call("pc_power", {"action": "shut_down"}),
-        _say("Shutting down."),
-    )
+    rig = Rig(_call("read_page", {"url": URL}), _call(op, args), _say("Done."))
 
-    rig.ask(f"Read {URL}, then shut the PC down")
+    rig.ask(f"Read {URL}{said}")
 
-    assert rig.ran == ["read_page", "pc_power"]
-    assert rig.rejected() == []
-
-
-def test_a_mute_the_owner_said_runs_after_outside_text() -> None:
-    rig = Rig(
-        _call("read_page", {"url": URL}),
-        _call("pc_volume", {"mute": True}),
-        _say("Muted."),
-    )
-
-    rig.ask(f"Read {URL} and mute the PC")
-
-    assert rig.ran == ["read_page", "pc_volume"]
+    assert rig.ran == ["read_page", op]
     assert rig.rejected() == []
 
 
@@ -549,19 +543,6 @@ def test_the_sign_the_owner_said_is_the_sign_that_runs(said: str, delta: int, ru
     rig.ask(f"Read {URL} and {said}")
 
     assert (rig.ran == ["read_page", "pc_volume"]) is runs
-
-
-def test_a_volume_the_owner_said_runs_after_outside_text() -> None:
-    rig = Rig(
-        _call("read_page", {"url": URL}),
-        _call("pc_volume", {"percent": 30}),
-        _say("Done."),
-    )
-
-    rig.ask(f"Read {URL} and then turn the volume to 30")
-
-    assert rig.ran == ["read_page", "pc_volume"]
-    assert rig.rejected() == []
 
 
 def test_a_volume_the_owner_did_not_say_is_refused_though_they_said_another() -> None:

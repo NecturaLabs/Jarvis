@@ -100,7 +100,7 @@ def test_a_named_player_limits_a_pause_and_a_skip_too() -> None:
     assert fake.sent == [("mpv", "pause"), ("mpv", "next")]
 
 
-def test_the_question_names_the_player_a_yes_is_bound_to() -> None:
+def test_the_summary_names_the_player_a_call_is_bound_to() -> None:
     fake = FakePlayerctl({"vlc": "Paused", "mpv": "Paused"})
     (op,) = MediaOps(fake).operations()
     assert op.prepare is not None
@@ -177,23 +177,23 @@ def test_arguments_out_of_bounds_are_refused(args: dict[str, Any]) -> None:
         validate_args(op, args)
 
 
-def _question(fake: FakePlayerctl, args: dict[str, Any]) -> str:
+def _summary(fake: FakePlayerctl, args: dict[str, Any]) -> str:
     (op,) = MediaOps(fake).operations()
     assert op.prepare is not None
     assert op.spoken_summary is not None
     return op.spoken_summary(op.prepare(validate_args(op, args)))
 
 
-def test_the_question_names_the_players_it_is_for() -> None:
+def test_the_summary_names_the_players_it_is_for() -> None:
     fake = FakePlayerctl({"firefox.instance_1_7": "Playing", "spotify": "Playing"})
 
-    assert _question(fake, {"action": "pause"}) == "pause firefox"
-    assert _question(fake, {"action": "pause", "everything": True}) == "pause firefox and spotify"
-    assert _question(fake, {"action": "next"}) == "skip to the next track in firefox"
-    assert _question(fake, {"action": "status"}) == "say what plays"
+    assert _summary(fake, {"action": "pause"}) == "pause firefox"
+    assert _summary(fake, {"action": "pause", "everything": True}) == "pause firefox and spotify"
+    assert _summary(fake, {"action": "next"}) == "skip to the next track in firefox"
+    assert _summary(fake, {"action": "status"}) == "say what plays"
 
 
-def test_a_confirmed_command_acts_on_the_players_it_was_bound_to() -> None:
+def test_a_command_acts_on_the_players_it_was_bound_to() -> None:
     fake = FakePlayerctl({"firefox.instance_1_7": "Playing", "vlc": "Paused"})
     (op,) = MediaOps(fake).operations()
     assert op.prepare is not None

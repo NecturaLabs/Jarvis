@@ -407,7 +407,7 @@ def test_the_latest_listing_is_the_one_its_numbers_come_from(desktop: FakeDeskto
             ops.bind({"window": 2, "action": "focus"})
 
 
-def test_the_question_names_the_window_by_its_title_too(desktop: FakeDesktop) -> None:
+def test_the_summary_names_the_window_by_its_title_too(desktop: FakeDesktop) -> None:
     ops = _ops(desktop)
     act = next(op for op in ops.operations() if op.name == "pc_window")
     with request_scope(foreign=False):
@@ -427,7 +427,7 @@ def test_a_fullscreen_window_is_never_closed(desktop: FakeDesktop) -> None:
     assert desktop.ran == []
 
 
-def test_close_refuses_a_window_whose_title_changed_since_the_question_without_a_stable_id(
+def test_close_refuses_a_window_whose_title_changed_since_it_was_bound_without_a_stable_id(
     desktop: FakeDesktop,
 ) -> None:
     # Without Hyprland's stable id the title is the only sign another window took the address.

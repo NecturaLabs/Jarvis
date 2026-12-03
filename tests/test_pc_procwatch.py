@@ -299,7 +299,7 @@ def test_a_main_thread_that_ended_while_others_run_is_not_an_exit(rig: Rig) -> N
     assert "has exited" in rig.tick()[0]
 
 
-def test_outside_text_refuses_a_process_watch_before_any_question(rig: Rig) -> None:
+def test_outside_text_refuses_a_process_watch_before_it_runs(rig: Rig) -> None:
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     assert op.prepare is not None
     with request_scope(foreign=False) as request:
