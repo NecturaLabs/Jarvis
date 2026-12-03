@@ -11,6 +11,7 @@ from jarvis import paths, wording
 from jarvis.agent.constants import (
     BY_EFFECT,
     HEARD_NEVER_CHANGES,
+    HEARD_READS_BARE,
     MAX_AUDIT_TEXT,
     NO_ACTION,
     PATH_ARG,
@@ -402,7 +403,8 @@ class AgentGate(AgentWords):
         op, args, asked_for, serious = screened
         said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self._overrides)
-        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(op, turn):
+        acts = op.side_effect and not (op.name in HEARD_READS_BARE and not args)
+        if decision.verdict is Verdict.RUN and acts and self._ungranted(op, turn):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
             # PC audio their authority (ADR 0031).
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")

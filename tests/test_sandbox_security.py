@@ -20,6 +20,7 @@ from jarvis.app import (
     files_boundary,
     no_action_operation,
     strata_key_file,
+    system_prompt,
 )
 from jarvis.audit import AuditLog
 from jarvis.config import Config
@@ -112,6 +113,37 @@ def test_in_live_a_grant_still_lets_pc_audio_act() -> None:
     _hear(agent)
 
     assert counter.runs == [{"op": "open_app", "q": "terminal"}]
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_in_the_sandbox_pc_audio_reads_the_pcs_stats_and_volume_but_never_sets_it(
+    sandbox: None, granted: bool
+) -> None:
+    """Read-only looks at the PC are the sandbox's to give (the owner, 2026-12-03)."""
+    del sandbox
+    counter, audit = Counter(), AuditLog(None)
+    agent = _agent_over(
+        [
+            call("pc_stats", {}),
+            call("pc_volume", {}, "c2"),
+            call("pc_volume", {"percent": 80}, "c3"),
+            say("Done."),
+        ],
+        counter.op("pc_stats", side_effect=False),
+        replace(
+            counter.op("pc_volume"),
+            parameters={"type": "object", "properties": {"percent": {"type": "integer"}}},
+        ),
+        granted=granted,
+        audit=audit,
+    )
+
+    _hear(agent)
+
+    assert counter.runs == [{"op": "pc_stats"}, {"op": "pc_volume"}]
+    assert [e["reason"] for e in audit.events if e["event"] == "tool_rejected"] == [
+        "volume, heard in PC audio"
+    ]
 
 
 def test_in_the_sandbox_pc_audio_still_runs_a_contained_read(sandbox: None) -> None:
@@ -246,3 +278,16 @@ def test_the_owner_may_still_search_after_reading_their_own_file_in_live() -> No
     agent.handle("look her up", Hooks())
 
     assert [r["op"] for r in counter.runs] == ["read_file", "web_search"]
+
+
+# --- Jarvis knows where it runs without a tool (the owner, 2026-12-03) --------------------------
+
+
+def test_the_prompt_says_the_environment_and_the_mode(sandbox: None) -> None:
+    del sandbox
+    assert "You run in the sandbox environment, in normal mode" in system_prompt(Config())
+    assert "in coding mode" in system_prompt(Config(), "chat", coding=True)
+
+
+def test_in_live_the_prompt_says_live() -> None:
+    assert "You run in the live environment, in normal mode" in system_prompt(Config())
