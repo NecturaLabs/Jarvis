@@ -202,6 +202,17 @@ class VoiceRequest(VoiceSpeech):
         )
         return _PcBeside(overlap, gap, "echo" if found.echo else "none")
 
+    def _over_other_audio(self, origin: Origin, beside: _PcBeside | None) -> bool:
+        """Whether a microphone request was made over other audio with no echo check (#114).
+
+        True when another program plays audio (or that cannot be told) and PC audio is not
+        listened to, so `_beside_pc` found nothing to compare the request with: a caller's voice
+        from the speakers may be what the microphone heard, which a serious call refuses.
+        """
+        if origin is not Origin.OWNER_SPEECH or beside is not None:
+            return False
+        return self._media_playing() is not False
+
     def _answer(  # ruff: ignore[too-many-arguments] - the capture's timing and how it was heard
         self,
         samples: NDArray[np.int16],
@@ -242,6 +253,7 @@ class VoiceRequest(VoiceSpeech):
         commands: Reach = Reach.NONE,
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
+        other_audio = self._over_other_audio(origin, beside)
         if (
             self._cfg.heard_cue
             and not follow_up
@@ -293,6 +305,7 @@ class VoiceRequest(VoiceSpeech):
             pc_audio_at=wake_at if origin is Origin.PC_AUDIO else None,
             commands=commands,
             beside=beside,
+            other_audio=other_audio,
         )
         if not (self._cancelled() or self._muted):
             self._note_wake_end("answered")
@@ -370,13 +383,15 @@ class VoiceRequest(VoiceSpeech):
         pc_audio_at: float | None = None,
         commands: Reach = Reach.NONE,
         beside: _PcBeside | None = None,
+        other_audio: bool = False,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
         is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
         `commands` is how far the way the words were heard lets them take a plain command.
-        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`).
+        `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`);
+        `other_audio` that it was made over other audio with no echo check (`Hooks.other_audio`).
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -425,6 +440,7 @@ class VoiceRequest(VoiceSpeech):
                     pc_overlap=None if beside is None else beside.overlap,
                     pc_wake_gap_s=None if beside is None else beside.wake_gap_s,
                     pc_echo="" if beside is None else beside.echo,
+                    other_audio=other_audio,
                 ),
                 origin,
                 steered_by=steered_by,

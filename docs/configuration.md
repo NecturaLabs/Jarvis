@@ -1227,7 +1227,9 @@ and one you switched off (`deny`) is never offered. What refuses is code, never 
 **Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused where Jarvis
 cannot be sure the request is yours: heard in PC audio, made at the microphone while PC audio had just played
 (#86; only with `audio.listen_to_pc` on, since that check compares against the PC audio Jarvis hears), or run
-by a scheduled job. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
+by a scheduled job. With `audio.listen_to_pc` off, a serious action asked for at the microphone while
+another program plays audio (or Jarvis cannot tell) is refused too, with the cause said and no question
+(#114): pause the audio and ask again, or ask in the chat. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
 your tools (`pc_audio_authority`), and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git

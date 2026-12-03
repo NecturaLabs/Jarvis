@@ -3,7 +3,7 @@
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
 (below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
-from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a serious call made over other audio, with PC audio not listened to, is refused
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -273,3 +273,10 @@ model was talked into by a web page or a file runs without the owner seeing it; 
 ## Amendment (2026-12-02): nothing asks before an action
 
 A serious call is never asked about now (ADR 0041). It is refused where no owner can be sure of it: heard in PC audio, made while PC audio had just played, or made by a scheduled job; otherwise it runs. `boundaries.bypass_consent` is gone.
+
+## Amendment (2026-12-03): a serious call over other audio, with no echo check
+
+The places a serious call is refused (heard in PC audio, just after PC audio, scheduled) gain one: a
+microphone request made while another program plays audio, or that cannot be told, when PC audio is not
+listened to, so no echo check ran (#114; [ADR 0041](0041-nothing-asks-before-an-action.md), amendment of
+the same date). It is refused with the reason `serious, other audio playing`, as a statement, never a question.

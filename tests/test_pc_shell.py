@@ -356,6 +356,16 @@ def test_a_request_pc_audio_played_over_runs_no_shell_command(command: str) -> N
     assert runner.calls == []
 
 
+def test_a_request_made_over_other_audio_runs_the_command() -> None:
+    # #114: music playing is not the echo check's find; only a serious call refuses it.
+    runner = FakeRunner()
+
+    with request_scope(foreign=False, other_audio=True):
+        _op(_ops(runner)).run({"command": "ls -la"})
+
+    assert len(runner.calls) == 1
+
+
 def test_a_request_begun_from_the_owners_answer_runs_the_command() -> None:
     runner = FakeRunner()
 

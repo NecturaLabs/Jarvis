@@ -96,7 +96,10 @@ class Hooks:
     microphone request. One that stays the owner's is refused a serious call, since nothing
     asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
     wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
-    "echo", "none" or "not_run".
+    "echo", "none" or "not_run". `other_audio` marks a microphone request made while another
+    program played audio (or that could not be told) when PC audio is not listened to, so no
+    echo check ran: a caller's voice from the speakers may be what the microphone heard, and
+    only a serious call refuses it (#114). It is not `pc_overlap`, which more refusals read.
     """
 
     waking: Callable[[], None] = lambda: None
@@ -123,6 +126,7 @@ class Hooks:
     pc_overlap: bool | None = None
     pc_wake_gap_s: float | None = None
     pc_echo: str = ""
+    other_audio: bool = False
     commands: shortcuts.Reach = shortcuts.Reach.NONE
     # Told the name of an operation marked `slow` as it starts.
     started_slow: Callable[[str], None] = lambda _op: None

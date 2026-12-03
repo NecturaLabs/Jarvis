@@ -325,6 +325,7 @@ class Agent:
     steered: list[frozenset[str]] = field(default_factory=list[frozenset[str]])
     scheduled: list[bool] = field(default_factory=list[bool])
     commands: list[Reach] = field(default_factory=list[Reach])
+    other_audio: list[bool] = field(default_factory=list[bool])
 
     def handle(
         self,
@@ -340,6 +341,7 @@ class Agent:
         self.steered.append(frozenset(steered_by))
         self.scheduled.append(scheduled)
         self.commands.append(hooks.commands)
+        self.other_audio.append(hooks.other_audio)
         self.called.set()
         reply = self.reply(text, hooks, origin)
         if hooks.speak is not None and reply and not hooks.cancelled():
@@ -1748,6 +1750,28 @@ def test_speech_over_jarvis_while_other_audio_plays_does_not_hold_it_in_speech_m
     )
 
     assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+@pytest.mark.parametrize(("media", "marked"), [(True, True), (None, True), (False, False)])
+def test_a_request_made_while_other_audio_plays_is_marked_when_pc_audio_is_not_listened_to(
+    media: bool | None, marked: bool
+) -> None:
+    # #114: no echo check ran, so a caller's voice from the speakers could be taken for the owner.
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=lambda: media))
+
+    assert agent.other_audio == [marked]
+
+
+@pytest.mark.parametrize("media", [True, None, False])
+def test_other_audio_marks_nothing_when_pc_audio_is_listened_to(media: bool | None) -> None:
+    # The echo check decides then (`Hooks.pc_overlap`).
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), pc=PcAudio(), media=lambda: media))
+
+    assert agent.other_audio == [False]
 
 
 def test_speech_over_jarvis_does_nothing_in_wake_mode() -> None:
