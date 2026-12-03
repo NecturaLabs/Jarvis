@@ -35,7 +35,7 @@ from jarvis.operations import current_request as request_now
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Sequence
 
 NAME = "ask_owner"
 MAX_HEADER = 12
@@ -165,13 +165,17 @@ class Questions:
         multi: bool,
         recommended: int | None,
         wait: bool,
-        outside: Collection[str] = (),
+        outside: frozenset[str] = frozenset(),
     ) -> Question:
         """Open a question in the window and return it.
 
         Raises:
             OperationError: no window shows questions, or another question is still open.
+            TypeError: `outside` is a string (it would split into letters), not a set of origins.
         """
+        if isinstance(outside, str):
+            msg = "outside is a set of origins, not a string"
+            raise TypeError(msg)
         with self._lock:
             view = self._view
             if view is None:
@@ -197,7 +201,7 @@ class Questions:
                 now,
                 now + self.timeout_s if self.timeout_s > 0 else None,
                 self.timeout_s,
-                frozenset(outside),
+                outside,
             )
             self._current = question
         try:
@@ -445,7 +449,7 @@ def operation(questions: Questions) -> Operation:
             multi=args.get("multi_select") is True,
             recommended=recommended,
             wait=wait,
-            outside=request.outside,
+            outside=frozenset(request.outside),
         )
         if not wait:
             limit = (

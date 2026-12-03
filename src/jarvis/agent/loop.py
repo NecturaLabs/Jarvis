@@ -212,6 +212,8 @@ class Agent(AgentSteps):
         started = self._begin(hooks, pictures=bool(pictures))
         foreign = origin not in TRUSTED_ORIGINS
         shown: dict[str, object] = {"pictures": [p.name for p in pictures]} if pictures else {}
+        if source[2]:  # outside text the request began with: a note's question, a scheduled job
+            shown["steered_by"] = sorted(source[2])
         self._audit.record(
             "request",
             text=text,

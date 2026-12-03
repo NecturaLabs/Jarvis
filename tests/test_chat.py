@@ -4202,7 +4202,7 @@ def _scene(
                 multi=multi,
                 recommended=recommended,
                 wait=wait,
-                outside=outside,
+                outside=frozenset(outside),
             )
             scene.asked.append(question)
             if wait:
@@ -4761,6 +4761,47 @@ def test_a_typed_answer_that_starts_a_request_is_the_owners_text() -> None:
     assert scene.session.typed == ["", "Delta"]
 
 
+def test_a_typed_answer_to_a_marked_question_keeps_the_mark_and_stays_the_owners_text() -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("4")
+        await _until(pilot, lambda: scene.app.query_one("#ask-other").display)
+        await pilot.press(*"Delta", "enter")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.typed == ["", "Delta"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+@pytest.mark.parametrize("how", ["timed_out", "closed"])
+def test_a_marked_question_that_ends_unanswered_starts_a_request_that_holds_the_mark(
+    how: str,
+) -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        if how == "closed":
+            scene.clock.now += 1
+            await pilot.press("escape")
+        else:
+            scene.clock.now += 301
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", how]
+    assert scene.session.steered == [(), ("web",)]
+
+
 def test_a_question_written_after_reading_outside_text_says_so() -> None:
     scene = _scene()
     scene.finish.set()
@@ -4786,7 +4827,7 @@ def test_a_question_written_after_reading_outside_text_says_so() -> None:
             multi=False,
             recommended=1,
             wait=False,
-            outside=("web",),
+            outside=frozenset({"web"}),
         )
         await _until(pilot, lambda: flagged.app.query_one("#ask").display)
         assert "Written after reading outside text." in _plain(
