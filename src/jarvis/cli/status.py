@@ -5,7 +5,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import config, control, modes, paths, ramguard, services
+from jarvis import config, control, environment, modes, paths, ramguard, services
 from jarvis.app import voice_busy, with_remote_metadata
 from jarvis.audit import AuditLog
 from jarvis.cli.common import load_config, probe_fields, probe_strata, strata_client
@@ -63,6 +63,15 @@ def model_report(cfg: config.Config) -> list[str]:
     return lines
 
 
+def _no_switch(to: str) -> str:
+    """Return why mode `to` is not switched to, "" when it may be."""
+    if to not in modes.MODES:
+        return f"No mode {to}: it is normal or coding."
+    if paths.environment() == paths.SANDBOX:  # the server is live's too, and never switched here
+        return "The sandbox shares the model server and never switches its mode."
+    return ""
+
+
 def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the caller shows it
     cfg: config.Config,
     to: str,
@@ -78,8 +87,8 @@ def switch_model(  # ruff: ignore[too-many-arguments] - the switch and how the c
 
     `waiting` is held while the model loads (the terminal's progress line).
     """
-    if to not in modes.MODES:
-        return f"No mode {to}: it is normal or coding."
+    if refusal := _no_switch(to):
+        return refusal
     wanted: modes.Mode = "coding" if to == "coding" else "normal"
     done = _switcher(cfg, source).switch(
         wanted,
@@ -138,6 +147,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return _split_status(cfg, as_json=args.json)
     reply = control.send("status")
     running = reply is not None
+    shown: dict[str, object]
     if reply is not None and reply.get("ok"):
         shown = {key: value for key, value in reply.items() if key != "ok"}
     else:
@@ -147,20 +157,25 @@ def cmd_status(args: argparse.Namespace) -> int:
         if reply is not None:
             shown["error"] = str(reply.get("error", "no answer"))
     shown["running"] = running
+    shown |= environment.status_fields(shown.get("environment"))
     if args.json:  # a status bar reads the state from the JSON, whatever it is
         print(json.dumps(shown))
         return 0
+    where = f"environment: {shown['environment']}"
     if "error" in shown:
-        print(f"jarvis: running but not answering ({shown['error']}), model: {shown['model']}")
+        said = f"running but not answering ({shown['error']}), model: {shown['model']}"
+        print(f"jarvis: {said}, {where}")
         return 1
     model = _MODEL_SHOWN.get(str(shown["model"]), shown["model"])
     if running:
         state = shown.get("state")
         print(
-            f"jarvis: {state}" if state == "model loading" else f"jarvis: {state}, model: {model}"
+            f"jarvis: {state}, {where}"
+            if state == "model loading"
+            else f"jarvis: {state}, model: {model}, {where}"
         )
         return 0
-    print(f"jarvis: not running, model: {model}")
+    print(f"jarvis: not running, model: {model}, {where}")
     return 0 if shown["model"] not in _MODEL_SHOWN else 1
 
 
@@ -178,6 +193,7 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
         shown["state"] = str(reply.get("state", "unavailable")) if reply else "unavailable"
         shown["paused"] = bool(reply and reply.get("paused"))
     shown["running"] = running
+    shown |= environment.status_fields(shown.get("environment"))
     if as_json:
         print(json.dumps(shown))
         return 0

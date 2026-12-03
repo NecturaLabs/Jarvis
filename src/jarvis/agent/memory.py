@@ -3,6 +3,7 @@
 import logging
 from typing import TYPE_CHECKING, Any
 
+from jarvis import environment, paths
 from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
 from jarvis.agent.constants import (
@@ -76,6 +77,23 @@ class AgentMemory(AgentBase):
         if self._transcript is not None:
             self._transcript.reply(session, PICTURES_OFF, seconds=0.0)
         return PICTURES_OFF
+
+    def _stale(self, hooks: Hooks) -> str:
+        """Answer a request that runs in another environment than the one now chosen (ADR 0043).
+
+        Such a process holds the other environment's stores, so it runs nothing until it is
+        restarted: the model is not called and nothing is kept.
+        """
+        reply = environment.stale_reply()
+        self._audit.record(
+            "request_refused",
+            reason="environment changed",
+            running=paths.environment(),
+            chosen=environment.chosen(),
+        )
+        if hooks.speak is not None:
+            hooks.speak(reply)
+        return reply
 
     def _bind_session(self, *, foreign: bool) -> str:
         """Return the transcript session a request is kept in, "" when none is kept (ADR 0036).

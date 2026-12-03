@@ -834,7 +834,7 @@ def footer_line(hints: Sequence[str], status: str, width: int) -> tuple[str, str
 
 # How much each thing in the footer matters: the lower the rank, the longer it stays as the
 # window narrows. Anything that is not healthy comes first, what has failed before the rest.
-FAILING, TROUBLE, MODEL, EFFORT, PASSING, PROJECT, HEALTHY, TESTS = range(8)
+FAILING, TROUBLE, MODEL, EFFORT, PASSING, PROJECT, HEALTHY, TESTS, LIVE = range(9)
 _RANK_OF = {"red": FAILING, "yellow": TROUBLE}
 # The parts of the service status that need no attention; every other part does.
 _WELL = frozenset({"voice active", "model loaded"})
@@ -883,10 +883,14 @@ def status_text(said: str) -> Text:
     )
 
 
-def footer_items(model: str, effort: str, project: Project | None, status: str) -> list[FooterItem]:
+def footer_items(
+    model: str, effort: str, project: Project | None, status: str, environment: str = ""
+) -> list[FooterItem]:
     """Return what the footer has to say, in the order it says it.
 
-    The model in the terminal's own colour, labels and healthy states dim, trouble in colour.
+    The model in the terminal's own colour, labels and healthy states dim, trouble in colour. The
+    environment comes last: the sandbox in yellow and kept as long as trouble is, so nobody takes
+    it for the owner's own Jarvis; live dim and dropped first.
     """
     items: list[FooterItem] = []
     if model:
@@ -912,6 +916,10 @@ def footer_items(model: str, effort: str, project: Project | None, status: str) 
         if project.tests:
             count = Text(f"{project.tests:,} tests", style="bright_black")
             items.append(FooterItem(count, count, TESTS))
+    if environment:
+        sandbox = environment == "sandbox"
+        shown = Text(environment, style="yellow" if sandbox else "bright_black")
+        items.append(FooterItem(shown, shown, TROUBLE if sandbox else LIVE))
     for part in status.split(SEPARATOR):
         if part:
             colour, short = _health(part)

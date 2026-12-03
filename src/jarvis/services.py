@@ -176,7 +176,7 @@ def xdg_environment() -> str:
     values = {
         "XDG_CONFIG_HOME": paths.xdg_config_home(),
         "XDG_DATA_HOME": paths.xdg_data_home(),
-        "XDG_STATE_HOME": paths.state_dir().parent,
+        "XDG_STATE_HOME": paths.xdg_state_home(),
     }
     return "".join(f"{environment_line(name, str(value))}\n" for name, value in values.items())
 

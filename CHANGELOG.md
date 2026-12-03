@@ -56,6 +56,52 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first), is not expired by `privacy.keep_days`, and `/forget all` and `jarvis forget --everything` delete it.
   `tools/voice_library.py` exports wake positives, hard negatives in your voice and a speech-to-text set from it,
   in the wake retrain's layout.
+- A sandbox environment beside `live` (#116, [ADR 0043](docs/adr/0043-sandbox-environment.md)), for letting
+  other people try Jarvis without touching yours. It has its own config folder
+  (`~/.config/jarvis/sandbox/`) and state folder (`~/.local/state/jarvis/sandbox/`, mode 0700): memory,
+  persona, owner details, skills, reminders, notes, conversation, transcripts and audit log, all empty at
+  first and none read from yours. The model server, the microphone and speakers and the downloaded models
+  stay shared; the sandbox never manages the server (`setup`, `start`, `update`, `model` and `unload` refuse
+  in it). Switch by asking Jarvis (the new tool `switch_environment`, in the `jarvis` group) or with
+  `jarvis env [live|sandbox]`; only your own request switches, never PC audio (granted or not), a scheduled
+  job, a request made just after PC audio played or one that read outside text. Each switch is audited in both
+  logs, the voice service restarts once idle, the choice (`~/.local/state/jarvis/environment`) survives a
+  restart, and `jarvis status` and the chat's footer show the environment. A window open across a switch
+  refuses requests until it is opened again. New: `Operation.contained`, declared on web search and read,
+  Reddit, image search and show, the memory tools, notes and reminders, persona, voice and owner-detail
+  changes, `think_harder`, `sing`, `read_skill` and the plain reply. In the sandbox a request heard in PC audio
+  with no grant runs those, `set_persona` included: a caller may set the sandbox's own style, and a language
+  only when the words of that request name it (#117's rule, read from what the request said); everything
+  else, and every serious call, is refused to it as in live, and in live nothing changes, PC audio still
+  cannot change how Jarvis talks. A caller's words that reach a web search in the sandbox leave the PC as any search does
+  ([privacy](docs/privacy.md)). The new tool adds 173 tokens (measured, with its description) to the tool list when its group is loaded
+  (the voice's first call grows by 173, 17,544 to 17,717; see `tests/test_prompt_size.py`).
+- The sandbox's memory and past sessions are its own, and live can read them (#116, ADR 0043): the sandbox
+  keeps its long-term memory and its session transcripts in its own state folder and reads none of live's.
+  `search_transcripts` and the prompt's index of earlier sessions read only the sandbox's there; in live they
+  read both, each result marked `(live)` or `(sandbox)`, the sandbox's as outside text that cannot steer a
+  tool. Run in live, `jarvis forget`, the chat's `/forget all` and `privacy.keep_days` also delete the
+  sandbox's transcripts; in the sandbox they cover only its own.
+- The sandbox is closed further after a security review (#116, ADR 0043, amended 2026-12-03). In the sandbox a
+  request heard in PC audio, granted or not, may use only the contained operations and four reads that touch
+  nothing of the PC (`calculate`, `time_now`, `weather`, `stay_quiet`): before, only a side effect was held
+  back, so a read-only tool (`read_file`, `list_dir`, `search_files`, window and process lists) read the PC, and
+  a grant opened the PC's own tools to the caller. The sandbox's file tools read only Omarchy's own documents
+  and write nothing: its default read roots held your home folder and its workspace was live's. A caller heard
+  in PC audio (in live too, with no grant) cannot send a web, Reddit or picture search once the request read a
+  file, a command's output or an earlier session: private text no longer goes into a query. In live the
+  one change is that last refusal. A memory a caller saves is kept as outside text, and a persona style or a note
+  left from PC audio reaches the prompt marked as theirs, no order to use a tool. A switch of environment also
+  needs your own words naming it (`sandbox` or `live`), so stored text cannot steer one. In live, after an earlier
+  session's text was read (the sandbox's included), a call that names no target (forgetting a memory by its
+  number, cancelling a reminder, a media or window call) is refused unless your words in that request ask for it.
+  Also: in the sandbox `jarvis stop` and `jarvis restart` touch only the voice service, never the shared model
+  server's profile; the chat's `/model` and ACP's coding start refuse there and no coding mode is offered; the
+  voice service follows a choice by itself, and `jarvis env <choice>` again finishes a switch it has not followed;
+  a switch into the sandbox is refused, and a sandbox found holding a link is left for live, when its folders
+  hold a symbolic link; a window left open across a switch gets none of the other environment's announcements.
+  Known limits (ADR 0043): `sing` and `set_voice` still start the owner's installed audio workers on the
+  shared runtime folder, and `set_owner_details` text is not marked as theirs.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,

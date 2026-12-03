@@ -24,9 +24,8 @@ from jarvis.paths import (
     transcripts_dir,
     voice_library_dir,
 )
-from jarvis.privacy import forget_logs, forget_voice_library
+from jarvis.privacy import forget_logs, forget_transcripts, forget_voice_library
 from jarvis.statefile import set_aside_copies
-from jarvis.transcript import forget_all as forget_transcripts
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +54,11 @@ SHORTCUTS = (
     ("ctrl+l", "redraw"),
     ("ctrl+c", "clear the input; twice to leave"),
 )
+
+
+def _forget_transcripts(_folder: object) -> int:
+    """Delete the session transcripts; in live the sandbox's too, whatever the folder (ADR 0043)."""
+    return forget_transcripts()
 
 
 def _count(number: int, noun: str) -> str:
@@ -343,8 +347,8 @@ class ChatSlash(ChatPrompt):
         archive = self._services.archive
         if argument != "all":
             self._note(
-                "/forget all deletes every archived conversation, the session transcripts, the "
-                "voice library and the kept T3 Code sessions, "
+                "/forget all deletes every archived conversation, the session transcripts (the "
+                "sandbox's too, from live), the voice library and the kept T3 Code sessions, "
                 "and forgets this one too, as /clear does, so none of it is archived again."
                 + ("" if archive is not None else " The archive is off (chat.archive_keep is 0)."),
             )
@@ -430,7 +434,7 @@ class ChatSlash(ChatPrompt):
             (
                 "the session transcripts",
                 transcripts_dir(),
-                forget_transcripts,
+                _forget_transcripts,
                 "session transcript",
             ),
             (

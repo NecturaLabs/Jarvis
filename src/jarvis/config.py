@@ -999,7 +999,7 @@ class FilesConfig(_Section):
 
     @model_validator(mode="after")
     def _workspace_is_not_protected(self) -> Self:
-        shut = (paths.state_dir(), paths.config_dir(), *map(Path, SYSTEM_FOLDER_NAMES))
+        shut = (*paths.protected_dirs(), *map(Path, SYSTEM_FOLDER_NAMES))
         refusal = workspace_refusal(self.workspace, Path.home(), shut)
         if refusal:
             msg = f"files.workspace {refusal}"

@@ -14,6 +14,8 @@ from jarvis import (
     __version__,
     askowner,
     calc,
+    environment,
+    envops,
     handoff,
     osskills,
     paths,
@@ -59,7 +61,7 @@ from jarvis.pc.stats import StatsOps
 from jarvis.pc.volume import VolumeOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
-from jarvis.pc.workspace import workspace_in_use, workspace_path, workspace_problem
+from jarvis.pc.workspace import sandbox_files, workspace_in_use, workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
@@ -172,6 +174,7 @@ def think_operation(limits: Limits) -> Operation | None:
         lambda args: Result("Thinking harder.", effort=str(args["effort"])),
         side_effect=False,
         spoken_summary=lambda args: f"think at {args.get('effort', 'a higher')} effort",
+        contained=True,
     )
 
 
@@ -304,6 +307,7 @@ def no_action_operation(
         answer,
         side_effect=False,
         spoken_summary=lambda _args: "do nothing",
+        contained=True,
     )
 
 
@@ -805,27 +809,13 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     and not used; `jarvis doctor` says so.
     """
     base = home or Path.home()
+    protected = (*paths.protected_dirs(), plugins.plugins_root(config.data_dir))
+    if paths.environment() == paths.SANDBOX:  # none of the owner's files (ADR 0043)
+        return Boundary.of(sandbox_files(config.files), base, protected=protected, workspace=False)
     problem = workspace_problem(workspace_path(config.files, base), create=True)
     if problem:
         log.warning("files.workspace %s: it is not used until that is fixed", problem)
-    return Boundary.of(
-        config.files,
-        base,
-        protected=(paths.state_dir(), paths.config_dir(), plugins.plugins_root(config.data_dir)),
-        workspace=not problem,
-    )
-
-
-def _own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:
-    """Return what `read_jarvis_file` refuses: what the file tools do, but its own config folder.
-
-    The file tools never touch Jarvis's config folder; `read_jarvis_file` reads only the files
-    `about.jarvis_files` names there and masks their secrets. Secret names, `files.deny` and
-    Jarvis's state stay refused.
-    """
-    config_dir = Path(os.path.realpath(paths.config_dir()))
-    own = replace(boundary, protected=tuple(p for p in boundary.protected if p != config_dir))
-    return own.secret
+    return Boundary.of(config.files, base, protected=protected, workspace=not problem)
 
 
 def _wpctl(args: Sequence[str]) -> str:
@@ -1099,9 +1089,10 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
             config if speech_voice is None else lambda: with_voice(config, speech_voice()),
             channel,
             limits,
-            refused=_own_files_refused(files_boundary(config)),
+            refused=environment.own_files_refused(files_boundary(config)),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
         ).operations(),
+        envops.operation(),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
@@ -1139,7 +1130,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         (forgetter or Forgetter()).operation(),
         *(
             [
-                (transcripts or TranscriptSearch(transcripts_dir())).operation(
+                (transcripts or TranscriptSearch.here()).operation(
                     room=limits.tool_text_chars - PAGE_HEADROOM
                 )
             ]
@@ -1531,8 +1522,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     if config.strata.mode == "backend":
         msg = "backend mode only serves the model. Run this command on the Jarvis client."
         raise SetupError(msg)
-    if mode is not None:
-        units = None
+    units = None if mode is not None or paths.environment() == paths.SANDBOX else units
     config, key, model = _agent_model(config)
     privacy.expire_kept(config.privacy)
     ops = _spotify_ops(config)
@@ -1548,7 +1538,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
     # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), TranscriptSearch(transcripts_dir())
+    forgetter, transcripts = Forgetter(), TranscriptSearch.here()
     persona = PersonaStore(paths.persona_file())  # one style for every front end
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.

@@ -260,7 +260,12 @@ def test_pause_with_the_model_drive_missing_still_lets_go_of_the_microphone() ->
 
     assert mic.paused
     assert model.unloads == 1  # asked, and nobody answered
-    assert controls("status") == {"state": "paused", "paused": True, "model": "missing"}
+    assert controls("status") == {
+        "state": "paused",
+        "paused": True,
+        "model": "missing",
+        "environment": "live",
+    }
 
 
 def test_resume_with_the_model_drive_missing_listens_again_and_asks_for_the_model() -> None:
@@ -272,7 +277,12 @@ def test_resume_with_the_model_drive_missing_listens_again_and_asks_for_the_mode
 
     assert not mic.paused  # Jarvis listens whatever became of the load
     assert model.warms == 1
-    assert controls("status") == {"state": "unavailable", "paused": False, "model": "missing"}
+    assert controls("status") == {
+        "state": "unavailable",
+        "paused": False,
+        "model": "missing",
+        "environment": "live",
+    }
 
 
 def test_after_a_suspend_a_missing_model_drive_is_logged_and_nothing_is_loaded(

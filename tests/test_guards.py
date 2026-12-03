@@ -25,7 +25,7 @@ SOURCE = REPOSITORY / "src" / "jarvis"
 JOINED_THREADS: dict[str, str] = {}
 
 # Private accesses and imports in tests/. This ceiling only falls.
-PRIVATE_USAGE_CEILING = 267
+PRIVATE_USAGE_CEILING = 261
 
 # Lines a module under src/jarvis may hold (#95): past it, split the module along a seam (the
 # split-module skill). The modules above it today each have their own ceiling, which only falls:

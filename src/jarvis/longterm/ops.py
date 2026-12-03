@@ -240,7 +240,7 @@ class MemoryOps:
                 text,
                 # None: a correction keeps the topics it has. A list, even empty, replaces them.
                 topics=[str(topic) for topic in args["topics"]] if "topics" in args else None,
-                outside=bool(request.outside),
+                outside=bool(request.outside) or request.foreign,
                 replaces=replaces,
                 revision=args.get(REVISION) if replaces else None,
                 stamp=args.get(STAMP) if replaces else None,
@@ -381,6 +381,7 @@ class MemoryOps:
                 prepare=self._prepare_save,
                 hashed=frozenset({"text", "topics", BOUND, HAD}),
                 audit_text=False,
+                contained=True,
             ),
             Operation(
                 "memory_search",  # SEARCH_NAME
@@ -404,6 +405,7 @@ class MemoryOps:
                     else "list long-term memory"
                 ),
                 audit_text=False,
+                contained=True,
             ),
             Operation(
                 "memory_forget",  # FORGET_NAME
@@ -422,5 +424,6 @@ class MemoryOps:
                 prepare=self._prepare_forget,
                 hashed=frozenset({BOUND, HAD}),
                 audit_text=False,
+                contained=True,
             ),
         ]

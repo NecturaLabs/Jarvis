@@ -1318,6 +1318,8 @@ class WebOps:
                 deepens=self._spoken,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
+                contained=True,
+                sends_out=True,
             ),
             Operation(
                 "web_read",
@@ -1341,6 +1343,7 @@ class WebOps:
                 slow=True,
                 narrated=self._spoken,
                 spoken_summary=self._read_summary,
+                contained=True,
             ),
             Operation(
                 "reddit_search",
@@ -1370,6 +1373,8 @@ class WebOps:
                 deepens=self._spoken,
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
+                contained=True,
+                sends_out=True,
             ),
             Operation(
                 "reddit_read",
@@ -1389,6 +1394,7 @@ class WebOps:
                 slow=True,
                 narrated=self._spoken,
                 spoken_summary=lambda _a: "read that Reddit thread",
+                contained=True,
             ),
             *(self._picture_operations() if self._shown is not None else []),
         ]
@@ -1417,6 +1423,8 @@ class WebOps:
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"
                 ),
+                contained=True,
+                sends_out=True,
             ),
             Operation(
                 "show_image",
@@ -1431,5 +1439,6 @@ class WebOps:
                 self.show_image,
                 side_effect=False,
                 spoken_summary=lambda _a: "show you a picture",
+                contained=True,
             ),
         ]

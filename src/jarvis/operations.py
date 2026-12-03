@@ -5,7 +5,7 @@ import math
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from jarvis.grounding import MAX_KEPT
@@ -175,6 +175,12 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
+    `sandboxed` marks a request heard in PC audio, while the sandbox is the environment in use
+    (ADR 0043), as it is seen by an operation declared `contained`: it counts as the owner's own,
+    since what the operation changes is the sandbox's and nothing of the owner's. The agent makes
+    that copy for the one call (`Request.as_contained`); no other operation sees it. `said` is what
+    that request said, kept only to tell such an operation what its words name (`asked_words`): it
+    is no owner's words, so `words` and the checks that read them leave it out.
     `told` holds what an operation already told the model in this request, so it can answer the
     same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
@@ -200,6 +206,8 @@ class Request:
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
     unchecked_audio: bool = False  # the owner's, made over other audio with no echo check (#114)
+    sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
+    said: str = field(default="", repr=False)  # what a request heard in PC audio said (ADR 0043)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
     # the conversation it remembers and the results it reads (`numbersource.Sources`).
     sources: Sources = field(default_factory=Sources)
@@ -227,7 +235,15 @@ class Request:
         "closed") has no words of the owner's: Jarvis goes on by itself. One begun by the owner's
         pick (`noted` "answer") is their choice, so it counts.
         """
-        return not self.foreign and self.noted not in {"timed_out", "closed"}
+        return (not self.foreign or self.sandboxed) and self.noted not in {"timed_out", "closed"}
+
+    def as_contained(self) -> Request:
+        """Return this request as a contained operation in the sandbox sees it (`sandboxed`).
+
+        The copy shares this request's lists, so what the operation notes (a message, an outside
+        origin, a refusal) is noted on this request too.
+        """
+        return replace(self, sandboxed=True)
 
     @property
     def may_act_for_owner(self) -> bool:
@@ -272,6 +288,17 @@ class Request:
     def words(self) -> str:
         """The owner's own words of the request, with those typed into it while it ran."""
         return "\n".join(part for part in (self.typed, *self.steered) if part)
+
+    @property
+    def asked_words(self) -> str:
+        """The words that ask for a change: the owner's own, or in the sandbox what PC audio said.
+
+        For a contained operation whose change stays in the sandbox (`set_persona` naming a
+        language). `words` stays the owner's own: a caller's never are.
+        """
+        if self.sandboxed and self.said:
+            return "\n".join(part for part in (self.said, *self.steered) if part)
+        return self.words
 
     def unsourced(self, operands: Iterable[Fraction]) -> list[Fraction]:
         """Return the numbers among `operands` that need a source and no one gave the model.
@@ -382,6 +409,24 @@ def current_request() -> Request | None:
 
 
 @contextmanager
+def contained_call() -> Generator[None]:
+    """Run the block with the current request seen as a contained operation sees it.
+
+    A request heard in PC audio becomes `Request.sandboxed` (ADR 0043); the owner's own request
+    is left as it is. The agent wraps only a contained operation's `run` in it, in the sandbox.
+    """
+    request = _CURRENT.get()
+    if request is None or not request.foreign:
+        yield
+        return
+    token = _CURRENT.set(request.as_contained())
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+@contextmanager
 def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, keyword-only
     *,
     foreign: bool,
@@ -395,11 +440,13 @@ def request_scope(  # ruff: ignore[too-many-arguments] - the request's fields, k
     delegated: bool = False,
     pc_overlap: bool = False,
     unchecked_audio: bool = False,
+    said: str = "",
 ) -> Generator[Request]:
     """Mark everything run inside as part of one new request; `words` are the owner's own."""
     request = Request(
         foreign,
         typed=words,
+        said=said,
         time_left=time_left,
         cancelled=cancelled,
         scheduled=scheduled,
@@ -543,6 +590,13 @@ class Operation:
     aloud about its work while the call runs (#120). `deepens` offers `DEPTH`, which raises the
     request's ceilings on look-ups and time when "thorough". Both are the agent's arguments:
     `validate_args` takes them out, so the operation, its hash and the audit never see them.
+    `contained` declares that the operation's effect stays inside the environment's own folders,
+    or that it only reads from the web (ADR 0043). In the sandbox such an operation runs for a
+    request heard in PC audio with no grant, as if the owner had granted it; in live, and for
+    every operation that is not contained, nothing changes. A serious call is never contained.
+    `sends_out` declares that the operation carries its arguments off the PC (a web search's
+    query): the gate refuses it for a caller heard in PC audio, and in the sandbox, once the
+    request holds private text, so a file's words cannot be written into a query.
     `targets` names the string arguments that say what the call acts on (a path, an address, a
     name, a text to keep): once outside text is in the request, a call is refused when one of
     them was taken from that text and is not the owner's own (`grounding.taken_from`, ADR 0042).
@@ -572,6 +626,8 @@ class Operation:
     answer_of: Callable[[str], str] | None = None
     narrated: bool = False
     deepens: bool = False
+    contained: bool = False
+    sends_out: bool = False
     targets: tuple[str, ...] | None = None
 
     @property

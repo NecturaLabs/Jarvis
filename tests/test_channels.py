@@ -790,7 +790,7 @@ def test_the_voice_service_restarts_for_the_note_once_it_is_idle(
     stop = threading.Event()
     busy = SimpleNamespace(state="think")
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # the voice service's watcher
+        target=cli_run.restart_when_pending,  # the voice service's watcher
         args=(busy, stop),
     )
     watcher.start()
@@ -1101,7 +1101,7 @@ def test_the_voice_service_starts_its_watcher_for_the_restart_note(
         assert not stop.is_set()
         ready.set()
 
-    monkeypatch.setattr(cli_run, "_restart_when_pending", watcher)
+    monkeypatch.setattr(cli_run, "restart_when_pending", watcher)
 
     def body(run: test_cli._Run, _stop: object) -> None:
         assert ready.wait(5)
@@ -1150,7 +1150,7 @@ def test_a_restart_for_the_note_is_not_blocking_and_the_note_goes_once_it_was_ac
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # the voice service's watcher
+        target=cli_run.restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()
@@ -1173,7 +1173,7 @@ def test_a_restart_that_was_refused_keeps_the_note(monkeypatch: pytest.MonkeyPat
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # the voice service's watcher
+        target=cli_run.restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()
@@ -1199,7 +1199,7 @@ def test_a_failure_in_the_watcher_is_logged_and_it_goes_on(
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # the voice service's watcher
+        target=cli_run.restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()

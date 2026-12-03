@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below, #99 and #117)
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below, #99 and #117); amended by [ADR 0043](0043-sandbox-environment.md) (2026-12-03): in the sandbox, a contained operation needs no grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -103,4 +103,5 @@ unanswered. This replaces the owner's decision of 2026-12-02 that a caller under
 set a style held for the call only. A language changes only when the owner's own words in the
 request name it, in English, in the language itself or by its code (`speechlang.named_in`): a value
 check like the web tools' address check, with no list of how a request is phrased, so a misheard
-word the model reads as another language changes nothing.
+word the model reads as another language changes nothing. The sandbox ([ADR 0043](0043-sandbox-environment.md))
+is the one exception: its persona is its own, so a contained call from PC audio there may set it.
