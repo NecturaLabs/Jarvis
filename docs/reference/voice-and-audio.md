@@ -288,7 +288,8 @@ changes as one request moves through.
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
 | `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
-| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word cancels the current request and starts the next. |
+| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word holds the work (`_hold_for_request`, `Speaker.hold`) and a request heard after it cancels the current request and starts the next. |
+| `THINK` | `THINK` | The wake word with no request after it (nothing within `RESUME_AFTER_S`, or too little speech): the hold ends (`Speaker.resume`) and the request goes on; a later wake can hold it again. |
 | `SPEAK` | `IDLE` | The reply was spoken, or the request failed after an apology (`_serve`). |
 | `SPEAK` | `FOLLOW_UP` | The reply to your own voice was spoken and `audio.follow_up_s` is above 0, and Voxtype is not dictating or in a meeting (or its status cannot be read). |
 | `FOLLOW_UP` | `TRANSCRIBE` | Speech in the window: a request without the wake word. Unclear speech is dropped silently (`TRANSCRIBE` to `IDLE`). |
@@ -325,6 +326,9 @@ follow-up window starts none for speech it would drop.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
+The watcher reads the microphone from one frame after the work starts (`_watch_work`) until
+`_end_speaking` sets its `done` event and joins it; the loop reads the microphone only outside that
+span, so no frame is read by two threads (`CheckingMic` in `tests/test_voice.py` fails on a concurrent read).
 The voice service owns `PcAudioAuthority`, the grant the owner can enable by microphone
 ([ADR 0031](../adr/0031-pc-audio-authority.md)). The grant is saved privately for the
 configured sources and only applies to requests heard after it started. The request keeps its

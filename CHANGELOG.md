@@ -935,6 +935,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
+  work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
+  is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
+  obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
+  request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
+  changed.
 - The local chat singing test uses the shared wait helper to check that the voice service removes
   the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
 
