@@ -818,7 +818,7 @@ def test_a_read_names_a_result_or_an_address_not_neither_or_both(args: dict[str,
         _run(ops, "web_read", **args)
 
 
-def test_the_question_before_a_read_by_number_names_the_site() -> None:
+def test_the_summary_of_a_read_by_number_names_the_site() -> None:
     ops = _ops(Net())
     summary = _op(ops, "web_read").spoken_summary
     assert summary({"result": 1}) == "read a page"  # nothing searched yet
@@ -1666,7 +1666,7 @@ def test_an_owner_deny_runs_nothing_and_is_audited() -> None:
     assert [(e["op"], e["verdict"]) for e in calls] == [("web_search", "deny")]
 
 
-def test_weather_does_not_make_the_next_action_need_a_yes() -> None:
+def test_weather_does_not_stop_the_next_action() -> None:
     runs: list[str] = []
     model = Model(
         [
@@ -1860,10 +1860,11 @@ def test_forgetting_the_conversation_makes_an_earlier_search_result_unreadable(
         _web_run(registry, "reddit_read", post_id="abc123")
 
 
+@pytest.mark.parametrize("channel", ["chat", "voice"])
 def test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, channel: app_module.Channel
 ) -> None:
-    registry = _wired(monkeypatch, Net())
+    registry = _wired(monkeypatch, Net(), channel)
     now = [1000.0]
     model = Model(
         [{"role": "assistant", "content": "Hi."}, {"role": "assistant", "content": "Hi."}]
@@ -1888,25 +1889,6 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
     assert _web_run(registry, "web_read", url="https://kettles.example/descale").ok
 
     agent.forget()
-
-    with pytest.raises(OperationError, match="Search for"):
-        _web_run(registry, "web_read", url="https://kettles.example/descale")
-
-
-def test_the_voice_registry_forgets_search_results_after_the_idle_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    registry = _wired(monkeypatch, Net(), "voice")
-    now = [1000.0]
-    model = Model(
-        [{"role": "assistant", "content": "Hi."}, {"role": "assistant", "content": "Hi."}]
-    )
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=lambda: now[0])
-    agent.handle("hello", Hooks())
-    _web_run(registry, "web_search", query="kettle")
-
-    now[0] += 7200
-    agent.handle("hello again", Hooks())
 
     with pytest.raises(OperationError, match="Search for"):
         _web_run(registry, "web_read", url="https://kettles.example/descale")
@@ -2097,11 +2079,11 @@ def test_an_unknown_place_asks_which_one_was_meant() -> None:
         _run(_ops(net), "weather", place="Atlantis")
 
 
-def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
+def test_the_web_summaries_are_sentences_without_cut_words_or_none() -> None:
     ops = {op.name: op for op in _ops(Net(), shown=PictureCache(Path("/nonexistent"))).operations()}
     long_query = "how do i descale a kettle that has a thick white crust inside it after years"
 
-    questions = [
+    summaries = [
         ops["web_search"].spoken_summary({"query": long_query}),
         ops["reddit_search"].spoken_summary({"query": long_query}),
         ops["image_search"].spoken_summary({"query": long_query}),
@@ -2114,15 +2096,14 @@ def test_the_web_questions_are_sentences_without_cut_words_or_none() -> None:
         ops["show_image"].spoken_summary({}),
     ]
 
-    for summary in questions:
-        question = f"Should I {summary}?"
-        assert "None" not in question
-        assert not any(ch in question for ch in "%:/\\_<>{}[]|~^*=+#@…")
+    for summary in summaries:
+        assert "None" not in summary
+        assert not any(ch in summary for ch in "%:/\\_<>{}[]|~^*=+#@…")
     assert (
-        questions[0] == "search the web for how do i descale a kettle that has a thick white crust"
+        summaries[0] == "search the web for how do i descale a kettle that has a thick white crust"
     )
-    assert questions[3] == "read that page"
-    assert questions[5] == "read kettles.example"
+    assert summaries[3] == "read that page"
+    assert summaries[5] == "read kettles.example"
 
 
 def test_a_day_without_a_rain_chance_says_nothing_about_rain() -> None:

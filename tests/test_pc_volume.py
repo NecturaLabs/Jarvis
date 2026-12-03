@@ -102,9 +102,7 @@ def test_a_change_whose_mute_cannot_be_read_back_still_says_the_level() -> None:
 @pytest.mark.parametrize(
     ("now", "delta", "target"), [(25, 10, 35), (25, -10, 15), (80, 50, 100), (25, -50, 0)]
 )
-def test_a_change_is_bound_to_its_target_before_any_question(
-    now: int, delta: int, target: int
-) -> None:
+def test_a_change_is_bound_to_its_target_before_it_runs(now: int, delta: int, target: int) -> None:
     wpctl = FakeWpctl(f"Volume: {now / 100:.2f}\n")
 
     _, prepared = _run(wpctl, {"delta": delta})
@@ -116,12 +114,12 @@ def test_a_change_is_bound_to_its_target_before_any_question(
     )
 
 
-def test_the_confirmed_change_sets_the_bound_target_even_if_the_volume_moved() -> None:
+def test_the_change_sets_the_bound_target_even_if_the_volume_moved() -> None:
     wpctl = FakeWpctl()
     op = _op(wpctl)
     assert op.prepare is not None
     prepared = op.prepare(validate_args(op, {"delta": 10}))
-    wpctl.volume = "Volume: 0.80\n"  # someone turned it up while the question was asked
+    wpctl.volume = "Volume: 0.80\n"  # someone turned it up before the call ran
 
     op.run(prepared)
 

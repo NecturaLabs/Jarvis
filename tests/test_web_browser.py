@@ -846,10 +846,10 @@ def _type_cats(made: Browser) -> object:
 
 
 @pytest.mark.parametrize("act", [_click_button, _type_cats], ids=["click", "fill"])
-def test_a_yes_after_the_browser_closed_idle_starts_no_browser(
+def test_a_bound_call_after_the_browser_closed_idle_starts_no_browser(
     tmp_path: Path, act: Callable[[Browser], object]
 ) -> None:
-    # The question outlasted the idle time: the page the yes was for is gone with the browser.
+    # The idle time passed before the call ran: the page it was bound to is gone with the browser.
     fake = FakeAgentBrowser(Page(refs=dict(PAGE_REFS)))
     made, timers, _ = _browser(tmp_path, fake)
     made.open("https://site.example/")
@@ -1113,7 +1113,7 @@ def test_a_click_happens_only_when_the_page_still_shows_that_element(tmp_path: P
     ],
     ids=["renamed", "gone", "moved"],
 )
-def test_a_click_on_a_page_that_changed_since_the_question_does_nothing(
+def test_a_click_on_a_page_that_changed_since_it_was_bound_does_nothing(
     tmp_path: Path, change: tuple[str, object]
 ) -> None:
     fake = FakeAgentBrowser(Page(refs=dict(PAGE_REFS)))
@@ -1139,7 +1139,7 @@ def test_typing_fills_the_field_with_the_words_as_data_then_presses_enter(tmp_pa
     assert commands.index(["press", "Enter"]) > commands.index(["fill", "@e2", "--", "--json cats"])
 
 
-def test_enter_is_pressed_in_the_field_the_yes_named(tmp_path: Path) -> None:
+def test_enter_is_pressed_in_the_field_the_call_named(tmp_path: Path) -> None:
     # The page may move focus as it is typed into: the field is focused again right before Enter.
     fake = FakeAgentBrowser(Page(refs=dict(PAGE_REFS)))
     made, _, _ = _browser(tmp_path, fake)

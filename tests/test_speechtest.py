@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-ARTISTS = ["Glass Harbor", "Paper Moons", "Night Circuit", "Phlox Daze"]
 SPEECH = (np.sin(np.arange(16000) / 5) * 3000).astype(np.int16)
 
 

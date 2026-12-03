@@ -610,7 +610,7 @@ def test_a_late_reminder_says_how_late_it_is(late_s: float, said: str) -> None:
     assert _reminder(late_s) == said
 
 
-def test_the_question_about_a_scheduled_request_holds_all_of_its_words(tmp_path: Path) -> None:
+def test_the_summary_of_a_scheduled_request_holds_all_of_its_words(tmp_path: Path) -> None:
     # The owner approves exactly what will run later, never only its start.
     text = "pause the music " + "and then " * 20 + "turn the volume to ten"
 
@@ -803,7 +803,7 @@ def test_the_schedule_parameters_say_what_they_take() -> None:
     assert "do: the owner's request" in properties["text"]["description"]
 
 
-def test_the_questions_say_what_and_when_and_which_job(tmp_path: Path) -> None:
+def test_the_summaries_say_what_and_when_and_which_job(tmp_path: Path) -> None:
     ops, _ = _ops(tmp_path)
     _run(ops, "schedule_add", text="tea", in_minutes=20)
     summaries = {op.name: op.spoken_summary for op in ops.operations()}
@@ -824,7 +824,7 @@ def test_the_questions_say_what_and_when_and_which_job(tmp_path: Path) -> None:
     )
 
 
-def test_the_questions_read_as_sentences_without_symbols_or_none(tmp_path: Path) -> None:
+def test_the_summaries_read_as_sentences_without_symbols_or_none(tmp_path: Path) -> None:
     ops, _ = _ops(tmp_path)
     _run(ops, "schedule_add", text="tea", in_minutes=20)
     summaries = {op.name: op.spoken_summary for op in ops.operations()}
@@ -836,11 +836,10 @@ def test_the_questions_read_as_sentences_without_symbols_or_none(tmp_path: Path)
     ]
 
     for summary in said:
-        question = f"Should I {summary}?"
-        assert "None" not in question
+        assert "None" not in summary
         # A time of day ("10:05 AM") is how a clock is said; no other colon or symbol is.
-        bare = re.sub(r"(?<=\d):(?=\d)", "", question)
-        assert not any(ch in bare for ch in "%:/\\_<>{}[]|~^*=+#@…"), question
+        bare = re.sub(r"(?<=\d):(?=\d)", "", summary)
+        assert not any(ch in bare for ch in "%:/\\_<>{}[]|~^*=+#@…"), summary
 
 
 def test_a_reminders_file_from_a_newer_version_says_what_to_tell_the_owner(

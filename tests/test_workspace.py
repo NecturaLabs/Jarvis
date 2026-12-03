@@ -341,7 +341,7 @@ def _write(
 DONE = {"role": "assistant", "content": "Done."}
 
 
-def _asked(agent: Agent, text: str = "save it") -> None:
+def _ask(agent: Agent, text: str = "save it") -> None:
     agent.handle(text, Hooks())
 
 
@@ -492,7 +492,7 @@ def test_a_hidden_name_in_the_workspace_is_written_at_once(home: Path, name: str
     # Changed on purpose (owner, 2026-12-02: never ask); before, it waited for a yes.
     agent, audit = _agent(_ops(home), [_write(name), DONE])
 
-    _asked(agent)
+    _ask(agent)
 
     assert _verdict(audit)[0] == "run"
     assert (home / "Documents" / "Jarvis" / name).is_file()
@@ -513,7 +513,7 @@ def test_a_hard_link_in_a_workspace_outside_home_is_not_written_through(
     ops = _ops(home, _files(workspace=str(workspace)))
     agent, _ = _agent(ops, [_write("linked.md", "x", mode), DONE])
 
-    _asked(agent)
+    _ask(agent)
 
     assert owner.read_text(encoding="utf-8") == "owner's\n"
 
@@ -578,7 +578,7 @@ def test_a_workspace_that_is_a_link_is_not_a_place_to_start_a_command(home: Path
     assert f"--working-directory={home}" in ops.command_line("ls", "u")
 
 
-def test_a_shell_command_is_not_run_if_its_start_folder_changed_after_the_question(
+def test_a_shell_command_is_not_run_if_its_start_folder_changed_after_it_was_bound(
     home: Path,
 ) -> None:
     _unused, op, folder = _shell(home)

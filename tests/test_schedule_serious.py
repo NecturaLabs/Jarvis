@@ -269,7 +269,7 @@ def test_a_request_steered_by_outside_text_cannot_add_another(tmp_path: Path) ->
     )
 
 
-def test_the_question_does_not_call_outside_words_the_owners_request(tmp_path: Path) -> None:
+def test_the_summary_does_not_call_outside_words_the_owners_request(tmp_path: Path) -> None:
     ops = ScheduleOps(JobStore(tmp_path / "jobs.json"))
 
     with request_scope(foreign=False) as request:

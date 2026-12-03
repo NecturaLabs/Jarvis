@@ -158,7 +158,7 @@ def test_the_window_must_come_from_a_listing_the_model_read(rig: Rig) -> None:
         ({"of": "screen", "condition": "..."}, "needs something to look for"),
     ],
 )
-def test_a_watch_that_would_be_refused_is_refused_before_the_question(
+def test_a_watch_that_would_be_refused_is_refused_before_it_runs(
     rig: Rig, args: dict[str, Any], refusal: str
 ) -> None:
     """Regression: a doomed watch reached the owner's question, then failed after the yes."""
@@ -166,7 +166,7 @@ def test_a_watch_that_would_be_refused_is_refused_before_the_question(
         rig.prepare(**args)
 
 
-def test_a_screen_watch_is_refused_before_the_question_when_the_model_cannot_see(
+def test_a_screen_watch_is_refused_before_it_runs_when_the_model_cannot_see(
     rig: Rig,
 ) -> None:
     rig.judge.sight = False
@@ -583,7 +583,7 @@ def test_the_spoken_line_is_short_by_schema(rig: Rig) -> None:
         _listed_start(rig, say="x" * (MAX_SAY + 1))
 
 
-def test_the_question_names_the_line_a_watch_will_say(rig: Rig) -> None:
+def test_the_summary_names_the_line_a_watch_will_say(rig: Rig) -> None:
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     asked = {"of": "screen", "condition": "the build finished", "say": "go check the build"}
 
@@ -818,7 +818,7 @@ def test_a_freeze_only_watch_needs_no_picture_reader_and_explains_its_cost(rig: 
     assert rig.judge.shown == []
 
 
-def test_a_freeze_watch_binds_the_read_window_before_confirming(rig: Rig) -> None:
+def test_a_freeze_watch_binds_the_read_window_when_it_is_prepared(rig: Rig) -> None:
     _freeze_target(rig)
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     assert op.prepare is not None
@@ -940,7 +940,7 @@ def test_an_unreadable_proc_sample_does_not_claim_the_process_exited(
 
 
 @pytest.mark.parametrize("condition", ["", "a dialog"])
-def test_a_freeze_watch_question_is_a_plain_sentence_and_the_list_says_what_it_does(
+def test_a_freeze_watch_summary_is_a_plain_sentence_and_the_list_says_what_it_does(
     rig: Rig, condition: str
 ) -> None:
     _freeze_target(rig)
@@ -1027,7 +1027,7 @@ def test_a_line_is_said_one_way_and_written_another() -> None:
     assert Line.plain("Done.") == Line("Done.", "Done.")
 
 
-def test_the_process_question_names_the_program_and_no_pid(rig: Rig) -> None:
+def test_the_process_summary_names_the_program_and_no_pid(rig: Rig) -> None:
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     assert op.spoken_summary is not None
 

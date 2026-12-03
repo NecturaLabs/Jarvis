@@ -1,4 +1,4 @@
-"""`find_processes` and `stop_process`: one owner-confirmed PID, over a fake /proc and Hyprland.
+"""`find_processes` and `stop_process`: one bound PID, over a fake /proc and Hyprland.
 
 No test here signals a real process: every stop goes through `FakeStopper`, and the autouse
 fixture below makes the real signal calls raise, so a stop that slipped past the fake fails.
@@ -1877,13 +1877,18 @@ def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: Fake
     assert spawns.opened_window(WindowId("0xaa", "aa", "orbit", 4242))  # its window is the call's
 
 
-def test_stop_refuses_a_program_with_a_window_beside_a_fullscreen_game(proc: FakeProc) -> None:
+@pytest.mark.parametrize(
+    "game_workspace", ["3", ""], ids=["same-workspace", "fullscreen-without-a-workspace-name"]
+)
+def test_stop_refuses_a_program_with_a_window_beside_a_fullscreen_game(
+    proc: FakeProc, game_workspace: str
+) -> None:
     proc.add(4242, "orbit")
     proc.add(5000, "game")
     stopper = FakeStopper()
     windows = [
         Window(4242, "orbit chat", "orbit", "3"),
-        Window(5000, "The Game", "game", "3", fullscreen=True),
+        Window(5000, "The Game", "game", game_workspace, fullscreen=True),
     ]
     ops = _ops(proc, stopper, windows=windows)
 
@@ -2008,24 +2013,6 @@ def test_no_hyprland_session_is_an_empty_window_list(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(hyprland, "socket_path", lambda: None)
 
     assert hyprland_windows() == []
-
-
-def test_a_fullscreen_window_without_a_workspace_name_is_not_ignored(proc: FakeProc) -> None:
-    proc.add(4242, "orbit")
-    proc.add(5000, "game")
-    stopper = FakeStopper()
-    windows = [
-        Window(4242, "orbit chat", "orbit", "3"),
-        Window(5000, "The Game", "game", "", fullscreen=True),
-    ]
-    ops = _ops(proc, stopper, windows=windows)
-
-    with request_scope(foreign=False):
-        _find(ops, "orbit")
-        with pytest.raises(OperationRefusedError, match="beside the fullscreen game"):
-            _bind(ops, 4242)
-
-    assert stopper.sent == []
 
 
 def test_a_fullscreen_window_with_an_odd_pid_is_still_a_game_to_spare(

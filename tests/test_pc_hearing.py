@@ -78,16 +78,6 @@ def _authority_agent(
     return agent, authority, audit
 
 
-def test_with_consent_bypassed_a_grant_runs_without_the_key(tmp_path: Path) -> None:
-    # Changed on purpose (owner, 2026-12-02: never ask); before, it was waited for the key.
-    grant = call("pc_audio_authority", {"action": "grant"})
-    agent, authority, _ = _authority_agent(tmp_path, [grant, say("Okay.")])
-
-    agent.handle("Let Discord make requests", Hooks())
-
-    assert authority.allows(100)
-
-
 def test_a_revoke_runs_without_any_question(tmp_path: Path) -> None:
     agent, authority, audit = _authority_agent(
         tmp_path, [call("pc_audio_authority", {"action": "revoke"}), say("Done.")]
@@ -229,7 +219,7 @@ def test_delegated_pc_audio_has_owner_tool_access_without_gaining_the_owners_ide
     assert "under the owner's authority" in model.seen[2][-1]["content"]
 
 
-def test_delegated_audio_runs_a_strong_tool_without_the_key_with_consent_bypassed(
+def test_delegated_audio_runs_a_side_effect_unasked(
     tmp_path: Path,
 ) -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was waited for the key.
