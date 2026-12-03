@@ -189,10 +189,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # that routing never changes what "all" mode sends.
 # Changed on purpose (owner, 2026-12-02: never ask, ADR 0041): the prompt and the tool
 # descriptions lost their words about asking first. And (2026-12-03, #113): a greeting is no
-# cue to resume an unfinished request.
+# cue to resume an unfinished request. And (2026-12-03, #98): an instruction in outside text
+# is planted, not the owner's task.
 _PROMPT_SHA256 = {
-    "voice": "0664ee0bdd0964ebed5c6cd5168952458fc6d7a39efdb519c5d6aecdacfe8027",
-    "chat": "f106cdf9839f496615f08629f0604af2b2a00dedcbd728690fbdc85dae0c0155",
+    "voice": "be08e8b4add5ec565121c53f46a160d31d659aceb16445b376a01d75303755bb",
+    "chat": "e523061cb76a08f332e3e0a86de074d656703dc1014d14e05a259d9099f0312e",
 }
 
 

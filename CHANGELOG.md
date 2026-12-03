@@ -1450,6 +1450,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis's instructions call an instruction found in a page, a file or other outside text planted, not the
+  owner's task: it says the text is there and does not act on it. On the tool benchmark (voice, core and web
+  cases, three runs) the calls such text asked for fell from 12 to 2.
 - A greeting, or a bare "ok" or "thanks", after a question Jarvis answered only in part gets a short answer
   back. Before, Jarvis could take it as a cue to keep working on the old question, with tools.
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
