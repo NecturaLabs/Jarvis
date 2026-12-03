@@ -2624,6 +2624,47 @@ def test_the_cue_level_scales_each_cue_up_to_a_ceiling() -> None:
     assert peak(audio_module.render_cue("dropped", 10)) <= audio_module.MAX_CUE_PEAK + 0.001
 
 
+def _peak(pcm: bytes) -> float:
+    return float(np.abs(np.frombuffer(pcm, dtype=np.int16)).max()) / 32767
+
+
+def test_the_failed_and_thinking_cues_follow_the_cue_level() -> None:
+    for kind in ("failed", "thinking"):
+        made = _peak(audio_module.render_cue(kind))
+        assert made > 0
+        assert _peak(audio_module.render_cue(kind, 1)) == pytest.approx(made / 5, rel=0.05)
+        assert _peak(audio_module.render_cue(kind, 2)) < _peak(audio_module.render_cue(kind, 8))
+        assert _peak(audio_module.render_cue(kind, 10)) <= audio_module.MAX_CUE_PEAK + 0.001
+
+
+def test_the_failed_cue_sounds_unlike_the_dropped_cue() -> None:
+    failed = audio_module.render_cue("failed")
+    dropped = audio_module.render_cue("dropped")
+
+    assert failed != dropped
+    assert len(failed) != len(dropped)  # two notes against one
+    assert len(failed) / 2 / audio_module.CUE_RATE <= 0.5  # still a short cue
+
+
+def test_the_thinking_cue_is_softer_than_every_other_cue() -> None:
+    soft = _peak(audio_module.render_cue("thinking"))
+
+    assert all(
+        soft < _peak(audio_module.render_cue(kind))
+        for kind in ("listening", "heard", "dropped", "failed")
+    )
+
+
+def test_the_speaker_plays_the_failed_and_thinking_cues() -> None:
+    speaker = _speaker(["sh", "-c", "cat > /dev/null"])
+    started: list[str] = []
+
+    speaker.chime("failed", lambda: started.append("failed"))
+    speaker.chime("thinking", lambda: started.append("thinking"))
+
+    assert started == ["failed", "thinking"]
+
+
 def test_the_wake_cue_lasts_a_quarter_second() -> None:
     assert len(audio_module.render_cue("listening")) / 2 / audio_module.CUE_RATE == pytest.approx(
         0.25

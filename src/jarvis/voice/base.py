@@ -249,6 +249,8 @@ class VoiceBase:
         self._progress: list[str] = []  # the working lines said in this request
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
         self._progress_on = False  # this request may say working lines at all
+        self._failed_cue = False  # this request's failure plays the failed cue
+        self._failed_cued = False  # ... and it did, so it does not again
         self.state = State.IDLE
 
     @property

@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
+  falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
+  one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few
+  seconds while Jarvis works on a request and has said nothing yet; it stops when Jarvis speaks and uses nothing
+  while idle (#91, V-02). Both follow `audio.cue_level`.
 - Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
   offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
   so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken

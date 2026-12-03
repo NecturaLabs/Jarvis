@@ -290,7 +290,7 @@ class Speaker:
         if kind == "heard":
             self.heard_cues += 1
             return
-        if kind == "dropped":
+        if kind in {"dropped", "failed", "thinking"}:
             return
         self.chimes += 1
         self.during_chime()
@@ -5632,3 +5632,314 @@ def test_a_yes_or_no_answer_waits_for_an_early_run_still_going() -> None:
     early.wait_out()
 
     assert done == ["early"]
+
+
+# The failed cue: one low falling pair when a spoken request fails (the model errors, the agent
+# raises, the words cannot be made out), only for the owner's own request (#91, V-01).
+def _model_error(_text: str, hooks: Hooks, _origin: Origin) -> str:
+    assert hooks.recorded is not None
+    hooks.recorded({"event": "model_error", "error": "down"})
+    return "The model is not answering."
+
+
+def test_a_request_the_model_fails_plays_the_failed_cue_before_the_apology() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == ["The model is not answering."]
+
+
+def test_a_request_that_ends_in_an_agent_error_plays_the_failed_cue() -> None:
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == [voice.SORRY_INTERNAL]
+
+
+def test_a_model_error_then_an_agent_error_plays_the_failed_cue_once() -> None:
+    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
+        _model_error(text, hooks, origin)
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert speaker.cues.count("failed") == 1
+
+
+def test_a_request_that_cannot_be_transcribed_plays_the_failed_cue() -> None:
+    def fail(_samples: NDArray[np.int16]) -> str:
+        msg = "voxtype failed"
+        raise AudioError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, transcribe=fail))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == ["I couldn't make that out."]
+
+
+def test_a_follow_up_that_cannot_be_transcribed_plays_no_failed_cue() -> None:
+    heard: list[str] = []
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        heard.append("x")
+        if len(heard) == 2:  # the follow-up: dropped without a word, as before
+            msg = "voxtype failed"
+            raise AudioError(msg)
+        return "pause the music"
+
+    speaker = Speaker()
+    loop = _loop(
+        Agent(), Mic(*REQUEST, *FOLLOW_UP_REQUEST), speaker, cfg=FOLLOW_UP, transcribe=transcribe
+    )
+
+    _run(loop)
+
+    assert len(heard) == 2
+    assert speaker.said == ["Done."]
+    assert "failed" not in speaker.cues
+
+
+def test_a_request_that_succeeds_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard"]
+
+
+def test_the_failed_cue_goes_with_the_heard_cue_setting() -> None:
+    speaker = Speaker()
+    quiet = CFG.model_copy(update={"heard_cue": False})
+
+    _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker, cfg=quiet))
+
+    assert "failed" not in speaker.cues
+
+
+def test_a_request_heard_in_pc_audio_that_fails_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+    agent = Agent(_model_error)
+
+    _run(_loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST)))
+
+    assert "failed" not in speaker.cues
+    assert sorted(speaker.cues) == ["heard", "listening"]
+
+
+def test_a_pc_request_that_cannot_be_transcribed_plays_no_failed_cue() -> None:
+    def fail(_samples: NDArray[np.int16]) -> str:
+        msg = "voxtype failed"
+        raise AudioError(msg)
+
+    speaker = Speaker()
+    done = threading.Event()
+    pc = PcAudio(*REQUEST, done.set)
+
+    _run(_loop(Agent(), Mic(Idle(done.is_set)), speaker, pc=pc, transcribe=fail))
+
+    assert "failed" not in speaker.cues
+
+
+def test_a_scheduled_request_that_fails_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(_model_error)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran
+    assert speaker.cues == []
+
+
+def test_a_scheduled_request_that_raises_plays_no_failed_cue() -> None:
+    def raises(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(raises)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran
+    assert speaker.cues == []
+
+
+# The quiet thinking sound (`audio.thinking_sound`, V-02 d): a soft sound that repeats while a
+# spoken request works with nothing said yet.
+THINKING = CFG.model_copy(update={"thinking_sound": True})
+THINKING_BEAT_S = 0.04
+
+
+@pytest.fixture
+def quick_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_speech, "THINKING_FIRST_S", THINKING_BEAT_S)
+    monkeypatch.setattr(voice_speech, "THINKING_EVERY_S", THINKING_BEAT_S)
+
+
+def test_the_thinking_sound_is_off_by_default() -> None:
+    assert AudioConfig().thinking_sound is False
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_no_thinking_sound_plays_unless_asked_for() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_repeats_while_the_request_works() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: speaker.cues.count("thinking") >= 3)()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    assert speaker.cues[:2] == ["listening", "heard"]
+    assert speaker.cues.count("thinking") >= 3
+    assert speaker.said == ["Done."]
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_stops_the_moment_words_are_on_their_way() -> None:
+    speaker = Speaker()
+    at_words: list[int] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        until(lambda: "thinking" in speaker.cues)()
+        hooks.speak("Here is the first part.")
+        at_words.append(speaker.cues.count("thinking"))
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    # A sound already playing as the words began may be the one more; none starts after.
+    assert speaker.cues.count("thinking") <= at_words[0] + 1
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_waits_while_a_working_line_is_said() -> None:
+    speaker = Playing(play_s=0.3)
+    lined = CFG.model_copy(update={"working_line_s": 0.1, "thinking_sound": True})
+    at_line: list[int] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: bool(speaker.said))()
+        at_line.append(speaker.cues.count("thinking"))
+        threading.Event().wait(0.2)  # the line is still playing
+        at_line.append(speaker.cues.count("thinking"))
+        speaker.release.set()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=lined))
+
+    assert at_line[1] <= at_line[0] + 1  # none started while it played
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_plays_with_the_working_line_turned_off() -> None:
+    speaker = Speaker()
+    off = THINKING.model_copy(update={"working_line_s": 0})
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: "thinking" in speaker.cues)()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=off))
+
+    assert "thinking" in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_a_request_heard_in_pc_audio_gets_no_thinking_sound() -> None:
+    speaker = Speaker()
+    agent = Agent()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    agent.reply = reply
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: bool(agent.calls))),
+            speaker,
+            pc=PcAudio(*REQUEST),
+            cfg=THINKING,
+        )
+    )
+
+    assert [origin for _, origin in agent.calls] == [Origin.PC_AUDIO]
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_a_request_that_runs_on_its_own_gets_no_thinking_sound() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(reply)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, cfg=THINKING, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran, longer than the sound's first beat
+    assert speaker.cues == []
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_is_not_played_after_the_owner_hushed_the_request() -> None:
+    speaker = Speaker()
+    loops: list[VoiceLoop] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        loops[0].hush()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    loop = _loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING)
+    loops.append(loop)
+    _run(loop)
+
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_ends_with_the_request_and_nothing_runs_idle() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]

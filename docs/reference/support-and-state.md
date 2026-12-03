@@ -68,7 +68,7 @@ Threads in the `jarvis run` process:
 | `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript. |
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
-| `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
+| `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and plays the quiet thinking sound while the request is quiet if `audio.thinking_sound` is on (it then runs even with `working_line_s` at 0); it is ended by an event and joined when the request ends. |
 | `jarvis-model-call`, `jarvis-model-stream` | A request to the model server and the reading of its streamed reply, so the caller's deadline and stop hold. |
 | `jarvis-dns` | One name lookup of the web tools, given up on after its timeout. |
 | `jarvis-shell-output` | Drains the output of a `pc_shell` or `run_command` program. |
