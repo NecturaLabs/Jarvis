@@ -3,7 +3,7 @@
 import sqlite3
 import stat
 import threading
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 import pytest
 
@@ -110,6 +110,10 @@ def test_ids_are_never_used_again(tmp_path: Path) -> None:
 
     assert saved.memory is not None
     assert saved.memory.id == 2
+
+
+def test_the_store_keeps_up_to_a_hundred_thousand_memories() -> None:
+    assert store_module.MAX_ITEMS == 100_000
 
 
 def test_the_store_refuses_one_more_than_it_holds(tmp_path: Path) -> None:
@@ -939,3 +943,167 @@ def test_a_store_another_program_holds_in_another_journal_mode_is_not_used(
             store.save("The owner's car is blue.")
     finally:
         other.close()
+
+
+# --- many memories: the work of a call does not grow with them -------------------------------
+
+
+class _CountedCursor(sqlite3.Cursor):
+    """A cursor that counts the rows it hands to Python."""
+
+    rows = 0
+
+    @override
+    def __next__(self) -> object:
+        row = super().__next__()
+        _CountedCursor.rows += 1
+        return row
+
+    @override
+    def fetchone(self) -> object:
+        row = super().fetchone()
+        _CountedCursor.rows += row is not None
+        return row
+
+    @override
+    def fetchall(self) -> list[object]:
+        rows = super().fetchall()
+        _CountedCursor.rows += len(rows)
+        return rows
+
+
+class _CountedConnection(sqlite3.Connection):
+    """A connection whose statements run on a counting cursor."""
+
+    @override
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        return self.cursor(_CountedCursor).execute(sql, parameters)
+
+    @override
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        return self.cursor(_CountedCursor).executemany(sql, parameters)
+
+
+def _count_rows_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count the rows every statement of the store hands to Python from now on."""
+    connect = sqlite3.connect
+    _CountedCursor.rows = 0
+
+    def counted(path: Path, *, timeout: float, isolation_level: None) -> sqlite3.Connection:
+        return connect(
+            path, timeout=timeout, isolation_level=isolation_level, factory=_CountedConnection
+        )
+
+    monkeypatch.setattr(store_module.sqlite3, "connect", counted)
+
+
+def _herd(tmp_path: Path, size: int, extra: Iterable[str] = ()) -> MemoryStore:
+    """Return a store of `size` memories that all hold "zebra", then the `extra` memories.
+
+    They are put in at once, as a long-used store would hold them: each saved a minute after
+    the one before it.
+    """
+    store = MemoryStore(tmp_path / "memory.sqlite", clock=Clock(), limit=10**9)
+    store.save("The owner has a zebra number 0.", separate=True)
+    db = sqlite3.connect(tmp_path / "memory.sqlite", isolation_level=None)
+    try:
+        db.execute("BEGIN")
+        texts = [f"The owner has a zebra number {number}." for number in range(1, size)]
+        texts += list(extra)
+        db.executemany(
+            "INSERT INTO memories(text, topics, same, saved, changed, outside)"
+            " VALUES (?, '', ?, ?, ?, 0)",
+            [
+                (text, text.casefold(), START + 60 * at, START + 60 * at)
+                for at, text in enumerate(texts, 1)
+            ],
+        )
+        db.execute("COMMIT")
+    finally:
+        db.close()
+    return store
+
+
+def test_a_recall_reads_few_rows_however_many_memories_hold_a_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _herd(tmp_path, 3_000, ["The owner's okapi lives in Zurich."])
+    _count_rows_read(monkeypatch)
+
+    found = store.recall("where does the okapi live, is it in Zurich near the zebra")
+
+    assert _texts(found) == ["The owner's okapi lives in Zurich."]
+    assert _CountedCursor.rows < 1_000  # not the 3,000 holders of "zebra"
+
+
+def test_a_search_reads_few_rows_however_many_memories_hold_a_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _herd(tmp_path, 3_000, ["The owner's okapi lives in Zurich."])
+    _count_rows_read(monkeypatch)
+
+    found = store.search("okapi zebra")
+
+    assert found[0].text == "The owner's okapi lives in Zurich."
+    assert _CountedCursor.rows < 1_000
+
+
+def test_a_save_reads_few_rows_however_many_memories_hold_a_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _herd(tmp_path, 3_000)
+    _count_rows_read(monkeypatch)
+
+    saved = store.save("The owner has a zebra called Stripes.")
+
+    assert saved.status == "saved"
+    assert _CountedCursor.rows < 1_000
+
+
+def test_a_search_reaches_only_so_many_memories(tmp_path: Path) -> None:
+    store = _herd(tmp_path, 1_500)
+
+    found = store.search("zebra", limit=10_000)
+
+    assert len(found) == store_module.SEARCH_DEPTH
+    assert found[0].text == "The owner has a zebra number 1499."  # the newest first among equals
+    assert store.search("zebra", limit=5, offset=store_module.SEARCH_DEPTH) == []
+
+
+def test_words_too_common_to_read_whole_still_find_the_memory_they_help_to_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _herd(tmp_path, 1_500, ["The owner keeps the okapi papers in Zurich."])
+    monkeypatch.setattr(store_module, "SCAN_ROWS", 500)  # 1,500 holders are too many to read
+    _count_rows_read(monkeypatch)
+
+    assert _texts(store.recall("zebra okapi Zurich")) == [
+        "The owner keeps the okapi papers in Zurich."
+    ]
+    assert _CountedCursor.rows < 1_000
+    assert _texts(store.search("zebra okapi")[:1]) == [
+        "The owner keeps the okapi papers in Zurich."
+    ]
+    # With only the common word, the newest of its holders are the candidates.
+    assert [m.text for m in store.search("zebra", limit=2)] == [
+        "The owner has a zebra number 1499.",
+        "The owner has a zebra number 1498.",
+    ]
+    assert store.recall("zebra") == []  # a word nearly every memory holds recalls none
+
+
+def test_a_memory_held_by_two_forms_of_a_word_is_counted_once(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    for text in (
+        "The owner's bike and bikes are red.",
+        "The owner has a violin.",
+        "The owner has a kettle.",
+        "The owner has a ladder.",
+    ):
+        store.save(text, separate=True)
+
+    # "bike" and "bikes" are in one memory: it counts as one holder, so the word weighs what a
+    # word held by a single memory does, and the memory is recalled by it.
+    assert _texts(store.recall("what colour is the bike")) == [
+        "The owner's bike and bikes are red."
+    ]

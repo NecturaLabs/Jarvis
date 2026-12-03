@@ -6,7 +6,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis.longterm.ops import MemoryOps, Recalled
-from jarvis.longterm.store import MAX_TEXT, MAX_TOPIC, MAX_TOPICS, Memory, MemoryStore
+from jarvis.longterm.store import (
+    MAX_TEXT,
+    MAX_TOPIC,
+    MAX_TOPICS,
+    SEARCH_DEPTH,
+    SEARCH_HITS,
+    Memory,
+    MemoryStore,
+)
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -475,6 +483,14 @@ def test_search_without_words_lists_the_newest_in_pages(tmp_path: Path) -> None:
     assert "page 2" in first.note
     assert "shelf 2 " in second.text
     assert not second.note
+
+
+def test_search_pages_stop_where_a_search_reaches(tmp_path: Path) -> None:
+    ops, _store = _ops(tmp_path)
+
+    pages = _op(ops, "memory_search").parameters["properties"]["page"]
+
+    assert pages["maximum"] * SEARCH_HITS == SEARCH_DEPTH
 
 
 def test_search_that_finds_nothing_says_so_plainly(tmp_path: Path) -> None:

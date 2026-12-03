@@ -935,6 +935,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Long-term memory keeps up to 100,000 memories, up from 2,000, and a lookup reads a bounded part of its index
+  (#124, [ADR 0040](docs/adr/0040-long-term-memory.md) amended). The index now adds up each word's weight by
+  memory instead of Python walking every holder, so the work for a request no longer grows with the store or with
+  a very common word: at 50,000 memories a voice request's recall takes 2.4 ms (95th percentile 5.4 ms, was 3.5 and
+  11.5), a chat request's 3.8 (5.8, was 6.5 and 19.2), a 2,000-character paste's 5.0 (6.5, was 22.6 and 37.6),
+  `search` 3.6 (8.9, was 22.5 and 67.5) and `save` 8.1 (11.7, was 11.9 and 24.4); at 100,000 every 95th percentile
+  is under 12 ms. Recall and the closeness check on a save give the same memories as before in the benchmark;
+  `search` reaches the best 200 memories (25 pages of eight, and `jarvis memory search` lists up to 200). A full
+  store still refuses the next fact. `tools/memory_bench.py` times recall, `search` and `save` at 2,000 to 100,000
+  invented memories.
 - The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
   work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
   is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
