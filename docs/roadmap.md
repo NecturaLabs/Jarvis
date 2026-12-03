@@ -17,7 +17,7 @@ says which parts are built.
 - **Research**: web search, page reading and Reddit through a local SearXNG are built (#10).
   Adding SearXNG to the installer remains (#20).
 - **Voice polish**: speaking the first sentence while the rest is generated (#12) and follow-up requests
-  without the wake word (#11) are built. The Azure keyword option supports a trained "Jarvis" model (#15).
+  without the wake word (#11) are built. A bare "Jarvis" wake word (#15) is not planned.
   The [Omarchy bar module](configuration.md#the-omarchy-bar-module-14) is available (#14). Still to build:
   interrupting Jarvis by voice without its own voice waking it (#13).
 - **Accessibility** (not filed as issues yet): a text-only way to use Jarvis and a screen-reader check of
