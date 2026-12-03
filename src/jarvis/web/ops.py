@@ -1313,6 +1313,7 @@ class WebOps:
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
                 contained=True,
+                sends_out=True,
             ),
             Operation(
                 "web_read",
@@ -1364,6 +1365,7 @@ class WebOps:
                 clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
                 contained=True,
+                sends_out=True,
             ),
             Operation(
                 "reddit_read",
@@ -1412,6 +1414,7 @@ class WebOps:
                     f"search for pictures of {_brief(str(a.get('query', '')))}"
                 ),
                 contained=True,
+                sends_out=True,
             ),
             Operation(
                 "show_image",

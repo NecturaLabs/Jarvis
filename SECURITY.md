@@ -78,9 +78,11 @@ refusal below says otherwise. What exists today and what is in scope:
 - **The sandbox.** [ADR 0043](docs/adr/0043-sandbox-environment.md): a second environment with its own
   config and state folders, switched to only by the owner's own request (never PC audio, granted or not,
   a scheduled job, a request made just after PC audio played or one that read outside text). In it, a
-  request heard in PC audio with no grant may run only the operations declared `contained`: they change
-  only the sandbox's own files or read the web. Everything else, and every serious call, is refused to it as
-  in live. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
+  request heard in PC audio, granted or not, may run only the operations declared `contained`, which change
+  only the sandbox's own files or read the web, and four reads that touch nothing of the PC; the gate refuses
+  everything else, read-only tools included, and every serious call. The sandbox's file tools reach none of
+  the owner's files. A search never carries private text (a file, a command's output) for a caller heard in
+  PC audio, in live too. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
   In scope: any way for the sandbox to read or write a file of live's, for a contained operation to act
   on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as

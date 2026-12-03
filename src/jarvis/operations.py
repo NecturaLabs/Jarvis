@@ -575,6 +575,9 @@ class Operation:
     or that it only reads from the web (ADR 0043). In the sandbox such an operation runs for a
     request heard in PC audio with no grant, as if the owner had granted it; in live, and for
     every operation that is not contained, nothing changes. A serious call is never contained.
+    `sends_out` declares that the operation carries its arguments off the PC (a web search's
+    query): the gate refuses it for a caller heard in PC audio, and in the sandbox, once the
+    request holds private text, so a file's words cannot be written into a query.
     `targets` names the string arguments that say what the call acts on (a path, an address, a
     name, a text to keep): once outside text is in the request, a call is refused when one of
     them was taken from that text and is not the owner's own (`grounding.taken_from`, ADR 0042).
@@ -603,6 +606,7 @@ class Operation:
     cut_args: Callable[[str], dict[str, Any] | None] | None = None
     answer_of: Callable[[str], str] | None = None
     contained: bool = False
+    sends_out: bool = False
     targets: tuple[str, ...] | None = None
 
     @property

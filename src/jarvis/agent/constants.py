@@ -33,6 +33,9 @@ MAX_STREAMED_CHARS = 4000  # no more is spoken before an answer is whole (no_act
 NO_ACTION = "no_action"
 THINK_HARDER = "think_harder"
 SWITCH_MODEL = "switch_model"
+# What a caller heard in PC audio may use in the sandbox besides the contained operations
+# (ADR 0043): reads that touch nothing of the PC and keep nothing.
+SANDBOX_CALLER_READS = frozenset({"calculate", "time_now", "weather", "stay_quiet"})
 
 
 # What a remembered turn keeps of its look-ups, so a follow-up can go back to the same page.

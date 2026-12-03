@@ -150,6 +150,25 @@ changes nothing of the owner's. Decided by the agent on the owner's delegation.
 next, until the sandbox's persona is reset or its folder removed; live's persona is untouched
 (`tests/test_sandbox.py`, `tests/test_persona.py`).
 
+## Amendment (2026-12-03): the review's closing of the sandbox
+
+A security review of the branch found that "contained" held back only a side effect and the grant check
+read nothing else, so the sandbox read the PC. Decided by the agent on the owner's delegation.
+
+- **A capability allowlist, apart from side effects and grants.** In the sandbox a request heard in PC audio,
+  granted or not, may use only an operation declared `contained` and `SANDBOX_CALLER_READS` (`calculate`,
+  `time_now`, `weather`, `stay_quiet`: reads that touch nothing of the PC and keep nothing). The gate refuses
+  anything else (`tool_denied`, reason `not available to PC audio in the sandbox`) whether it reads or acts,
+  and an audio grant adds nothing there: it is `AgentGate._sandbox_refused`.
+- **No host files in the sandbox.** `files_boundary` gives the sandbox only Omarchy's own documents to read
+  and no write root and no workspace, whatever its config says: its default read roots held the owner's home
+  and `~/Documents/Jarvis` is live's. The file tools refuse everything else there, the owner's own request
+  included.
+- **Private text does not leave in a query.** An operation declared `sends_out` (web, Reddit and picture search:
+  the arguments leave the PC) is refused for a caller heard in PC audio once the request holds private text
+  (a file, a command's output, an earlier session: `TurnState.private`), in the sandbox and, with no
+  grant, in live. That is the one change to live, and it is a refusal only. The owner's own request is as before.
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that

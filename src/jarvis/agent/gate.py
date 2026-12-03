@@ -14,6 +14,7 @@ from jarvis.agent.constants import (
     MAX_AUDIT_TEXT,
     NO_ACTION,
     PATH_ARG,
+    SANDBOX_CALLER_READS,
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
@@ -177,6 +178,19 @@ def _came_from(origin: str, *, target: bool) -> Result:
     )
 
 
+_SANDBOX_CALLER = Result(
+    "Refused: PC audio can use only what stays inside the sandbox, and this tool reaches the PC. "
+    "Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+_PRIVATE_OUT = Result(
+    "Refused: this request read private text from the PC, and what a caller heard in PC audio "
+    "asked for may not go into a search that leaves the PC. Say that, and that the owner can "
+    "ask in their own words.",
+    ok=False,
+    spoken="That would send something private off this PC, so I won't search for it.",
+)
 _HEARD_UNGRANTED = Result(
     "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
     "there. Say that only the owner can ask for this.",
@@ -371,6 +385,12 @@ class AgentGate(AgentWords):
             # PC audio their authority (ADR 0031).
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
+        if decision.verdict is Verdict.RUN and (refused := self._sandbox_refused(op, turn)):
+            return refused  # read-only or granted: the sandbox lets PC audio use only its own
+        if op.sends_out and turn.private and self._caller_without_authority(turn):
+            # What a caller asked for may not carry the owner's files or command output off the PC.
+            self._audit.record("tool_denied", op=op.name, reason="private text, heard in PC audio")
+            return _PRIVATE_OUT
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
         if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
             return refused  # after the grant and the switch, which are the owner's own say
@@ -409,6 +429,35 @@ class AgentGate(AgentWords):
     def _contained_scope(self, op: Operation) -> AbstractContextManager[None]:
         """Return the scope `op`'s `prepare` and `run` go in: the sandbox's, for a contained one."""
         return contained_call() if self._grants_contained(op) else nullcontext()
+
+    @staticmethod
+    def _caller_without_authority(turn: TurnState) -> bool:
+        """Whether the request was heard in PC audio with no live grant of the owner's authority.
+
+        In the sandbox a grant counts for nothing: it opens no more than the contained
+        operations (`_sandbox_refused`).
+        """
+        delegated = turn.request is not None and turn.request.delegated
+        return turn.foreign and not (delegated and paths.environment() == paths.LIVE)
+
+    def _sandbox_refused(self, op: Operation, turn: TurnState) -> Result | None:
+        """Refuse a call of a caller heard in PC audio to what is not the sandbox's (ADR 0043).
+
+        In the sandbox a request heard in PC audio, granted or not, may use only the contained
+        operations and `SANDBOX_CALLER_READS`: read-only or not, nothing else reaches the PC's
+        files, windows or programs. That is no question of a side effect or of a grant.
+        """
+        if (
+            paths.environment() != paths.SANDBOX
+            or not turn.foreign
+            or op.contained
+            or op.name in SANDBOX_CALLER_READS
+        ):
+            return None
+        self._audit.record(
+            "tool_denied", op=op.name, reason="not available to PC audio in the sandbox"
+        )
+        return _SANDBOX_CALLER
 
     def _ungranted(self, op: Operation, turn: TurnState) -> bool:
         """Whether the request was heard in PC audio, and the owner has not granted PC audio.

@@ -60,7 +60,7 @@ from jarvis.pc.stats import StatsOps
 from jarvis.pc.volume import VolumeOps
 from jarvis.pc.watch import ScreenWatch
 from jarvis.pc.windows import WindowOps
-from jarvis.pc.workspace import workspace_in_use, workspace_path, workspace_problem
+from jarvis.pc.workspace import sandbox_files, workspace_in_use, workspace_path, workspace_problem
 from jarvis.persona import PersonaStore
 from jarvis.pictures import PictureCache
 from jarvis.policy import OpClass
@@ -807,15 +807,13 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     and not used; `jarvis doctor` says so.
     """
     base = home or Path.home()
+    protected = (*paths.protected_dirs(), plugins.plugins_root(config.data_dir))
+    if paths.environment() == paths.SANDBOX:  # none of the owner's files (ADR 0043)
+        return Boundary.of(sandbox_files(config.files), base, protected=protected, workspace=False)
     problem = workspace_problem(workspace_path(config.files, base), create=True)
     if problem:
         log.warning("files.workspace %s: it is not used until that is fixed", problem)
-    return Boundary.of(
-        config.files,
-        base,
-        protected=(*paths.protected_dirs(), plugins.plugins_root(config.data_dir)),
-        workspace=not problem,
-    )
+    return Boundary.of(config.files, base, protected=protected, workspace=not problem)
 
 
 def _own_files_refused(boundary: Boundary) -> Callable[[Path], bool]:

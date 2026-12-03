@@ -70,6 +70,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   read both, each result marked `(live)` or `(sandbox)`, the sandbox's as outside text that cannot steer a
   tool. Run in live, `jarvis forget`, the chat's `/forget all` and `privacy.keep_days` also delete the
   sandbox's transcripts; in the sandbox they cover only its own.
+- The sandbox is closed further after a security review (#116, ADR 0043, amended 2026-12-03). In the sandbox a
+  request heard in PC audio, granted or not, may use only the contained operations and four reads that touch
+  nothing of the PC (`calculate`, `time_now`, `weather`, `stay_quiet`): before, only a side effect was held
+  back, so a read-only tool (`read_file`, `list_dir`, `search_files`, window and process lists) read the PC, and
+  a grant opened the PC's own tools to the caller. The sandbox's file tools read only Omarchy's own documents
+  and write nothing: its default read roots held your home folder and its workspace was live's. A caller heard
+  in PC audio (in live too, with no grant) cannot send a web, Reddit or picture search once the request read a
+  file, a command's output or an earlier session: private text no longer goes into a query. In live the
+  one change is that last refusal.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
