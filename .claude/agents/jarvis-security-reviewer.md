@@ -23,6 +23,14 @@ Check, with file:line evidence for every finding:
    a serious call heard in PC audio, made just after it or by a scheduled job is refused; an owner-only tool
    (`refuse_unless_owner`) refuses what is not the owner's own words. Text that is not the owner's own speech
    never raises a class or passes a refusal, and a heard request never runs what only the owner may.
+   Words said over a running request steer it (`Steer`, `Hooks.steer`, ADR 0008 amended 2026-12-03): PC
+   audio's steer only a request PC audio began and never pause or reach the owner's (the voice and the agent
+   both refuse them, audited as `steer_refused`); the owner's steer any request, and over one PC audio began
+   take it over (`Request.take_over`, `taken_over`): it acts as the owner's, PC audio's words in it stay
+   outside text so ADR 0042 refuses what only they asked for, the owner's marks carry over, and PC audio
+   steers it no more. Words that bring a `pc_overlap` or `unchecked_audio` mark an owner's request lacks are
+   a request of their own. A path that lets a steer change a request's origin, marks or `Request.words`
+   against these rules, or drops PC audio's words from `heard_text` on a take-over, is a finding.
 2. **Outside text stays data** — every result keeps its origin, so outside text reaches the model wrapped as
    data and the audit log marks what was done beside it. ADR 0041 accepts that injected text can steer a
    side effect within the boundaries; look for a new path that widens them: a result with no origin, a side

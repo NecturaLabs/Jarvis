@@ -16,7 +16,7 @@ from jarvis.voice.constants import (
     SORRY_INTERNAL,
     State,
 )
-from jarvis.voice.request import VoiceRequest
+from jarvis.voice.steer import VoiceSteer
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-class VoiceServe(VoiceRequest):
+class VoiceServe(VoiceSteer):
     """Runs a request, then each one the owner spoke over it or followed it with."""
 
     def _serve(self, request: Callable[[], None] | None) -> None:
@@ -60,6 +60,7 @@ class VoiceServe(VoiceRequest):
 
     def _next_request(self) -> Callable[[], None] | None:
         """Return the request that follows the last one: spoken over it, or in the follow-up."""
+        self._answer_late_steers()  # words it ended before taking are a request of their own
         barged_at, self._barged_at = self._barged_at, None
         barged, self._barged_request = self._barged_request, None
         if self._should_stop() or self._paused():

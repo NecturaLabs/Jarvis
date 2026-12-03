@@ -79,7 +79,7 @@ def both_listeners(
 
 
 class StreamStopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
-    """Jarvis is stopping or the owner spoke over it: the answer being written is not wanted."""
+    """Jarvis is stopping, or words were said over it: the answer being written is not wanted."""
 
 
 class ReplyStream:
@@ -127,9 +127,10 @@ class ReplyStream:
         """Take one streamed piece of the answer.
 
         Raises:
-            StreamStopped: the request was cancelled while the answer was being written.
+            StreamStopped: the request was cancelled while the answer was being written, or
+                words said over it wait to steer it (`Hooks.steering`).
         """
-        if self._hooks.cancelled():
+        if self._hooks.cancelled() or self._hooks.steering():
             raise StreamStopped
         if delta.thinking:
             return

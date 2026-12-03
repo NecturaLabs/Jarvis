@@ -78,6 +78,7 @@ class EarlyTranscript:
         self._last: object | None = None  # the capture's last pause, told apart by identity
         self._run: _EarlyRun | None = None
         self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
+        self._known: tuple[NDArray[np.int16], str] | None = None  # a transcript made already
         self._runs = 0  # transcriptions started for the capture
 
     @property
@@ -161,20 +162,33 @@ class EarlyTranscript:
         if run is not None:
             run.thread.join()
 
+    def keep(self, samples: NDArray[np.int16], text: str) -> None:
+        """Keep `text`, made already, as the transcript `take` gives for `samples`, once.
+
+        Words said over Jarvis are made out to steer the request in flight; when it cannot take
+        them they are answered on their own, and are not transcribed twice (`VoiceSteer`).
+        """
+        with self._lock:
+            self._known = (samples, text)
+
     def take(self, samples: NDArray[np.int16]) -> str | None:
         """Return the early transcript of `samples`, waiting for it; None when there is none.
 
         A transcription made for other speech is stopped, and waited for only as long as it
-        takes to end, so two never run at once.
+        takes to end, so two never run at once. One kept for `samples` (`keep`) is given first.
         """
         with self._lock:
-            run, ready = self._run, self._ready
-            self._run = self._ready = None
+            run, ready, known = self._run, self._ready, self._known
+            self._run = self._ready = self._known = None
+        kept = known is not None and known[0] is samples
+        if run is not None:
+            if kept or ready is not samples:
+                run.stop.stop()
+            run.thread.join()
+        if known is not None and kept:
+            return known[1]
         if run is None:
             return None
-        if ready is not samples:
-            run.stop.stop()
-        run.thread.join()
         if ready is not samples or not run.out or isinstance(run.out[0], AudioError):
             return None  # a failed early run: the request is transcribed again on its own
         return run.out[0]

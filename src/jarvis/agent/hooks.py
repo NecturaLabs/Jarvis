@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import shortcuts
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     from jarvis.operations import Notice, Operation, Sound
@@ -60,6 +61,27 @@ type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended
 
 
 @dataclass(frozen=True, slots=True)
+class Steer:
+    """Words that join a request while it runs (`Hooks.steer`), with whose words they are.
+
+    `origin` is the owner's (`OWNER_SPEECH`: typed, or said into the microphone) or PC audio's
+    (`PC_AUDIO`). Words heard in PC audio join only a request PC audio began; the agent refuses
+    them anywhere else, and they stay outside data. `heard` is what was heard of the request's
+    answer before they were said over it ("" when nothing was), so the model knows what the
+    owner or the caller has already heard. The owner's words over a request PC audio began make
+    it the owner's (`Request.take_over`), and words heard in PC audio no longer steer it.
+    """
+
+    text: str
+    origin: Origin = Origin.OWNER_SPEECH
+    heard: str = ""
+    # The owner's words came just after PC audio played, or over other audio no check could hear:
+    # a request PC audio began that they take over carries the mark (`Request.take_over`).
+    pc_overlap: bool = False
+    unchecked_audio: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Hooks:
     """How the agent reaches the owner during a request.
 
@@ -72,9 +94,14 @@ class Hooks:
     called after it when the owner asked for silence, so the channel waits for the wake word
     again even if words were heard before the request ended. `draft` gets the reply as far as
     it has been written, at the same points, for a window to show it growing; the reply
-    `handle` returns replaces it. `steer` returns what the owner typed while the request runs
-    (a window), taken once: it joins the request as the owner's own words before the next
-    model call. `notices` returns, taken
+    `handle` returns replaces it. `steer` returns what was said or typed while the request runs,
+    taken once: the owner's words (plain text, or a `Steer`) join the request as theirs, and
+    words heard in PC audio join a request PC audio began as heard text, before the next model
+    call. `steering` turns true while such words wait to be taken: the answer being written
+    stops for them, and a call not yet run waits for the model to read them. `until_heard` is
+    asked once a reply is written: it waits until the reply has played to its end, or words
+    said over it wait to steer the request (`steering`), and says True for the latter; the model
+    then goes on in the same request. `notices` returns, taken
     the same way, words that are not the owner's typed ones: what they picked among options the
     model wrote, or that a question of the model's went unanswered (`ask_owner`). They join the
     request as Jarvis's own notes, never as the owner's words. `condensed` gets one line
@@ -117,7 +144,9 @@ class Hooks:
     preview: Callable[[str], None] | None = None
     hush: Callable[[], None] = lambda: None
     quiet: Callable[[], None] = lambda: None
-    steer: Callable[[], list[str]] = list
+    steer: Callable[[], Sequence[str | Steer]] = tuple
+    steering: Callable[[], bool] = lambda: False
+    until_heard: Callable[[], bool] = lambda: False
     notices: Callable[[], list[Notice]] = list
     play: Callable[[Sound], None] | None = None
     hushed: Callable[[], bool] = lambda: False

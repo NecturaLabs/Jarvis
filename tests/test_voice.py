@@ -20,7 +20,7 @@ from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
 from jarvis import announce, modes, voice
-from jarvis.agent import MODEL_MISSING, STOPPED
+from jarvis.agent import MODEL_MISSING, STOPPED, Steer
 from jarvis.agent import Agent as RealAgent
 from jarvis.app import no_action_operation
 from jarvis.audio import FRAME, AudioError, PausableMic
@@ -1341,7 +1341,11 @@ def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> No
 
 @dataclass
 class Playing(Speaker):
-    """A speaker whose first `holds` speeches keep playing until spoken over or `release`d."""
+    """A speaker whose first `holds` speeches keep playing until spoken over or `release`d.
+
+    A speech after them has played as soon as it is queued: the agent waits for its reply to be
+    heard by `busy` (`Hooks.until_heard`), as the real speaker's turns false once it played.
+    """
 
     holds: int = 1
     release: threading.Event = field(default_factory=threading.Event)
@@ -1354,7 +1358,7 @@ class Playing(Speaker):
     def queue(self, text: str, *, track_reply: bool = False) -> None:
         super().queue(text, track_reply=track_reply)
         self.queued.append(text)
-        self.busy = True
+        self.busy = self.busy or self.holds > 0
 
     @override
     def wait(self) -> None:
@@ -1375,6 +1379,8 @@ class Playing(Speaker):
     def hush(self) -> None:
         super().hush()
         self.on_hush()
+        if self.busy:
+            self.holds = max(0, self.holds - 1)  # the speech spoken over is over
         self.busy = False
         self._over.set()
 
@@ -1498,9 +1504,12 @@ def test_the_wake_word_while_jarvis_speaks_stops_it_and_takes_the_new_request(
 
 
 @pytest.mark.parametrize("preamble", ["", "Give me a moment."])
-def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: str) -> None:
+def test_the_wake_word_while_jarvis_is_working_steers_the_request(preamble: str) -> None:
+    # Owner, 2026-12-03: words said over Jarvis's work steer the request in flight, in the same
+    # turn, instead of ending it and starting a new one (they did until then).
     working, interrupted = threading.Event(), threading.Event()
     requests = iter(("look this up", "never mind"))
+    seen: list[list[dict[str, Any]]] = []
 
     class Model:
         @staticmethod
@@ -1515,7 +1524,8 @@ def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: st
             on_delta: Callable[[Delta], None] | None = None,
             **_options: object,
         ) -> dict[str, Any]:
-            del messages, tools
+            del tools
+            seen.append(list(messages))
             if working.is_set():
                 return say("Okay.")
             if preamble and on_delta is not None:
@@ -1538,24 +1548,25 @@ def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: st
     _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
 
     assert speaker.said == ([preamble, "Okay."] if preamble else ["Okay."])
-    assert [e["text"] for e in audit.events if e["event"] == "request"] == [
-        "look this up",
-        "never mind",
-    ]
+    assert [e["text"] for e in audit.events if e["event"] == "request"] == ["look this up"]
+    steered = [(e["text"], e["origin"]) for e in audit.events if e["event"] == "steered"]
+    assert steered == [("never mind", "owner_speech")]
     replies = [e for e in audit.events if e["event"] == "reply"]
-    assert [(e["text"], e.get("stopped")) for e in replies] == [(preamble, True), ("Okay.", None)]
+    assert [(e["text"], e.get("stopped")) for e in replies] == [("Okay.", None)]
+    said_over = "(The owner adds, while you work on this request:) never mind"
+    assert said_over in [str(m.get("content")) for m in seen[-1]]
 
 
-def test_no_frame_is_read_twice_when_the_wake_word_over_work_starts_a_new_request() -> None:
+def test_no_frame_is_read_twice_when_the_wake_word_over_work_steers_it() -> None:
     working = threading.Event()
     requests = iter(("look this up", "never mind"))
+    steers: list[str | Steer] = []
 
-    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
-        if text == "never mind":
-            return "Okay."
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         working.set()
-        until(hooks.cancelled)()  # held while the owner is heard, then told to stop
-        return "The old answer."
+        until(hooks.steering)()  # held while the owner is heard, then steered
+        steers.extend(hooks.steer())
+        return "Okay."
 
     agent, speaker = Agent(reply), Speaker()
     mic = CheckingMic(*REQUEST, until(working.is_set), WAKE, *REQUEST[1:])
@@ -1564,7 +1575,8 @@ def test_no_frame_is_read_twice_when_the_wake_word_over_work_starts_a_new_reques
 
     assert not mic.overlapped
     assert mic.readers[:2] == ["loop", "watcher"]  # the watcher read during the work
-    assert [text for text, _origin in agent.calls] == ["look this up", "never mind"]
+    assert [text for text, _origin in agent.calls] == ["look this up"]
+    assert steers == [Steer("never mind", Origin.OWNER_SPEECH)]
     assert speaker.said == ["Okay."]
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
 
@@ -1738,28 +1750,28 @@ def test_a_wake_word_over_jarvis_with_no_request_after_it_resumes_the_reply() ->
     assert speaker.chimes == 2  # the wake word over the reply is greeted as any other
 
 
-def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_on() -> None:
+def test_words_said_over_held_speech_steer_the_reply_before_the_agent_goes_on() -> None:
+    # Owner, 2026-12-03: they steer the request in flight; until then they ended it.
     went_on: list[bool] = []
     requests = iter(("tell me a story", "never mind"))
     speaker = Playing()
     speaker.on_hush = speaker.release.set  # hushed before its wait began: no later one waits
 
-    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
-        if text == "never mind":
-            return "Okay."
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         assert hooks.speak is not None
         hooks.speak("Once upon a time.")
         until(lambda: speaker.held == 1)()
-        went_on.append(not hooks.cancelled())  # the request is being heard: wait for it
-        return ""
+        went_on.append(not hooks.cancelled())  # waits while the words are heard out
+        went_on.append(hooks.steering())  # ... which then wait to steer it
+        return "Okay." if hooks.steer() else "The end."
 
     agent = Agent(reply)
     mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
 
     _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
 
-    assert went_on == [False]
-    assert [text for text, _origin in agent.calls] == ["tell me a story", "never mind"]
+    assert went_on == [True, True]
+    assert [text for text, _origin in agent.calls] == ["tell me a story"]
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
     assert speaker.said == ["Once upon a time.", "Okay."]
 
@@ -1769,20 +1781,20 @@ def test_a_request_said_over_held_speech_stops_the_reply_before_the_agent_goes_o
 SPOKEN_OVER = [SPEECH] * (round(voice.BARGE_SPEECH_S / FRAME_S) + 4)
 
 
-def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None:
+def test_speech_over_jarvis_holds_it_and_steers_the_request_in_speech_mode() -> None:
     requests = iter(("tell me a story", "wait, a shorter one"))
     speaker = Playing()
     speaker.on_hush = speaker.release.set
     heard: list[int] = []
+    steers: list[str | Steer] = []
 
-    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
-        if text != "tell me a story":
-            return "Okay."
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         assert hooks.speak is not None
         hooks.speak("Once upon a time.")
         until(lambda: speaker.held == 1)()
-        assert hooks.cancelled()  # the request said over it is answered instead
-        return ""
+        assert not hooks.cancelled()  # the words said over it steer it (owner, 2026-12-03)
+        steers.extend(hooks.steer())
+        return "Okay."
 
     def transcribe(samples: NDArray[np.int16]) -> str:
         heard.append(len(samples))
@@ -1795,7 +1807,8 @@ def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None
 
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
     assert speaker.said == ["Once upon a time.", "Okay."]
-    assert heard[1] >= len(SPOKEN_OVER) * FRAME  # what held it is the start of the request
+    assert steers == [Steer("wait, a shorter one", Origin.OWNER_SPEECH)]
+    assert heard[1] >= len(SPOKEN_OVER) * FRAME  # what held it is the start of the words
 
 
 def test_a_short_sound_over_jarvis_does_not_hold_it_in_speech_mode() -> None:
@@ -2039,7 +2052,12 @@ def _shared_turns(path: Path) -> list[Turn]:
     return conversation.turns
 
 
-def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) -> None:
+def test_a_reply_ended_by_a_request_of_its_own_only_shares_what_started_playing(
+    tmp_path: Path,
+) -> None:
+    # Words said over the reply once other audio began (no check could hear it, #114) are a
+    # request of their own, so they keep that mark; the reply they ended is cut to what was heard.
+    playing = [False]
     whole = "First point. Second point. Third point."
     path = tmp_path / "conversation.json"
     audit = AuditLog(None)
@@ -2058,6 +2076,7 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
     def interrupt() -> None:
         while_playing.extend(turn.reply for turn in _shared_turns(path))
         speaker.heard.append("First point.")
+        playing[0] = True
 
     mic = Mic(
         *REQUEST,
@@ -2067,7 +2086,10 @@ def test_a_reply_spoken_over_only_shares_what_started_playing(tmp_path: Path) ->
         *REQUEST[1:],
     )
     requests = iter(("tell me three points", "that's enough"))
-    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+    loop = _loop(
+        agent, mic, speaker, transcribe=lambda _samples: next(requests), media=lambda: playing[0]
+    )
+    _run(loop)
 
     cut = f"First point. {STOPPED}"
     assert while_playing == []
@@ -2188,14 +2210,23 @@ def test_jarvis_own_voice_is_drained_after_speech_but_not_after_a_barge_in() -> 
     assert barged.drained == 2
 
 
-def test_nothing_more_is_said_once_the_owner_spoke_over_jarvis() -> None:
+@pytest.mark.parametrize("steers", [True, False])
+def test_nothing_more_of_the_answer_is_said_once_the_owner_spoke_over_jarvis(
+    *, steers: bool
+) -> None:
+    # The words steer the request, or, said once other audio began to play (which the request
+    # was not made over), they end it and are answered on their own (#114 marks stay theirs).
+    playing = [False]
+
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         if hooks.speak is None:
             return ""
+        playing[0] = not steers
         hooks.speak("Here is a long answer.")
-        until(hooks.cancelled)()
-        hooks.waking()  # a line that comes after the barge-in must not be spoken
+        until(hooks.steering if steers else hooks.cancelled)()
+        hooks.waking()  # a line that comes after the words over it must not be spoken
         hooks.speak("And more.")
+        hooks.steer()  # taken once the old answer is over
         return ""
 
     calls: list[int] = []
@@ -2206,9 +2237,10 @@ def test_nothing_more_is_said_once_the_owner_spoke_over_jarvis() -> None:
 
     speaker = Playing()
     mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
-    _run(_loop(Agent(counted), mic, speaker))
+    _run(_loop(Agent(counted), mic, speaker, media=lambda: playing[0]))
 
     assert speaker.said == ["Here is a long answer."]
+    assert len(calls) == (1 if steers else 2)
 
 
 def test_dropping_unheard_words_puts_the_loop_back_to_thinking() -> None:
@@ -3110,7 +3142,7 @@ def test_a_hush_while_a_song_is_made_stops_making_it_and_nothing_plays(
         _kill(pid_file)
 
 
-def test_the_wake_word_while_a_song_is_made_stops_it_and_takes_the_new_request(
+def test_the_wake_word_while_a_song_is_made_stops_it_and_steers_the_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
@@ -3127,7 +3159,8 @@ def test_the_wake_word_while_a_song_is_made_stops_it_and_takes_the_new_request(
         assert not speaker.sounds
         assert [e["op"] for e in audit.events if e["event"] == "tool_stopped"] == ["sing"]
         requests = [e["text"] for e in audit.events if e["event"] == "request"]
-        assert requests == ["sing me something", "never mind"]  # spoken over, then heard
+        assert requests == ["sing me something"]  # spoken over: the words steer it
+        assert [e["text"] for e in audit.events if e["event"] == "steered"] == ["never mind"]
     finally:
         _kill(pid_file)
 
@@ -4681,17 +4714,15 @@ def test_the_working_line_is_not_said_once_the_owner_spoke_over_the_thinking() -
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         calls.append(1)
-        if len(calls) > 1:
-            return "Done."
-        until(hooks.cancelled)()  # the wake word came while it thought
+        until(hooks.steering)()  # the owner spoke over it while it thought
         threading.Event().wait(0.6)  # the line would be due now
-        return ""
+        return "Done." if hooks.steer() else ""
 
     agent = Agent(reply)
     mic = Mic(*REQUEST, until(agent.called.is_set), WAKE, *REQUEST[1:])
     _run(_loop(agent, mic, speaker, cfg=patient))
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert speaker.said == ["Done."]
 
 

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from jarvis.agent import Steer
     from jarvis.voicelibrary import Recording
     from jarvis.wakeclips import WakeEnd
 
@@ -49,6 +50,18 @@ class AudioSample:
         """Return the reading (True, False or None: not known), waiting for it if it runs."""
         self._thread.join(AUDIO_SAMPLE_WAIT_S)
         return None if self._thread.is_alive() else self._value
+
+
+@dataclass(frozen=True, slots=True)
+class Steering:
+    """Words said over the request in flight, waiting for its agent to take them (`Hooks.steer`).
+
+    `fallback` answers them as a request of their own when the request ended before it took
+    them: the microphone's as a request said over Jarvis, PC audio's queued like any it heard.
+    """
+
+    steer: Steer
+    fallback: Callable[[], None]
 
 
 class _PcAudio(Protocol):

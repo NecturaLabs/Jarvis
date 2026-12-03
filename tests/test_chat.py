@@ -30,7 +30,7 @@ from waiting import wait_until
 from jarvis import modes
 from jarvis.acpstore import FORGOTTEN
 from jarvis.activity import Shown
-from jarvis.agent import ContextUse, Hooks, Progress
+from jarvis.agent import ContextUse, Hooks, Progress, Steer
 from jarvis.announce import Announcement
 from jarvis.askowner import Choice, Question, Questions, result_text
 from jarvis.chat import app as chat_app
@@ -529,12 +529,12 @@ def _requests(app: ChatApp) -> list[Request]:
 
 def test_words_typed_while_working_stay_grey_until_the_request_takes_them() -> None:
     release, taken = threading.Event(), threading.Event()
-    seen: list[list[str]] = []
+    seen: list[list[str | Steer]] = []
 
     def answer(_text: str, hooks: Hooks) -> str:
         assert hooks.steer is not None
         release.wait(5)
-        seen.append(hooks.steer())
+        seen.append(list(hooks.steer()))
         taken.set()
         return ""
 
@@ -983,7 +983,7 @@ def test_a_request_that_ends_without_words_says_so() -> None:
 
 
 def test_words_typed_while_a_request_works_steer_it() -> None:
-    steered: list[str] = []
+    steered: list[str | Steer] = []
 
     def answer(text: str, hooks: Hooks) -> str:
         if text == "pause":
@@ -1034,12 +1034,12 @@ def test_words_the_request_ended_before_taking_run_next() -> None:
 
 def test_with_queue_set_words_typed_while_working_run_as_the_next_request() -> None:
     release = threading.Event()
-    steered: list[list[str]] = []
+    steered: list[list[str | Steer]] = []
 
     def answer(text: str, hooks: Hooks) -> str:
         if text == "pause":
             release.wait(5)
-            steered.append(hooks.steer())
+            steered.append(list(hooks.steer()))
         return "Done."
 
     session = FakeSession(answer)

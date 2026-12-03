@@ -564,6 +564,7 @@ class VoiceRequest(VoiceAcknowledge):
         `unchecked_audio` that it was made over other audio with no echo check
         (`Hooks.unchecked_audio`). `taken` says a line once the work is under way (`_say_taken`).
         `session` is told the transcript session the request is kept in (`Hooks.session`).
+        Words said over it while it runs steer it (`VoiceSteer`), until its reply has played.
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -601,6 +602,7 @@ class VoiceRequest(VoiceAcknowledge):
             self._work_event(entry)
 
         self._arm_failed(origin, scheduled=scheduled)
+        self._open_steering(origin, (bool(beside is not None and beside.overlap), unchecked_audio))
         self._watch_work()
         working = self._working_timer(
             origin, scheduled=scheduled, taken=self._say_taken if taken else None
@@ -630,6 +632,9 @@ class VoiceRequest(VoiceAcknowledge):
                     pc_echo="" if beside is None else beside.echo,
                     unchecked_audio=unchecked_audio,
                     session=session,
+                    steer=self._take_steers,
+                    steering=self._steering,
+                    until_heard=self._until_heard,
                 ),
                 origin,
                 steered_by=steered_by,
@@ -650,6 +655,7 @@ class VoiceRequest(VoiceAcknowledge):
                 done.set()
                 ladder.join()
             self._work_wake_at = 0.0
+            self._close_steering()  # words said from now are a request of their own
             self._end_speaking()
 
     def _finished(self, outcome: Outcome) -> None:

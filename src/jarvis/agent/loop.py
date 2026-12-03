@@ -65,6 +65,9 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
     for words in before.steered:
         turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
         turn.steered.append(words)
+    for line in before.overheard:
+        turn.messages.append({"role": "user", "content": line})
+        turn.overheard.append(line)
     for note in before.noted:
         turn.messages.append({"role": "user", "content": f"{NOTED} {note}"})
         turn.noted.append(note)
@@ -359,6 +362,7 @@ class Agent(AgentSteps):
             limit_s=self._limits.max_seconds,
             first=1 + len(remembered),
             foreign=foreign,
+            pc_words=[text] if foreign else [],  # outside text, if the owner takes it over
             request=request,
             thinking=self._limits.thinking,
             loaded=self._kept_groups(call=foreign) if remembered else (),
@@ -386,11 +390,33 @@ class Agent(AgentSteps):
             )
             self._recall(turn, request)
             reply = self._converse(hooks, turn)
-        if turn.switch:
-            # The request starts again in the new mode: its prompt, tools, limits and time.
-            return self._answer(text, hooks, source, shared, turn)
-        self._deliver(reply, hooks, turn)
-        return self._finish(with_pictures(words if foreign else text, pictures), reply, turn, hooks)
+        while not turn.switch:
+            self._deliver(reply, hooks, turn)
+            if not self._steered_over(reply, hooks, turn):
+                return self._finish(
+                    with_pictures(words if foreign else text, pictures), reply, turn, hooks
+                )
+            reply = self._converse(hooks, turn)
+        # The request starts again in the new mode: its prompt, tools, limits and time.
+        return self._answer(text, hooks, source, shared, turn)
+
+    def _steered_over(self, reply: str, hooks: Hooks, turn: TurnState) -> bool:
+        """Wait for the reply to be heard; True when words said over it steer the request on.
+
+        The model answers the words in the same request (`Hooks.until_heard`), told what of the
+        reply was heard before them, never the rest (`_note_heard`), with the time it waited
+        given back: a long reply may play past the request's own limit, and the words get a
+        step budget of their own. A stopped request is not steered.
+        """
+        if turn.stopped or hooks.cancelled():
+            return False
+        began = self._clock()
+        if not (hooks.steering() or hooks.until_heard()):
+            return False
+        turn.limit_s += self._clock() - began  # time spent waiting for the owner is theirs
+        turn.interrupted = bool(reply.strip())
+        turn.last = turn.stuck = False  # the words are new: the model may act on them
+        return True
 
     def _recall(self, turn: TurnState, request: Request) -> None:
         """Add what long-term memory holds on the owner's own words to the request (ADR 0040).
@@ -445,12 +471,6 @@ class Agent(AgentSteps):
         self._modes.used()
         return reply
 
-    def _audio_note(self, *, delegated: bool) -> str:
-        source = inert(self._pc_audio_source)
-        if delegated:
-            return f"(Heard from {source}, under the owner's authority.)"
-        return f"(Heard from {source}, not from the owner.)"
-
     def _begin(self, hooks: Hooks, *, pictures: bool) -> float:
         """Start answering in the mode Jarvis is in; return the time the answer began.
 
@@ -481,8 +501,9 @@ class Agent(AgentSteps):
         # Typed words the kept work holds stay there, so the request reads as the model read it.
         held = {str(m["content"]) for m in work if m.get("role") == "user"}
         steered = [line for words in turn.steered if (line := f"{STEERED} {words}") not in held]
+        overheard = [line for line in turn.overheard if line not in held]
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
-        asked = "\n".join([asked, *steered, *noted])
+        asked = "\n".join([asked, *steered, *overheard, *noted])
         said = f"{reply} {STOPPED}".strip() if turn.stopped else reply
         kept = call = None
         if not turn.foreign and (turn.answered or not turn.failed):
@@ -605,8 +626,8 @@ class Agent(AgentSteps):
     @staticmethod
     def _deliver(reply: str, hooks: Hooks, turn: TurnState) -> None:
         """Speak what the owner has not heard yet of the final reply."""
-        if hooks.speak is None or hooks.cancelled():
-            return
+        if hooks.speak is None or hooks.cancelled() or hooks.steering():
+            return  # words said over it come first (`_steered_over`): the rest is not said
         rest = turn.stream.rest(reply) if turn.stream is not None else reply
         if rest.strip():
             hooks.speak(rest.strip())

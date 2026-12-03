@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -182,3 +182,57 @@ that fails on a concurrent read cover a wake that cancels the work, a wake alone
 it, and the hand-back (`tests/test_voice.py`, `CheckingMic`). The owner's 2026-12-01 decision stands: a
 wake word heard while Jarvis works holds the work to listen; a request ends it and is answered, and a wake
 word with nothing after it within `RESUME_AFTER_S` lets the work go on.
+
+## Amendment (2026-12-03): words said over Jarvis steer the request
+
+The owner asked that a wake word heard while Jarvis works or speaks pause the reply, and that what
+is said after it steer the request in flight rather than replace it: the model changes the rest of
+the reply if it needs to, and acts on the words. Both the owner and PC audio can steer, but PC audio
+only a request PC audio began, never one of the owner's; the owner always comes first.
+
+Decided, all in code:
+
+- **Pause.** As before, the wake word (or, with `audio.barge_in_mode = "speech"`, speech over the
+  reply) holds the speech and the work while what follows is heard (`_hold_for_request`, at most
+  `RESUME_AFTER_S` of silence first). The agent waits at its next step (`_cancelled_once_heard`).
+  Nothing heard lets the reply go on from the sentence it cut.
+- **Steer, not replace.** The words are made out on the watcher's thread while the work still waits,
+  and handed to the request in flight (`VoiceSteer`, `Hooks.steer` with a `Steer` that carries whose
+  words they are). The speech not heard yet is dropped; nothing more of the old answer is said while
+  the words wait (`_silent`), and a song being made stops. The agent stops the answer it is writing
+  (`Hooks.steering`), runs no call that has not started, and takes the words at its next step, after
+  Jarvis's note of what was heard of the answer before them (`Steer.heard`). What was not heard is
+  never shown to the model as said. The model then decides: carry on, change the rest, call more
+  tools, or stop. Words said while the reply plays, after it was written, continue the same request
+  (`Hooks.until_heard`): the agent waits for its reply to be heard before it keeps the turn, gives the
+  request back the time it waited and a step budget for the words. A call already running finishes
+  and its result is kept. One request, one `request` audit event, the words audited as `steered` with
+  their origin.
+- **Authority.** The owner's words steer any request. Over a request PC audio began they make it the
+  owner's from then on (`Request.take_over`, audited `taken_over`; decided for the owner on
+  2026-12-03): it acts with the owner's authority, and everything PC audio said in it (its first
+  words and its steers) stays outside text with its origin, so ADR 0042's refusals apply as for any
+  owner's request that read outside text: an action whose target came only from PC audio's words, or
+  an effect only they asked for, is refused. The owner's words keep their own `pc_overlap` and
+  `unchecked_audio` marks there. Words heard in PC audio steer only a request PC audio began and the
+  owner has not taken over, and join as heard text in the same wrapper as its first words; over the
+  owner's request they never steer it: the speech goes on, and `steer_refused` is audited. The agent refuses them too, whatever the voice
+  sends. Words are PC audio's when PC audio held the same wake word or the speakers played them (the
+  echo check), as for any microphone request. PC audio's own watcher holds and steers a reply to PC
+  audio only from named apps (`audio.pc_audio_apps`); a wake word in PC audio never holds the owner's
+  reply.
+- **Marks.** The owner's words that come with a mark their request lacks (PC audio just played,
+  `pc_overlap`; other audio no check could hear, `unchecked_audio`, #86 and #114) are not a steer:
+  they end the request and are answered as a request of their own, so the refusals the mark brings
+  hold. The same happens to words the request ended before taking. They are made out once.
+
+Considered: keeping the old replacement (the work was thrown away and the owner had to repeat the
+request); steering only at the next model call (the answer being spoken went on over the owner's
+words); passing the unheard rest of the answer to the model (it would treat words nobody heard as
+said); keeping a request PC audio began as PC audio's after the owner spoke over it (their own words
+did not act, against the rule that they always do); tracing each call to the words it came from (ADR
+0042's outside-text checks already refuse what only PC audio's words asked for).
+
+Consequences: the agent keeps a voice turn, and condenses the conversation, only once its reply has
+been heard, so a summary no longer overlaps the reply's playing; words said in the last moment of a
+reply are answered on their own. The rest of this record still holds.
