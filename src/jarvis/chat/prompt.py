@@ -56,6 +56,7 @@ class ChatPrompt(ChatRequests):
             menu.display = shown
             self._tick()
         self.call_after_refresh(self._follow_down)  # the transcript gave the menu its rows
+        self.call_after_refresh(self._draw_menu_more)  # its rows are known once it is laid out
 
     def _menu_choice(self) -> str | None:
         menu = self.query_one("#menu", OptionList)

@@ -232,6 +232,7 @@ class ChatRequests(ChatAsking):
         )
         reply = ""
         rate: float | None = None
+        failed = False
         try:
             if session is not None:
                 reply = session.handle(
@@ -246,13 +247,17 @@ class ChatRequests(ChatAsking):
                 )
                 rate = session.last_rate()
         except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
+            failed = True
             self._from_worker(self._note, f"Something went wrong: {type(exc).__name__}", "error")
         finally:
             self._ran(work, changed=True)
             seconds = self._clock() - work.started
             stopped = work.stop.is_set() and not self._closing
             self._from_worker(
-                partial(self._settle, stopped=stopped, rate=rate), work, full_text(reply), seconds
+                partial(self._settle, stopped=stopped, failed=failed, rate=rate),
+                work,
+                full_text(reply),
+                seconds,
             )
             self._finish(work)
 
@@ -289,8 +294,15 @@ class ChatRequests(ChatAsking):
         for draft in self.query(".reply.draft"):
             draft.remove()
 
-    async def _settle(
-        self, work: Work, reply: str, seconds: float, *, stopped: bool, rate: float | None = None
+    async def _settle(  # ruff: ignore[too-many-arguments] - the request and how it ended
+        self,
+        work: Work,
+        reply: str,
+        seconds: float,
+        *,
+        stopped: bool,
+        failed: bool = False,
+        rate: float | None = None,
     ) -> None:
         # The draft is gone before the whole reply is mounted, so the two never show together.
         work.draft = ""
@@ -305,7 +317,7 @@ class ChatRequests(ChatAsking):
             self._exchanges.append(("jarvis", reply))
         elif stopped:
             self._note("Stopped.")
-        else:
+        elif not failed:  # a failure already said what became of it
             self._note(NO_REPLY)  # a request never ends with nothing on the screen
         self._archive_now()
         self._draw_toolbar()

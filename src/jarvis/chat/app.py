@@ -124,7 +124,7 @@ class ChatApp(ChatSlash):
         height: auto; margin: 1 1 0 1; padding: 0 1;
         border: round ansi_yellow; border-title-color: ansi_yellow;
     }
-    #todos { height: auto; margin: 1 1 0 1; padding: 0 1; }
+    #todos { height: auto; margin: 1 1 0 1; padding: 0; }
     #settings {
         height: 1fr; border: round ansi_bright_black; border-title-color: ansi_default;
         border-title-style: bold;
@@ -165,6 +165,7 @@ class ChatApp(ChatSlash):
         text-wrap: nowrap; text-overflow: ellipsis;
     }
     #menu:focus { border: none; }
+    #menu-more { height: 1; margin: 0 3; color: ansi_bright_black; }
     OptionList > .option-list--option-highlighted,
     OptionList:focus > .option-list--option-highlighted {
         background: ansi_default; color: ansi_default; text-style: none;
@@ -210,6 +211,7 @@ class ChatApp(ChatSlash):
                 id="input",
             )
         yield PointerList(id="menu")  # the commands, under the input while one is typed
+        yield Static("", id="menu-more", markup=False)  # how many commands are out of sight
         yield Static("", id="pictures", markup=False)
         # Under the input, as Claude Code's status rows: the PC's load and the context, then
         # the model and its effort (and the project, in coding mode) with Jarvis's state.
@@ -227,6 +229,7 @@ class ChatApp(ChatSlash):
             "#ask",
             "#settings",
             "#menu",
+            "#menu-more",
             "#pictures",
         ):
             self.query_one(widget).display = False
@@ -247,6 +250,7 @@ class ChatApp(ChatSlash):
         transcript = self.query_one("#transcript", VerticalScroll)
         transcript.mount(Static(self._welcome(), id="welcome"))
         self.watch(transcript, "scroll_y", self._scrolled, init=False)
+        self.watch(self.query_one("#menu"), "scroll_y", self._draw_menu_more, init=False)
         self._show_remembered()
         self._input().focus()
         self.set_interval(self._poll_s, self._poll)

@@ -14,11 +14,14 @@ from typing import TYPE_CHECKING, override
 import pytest
 from PIL import Image
 from rich.console import Console
+from rich.segment import Segment
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 from test_chat_project import GH_HANGS, checkout, gone
 from test_pictures import claimed_png
 from textual import events
+from textual.color import Color as TextualColor
 from textual.containers import VerticalScroll
 from textual.widgets import Input, Markdown, OptionList, Static
 from waiting import wait_until
@@ -5401,5 +5404,164 @@ def test_without_a_way_to_hand_a_song_over_the_chat_has_no_sound_to_play_one_on(
         await _type(pilot, "sing")
         await _until(pilot, lambda: _has(app, "Done."))
         assert plays == [None]  # the agent then tells the model nothing can be played
+
+    _run(test, app)
+
+
+# How the window reads (the design audit of 2026-12-03)
+
+
+def test_no_color_leaves_the_words_in_the_terminals_own_colour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NO_COLOR once drew every word in black on black: Textual chose its filter too early."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    app = _app(session=FakeSession())
+    segments = [Segment("words", Style(color="bright_black")), Segment("more", Style(bold=True))]
+    for line_filter in app.get_line_filters():
+        segments = line_filter.apply(segments, TextualColor(0, 0, 0))
+    for segment in segments:
+        assert segment.style is not None
+        assert segment.style.color is None or segment.style.color.is_default
+        assert segment.style.bgcolor is None or segment.style.bgcolor.is_default
+    assert segments[1].style is not None
+    assert segments[1].style.bold  # what is not a colour stays
+
+
+def test_a_steps_result_stays_hidden_with_its_step_when_only_replies_show() -> None:
+    app = _app(
+        FakeTail(_read_calls("https://example.org/a")), settings=ChatConfig(verbosity="steps")
+    )
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: any("Read 9 words" in row for row in _rows(app)))
+        await pilot.press("ctrl+o", "ctrl+o")  # steps, everything, replies
+        await _until(pilot, lambda: not app.screen.has_class("-steps", "-everything"))
+        await pilot.pause(0.05)
+        assert _rows(app) == []
+
+    _run(test, app)
+
+
+def test_a_failed_call_turns_its_steps_dot_red_and_says_why_under_its_elbow() -> None:
+    own: dict[str, object] = {"session": SESSION, "via": "chat"}
+    failed = {"event": "tool_result", "op": "write_file", "ok": False, "text": "disk full", **own}
+    app = _app(
+        FakeTail([_write_call("create", 10)[0], failed]), settings=ChatConfig(verbosity="steps")
+    )
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: any("not done: disk full" in row for row in _rows(app)))
+        assert app.query_one(Chain).dot_style == "red"
+        row = next(row for row in _rows(app) if "not done: disk full" in row)
+        assert row.lstrip().startswith(ELBOW)  # under its step, as a result is
+
+    _run(test, app)
+
+
+LONG_RESULT = " ".join(f"word{n}" for n in range(55))  # 4 rows at 120 columns, under the cap
+
+
+def test_a_long_result_shows_its_start_and_how_much_more_until_everything_shows() -> None:
+    own: dict[str, object] = {"session": SESSION, "via": "chat"}
+    entries = [
+        {"event": "tool_call", "op": "web_read", "args": {"url": "https://a.example"}, **own},
+        {"event": "tool_result", "op": "web_read", "ok": True, "text": LONG_RESULT, **own},
+    ]
+    app = _app(FakeTail(entries), settings=ChatConfig(verbosity="steps"))
+
+    def result() -> Widget:
+        return next(w for w in app.query(".entry") if w.display and "word0" in _words(w))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: any("word0" in row for row in _rows(app)))
+        await pilot.pause(0.05)
+        drawn = _drawn(result())
+        assert "word0" in drawn
+        assert "word54" not in drawn
+        assert re.search(r"\+\d+ lines \(ctrl\+o to expand\)", drawn)
+        assert result().size.height == 3  # two rows of it and the line that says how much more
+        await pilot.press("ctrl+o")  # everything
+        await _until(pilot, lambda: "word54" in _drawn(result()))
+        assert "ctrl+o to expand" not in _drawn(result())
+
+    _run(test, app)
+
+
+def test_the_command_menu_says_how_many_commands_are_out_of_sight() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        _input(app).set_text("/")
+        await _until(pilot, lambda: app.query_one("#menu").display)
+        hidden = len(commands.suggest("/")) - 8
+        more = app.query_one("#menu-more", Static)
+        await _until(
+            pilot, lambda: _plain(more.content).strip() == f"\N{DOWNWARDS ARROW} {hidden} more"
+        )
+        for _ in range(9):
+            await pilot.press("down")
+        await _until(pilot, lambda: "\N{UPWARDS ARROW} 2 more" in _plain(more.content))
+        assert f"\N{DOWNWARDS ARROW} {hidden - 2} more" in _plain(more.content)
+        _input(app).set_text("/cl")
+        await _until(pilot, lambda: not more.display)  # every match in sight
+        await pilot.press("escape")
+        await _until(pilot, lambda: not app.query_one("#menu").display)
+        assert not more.display
+
+    _run(test, app)
+
+
+def test_a_passing_notice_shows_in_the_footer_not_over_the_input() -> None:
+    app = _app(session=FakeSession())
+
+    async def test(pilot: Pilot[None]) -> None:
+        await pilot.press("ctrl+c")  # nothing typed: a second press would leave
+        await _until(
+            pilot, lambda: "again to leave" in _plain(app.query_one("#hints", Static).content)
+        )
+        assert not app.query("Toast")
+
+    _run(test, app)
+
+
+def test_the_todo_list_lines_up_with_the_transcripts_marks_and_words() -> None:
+    todos = TodoList()
+    app = _app(session=FakeSession(), services=Services(todos=todos))
+
+    async def test(pilot: Pilot[None]) -> None:
+        todos.replace(THREE)
+        await _until(pilot, lambda: app.query_one("#todos").display)
+        await pilot.pause(0.05)
+        caret = app.query_one("#caret").region.x
+        assert app.query_one("#todos").content_region.x == caret  # its marks on the first column
+
+    _run_at(test, app, (120, 40))
+
+
+def test_with_typed_requests_off_the_welcome_does_not_invite_typing() -> None:
+    app = _app(unavailable="the model server is not running")
+
+    async def test(pilot: Pilot[None]) -> None:
+        await pilot.pause(0.05)
+        welcome = _plain(app.query_one("#welcome", Static).content)
+        assert "Typed requests are off: the model server is not running" in welcome
+        assert "Ask anything" not in welcome
+
+    _run(test, app)
+
+
+def test_a_request_that_failed_says_so_once() -> None:
+    def answer(_text: str, _hooks: Hooks) -> str:
+        raise RuntimeError
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "hello")
+        await _until(pilot, lambda: _has(app, "Something went wrong"))
+        await _until(pilot, lambda: not app.query_one("#working").display)  # it has ended
+        await pilot.pause(0.05)
+        assert not _has(app, NO_REPLY)
 
     _run(test, app)

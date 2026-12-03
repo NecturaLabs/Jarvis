@@ -955,6 +955,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The chat window reads more like Claude Code's: a long tool result shows its first two rows and "… +N lines
+  (ctrl+o to expand)" until every detail is shown; a failed call's result sits under its step's elbow, in yellow,
+  and the step's dot turns red; passing notices (Ctrl+O's new verbosity, "Press ctrl+c again to leave", a setting
+  that could not be saved) show in the footer's place for a few seconds instead of a box over the input; the
+  command menu says how many commands are out of sight ("↓ 9 more"); the todo list lines up with the
+  transcript's marks and words; with typed requests off, the welcome card says so instead of "Ask anything"; and a
+  request that failed says so once, without "The request ended without a reply." after it.
 - Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
   [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh
   --ungated` and `tools/wake_ungated.py` are removed; a `WORK` an old `--ungated` run marked is still refused.
@@ -1581,6 +1588,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The chat window drew its words black on black with `NO_COLOR` set: Textual chose its no-colour filter before
+  the window took the terminal's colours. Every word now keeps the terminal's own colour, and bold, reverse and
+  strike-through still mark what they marked.
+- At the `replies` verbosity, the chat showed the result of a step whose own line was hidden, under the request
+  with nothing above it; it now shows with its step, at `steps` and `everything`.
 - Pause and resume clicks in the Omarchy bar have no effect when Jarvis is stopped or unavailable, or when
   the status check fails (#14). The tooltip marks both actions as disabled. For an existing setup, replace both
   click commands using the [Omarchy bar configuration](docs/configuration.md#the-omarchy-bar-module-14).

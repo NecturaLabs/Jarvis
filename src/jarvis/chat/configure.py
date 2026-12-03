@@ -20,6 +20,7 @@ from jarvis.chat.settings import (
     tool_rows,
 )
 from jarvis.chat.status import ChatStatus
+from jarvis.chat.widgets import Chain, Entry
 from jarvis.config import ChatConfig
 
 if TYPE_CHECKING:
@@ -49,6 +50,10 @@ class ChatConfigure(ChatStatus):
         level = self._settings.verbosity
         self.screen.set_class(level == "steps", "-steps")
         self.screen.set_class(level == "everything", "-everything")
+        for row in self.query(".entry").results(Entry):
+            row.fit()
+        for chain in self.query(Chain):
+            chain.fit()
         self._tick()
 
     def _set_format(self, chosen: str) -> None:
