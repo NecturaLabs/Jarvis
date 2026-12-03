@@ -28,17 +28,18 @@ STYLE_WIDTH = 4
 class _Session:
     """What `ort.InferenceSession` gives Kokoro: input names, the vocabulary and `run`."""
 
-    def __init__(self, inputs: dict[str, str]) -> None:
+    def __init__(self, inputs: dict[str, str], vocab: dict[str, int] | None = None) -> None:
         super().__init__()
         self._inputs = inputs
+        self.vocab = VOCAB if vocab is None else vocab
         self.feeds: list[dict[str, Any]] = []
 
     def get_inputs(self) -> list[SimpleNamespace]:
         return [SimpleNamespace(name=name, type=kind) for name, kind in self._inputs.items()]
 
-    @staticmethod
-    def get_modelmeta() -> SimpleNamespace:
-        return SimpleNamespace(custom_metadata_map={"kokoro_config": json.dumps({"vocab": VOCAB})})
+    def get_modelmeta(self) -> SimpleNamespace:
+        meta = {"kokoro_config": json.dumps({"vocab": self.vocab})}
+        return SimpleNamespace(custom_metadata_map=meta)
 
     def run(self, _outputs: None, feed: dict[str, Any]) -> list[Any]:
         self.feeds.append(feed)
@@ -62,9 +63,12 @@ def _kokoro(
     voice: str = "bm_george",
     phoneme_map: bool = False,
     language: str = "",
+    vocab: dict[str, int] | None = None,
 ) -> tuple[Kokoro, _Session]:
     session = _Session(
-        inputs or {"input_ids": "tensor(int64)", "style": "tensor(float)", "speed": "tensor(float)"}
+        inputs
+        or {"input_ids": "tensor(int64)", "style": "tensor(float)", "speed": "tensor(float)"},
+        vocab,
     )
 
     def load(*_args: object, **_kwargs: object) -> _Session:
@@ -194,6 +198,25 @@ V1_VOCAB = frozenset(
     ' !"(),.:;?AIOQSTWYabcdefhijklmnopqrstuvwxyzæçðøŋœɐɑɒɔɕɖəɚɛɜɟɡɣɤɥɨɪɯɰɲɳɴɸɹɻɽɾ'
     "ʁʂʃʈʊʋʌʎʒʔʝʣʤʥʦʧʨʰʲˈˌː̃βθχᵊᵝᵻ—“”…→↓↗↘ꭧ"
 )
+
+
+@pytest.mark.parametrize("voice_name", ["af_heart", "bm_george"])
+def test_yeah_ends_on_its_vowel_not_on_a_breath(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, voice_name: str
+) -> None:
+    """espeak says "yeah" as jɛh; English ends no word on h, and the model, trained on jɛə, stops
+    the vowel short on it, so "Yeah?" sounded cut off (the owner, 2026-12-03)."""
+    vocab = {char: number for number, char in enumerate(sorted(V1_VOCAB))}
+    voice, _session = _kokoro(tmp_path, monkeypatch, voice=voice_name, vocab=vocab)
+
+    yeah = "".join(voice.symbols("Yeah?"))
+    yeah_sure = "".join(voice.symbols("Oh yeah, sure."))
+
+    assert yeah.endswith("ɛə?")
+    assert "ɛə," in yeah_sure
+    assert "h" not in yeah
+    assert "".join(voice.symbols("Huh, aha.")).count("h") == 2  # an h that is said stays
+
 
 BRITISH = [
     ("kˈæfeɪ", "kˈæfA"),  # eɪ is A

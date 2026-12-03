@@ -202,7 +202,7 @@ keep_wake_clips = false
 vad_threshold = 0.5
 vad_neg_threshold = 0.0
 no_speech_timeout_s = 4.0
-end_silence_s = 0.7
+end_silence_s = 1.0
 max_utterance_s = 20.0
 barge_in = true
 # "wake" or "speech": speech also holds Jarvis while it speaks, wake word or not (for headphones).

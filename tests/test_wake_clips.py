@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from jarvis.audio import AzureWake
     from jarvis.config import AudioConfig
 
-# A request that ends on 0.7 s of silence, the default, so a second of microphone follows the wake.
+# A request that ends on 0.7 s of silence, so a second of microphone follows the wake.
 END = CFG.model_copy(update={"end_silence_s": 0.7})
 ASKED = [WAKE, *[SPEECH] * 4, *[SILENCE] * 9]
 ALONE = [WAKE, *[SILENCE] * 20]

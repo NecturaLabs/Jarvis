@@ -554,7 +554,7 @@ class AudioConfig(_Section):
     # `vad_threshold` less VAD_EXIT_MARGIN (Silero's own rule), never below VAD_EXIT_FLOOR.
     vad_neg_threshold: float = Field(default=0.0, ge=0, lt=1)
     no_speech_timeout_s: float = Field(default=4.0, gt=0, le=30)
-    end_silence_s: float = Field(default=0.7, gt=0, le=5)
+    end_silence_s: float = Field(default=1.0, gt=0, le=5)
     max_utterance_s: float = Field(default=20.0, gt=1, le=120)
     barge_in: bool = True  # the wake word stops Jarvis mid-sentence and starts a new request
     # "speech": half a second of speech in the microphone while Jarvis speaks holds it too, wake

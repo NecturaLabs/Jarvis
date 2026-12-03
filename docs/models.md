@@ -837,7 +837,7 @@ pin. Run it again to continue an interrupted download, or check the installed fi
   above it once started; default `vad_threshold` less 0.15, as Silero's own segmenter does),
   `no_speech_timeout_s`, `end_silence_s`, `max_utterance_s`. The defaults for the margin and for the 0.15 s of
   speech a request after the wake word needs were reasoned from the code, not tuned on a voice (2026-11-22):
-  the margin is Silero's own (`threshold - 0.15`), and with 0.7 s of silence needed to end a request it only
+  the margin is Silero's own (`threshold - 0.15`), and with 1.0 s of silence needed to end a request it only
   keeps a breath or a soft syllable from counting as silence; 0.15 s is two 80 ms frames (a click is one frame), and less than the 0.3 s asked of a follow-up because
   saying the wake word already shows intent, so a short command such as "stop" still gets through. Silero's own
   250 ms minimum is for cutting speech out of noise with no wake word. Tuning them on your voice is still to do;
