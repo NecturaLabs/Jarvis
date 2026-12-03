@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.calls import AgentCalls
@@ -23,6 +24,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
 from jarvis.agent.endings import missed_actions, out_of_time, stopped_words, too_many_steps
+from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
 from jarvis.jsonutil import obj, objs
@@ -36,6 +38,8 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
     from jarvis.model import Delta
+
+log = logging.getLogger(__name__)
 
 
 class AgentSteps(AgentCalls):
@@ -74,17 +78,24 @@ class AgentSteps(AgentCalls):
         meter = Meter(hooks.progress, self._clock, step + 1, last).feed
         return meter if shown is None else both_listeners(shown, meter)
 
+    def _step_cap(self, turn: TurnState) -> int:
+        """Return how many model calls the request may make (`Limits.deeper` when thorough)."""
+        deeper = self._limits.deeper if turn.thorough else 0
+        return self._limits.max_steps + turn.earned + deeper
+
     def _last_step(self, turn: TurnState, step: int) -> bool:
         """Whether `step` is the request's last and something was done or refused before it."""
-        return (
-            step == self._limits.max_steps + turn.earned - 1
-            and step > 0
-            and bool(turn.actions or turn.refused)
-        )
+        return step == self._step_cap(turn) - 1 and step > 0 and bool(turn.actions or turn.refused)
 
     def _looked_enough(self, turn: TurnState) -> bool:
-        """Whether the request looked up as much as one may (`agent.max_lookups`)."""
+        """Whether the request looked up as much as one may (`agent.max_lookups`).
+
+        A thorough request may look up `thorough_lookups` (0: no cap), never fewer.
+        """
         cap = self._limits.max_lookups
+        if cap and turn.thorough:
+            deep = self._limits.thorough_lookups
+            cap = max(cap, deep) if deep else 0
         return bool(cap) and turn.lookups >= cap
 
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
@@ -95,7 +106,7 @@ class AgentSteps(AgentCalls):
             turn.cues.start()
         try:
             for step in itertools.count():
-                if step >= self._limits.max_steps + turn.earned:
+                if step >= self._step_cap(turn):
                     break
                 if hooks.cancelled():
                     turn.stopped = True
@@ -174,6 +185,7 @@ class AgentSteps(AgentCalls):
         only_answer = turn.stuck or turn.last
         forced = only_answer and self._reply_allowed()
         turn.offered = turn.loaded
+        turn.told = False  # no line said about this step's work yet
         tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
@@ -275,6 +287,7 @@ class AgentSteps(AgentCalls):
         turn.messages.append(
             {"role": "assistant", "content": message_text(message), "tool_calls": calls}
         )
+        turn.told = self._narrate(turn, hooks, calls)
         results = self._run_calls(calls, hooks, turn, cut=cut)
         if turn.switch:
             self._cut(stream)  # the request is answered again in the other mode
@@ -297,6 +310,32 @@ class AgentSteps(AgentCalls):
                 return self._unworded(turn, WORDS_REMINDER)
             return None
         return self._replied(turn, answer, calls, lone=lone_reply)
+
+    def _narrate(self, turn: TurnState, hooks: Hooks, calls: list[dict[str, Any]]) -> bool:
+        """Hand the front end the line the model wrote beside these calls; whether it was said.
+
+        Only for the owner's own request, not a scheduled one: the line goes before the calls
+        run, so it is heard while they do (#120). The line is the model's words, written after
+        whatever outside text the request read: the audit marks it with that origin, and it is
+        only ever spoken (`narration_of`).
+        """
+        request = turn.request
+        if turn.foreign or request is None or request.scheduled or not request.owner_asked:
+            return False
+        found = narration_of(calls, self._registry, deeds=turn.wins)
+        if found is None:
+            return False
+        if not found.line:
+            self._audit.record("narration_dropped", op=found.op, reason=found.dropped)
+            return False
+        try:
+            said = hooks.narrate(found.line)
+        except Exception:
+            log.exception("the model's line about its work could not be said")
+            said = False
+        outside = {"outside": turn.outside} if turn.outside else {}
+        self._audit.record("narrated", op=found.op, text=found.line, said=said, **outside)
+        return said
 
     def _replied(
         self, turn: TurnState, answer: str, calls: list[dict[str, Any]], *, lone: bool

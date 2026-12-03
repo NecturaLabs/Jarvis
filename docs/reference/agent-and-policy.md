@@ -24,7 +24,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/hooks.py`
 
-**Owns.** `Hooks`: everything a front end gives one request (speech, progress, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
+**Owns.** `Hooks`: everything a front end gives one request (speech, progress, the model's own lines about its work through `narrate`, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
 
 **Must not.** Hold state between requests.
 
@@ -36,7 +36,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/limits.py`
 
-**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helpers that tell the owner a line or name a call.
+**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helpers that tell the owner a line or name a call. A request the model made thorough (`depth`, [ADR 0044](../adr/0044-model-narrates-its-research.md)) may look up `thorough_lookups` in `thorough_seconds`, never fewer than a quick one, with as many more steps and tool calls as it gets look-ups (`Limits.deeper`).
 
 **Must not.** Raise a limit on its own.
 
@@ -84,21 +84,27 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/gate.py`
 
-**Owns.** `AgentGate`: the checks a call passes before it runs: parsing and validation, the tools offered, policy, the serious refusals, the cap on actions in a window, and the audit of each.
+**Owns.** `AgentGate`: the checks a call passes before it runs: parsing and validation, the tools offered, policy, the serious refusals, the cap on actions in a window, and the audit of each. Copies of a call in one message that differ only in the agent's own arguments (`progress`, `depth`) are dropped as copies. A slow call is told to the front end once a step (`started_slow`), and not at all in a step whose line the model's own told.
 
 **Must not.** Run an operation that policy refused, or one that was not offered.
 
 ### `agent/calls.py`
 
-**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, loading tool groups, thinking harder, and switching model.
+**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, loading tool groups, thinking harder, making a request thorough when a search that ran asked for it (`depth`; never one heard in PC audio, audited `research_deepened`), and switching model.
 
 **Must not.** Run a call without passing it through the gate.
 
 ### `agent/steps.py`
 
-**Owns.** `AgentSteps`: one model call after another: streaming an answer, taking the owner's steering, the last step, replying in words, and carrying on open tasks.
+**Owns.** `AgentSteps`: one model call after another: streaming an answer, taking the owner's steering, the last step, replying in words, carrying on open tasks, and handing the front end the line the model wrote in a look-up's `progress` (`Hooks.narrate`) before the message's calls run, for the owner's own request only (never one heard in PC audio, a scheduled one or one Jarvis began itself), audited `narrated` with the origin of the outside text the request held, or `narration_dropped` with why.
 
 **Must not.** End a request without its reply; talk to the owner except through `Hooks`.
+
+### `agent/narration.py`
+
+**Owns.** `narration_of`: the first line the narrated calls of a model message carry, cut to whole sentences within `MAX_PROGRESS` (120 characters), or why it is not said: an address, a tag, brackets or a call written as text, or a claim of more deeds than the request's actions that succeeded. `asks_thorough`: whether a call asks a deepening search for a thorough look ([ADR 0044](../adr/0044-model-narrates-its-research.md)).
+
+**Must not.** Let the line run a call, join the request as the owner's words, or reach the operation.
 
 ### `policy.py`
 
@@ -146,7 +152,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md`
 
-**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget.
+**Owns.** The shipped system prompt: what Jarvis does and how it acts (`core.md`), then how it replies, spoken (`voice.md`) or written in Markdown within the chat's reply budget (`chat.md`). `app.py` fills in the name, tone, skills and word budget. `voice.md` tells the model to put one short line in a look-up's `progress` during research of several look-ups, in its own words and style, new each time and never a page's words, and to search with `depth` thorough when the owner wants a deep look (#120).
 
 **Must not.** Be the only guard: boundaries are enforced in code, not in this prompt.
 

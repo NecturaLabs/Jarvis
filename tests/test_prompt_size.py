@@ -31,7 +31,11 @@ from jarvis.memory import tokens
 # `docs/models.md`), so a change that pushes past it needs a reason. To raise it on purpose, run
 # `uv run python tools/prompt_size.py --channel voice`, put the new "First call" figure (rounded
 # up) here, and say in the commit why the prompt must grow.
-VOICE_FIRST_CALL_CEILING = 17_550  # 17,531: the rule to say only what was seen (owner, 2026-12-02)
+# Raised to 17,550 for the rule to say only what was seen (owner, 2026-12-02; measured 17,531), and
+# to 17,750 for the model's own lines about its work and research as deep as asked (#120, the
+# owner's ask): `progress` on the four web and Reddit look-ups, `depth` on the two searches and the
+# voice prompt's rule for both, measured 17,731 on 2026-12-03 (17,476 before: 255 more).
+VOICE_FIRST_CALL_CEILING = 17_750
 
 
 @pytest.fixture(scope="module")

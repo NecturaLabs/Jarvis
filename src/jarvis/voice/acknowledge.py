@@ -113,7 +113,11 @@ class VoiceAcknowledge(VoiceSpeech):
             return
         with self._words_lock:
             chiming = self._chiming
-            if not self._still_quiet() or (chiming is not None and chiming.is_alive()):
+            if (
+                self._progress  # a line about the work was said: the request was taken
+                or not self._still_quiet()
+                or (chiming is not None and chiming.is_alive())
+            ):
                 return
             clip = acks.taken_line()
             if clip is None:
@@ -126,26 +130,35 @@ class VoiceAcknowledge(VoiceSpeech):
         playing.join()
 
     def say_progress(self, text: str) -> bool:
-        """Say `text` about the work in hand; whether it was queued.
+        """Say `text`, the model's own line about the work in hand (#120); whether it was queued.
 
         Only while a request that may say working lines runs (`audio.working_line_s`), its
-        answer has not started, the owner did not ask for quiet and it is not hushed. It counts
-        as a working line: the next one waits its gap after it. A seam for the model's own
-        narration of what it does (#120); the working lines stand in until then.
+        answer has not started, the owner did not ask for quiet and it is not hushed. It takes a
+        working line's place: the next fixed one waits the gap after it that follows its own
+        (`_progress_ladder`), and the line for a request taken is not said after it. A cue or
+        line still playing is waited for first, so Jarvis never says two things at once.
         """
         line = speakable(text)
-        with self._words_lock:
-            if (
-                not line
-                or not self._progress_on
-                or self._first_words is not None
-                or self._told
-                or self._silent()
-            ):
-                return False
-            self._progress.append(line)
-            self._progress_at = time.monotonic()
-            self._speaker.queue(line)
-            if self._silent():  # spoken over or hushed while it was being queued
-                self._speaker.hush()
-        return True
+        if not line:
+            return False
+        while True:
+            chiming = self._chiming
+            if chiming is not None and chiming is not threading.current_thread():
+                chiming.join()
+            with self._words_lock:
+                if self._chiming is not None and self._chiming.is_alive():
+                    continue  # another started meanwhile (`_say_taken`): wait for it too
+                if (
+                    not self._progress_on
+                    or self._first_words is not None
+                    or self._told
+                    or self._silent()
+                ):
+                    return False
+                self._progress.append(line)
+                self._narrated += 1
+                self._progress_at = time.monotonic()
+                self._speaker.queue(line)
+                if self._silent():  # spoken over or hushed while it was being queued
+                    self._speaker.hush()
+            return True

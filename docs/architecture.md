@@ -86,7 +86,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py`, `agent/narration.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
@@ -244,7 +244,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of every transition and what triggers it is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK` and `FOLLOW_UP`; the table of its transitions is in [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 

@@ -185,6 +185,8 @@ class TurnState:
     hidden: set[int] = field(default_factory=set[int])  # id() of calls refused as not offered now
     switch: str = ""  # the mode this request was moved to (`switch_model`): it is answered again
     looks: list[Picture] = field(default_factory=list[Picture])  # screenshots to show next
+    thorough: bool = False  # the model asked for a thorough look: the deeper ceilings hold (#120)
+    told: bool = False  # the owner was told what this step does: the model's line or a slow one
 
     def unbind(self, key: str, *, nudge: bool) -> None:
         """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""

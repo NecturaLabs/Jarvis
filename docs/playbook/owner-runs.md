@@ -52,7 +52,11 @@ For comparison, the 2026-12-01 audit found a median of 5.2 s and a 90th percenti
    soon as you stop speaking, the soft falling "heard" cue before any answer.
 3. Ask something slow (a search). Expect one spoken progress line after `audio.working_line_s` (3 s), and none
    once words are on their way.
-4. Say the wake word ten times from your usual seat. Count misses.
+4. Ask for a deep look at something people argue about ("dig into what people say about standing desks"). Expect
+   two or three short lines in Jarvis's own words and your chosen style while it searches and reads (what it is
+   checking, what it is finding), each different, none over the answer, and a longer look than a quick question
+   gets (#120). Then ask a quick question and expect no more than one such line.
+5. Say the wake word ten times from your usual seat. Count misses.
 
 Record what each sound was, the delay of the heard cue, and the misses out of ten.
 

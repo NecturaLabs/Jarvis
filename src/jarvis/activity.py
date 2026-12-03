@@ -373,6 +373,28 @@ def _simple(entry: dict[str, object]) -> _Line | None:
             "",
         ),
         "spoken_before_tool_call": ("detail", "spoke before a tool call", True, ""),
+        "narrated": (
+            "detail",
+            f"said while working: {_plain(entry.get('text', ''))}"
+            if entry.get("said")
+            else "a line about the work was not said",
+            True,
+            "",
+        ),
+        "narration_dropped": (
+            "detail",
+            f"a line about the work was left out: {_plain(entry.get('reason', ''))}",
+            True,
+            "",
+        ),
+        "research_deepened": (
+            "detail",
+            f"a thorough look: up to {entry.get('lookups')} look-ups"
+            if entry.get("lookups")
+            else "a thorough look: look-ups without a cap",
+            True,
+            "",
+        ),
         "control": _control_line(entry),
         "wake_ignored": (
             "note",

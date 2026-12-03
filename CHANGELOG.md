@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis says what it is doing during research in its own words (#120): a web or Reddit look-up may carry one
+  short line the model wrote ("Most people like them, so I'm checking what they say about back pain"), said while
+  it runs, in the style you set. It takes a fixed working line's place and is never said over the answer, and not
+  at all for a scheduled request or one heard in PC audio; a step without one gets the fixed lines as before. A line with
+  an address or markup, or one that claims something was done that was not, is not said, and the audit log marks
+  a line written after a page or thread was read with where that text came from.
+- Research as deep as you ask (#120): when you want a deep look, the model searches with `depth` thorough, and
+  that request may then make `agent.thorough_lookups` look-ups (15) in `agent.thorough_seconds` (300 s), with as
+  many more model calls and tool calls; other requests keep `max_lookups` (5) and `max_seconds`. The voice's
+  first model call grows by about 255 tokens ([ADR 0044](docs/adr/0044-model-narrates-its-research.md)).
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,

@@ -25,6 +25,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES, handed_body, wrapped_data
 from jarvis.agent.endings import tally
 from jarvis.agent.gate import AgentGate
 from jarvis.agent.limits import call_name, tell_owner
+from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent.hooks import Hooks
+    from jarvis.operations import Operation
 
 _UNKNOWN = "unknown operation"
 _NOT_LOOK_UPS = frozenset(
@@ -186,6 +188,7 @@ class AgentCalls(AgentGate):
             result = self._load_groups(turn, result, call) if name == USE_TOOLS else result
         else:
             turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {call_outcome(result)}")
+        self._deepen(turn, op if result.ok else None, call)
         if op is not None and not op.side_effect and result.ok and name not in _NOT_LOOK_UPS:
             asked = asked_args(obj(call.get("function")))
             turn.lookups += result.origin is Origin.WEB  # a search or a page: off the PC
@@ -285,7 +288,7 @@ class AgentCalls(AgentGate):
         if ready:
             slow = next((item.op.name for item in ready.values() if item.op.slow), None)
             if slow is not None:
-                hooks.started_slow(slow)
+                self._tell_slow(hooks, turn, slow)
             workers = min(len(ready), MAX_SIDE_BY_SIDE)
             with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
                 # Each run gets its own copy of the request's context (`current_request`).
@@ -335,6 +338,23 @@ class AgentCalls(AgentGate):
         return Result(
             f"From now on in this request you think at {wanted.effort} effort. Work the request "
             "out again, then call the tools it needs or answer."
+        )
+
+    def _deepen(self, turn: TurnState, op: Operation | None, call: dict[str, Any]) -> None:
+        """Give the rest of the request the thorough ceilings `call` asked `op` for (#120).
+
+        More look-ups, steps, tool calls and time, each still capped by `Limits`, once the call
+        ran (`op` is None for one that did not). Only the owner's own request: one heard in PC
+        audio keeps the quick ceilings.
+        """
+        if op is None or turn.foreign or turn.thorough or not asks_thorough(op, call):
+            return
+        turn.thorough = True
+        turn.limit_s += max(0.0, self._limits.thorough_seconds - self._limits.max_seconds)
+        self._audit.record(
+            "research_deepened",
+            lookups=self._limits.thorough_lookups,
+            seconds=self._limits.thorough_seconds,
         )
 
     def _look_hard(self, turn: TurnState) -> None:

@@ -164,9 +164,11 @@ class AgentConfig(_Section):
     """
 
     max_steps: int = Field(default=8, ge=1, le=100)  # model calls in one request
-    # Look-ups (searches, page reads) in one request before the model must answer from what it
-    # found: a spoken answer that keeps searching keeps the owner waiting. 0: no cap.
+    # Look-ups (searches, page reads) before the model must answer from what it found (0: no cap),
+    # and a request the model made thorough (#120): its look-ups and seconds, at least as many.
     max_lookups: int = Field(default=5, ge=0, le=100)
+    thorough_lookups: int = Field(default=15, ge=0, le=100)
+    thorough_seconds: float = Field(default=300.0, ge=10, le=3600)
     max_tool_calls: int = Field(default=12, ge=1, le=200)
     max_seconds: float = Field(default=90.0, ge=10, le=3600)
     reply_tokens: int = Field(default=1024, ge=64, le=8192)
@@ -229,8 +231,7 @@ class ChatConfig(AgentConfig):
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
 
-# Keys the model's own Strata run config replaced (its model, tokenizer, name, prompt chunk and
-# picture reader).
+# Keys Strata's own run config replaced: its model, tokenizer, name, prompt chunk, picture reader.
 _REPLACED_BY_RUN_CONFIG = frozenset(
     {"model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"}
 )
@@ -1163,8 +1164,7 @@ class CodingShellConfig(_Section):
     memory_max_mib: int = Field(default=4096, ge=256, le=65536)
     cpu_percent: int = Field(default=400, ge=10, le=6400)
     tasks_max: int = Field(default=1024, ge=16, le=8192)
-    # A command kept running in the background (a dev server) runs at most this long, and at most
-    # `max_background` of them at once.
+    # A background command (a dev server) runs at most this long, and `max_background` at once.
     background_max_s: float = Field(default=14400.0, ge=60, le=86400)
     max_background: int = Field(default=3, ge=0, le=10)
     tool_paths: Annotated[
