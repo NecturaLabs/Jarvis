@@ -63,11 +63,10 @@ frames from before it, resets the wake word, and asks the model server for its s
 failed is loaded again (not while paused); an unloaded one stays unloaded, since `jarvis unload` before a
 game or the idle unload put it there. The log says `back from sleep after N s: listening afresh`, then
 `back from sleep: the model is <state>`. A stall check cannot fire during the sleep itself, since it
-times with the monotonic clock. A spoken yes awaited when the PC sleeps counts as a no, audited as
-`confirmation` with `reason` `slept`, so a yes said after waking never answers a question asked before it; the confirm key's wait runs on the boot clock, so a sleep uses it up.
-A sleep also ends the follow-up window and drops a request begun after the wake word: its length is
-counted in audio frames, which stand still while asleep, so what is said after waking is not taken as a
-request without the wake word, and speech kept before the sleep is not answered either.
+times with the monotonic clock. A sleep also ends the follow-up window and drops a request begun after
+the wake word: its length is counted in audio frames, which stand still while asleep, so what is said after
+waking is not taken as a request without the wake word, and speech kept before the sleep is not answered
+either.
 
 - Not seen yet: no kept boot of this PC has suspended (`journalctl -k | grep 'PM: suspend'`).
 - With the owner: suspend, wake, say the wake word; look for the log line and check
@@ -97,7 +96,7 @@ Each command in `jarvis --help` crossed with each transition. A cell says how fa
   before the current handling, so the handling itself is not yet seen.
 - **U**: not tested at all; the lists below say what is missing.
 - **-**: the command does not read or change what the transition changes, so there is nothing to test.
-  `setup`, `spotify-login`, `logs`, `wake`, `consent` and `pc-audio` are `-` in every column: they
+  `setup`, `spotify-login`, `logs`, `wake` and `pc-audio` are `-` in every column: they
   write the config or show a log.
 
 "Strata down" is the model server stopped, crashed or restarting with its model file present.
@@ -111,15 +110,16 @@ Each command in `jarvis --help` crossed with each transition. A cell says how fa
 | `pause` | F | F | - | F | F, L | F |
 | `resume` | F | - | - | F | F, L | F |
 | `hush` | F | - | - | - | F, L | - |
-| `confirm` | F | F | U | - | F | - |
 | `unload` | - | F | - | F | F | F |
 | `start` | - | - | - | F, U | F | - |
 | `stop` | F | - | - | - | F | - |
 | `restart` | - | - | - | F | F | F |
 | `doctor` | F | - | F | F | F | F |
 
-46 of the 78 cells apply. 45 of them have a fake test.
-The one with none is `confirm` across a lock. Every `U` beside an `F` is a part of that cell the fakes do not reach; the lists below name it.
+42 of the 72 cells apply, and each has a fake test. Every `U` beside an `F` is a part of that cell the fakes do not reach; the lists below name it.
+
+`jarvis confirm`, the confirm key and the spoken yes are gone (ADR 0041: nothing asks before an action),
+so there is no `confirm` row and no question to hold across a transition.
 
 Tests are in `tests/test_voice.py` (`voice`), `test_control.py` (`control`), `test_cli.py` (`cli`),
 `test_audio.py` (`audio`), `test_model.py` (`model`), `test_agent.py` (`agent`), `test_services.py`
@@ -148,11 +148,6 @@ all in `test_transitions_local.py`.
   `test_every_command_still_answers_while_the_microphone_is_gone`.
 - `hush`, F: transitions `test_every_command_still_answers_while_the_microphone_is_gone`,
   `test_a_hush_while_the_microphone_is_gone_reaches_the_loop`.
-- `confirm`, F: transitions `test_every_command_still_answers_while_the_microphone_is_gone`; voice
-  `test_a_microphone_lost_while_waiting_for_a_spoken_yes_is_a_no_and_is_reopened`,
-  `test_a_microphone_lost_while_waiting_for_the_confirm_key_is_a_no_and_the_next_wait_works`. A microphone
-  lost while Jarvis waits for a spoken yes or the confirm key counts as a no, the wait is disarmed, and the
-  next question is asked afresh once the microphone is open again.
 - `stop`, F: control `test_stop_ends_a_reopen_wait_without_starting_a_capture`.
 - `doctor`, F: cli `test_doctor_checks_that_the_configured_source_is_a_microphone_node`,
   `test_doctor_says_when_pipewire_cannot_be_read_rather_than_blaming_the_source`.
@@ -177,13 +172,6 @@ all in `test_transitions_local.py`.
   stands still while asleep).
 - `status`, F: control `test_the_public_state_is_one_of_the_bars_states` (a model whose load failed is `unavailable`).
 - `pause`, F: control `test_after_a_suspend_a_paused_jarvis_leaves_the_model_alone`.
-- `confirm`, F: voice `test_a_yes_spoken_after_a_suspend_is_not_a_yes_to_the_question_asked_before_it`,
-  `test_a_yes_that_began_before_a_suspend_is_not_a_yes_either`,
-  `test_a_confirm_key_wait_open_across_a_suspend_has_run_out_when_the_pc_wakes`. A spoken yes waiting when
-  the PC sleeps counts as a no (the first test failed before the fix: a yes after waking approved the old
-  question; the second fails if the sleep check is removed, since speech kept before it would count); the
-  confirm key's wait runs on the boot clock, so it has run out when the PC wakes (the third test asserts the
-  press is refused as nothing waiting, not as too soon, and fails if the clock's jump is left out).
 - `unload`, F: control `test_after_a_suspend_the_model_is_loaded_again_only_if_its_load_failed` (an unloaded
   model stays unloaded); transitions `test_after_a_suspend_a_model_still_loading_or_unreachable_is_left_alone`.
 
@@ -202,8 +190,6 @@ all in `test_transitions_local.py`.
   read, since that needs the owner at a locked screen).
 - `doctor`, F: cli `test_doctor_checks_the_lock_screen_can_be_read_when_jarvis_must_not_listen_there`,
   `test_doctor_leaves_the_lock_screen_alone_while_jarvis_listens_there`.
-- `confirm`, U: the control commands are not held back by the lock (nothing in `control.py` asks about it), so a pending question would still be answerable with `jarvis confirm` (read from the code, not tried), and the spoken yes to it is not checked
-  against the lock either. Whether it should be held back is undecided; nothing tests either way.
 - `status`, `pause`, `resume`, `hush`, `unload`: not held back by the lock either; key bindings are not expected to fire at the lock screen (not checked). Not a test gap.
 
 ### Model drive missing
@@ -251,7 +237,7 @@ all in `test_transitions_local.py`.
 - `run`, O: 2026-11-21, the units stopped at 15:38 at shutdown and started at 15:42 after login.
 - `status`, F: control `test_status_json_when_jarvis_is_not_running`, `test_status_without_jarvis_or_model_server_fails`,
   `test_status_json_exits_zero_even_with_nothing_reachable`. L: `test_status_names_a_state_the_bar_knows` (written, not run).
-- `pause`, `resume`, `hush`, `confirm`, F: control `test_control_commands_without_a_running_jarvis_fail`. L:
+- `pause`, `resume`, `hush`, F: control `test_control_commands_without_a_running_jarvis_fail`. L:
   `test_pause_and_resume_reach_the_running_jarvis` (written, not run), `test_hush_reaches_the_running_jarvis` (written, not run).
 - `unload`, F: transitions `test_unload_with_the_model_drive_missing_says_it_could_not` (Strata not running
   answers the same).
