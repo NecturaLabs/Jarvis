@@ -82,7 +82,7 @@ class ChatApp(ChatSlash):
     #below { dock: bottom; height: 1; padding: 0 1; color: ansi_bright_black; display: none; }
     .reply { height: auto; margin: 1 0 0 0; }
     .reply-mark { width: 2; color: ansi_default; text-style: bold; }
-    .reply.draft .reply-mark { color: ansi_bright_black; }
+    .reply.draft .reply-mark, .reply.saying .reply-mark { color: ansi_bright_black; }
     .reply-line { height: auto; }
     .reply-body { height: auto; width: 1fr; }
     .reply-note { height: auto; margin: 1 0 0 0; color: ansi_bright_black; }

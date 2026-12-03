@@ -22,11 +22,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 MIN_DIGITS = 3  # significant digits a number needs a source from (trailing zeros dropped)
-MAX_DIGITS = 40  # a longer number is not kept, so it cannot be a source: the set stays small
+MAX_DIGITS = 40  # a number with more significant digits is not kept, so it cannot be a source
 MAX_KNOWN = 4000  # the numbers kept from each kind of source at most
 MAX_BITS = 4000  # a value past it is not looked at: about 1,200 digits
 MAX_TOKEN = 64  # a run of digits and separators longer than this is read one number at a time
-MAX_EXPONENT = 60  # an exponent past it gives a number far too long to keep
+MAX_EXPONENT = 1000  # an exponent past it gives a number past MAX_BITS, which is never kept
 
 # A number as people write it: digits in groups (comma, point, space, apostrophe), an exponent, a
 # decimal below one (0.125, .125: the digits after the point are a fraction, not a number of their
@@ -112,8 +112,8 @@ def numbers_in(text: str) -> Iterator[Fraction]:
         yield from (value for value in candidates if keeps(value))
 
 
-def _shape(value: Fraction) -> tuple[int, int] | None:
-    """Return the significant digits of `value` and those it is written with; None if too big.
+def _significant(value: Fraction) -> int | None:
+    """Return the significant digits of `value`; None if it is too big to look at.
 
     The decimal is exact for anything written in digits (a denominator of 2s and 5s).
     """
@@ -122,20 +122,23 @@ def _shape(value: Fraction) -> tuple[int, int] | None:
     with localcontext() as context:
         context.prec = 1300  # MAX_BITS bits are 1,205 digits
         exact = (Decimal(abs(value.numerator)) / Decimal(value.denominator)).normalize()
-    digits = len(exact.as_tuple().digits) if exact else 0
-    return digits, len(f"{exact:f}".replace(".", ""))
+    return len(exact.as_tuple().digits) if exact else 0
 
 
 def needs_source(value: Fraction) -> bool:
     """Whether a number is worth a source: `MIN_DIGITS` significant digits, or too big to tell."""
-    shape = _shape(value)
-    return shape is None or shape[0] >= MIN_DIGITS
+    digits = _significant(value)
+    return digits is None or digits >= MIN_DIGITS
 
 
 def keeps(value: Fraction) -> bool:
-    """Whether a number is one that is kept as a source: it needs one and is short enough."""
-    shape = _shape(value)
-    return shape is not None and shape[0] >= MIN_DIGITS and shape[1] <= MAX_DIGITS
+    """Whether a number is one that is kept as a source: it needs one and has few enough digits.
+
+    Significant digits count, not the length written out: 1.268869322e+89 (64!) is ten digits a
+    result printed, and the model may well use it.
+    """
+    digits = _significant(value)
+    return digits is not None and MIN_DIGITS <= digits <= MAX_DIGITS
 
 
 @dataclass(slots=True)

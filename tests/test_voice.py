@@ -5490,8 +5490,11 @@ def test_a_request_whose_read_ahead_read_nothing_new_records_no_primed_field() -
 
 
 def _events_but_moves(audit: AuditLog) -> list[object]:
-    """The events other than the loop's moves (`voice_state`), which every request makes."""
-    return [event["event"] for event in audit.events if event["event"] != "voice_state"]
+    """The events other than the loop's moves and the words it says (`voice_state`, `saying`).
+
+    Every request makes those.
+    """
+    return [e["event"] for e in audit.events if e["event"] not in {"voice_state", "saying"}]
 
 
 def test_each_move_of_the_loop_is_audited_without_words() -> None:
@@ -6227,3 +6230,21 @@ def test_the_thinking_sound_ends_with_the_request_and_nothing_runs_idle() -> Non
     _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=THINKING))
 
     assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]
+
+
+def test_the_words_said_so_far_are_logged_as_they_are_said_for_the_chat_to_show() -> None:
+    """The chat types out what the voice says while it says it, not after it has played."""
+    audit = AuditLog(None)
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("One.")
+        hooks.speak("Two.")
+        hooks.hush()  # the message became a call: what was not heard of it is dropped
+        hooks.speak("Three.")
+        return ""  # said already
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), Speaker(), audit=audit))
+
+    saying = [e["text"] for e in audit.events if e["event"] == "saying"]
+    assert saying == ["One.", "One. Two.", "", "Three."]

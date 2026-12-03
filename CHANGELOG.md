@@ -1717,6 +1717,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ([ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md), amended).
 - A reply the voice gave showed no TPS under it in the chat window, though typed ones did. The reply's log
   line now carries how fast the model wrote it, and the chat shows it.
+- A reply asked for many times over that did not fit the 2,000-character spoken limit was refused, and the
+  model sent the same reply again and again until the request ran out of steps, saying nothing. Jarvis now
+  says it as many times as fit and tells the model how many.
+- While the voice spoke a reply, the chat window showed only "Speaking" until it had played. The reply's
+  words are now typed out there as they are said, and the whole reply replaces them when it ends.
+- The calculator refused a big number a result had just printed in scientific notation, such as
+  1.268869322e+89 for 64!, as one it made up. A number now counts by its significant digits, not by how long
+  it is written out.
 - "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name
   sounded cut off. It now ends on its vowel, as the voice was trained to say it.
 - Asking to go into the sandbox just after PC audio played was refused as a serious action. Only switching back

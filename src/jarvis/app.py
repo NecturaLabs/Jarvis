@@ -285,10 +285,17 @@ def no_action_operation(
         count = int(args.get("repeat", 1)) if allow_repeat else 1
         if count > 1:
             reply = reply.strip()
-            if (len(reply) + 1) * count - 1 > repetition_limit:
-                msg = f"The spoken reply limit is {repetition_limit} characters including repeats."
-                raise OperationError(msg)
-            reply = " ".join([reply] * count)
+            # Past the limit it is said as often as fits, never refused: a refused reply was sent
+            # again and again, the request's steps spent and nothing said (owner, 2026-12-03).
+            said = max(1, min(count, (repetition_limit + 1) // (len(reply) + 1)))
+            reply = " ".join([reply] * said)
+            if said < count:
+                return Result(
+                    f"Your reply was given to the owner {said} times, not {count}: that is all "
+                    f"that fits in the {repetition_limit}-character spoken limit. Nothing else "
+                    "was done.",
+                    spoken=reply,
+                )
         return Result("Your reply was given to the owner. Nothing else was done.", spoken=reply)
 
     repeat = "repeat playback" if allow_repeat else "repeat"

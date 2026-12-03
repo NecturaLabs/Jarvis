@@ -379,9 +379,15 @@ class ReplyMarkdown(Markdown):
 class Reply(Vertical):
     """A reply: the dot, then the words rendered as Markdown; under them, how long it took."""
 
-    def __init__(self, text: str, note: str = "", *, draft: bool = False) -> None:
-        """Show `text`; a `draft` is still being written and is replaced when it is whole."""
-        super().__init__(classes="reply draft" if draft else "reply")
+    def __init__(
+        self, text: str, note: str = "", *, draft: bool = False, saying: bool = False
+    ) -> None:
+        """Show `text`; a `draft` is still being written and is replaced when it is whole.
+
+        A reply the voice is `saying` is shown as far as it was said, until the voice's reply
+        event replaces it; it is not the window's own draft.
+        """
+        super().__init__(classes="reply draft" if draft else "reply saying" if saying else "reply")
         self.text = text
         self._note = note
 

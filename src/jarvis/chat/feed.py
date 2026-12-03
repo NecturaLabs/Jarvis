@@ -1,7 +1,9 @@
 """What the chat window shows of the audit log, and the remembered turns it opens on."""
 
 import contextlib
+import time
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 
 from textual.css.query import NoMatches
@@ -16,6 +18,7 @@ from jarvis.activity import (
     working_label,
 )
 from jarvis.chat.base import ChatBase, Heard
+from jarvis.chat.reveal import FRAME_S, Reveal
 from jarvis.chat.widgets import STAR, Chain, Entry, Note, PictureView, Reply, Request, worked_line
 from jarvis.memory import NOTED, STEERED
 
@@ -70,6 +73,13 @@ def joined(*parts: str) -> str:
 class ChatFeed(ChatBase):
     """Shows what other Jarvis processes did, read from the audit log, and the remembered turns."""
 
+    _spoken_typing = False  # frames of what the voice is saying run: words are left to show
+
+    @cached_property
+    def _spoken(self) -> Reveal:
+        """What the voice has said of its reply so far (`saying` events), typed out as it plays."""
+        return Reveal(time.monotonic)
+
     def _show_remembered(self) -> None:
         if self._session is None:
             return
@@ -122,6 +132,9 @@ class ChatFeed(ChatBase):
                     self._show_shown(entry)
             else:
                 self._follow_heard(entry)
+                if entry.get("event") == "saying" and entry.get("via") == VOICE_VIA:
+                    self._take_spoken(full_text(entry.get("text", "")))
+                    continue
             shown = describe(entry, twelve_hour=self._services.twelve_hour)
             if shown is None:
                 continue
@@ -144,6 +157,7 @@ class ChatFeed(ChatBase):
             label = VOICE_STATES.get(state)
             if label is None:  # idle, or no microphone: nothing runs
                 self._heard = None
+                self._take_spoken("")  # a request that ended with no reply logged
                 return
             if entry.get("origin") == "pc_audio":
                 label = {"transcribe": PC_HEARD, "capture": PC_WOKE}.get(state, label)
@@ -174,8 +188,43 @@ class ChatFeed(ChatBase):
         elif shown.kind != "jarvis":
             self._mount(Entry(shown))
         elif shown.text:  # a request answered in silence (`stay_quiet`) has no reply to show
+            if entry.get("via") == VOICE_VIA:
+                self._take_spoken("")  # the reply replaces what was shown of it as it was said
             self._mount(Reply(shown.text, self._worked_note(entry)))
             self._exchanges.append(("jarvis", shown.text))
+
+    def _take_spoken(self, text: str) -> None:
+        """Take what the voice has said of its reply so far; "" drops it from the window.
+
+        It is typed out like the window's own draft (`Reveal`), a frame at a time while words are
+        left, so it costs nothing once caught up.
+        """
+        if not text:
+            self._spoken.clear()
+            self._spoken_typing = False
+            self.query(".reply.saying").remove()
+            return
+        self._spoken.take(text)
+        if self._spoken.pending and not self._spoken_typing:
+            self._spoken_typing = True
+            self.call_later(self._spoken_frame)
+
+    async def _spoken_frame(self) -> None:
+        if not self._spoken_typing:
+            return  # dropped meanwhile
+        self._spoken.animated = self._settings.reply_text == "animated"
+        text = self._spoken.frame()
+        self._spoken_typing = self._spoken.pending
+        try:
+            shown = self.query_one(".reply.saying", Reply)
+        except NoMatches:
+            self._mount(Reply(text, saying=True))
+        else:
+            await shown.write(text)
+        if self._stick:
+            self.call_after_refresh(self._follow_down)
+        if self._spoken_typing:
+            self.set_timer(FRAME_S, self._spoken_frame)
 
     def _chained(self, entry: dict[str, object], shown: Shown) -> bool:
         """Fold a call into the chain of calls of its tool, or start one; True when it is shown.
