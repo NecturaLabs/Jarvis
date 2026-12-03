@@ -291,7 +291,7 @@ def forget_voice_library(root: Path) -> int:
         return 0
     if not root.is_dir():
         return 0
-    count = sum(1 for _ in root.glob("*/request-*.wav"))
+    count = sum(1 for _ in root.glob("*/*.json"))  # one sidecar an activation
     shutil.rmtree(root)
     return count
 

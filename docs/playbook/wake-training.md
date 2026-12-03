@@ -203,10 +203,11 @@ anything that uploads, and delete the copy when the run is done.
 
 ## Train on the voice library
 
-With `audio.keep_request_audio` on, Jarvis keeps every request said to it, from the microphone and from PC
-audio, each from the wake through what was transcribed, with the transcript as its label
-([ADR 0044](../adr/0044-voice-library.md)). `tools/voice_library.py` cuts training sets from it, onto the training
-machine's own disk, never into a repository:
+With `audio.keep_request_audio` on, Jarvis keeps every activation, at the microphone and in PC audio, as two
+recordings sharing one id ([ADR 0044](../adr/0044-voice-library.md)): `<id>.wake.wav`, about 5 s before the
+keyword, the keyword and about a second after it, and `<id>.request.wav`, from the end of the keyword to the end
+of what was said, with the transcript as its label. `tools/voice_library.py` pairs them by id and cuts training
+sets from them, onto the training machine's own disk, never into a repository:
 
 ```sh
 uv run python tools/voice_library.py                                  # counts only
@@ -214,20 +215,21 @@ uv run python tools/voice_library.py ~/wake-retrain/library           # positive
 uv run python tools/voice_library.py ~/wake-retrain/library --asr-filter
 ```
 
-- **`positive/`** holds the wake segment of each microphone request Jarvis took as yours (PC audio did not hear
-  that wake too) that was answered or cut off, labelled with the wake phrase. The request's transcript starts
-  after the wake, so it cannot say the wake was the phrase: `--asr-filter` runs each wake segment through
-  Jarvis's own speech-to-text (written to `voxtype-library.toml` in Jarvis's config folder) and drops one whose
-  transcript does not start with a wake phrase. The phrases are the wake word models' names (`yo_jarvis` is
-  "yo jarvis"); `--phrase` adds one.
-- **`negative/`** holds your requests with the wake cut away, follow-ups included, as hard negatives in your own
-  voice; one whose transcript holds a wake phrase is left out.
-- **`stt/`** holds each request, yours and PC audio's, that was answered or cut off, with its transcript: an
-  evaluation set for speech to text. The label is what Jarvis heard, so correct it by ear before you score
-  against it.
+- **`positive/`** holds the wake file of each microphone activation Jarvis took as yours (PC audio did not hear
+  that wake too) whose request was answered or cut off, labelled with the wake phrase. The 5 s before the keyword
+  are in it, so a trainer that wants the keyword alone cuts it out. `--asr-filter` runs each wake file through
+  Jarvis's own speech-to-text (written to `voxtype-library.toml` in Jarvis's config folder) and drops one in which
+  no wake phrase is heard. The phrases are the wake word models' names (`yo_jarvis` is "yo jarvis"); `--phrase`
+  adds one.
+- **`negative/`** holds the request files of the same activations, the wake left out by construction, as hard
+  negatives in your own voice; one whose transcript holds a wake phrase is left out.
+- **`stt/`** holds the request file of each activation, yours and PC audio's, that was answered or cut off, with
+  its transcript: an evaluation set for speech to text. The label is what Jarvis heard, so correct it by ear
+  before you score against it.
 
-`manifest.jsonl` has one line per file: its set, file, label and the recording it came from. Label by ear as for
-the clips above, and keep the export as private as the clips.
+`manifest.jsonl` has one line per file: its set, the activation's id, file, label and the recording it came
+from. Recordings kept before the library split each activation are split where their wake ended. Label by ear as
+for the clips above, and keep the export as private as the clips.
 
 ## Deploy
 

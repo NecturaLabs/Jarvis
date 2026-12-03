@@ -1,5 +1,6 @@
 """tools/voice_library.py on a synthetic library written by `VoiceLibrary`: the training sets."""
 
+import io
 import json
 import stat
 import wave
@@ -12,7 +13,7 @@ import voice_library
 from voice_library import main
 
 from jarvis import paths
-from jarvis.audio import FRAME, RATE, Detection
+from jarvis.audio import FRAME, RATE, Detection, write_wav
 from jarvis.voicelibrary import Recording, VoiceLibrary
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ def _ns(second: int) -> int:
 
 
 def _wake(model: str = "yo_jarvis") -> Detection:
-    return Detection(model, 0.91, 0.76, [WAKE, WAKE])
+    return Detection(model, 0.91, 0.76, [])
 
 
 def _library(*recordings: Recording) -> None:
@@ -62,8 +63,9 @@ def _owner(second: int, text: str = "play some music", **fields: object) -> Reco
     """The owner's microphone request with a wake, answered, unless `fields` say otherwise."""
     recording = Recording(
         "mic",
-        np.concatenate([BODY] * 3),
-        lead_in=_wake(),
+        [WAKE, WAKE],
+        [BODY] * 3,
+        detection=_wake(),
         origin="owner_speech",
         text=text,
         outcome="answered",
@@ -79,11 +81,12 @@ def synthetic() -> None:
     """A library with one recording of each kind the export tells apart."""
     _library(
         _owner(0),  # the owner's wake and request: all three sets
-        _owner(1, "and a bit louder", lead_in=None, follow_up=True),  # no wake: no positive
+        _owner(1, "and a bit louder", detection=None),  # Azure's wake, no score: no positive
         Recording(  # a request heard in PC audio: speech to text only
             "pc",
-            np.concatenate([PC] * 3),
-            lead_in=_wake(),
+            [WAKE],
+            [PC] * 3,
+            detection=_wake(),
             app="discord",
             origin="pc_audio",
             text="what time is it",
@@ -120,10 +123,16 @@ def test_the_export_writes_the_wake_retrain_layout(tmp_path: Path) -> None:
         wav = out / str(line["file"])
         assert wav.parent.name == line["set"]
         samples = _samples(wav)
-        expected = {"positive": [WAKE, WAKE], "negative": [BODY] * 3}.get(str(line["set"]))
+        # A wake file whole (lead-in and the second after); a request file, the wake cut away.
+        expected = {"positive": [WAKE, WAKE, *[BODY] * 3], "negative": [BODY] * 3}.get(
+            str(line["set"])
+        )
         if expected is not None:
             assert np.array_equal(samples, np.concatenate(expected))
-        assert str(line["recording"]).startswith("2026-12-01/request-")
+        assert str(line["recording"]) == f"2026-12-01/{line['id']}"
+        assert str(line["file"]).endswith(
+            f"{line['id']}.{'wake' if line['set'] == 'positive' else 'request'}.wav"
+        )
     pc_line = next(line for line in _manifest(out) if line["label"] == "what time is it")
     assert (pc_line["source"], pc_line["app"]) == ("pc", "discord")
     assert np.array_equal(_samples(out / str(pc_line["file"])), np.concatenate([PC] * 3))
@@ -143,10 +152,10 @@ def test_the_export_is_private_and_leaves_the_library_as_it_was(tmp_path: Path) 
 
 
 @pytest.mark.usefixtures("synthetic")
-def test_the_asr_filter_drops_a_positive_whose_start_is_not_a_wake_phrase(
+def test_the_asr_filter_drops_a_positive_whose_wake_file_holds_no_wake_phrase(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    heard = iter(["Yo, Jarvis.", "you jarvis", "yo jarvis play"])
+    heard = iter(["and then: Yo, Jarvis.", "you jarvis", "yo jarvis play"])
     calls: list[int] = []
 
     def transcribe(samples: NDArray[np.int16]) -> str:
@@ -158,9 +167,9 @@ def test_the_asr_filter_drops_a_positive_whose_start_is_not_a_wake_phrase(
 
     assert main([str(out), "--asr-filter"]) == 0
 
-    assert calls == [2 * FRAME] * 3  # the wake segment alone is heard
+    assert calls == [5 * FRAME] * 3  # the wake file is heard
     positives = [line for line in _manifest(out) if line["set"] == "positive"]
-    assert [line["heard"] for line in positives] == ["Yo, Jarvis.", "yo jarvis play"]
+    assert [line["heard"] for line in positives] == ["and then: Yo, Jarvis.", "yo jarvis play"]
     assert len(list((out / "positive").iterdir())) == 2
 
 
@@ -214,3 +223,38 @@ def test_a_recording_with_an_unreadable_sidecar_is_skipped(
 
     assert _sets(out)["stt"] == ["lights off"]
     assert "skipped" in capsys.readouterr().err
+
+
+def test_a_first_form_recording_is_split_at_its_wake_end(tmp_path: Path) -> None:
+    """#125's first form kept one file; its sidecar said where the wake ended."""
+    day = paths.voice_library_dir() / "2026-12-01"
+    day.mkdir(parents=True)
+    old = day / "request-1764583200000000000"
+    data = io.BytesIO()
+    write_wav(data, np.concatenate([WAKE, WAKE, BODY]))
+    old.with_suffix(".wav").write_bytes(data.getvalue())
+    about = {
+        "file": old.with_suffix(".wav").name,
+        "source": "mic",
+        "origin": "owner_speech",
+        "follow_up": False,
+        "wake_word": "yo_jarvis",
+        "score": 0.9,
+        "threshold": 0.76,
+        "wake_end_sample": 2 * FRAME,
+        "time": "2026-12-01T10:00:00.000+00:00",
+        "outcome": "answered",
+        "text": "lights off",
+        "heard_in_pc_audio": False,
+    }
+    old.with_suffix(".json").write_text(json.dumps(about), encoding="utf-8")
+    out = tmp_path / "set"
+
+    assert main([str(out)]) == 0
+
+    by_set = {line["set"]: line for line in _manifest(out)}
+    assert np.array_equal(
+        _samples(out / str(by_set["positive"]["file"])), np.concatenate([WAKE, WAKE])
+    )
+    assert np.array_equal(_samples(out / str(by_set["negative"]["file"])), BODY)
+    assert by_set["negative"]["id"] == "request-1764583200000000000"

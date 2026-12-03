@@ -9,15 +9,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - A voice library to train on (#125, [ADR 0044](docs/adr/0044-voice-library.md)): with `audio.keep_request_audio`
-  on (off by default), every request said to Jarvis, at the microphone or in PC audio, is kept as one WAV from
-  the wake through what was transcribed, with a JSON file beside it (where it was heard, the wake word and its
-  scores, where the wake ends, the time, the session, how it ended and the transcript as its label) and a line in
-  that day's `index.jsonl`, in `~/.local/state/jarvis/voice-library/`. Follow-ups are kept too, marked. It is
-  written on a thread of its own after each request and never slows it, is capped at
-  `audio.request_audio_max_gb` (5 GiB, the oldest go first), is not expired by `privacy.keep_days`, and
-  `/forget all` and `jarvis forget --everything` delete it. A request heard in PC audio is still never written to
-  a transcript. `tools/voice_library.py` exports wake positives, hard negatives in your voice and a
-  speech-to-text set from it, in the wake retrain's layout.
+  on (off by default), every activation keyword heard at the microphone or in PC audio is kept as a wake
+  recording and a request recording sharing one id (see Changed), with a JSON file beside them (where it was
+  heard, the wake word and its scores, the time, the session, how it ended and the transcript as its label) and a
+  line in that day's `index.jsonl`, in `~/.local/state/jarvis/voice-library/`. It is written on a thread of its
+  own after each activation and never slows it, is capped at `audio.request_audio_max_gb` (5 GiB, the oldest go
+  first), is not expired by `privacy.keep_days`, and `/forget all` and `jarvis forget --everything` delete it.
+  `tools/voice_library.py` exports wake positives, hard negatives in your voice and a speech-to-text set from it,
+  in the wake retrain's layout.
 - Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
   short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
   the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
@@ -945,6 +944,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The voice library records only from an activation keyword, at the microphone and in PC audio alike, as two
+  files sharing one id (#125, [ADR 0044](docs/adr/0044-voice-library.md) amended): `<id>.wake.wav` holds about
+  5 s before the keyword, the keyword and about a second after it, from a ring of the frames already read, and
+  `<id>.request.wav` holds the request from the end of the keyword to the end of what was said. A follow-up
+  without the keyword is no longer recorded; an activation with nothing said after it now is. The sidecar is
+  `<id>.json` (`version` 2). `tools/voice_library.py` pairs the files by id: positives from wake files, hard
+  negatives and the speech-to-text set from request files, and `--asr-filter` drops a wake file in which no wake
+  phrase is heard.
+- Requests heard in PC audio are kept in the session transcripts too, in your session, marked as heard there
+  and never as your own words ([ADR 0036](docs/adr/0036-session-transcripts.md) amended). The index of earlier
+  sessions still names them only by your own words, and `search_transcripts` shows a caller's words as a
+  `request heard in PC audio, not the owner`, as outside data.
 - Long-term memory keeps up to 100,000 memories, up from 2,000, and a lookup reads a bounded part of its index
   (#124, [ADR 0040](docs/adr/0040-long-term-memory.md) amended). The index now adds up each word's weight by
   memory instead of Python walking every holder, so the work for a request no longer grows with the store or with

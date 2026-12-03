@@ -3,7 +3,8 @@
 **Status:** accepted (2026-12-01); amended 2026-12-01 (below): one session per request, nothing heard in PC
 audio kept, tokens masked, owner-only search of `transcript` text; amended by [ADR 0044](0044-voice-library.md)
 (2026-12-03): with `audio.keep_request_audio` on, a PC-audio request's audio and words are kept in the voice
-library, still never in a transcript
+library, still never in a transcript; amended 2026-12-03 (below): requests heard in PC audio are kept in the
+transcripts too, marked, and read back as outside data
 **Date:** 2026-12-01
 
 ## Context and problem statement
@@ -90,3 +91,30 @@ An audit the same day, and the reviews of its fixes, found these faults in the f
   is the owner's own machine on their network.
 
 Bad: a search that would need more than its budget misses older sessions; unmeasured on real use.
+
+## Amendment (2026-12-03): requests heard in PC audio are kept, marked as heard there
+
+**Context.** The owner asked that a session transcript hold both the owner's voice and PC audio, each request
+marked with where it was heard (#125). The amendment above kept nothing heard in PC audio.
+
+**Decision.**
+
+- **Kept, in the owner's session.** A request heard in PC audio writes its records like the owner's: the
+  request whole, with `origin: "pc_audio"` and no `words`, and its reply. It goes into the session the owner's
+  conversation has (`Agent._call_session`); with none, into a session of the call's own, so a stranger's request
+  never gives the owner's conversation a session or claims the shared one.
+- **Never the owner's words.** `words` (`Request.words`) stays empty for it, as the agent never counts a request
+  heard in PC audio as the owner's words; grounding (ADR 0042) reads the live request, not the transcript. The
+  index of earlier sessions (ADR 0037) still reads only the owner's own requests' `words`, so it never names a
+  session by a caller's words.
+- **Read back as outside data.** `search_transcripts` stays the owner's alone, and its result stays
+  `Origin.TRANSCRIPT` (outside and private at once). A hit or an exchange from such a request is labelled
+  `request heard in PC audio, not the owner` and `Begun by someone heard in PC audio, not the owner`.
+- **Its steps are kept as the owner's are.** The model's thinking, tool calls and results for such a request are
+  kept whole: they can only repeat words the transcript now holds anyway.
+- **Unchanged.** What a tool hears in PC audio (`pc_audio_listen`), and the model's thinking and tool arguments
+  after it, are still kept as their length only: the owner asked for the requests heard there, not for what the
+  owner had Jarvis listen to.
+
+**Consequences.** A caller's words are on disk for `privacy.keep_days`, searchable by the owner, and deleted
+with the transcripts. Their provenance is outside text wherever they are read back.

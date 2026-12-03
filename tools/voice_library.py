@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
 """Export training sets from the voice library Jarvis kept (`audio.keep_request_audio`, ADR 0044).
 
-The library holds every request said to Jarvis, from the microphone and from PC audio: each one
-a WAV file from the wake through the request that was transcribed, with a JSON sidecar that
-says where the wake ended (`wake_end_sample`) and what was heard (`text`). This writes three
-sets from it, in the layout the wake retrain reads:
+The library holds every activation said to Jarvis, from the microphone and from PC audio, as two
+WAV files sharing one id: `<id>.wake.wav` (about 5 s before the keyword, the keyword and about a
+second after it) and `<id>.request.wav` (from the end of the keyword to the end of what was said),
+with a JSON sidecar that says what was heard (`text`). This pairs them by id and writes three
+sets, in the layout the wake retrain reads:
 
-- `positive/`: the wake segment of microphone recordings that began with a wake word, were
-  taken as the owner's (PC audio did not hear that wake too) and led to a request that was
-  answered or cut off. Its label is the wake phrase. The request's own transcript starts after
-  the wake, so `--asr-filter` hears each wake segment with Jarvis's speech-to-text and drops
-  one whose start is not a wake phrase.
-- `negative/`: the owner's voice as hard negatives: the request with the wake cut away, from the
-  same microphone recordings and from follow-ups, leaving out any whose transcript holds a wake
-  phrase.
-- `stt/`: a speech-to-text evaluation set: each request (microphone and PC audio) that was
-  answered or cut off and has a transcript, the transcript as its label. The label is what Jarvis
-  heard, not a checked one.
+- `positive/`: the wake file of each microphone activation with a wake word's score, taken as
+  the owner's (PC audio did not hear that wake too), whose request was answered or cut off. Its
+  label is the wake phrase. `--asr-filter` hears each wake file with Jarvis's speech-to-text and
+  drops one in which no wake phrase is heard.
+- `negative/`: the owner's voice as hard negatives: the request file of the same activations,
+  leaving out any whose transcript holds a wake phrase.
+- `stt/`: a speech-to-text evaluation set: the request file of each activation (microphone and
+  PC audio) that was answered or cut off and has a transcript, the transcript as its label. The
+  label is what Jarvis heard, not a checked one.
 
-`manifest.jsonl` has a line per file written: its set, file, label and where it came from. The
+A recording of the library's first form (one file, `wake_end_sample` in its sidecar) is split
+where its wake ended.
+
+`manifest.jsonl` has a line per file written: its set, the activation's id, file, label and where it
+came from. The
 copy is a folder only the owner can open (0700, files 0600). It sends nothing anywhere, and the
 library stays as it was. Without a destination it only counts.
 
@@ -58,20 +61,20 @@ _NOT_WORD = re.compile(r"[^\w]+")
 
 @dataclass(frozen=True, slots=True)
 class Kept:
-    """One recording of the library: its WAV file and what its sidecar says."""
+    """One activation of the library: its sidecar, and what it says."""
 
-    wav: Path
+    sidecar: Path
     about: dict[str, Any]
 
     @property
-    def name(self) -> str:
-        """The recording as the library names it: its day and file."""
-        return f"{self.wav.parent.name}/{self.wav.name}"
+    def ident(self) -> str:
+        """The id its wake and request files share (`request-<ns>` in the first form)."""
+        return str(self.about.get("id") or self.sidecar.stem)
 
     @property
-    def wake_end(self) -> int:
-        """The sample where the wake ended and the request began (0: no wake segment)."""
-        return int(self.about.get("wake_end_sample") or 0)
+    def name(self) -> str:
+        """The activation as the library names it: its day and id."""
+        return f"{self.sidecar.parent.name}/{self.ident}"
 
     @property
     def owners(self) -> bool:
@@ -87,42 +90,56 @@ class Kept:
         """The transcript, the request's label."""
         return str(self.about.get("text") or "")
 
+    def audio(self, part: str) -> NDArray[np.int16]:
+        """Return the `wake` or `request` recording's samples; none when it has no such file.
+
+        The first form (`wake_end_sample`) kept one file, split here where the wake ended.
+        """
+        if "wake_end_sample" in self.about:
+            whole = _samples(self.sidecar.with_name(str(self.about["file"])))
+            end = int(self.about["wake_end_sample"])
+            return whole[:end] if part == "wake" else whole[end:]
+        name = self.about.get(f"{part}_file")
+        if not name:
+            return np.zeros(0, dtype=np.int16)
+        return _samples(self.sidecar.with_name(Path(str(name)).name))
+
 
 def words(text: str) -> str:
     """Return `text` in lower case with its punctuation gone: "Yo, Jarvis!" is "yo jarvis"."""
     return " ".join(_NOT_WORD.sub(" ", text.lower()).replace("_", " ").split())
 
 
-def _sidecar(wav: Path) -> dict[str, Any] | None:
-    """Return what the recording's sidecar says; None when it cannot be read as a JSON object."""
+def _sidecar(path: Path) -> dict[str, Any] | None:
+    """Return what a sidecar says; None when it cannot be read as a JSON object."""
     try:
-        about = json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
+        about = json.loads(path.read_text(encoding="utf-8"))
     except OSError, ValueError:
         return None
     return cast("dict[str, Any]", about) if isinstance(about, dict) else None
 
 
 def read_library(folder: Path) -> list[Kept]:
-    """Return the recordings in `folder`, oldest first, leaving out one with no readable sidecar."""
+    """Return the activations in `folder`, oldest first, leaving out an unreadable sidecar's."""
     found: list[Kept] = []
-    for wav in sorted(folder.glob("*/request-*.wav"), key=lambda p: (p.parent.name, p.name)):
-        about = _sidecar(wav)
+    for path in sorted(folder.glob("*/*.json"), key=lambda p: (p.parent.name, _order(p.stem))):
+        about = _sidecar(path)
         if about is None:
-            print(f"voice_library: skipped {wav.name}: no readable sidecar", file=sys.stderr)
+            print(f"voice_library: skipped {path.name}: no readable sidecar", file=sys.stderr)
             continue
-        found.append(Kept(wav, about))
+        found.append(Kept(path, about))
     return found
+
+
+def _order(stem: str) -> int:
+    digits = "".join(c for c in stem if c.isdigit())
+    return int(digits) if digits else 0
 
 
 def phrases_of(kept: Iterable[Kept], given: Sequence[str] = ()) -> list[str]:
     """Return the wake phrases: those `given`, and each wake word model's name in the library."""
     named = {words(str(k.about["wake_word"])) for k in kept if k.about.get("wake_word")}
     return sorted(({words(phrase) for phrase in given} | named) - {""})
-
-
-def _starts(text: str, phrases: Sequence[str]) -> bool:
-    heard = words(text)
-    return any(heard == p or heard.startswith(f"{p} ") for p in phrases)
 
 
 def _holds(text: str, phrases: Sequence[str]) -> bool:
@@ -132,26 +149,25 @@ def _holds(text: str, phrases: Sequence[str]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Piece:
-    """One file of a set: which set, the recording it is cut from, the samples and its label."""
+    """One file of a set: which set, the activation it comes from, which recording, its label."""
 
     set: str
     kept: Kept
-    start: int
-    end: int | None
+    part: str  # "wake" or "request"
     label: str
 
 
 def pieces(kept: Sequence[Kept], phrases: Sequence[str]) -> list[Piece]:
-    """Return what the three sets take from each recording, in the library's order."""
+    """Return what the three sets take from each activation, by id, in the library's order."""
     out: list[Piece] = []
     for k in kept:
-        outcome, text, wake_end = k.about.get("outcome"), k.text, k.wake_end
-        if k.owners and outcome in TAKEN and wake_end and k.about.get("wake_word"):
-            out.append(Piece("positive", k, 0, wake_end, words(str(k.about["wake_word"]))))
-        if k.owners and outcome in TAKEN and text and not _holds(text, phrases):
-            out.append(Piece("negative", k, wake_end, None, text))
-        if outcome in TAKEN and text:
-            out.append(Piece("stt", k, wake_end, None, text))
+        taken, text = k.about.get("outcome") in TAKEN, k.text
+        if k.owners and taken and k.about.get("wake_word"):
+            out.append(Piece("positive", k, "wake", words(str(k.about["wake_word"]))))
+        if k.owners and taken and text and not _holds(text, phrases):
+            out.append(Piece("negative", k, "request", text))
+        if taken and text:
+            out.append(Piece("stt", k, "request", text))
     return out
 
 
@@ -186,7 +202,7 @@ def export(
 ) -> dict[str, int]:
     """Write each piece into its set's folder under `destination`, with `manifest.jsonl`.
 
-    With `heard`, a positive whose transcript does not start with one of `phrases` is dropped.
+    With `heard`, a positive whose wake file holds none of `phrases` when heard is dropped.
     Return how many files each set got. A destination that cannot be written stops it with an
     `OSError`, a recording not in the library's WAV format with a `ValueError`.
     """
@@ -194,15 +210,17 @@ def export(
     counts: dict[str, int] = dict.fromkeys(SETS, 0)
     lines: list[str] = []
     for piece in chosen:
-        audio = _samples(piece.kept.wav)[piece.start : piece.end]
+        audio = piece.kept.audio(piece.part)
+        if not audio.size:
+            continue
         extra: dict[str, object] = {}
         if piece.set == "positive" and heard is not None:
             said = heard(audio)
-            if not _starts(said, phrases):
+            if not _holds(said, phrases):
                 continue
             extra["heard"] = said
         _folder(destination / piece.set)
-        name = f"{piece.set}/{piece.kept.wav.parent.name}-{piece.kept.wav.name}"
+        name = f"{piece.set}/{piece.kept.sidecar.parent.name}-{piece.kept.ident}.{piece.part}.wav"
         data = io.BytesIO()
         write_wav(data, audio)
         _write_private(destination / name, data.getvalue())
@@ -211,6 +229,7 @@ def export(
             json.dumps(
                 {
                     "set": piece.set,
+                    "id": piece.kept.ident,
                     "file": name,
                     "label": piece.label,
                     "recording": piece.kept.name,

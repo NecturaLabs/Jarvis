@@ -1,6 +1,7 @@
 # ADR: Keep every request said to Jarvis, microphone and PC audio, off by default, as a training library
 
-**Status:** proposed
+**Status:** proposed; amended 2026-12-03 (below): two recordings per activation, only an activation keyword
+records, and PC-audio requests are kept in the transcripts too (ADR 0036, amended)
 **Date:** 2026-12-03
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0036](0036-session-transcripts.md),
 [ADR 0038](0038-keep-wake-clips.md)
@@ -76,8 +77,8 @@ and no recording is committed.
 
 ### What this changes in earlier records
 
-- [ADR 0036](0036-session-transcripts.md): a request heard in PC audio is still never written to a transcript.
-  With this setting on, its audio and transcribed words are kept in the library, because the owner asked.
+- [ADR 0036](0036-session-transcripts.md): with this setting on, a request heard in PC audio is kept in the
+  library, because the owner asked. (Since its own amendment of 2026-12-03 it is in the transcripts too.)
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): with this setting on, a request heard in PC audio is no longer
   in RAM only; it is on disk in the library, for training. It is still answered as someone else's.
 - [ADR 0038](0038-keep-wake-clips.md): the clips stay as they are. A wake PC audio heard is still not a clip,
@@ -101,3 +102,39 @@ and no recording is committed.
   [ADR 0038](0038-keep-wake-clips.md), amended here
 - `src/jarvis/voicelibrary.py`, `src/jarvis/voice/request.py`, `src/jarvis/voice/pc.py`, `src/jarvis/privacy.py`,
   `tools/voice_library.py`, [privacy.md](../privacy.md), [wake training](../playbook/wake-training.md)
+
+## Amendment (2026-12-03): two recordings per activation, from an activation keyword only
+
+**Context.** The owner changed what is kept (#125): a recording starts only from an activation keyword, and each
+activation is two recordings, so the wake can be trained on apart from the request.
+
+**Decision.**
+
+- **Only an activation keyword records**, at the microphone and in PC audio alike. A follow-up heard without one
+  is answered and not recorded. Every activation is recorded, one with nothing said after it too (`no_request`);
+  one whose request dictation took is not.
+- **Two files, one id** (`<id>`, the wall-clock nanoseconds of the keyword), in the day's folder with one sidecar
+  `<id>.json` (`version` 2) and its line in `index.jsonl`:
+  - `<id>.wake.wav`: a continuous lead-in, `LEAD_FRAMES` (6 s) of the frames read up to the detection, which is
+    about 5 s before the keyword and the keyword (it ends as it is detected), then the first second read after it;
+  - `<id>.request.wav`: every frame the request's capture read after the keyword, to the end of what was said (a
+    greeting's gap left out). It is not written when nothing was read (a request not admitted).
+- **The lead-in** is a ring of references to the frames read (`collections.deque`, `LEAD_FRAMES` long): at the
+  microphone in `wakeclips.TappedMic`, in PC audio in `VoicePc._heard`, one stream at a time. Resetting the wake
+  word model does not empty it; a drain, a failed capture, dictation, a pause and the end of a PC stream do, so it
+  is always one unbroken run. It holds no copy: one append a frame, about 190 KiB of frames kept alive.
+- **Scores without audio.** The detectors report each detection's model, score and threshold
+  (`WakeWord.note_detections`); the library no longer asks them to hold audio. Azure's wake, which reports no
+  score, is recorded with the wake fields null.
+- **The sidecar** holds `version`, `id`, `wake_file`, `request_file`, `source`, `app`, `origin`, `wake_word`,
+  `score`, `threshold`, `lead_s`, `wake_s`, `request_s`, `time`, `session`, `outcome`, `text` and
+  `heard_in_pc_audio`. `follow_up` and `wake_end_sample` are gone.
+- **Export.** `tools/voice_library.py` pairs the files by id: positives are wake files, the owner's hard
+  negatives and the speech-to-text set are request files, and `--asr-filter` drops a wake file in which no wake
+  phrase is heard. Recordings of the first form are split where their wake ended.
+- **Transcripts.** A request heard in PC audio is now kept in the session transcripts too, marked
+  ([ADR 0036](0036-session-transcripts.md), amended 2026-12-03).
+
+**Consequences.** Each activation takes about 7 s of wake audio more than the first form, about 220 KiB. The
+library keeps a greeting-preceded request without the greeting's gap, and keeps false activations that the first
+form left to the wake clips.
