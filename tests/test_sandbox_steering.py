@@ -21,7 +21,13 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.longterm.store import MemoryStore
 from jarvis.notes import NotesStore
-from jarvis.operations import Registry
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_PRIVATE,
+    OperationRefusedError,
+    Registry,
+    request_scope,
+)
 from jarvis.persona import PersonaStore
 from jarvis.policy import Origin
 from jarvis.schedule import JobStore
@@ -320,3 +326,30 @@ def test_without_reading_a_session_the_owner_forgets_a_memory_as_before() -> Non
         "The owner's dentist is Dr. Okafor."
     ]
     assert json.dumps(model.seen)  # the run happened
+
+
+# --- the owner's switch after earlier turns read outside text -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("origin", "switched"),
+    [(REMEMBERED, True), (REMEMBERED_PRIVATE, True), (Origin.WEB.value, False)],
+)
+def test_outside_text_only_remembered_does_not_stop_the_owners_named_switch(
+    origin: str, *, switched: bool
+) -> None:
+    # Voice and chat share one session, so earlier turns nearly always read outside text: a switch
+    # the owner names in their own words must still run. Outside text read in this request refuses.
+    try:
+        with request_scope(foreign=False, words="switch to the sandbox environment") as request:
+            request.saw(origin, "text an earlier turn read")
+            if switched:
+                envops.operation().run({"environment": paths.SANDBOX})
+            else:
+                with pytest.raises(OperationRefusedError):
+                    envops.operation().run({"environment": paths.SANDBOX})
+
+        assert (environment.chosen() == paths.SANDBOX) is switched
+    finally:
+        environment.switch(paths.LIVE, source="test")
+        paths.select_environment(paths.LIVE)

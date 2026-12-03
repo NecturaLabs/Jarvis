@@ -1695,6 +1695,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking Jarvis to switch environments was refused whenever an earlier turn of the conversation had read
+  outside text (a web page, PC audio), which in the shared voice and chat session is nearly always. Only
+  outside text the request itself read refuses the switch now; your own words must still name the environment.
 - A model whose engine takes no token biases (Strata's Inkling engine) failed every request, because Jarvis
   sends a small bias against stock openers with each one. Such an engine is now asked again without the bias,
   and is never sent it again while it serves that model.

@@ -6,6 +6,7 @@ from jarvis import environment, paths
 from jarvis.files import write_atomic
 from jarvis.grounding import owns_effect
 from jarvis.operations import (
+    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -22,7 +23,8 @@ def _switch(args: dict[str, Any]) -> Result:
     """Choose the environment and leave the note that restarts the voice service once idle.
 
     The request must be the owner's own: not heard in PC audio, run by a schedule, begun by a note,
-    made just after PC audio played, or steered by outside text (`refuse_unless_owner` refuses it).
+    made just after PC audio played, or steered by outside text it read itself
+    (`refuse_unless_owner` refuses it; what earlier turns read does not).
     Their words in it must name the environment (`owns_effect`).
 
     Raises:
@@ -33,7 +35,9 @@ def _switch(args: dict[str, Any]) -> Result:
         current_request(),
         "switch environments",
         allow_overlap=False,
-        allowed_outside=frozenset(),
+        # Outside text only remembered from earlier turns does not refuse it: voice and chat share
+        # one session, and the owner's words below must name the environment all the same.
+        allowed_outside=REMEMBERED_ORIGINS,
     )
     to = str(args["environment"])
     if not owns_effect({"environment": to}, request.words):
