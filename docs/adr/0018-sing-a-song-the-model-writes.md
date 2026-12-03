@@ -1,6 +1,6 @@
 # ADR: Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one
 
-**Status:** proposed (the owner confirms the policy class and the off switch below); amended 2026-12-03 (below): the chat sings through the voice service
+**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service
 **Date:** 2026-11-26
 
 ## Context and problem statement

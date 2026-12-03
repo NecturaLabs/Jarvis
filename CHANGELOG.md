@@ -1581,6 +1581,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Pause and resume clicks in the Omarchy bar have no effect when Jarvis is stopped or unavailable, or when
+  the status check fails (#14). The tooltip marks both actions as disabled. For an existing setup, replace both
+  click commands using the [Omarchy bar configuration](docs/configuration.md#the-omarchy-bar-module-14).
 - Jarvis no longer changes the language it speaks on a caller's word or a misheard one (#117). `set_persona`
   is refused in code for any request that is not the owner's own: one heard in PC audio, granted or not, one
   PC audio played just before, a scheduled one, and one begun by a note that a question went unanswered. This
