@@ -923,6 +923,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
+  work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
+  is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
+  obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
+  request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
+  changed.
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
