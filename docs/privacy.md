@@ -29,6 +29,7 @@ writes to disk, what leaves the PC and how to remove it.
 | Output recordings | `~/.local/state/jarvis/recordings/`, folder 0700, WAV files 0600 | Up to five minutes of audio Jarvis sends to its player, after you ask it to record. The voice service saves it when you ask it to stop or it shuts down normally. The file contains the player input with idle time omitted. | `privacy.keep_days` after it was saved (30 days). |
 | Songs handed to the voice service | `~/.local/state/jarvis/songs/`, folder 0700, WAV files 0600 | A song the chat made, for the voice service to play (ADR 0018): the sound, the words it sings with the seconds each is sung in, and how many times it plays. The voice service reads the file and removes it at once, whether it plays the song or refuses it (a file that is not one the chat wrote, too big, a link, or another user's); the chat removes one the service did not take. Only a file the chat just made is ever there, so the folder is normally empty. | Until the service reads it, which is within a second or two with the voice service running. |
 | Wake clips | `~/.local/state/jarvis/wake-clips/`, folder 0700, WAV and JSON files 0600 | Only with `audio.keep_wake_clips` on (off by default): for each wake at the microphone, up to 3 s of what the wake word model scored and about a second after it, with the model's name, its score, the score it needed, the time and how the wake ended; and, for the up to three tries at the wake word before it that fell short of its score (the owner's likely missed attempts, 1 to 15 s earlier), about 2 s of audio around each try's peak with its model, peak score, threshold and seconds before the wake (`near-*` files). While it listens idle with the setting on, Jarvis also holds the last 20 s of microphone frames in memory only, and counts each try in the audit log as numbers (`wake_near_miss`: model, score, how many were left out; at most one every 5 s), never audio. That audio is your microphone: the start of your request is in it, and so is whatever else the room or the speakers were playing ([ADR 0038](adr/0038-keep-wake-clips.md)). | The newest 200 wake clips and, apart from them, the newest 200 near-miss clips, and `privacy.keep_days` after one was saved (30 days). |
+| Voice library | `~/.local/state/jarvis/voice-library/`, a folder 0700 per UTC day, WAV and JSON files and each day's `index.jsonl` 0600 | Only with `audio.keep_request_audio` on (off by default): every request said to Jarvis that was transcribed, from the microphone and from PC audio alike, as audio from what the wake word model scored before it fired (up to 3 s) through the request, with where it was heard (the PC-audio app when only one is listened to), the wake word and its scores, where the wake ends, the time, the transcript session, how the request ended and its transcript; follow-ups heard without a wake word too. A PC-audio request is someone else's voice and words: with the setting on they are on disk here, never in a transcript ([ADR 0044](adr/0044-voice-library.md)). The microphone's recordings hold whatever else it picked up. Written 2 s after each request, on a thread of its own. Nothing is sent anywhere; `tools/voice_library.py` exports training sets from it to a folder only you can open. | Until `audio.request_audio_max_gb` (5 GiB) is reached, then the oldest go first; `privacy.keep_days` does not expire it. `/forget all` and `jarvis forget --everything` delete it. |
 | Plugins | `<data_dir>/plugins/` (`data_dir` is in the config; never read or written by the file operations) | Only after you enable a plugin: the Git repositories of its marketplace and, for a plugin kept elsewhere, its own, as downloaded ([ADR 0027](adr/0027-skill-plugins.md)). Jarvis reads only their skills; the copy before the latest update stays beside as a hidden `.old` folder until the next one. The folder is not private data of yours; remove it with `jarvis plugins uninstall` and deleting the folder. | Until `jarvis plugins uninstall`. |
 | Speech test set | The folder `jarvis speech-test` was given (`speech-test` in the data folder by default), mode 0700, files 0600 | Only when you run `jarvis speech-test record`: each request you said as a WAV file, with the card, the words you confirmed or typed and its sound levels (`set.jsonl`). `score --out` writes what was heard to the file you name, mode 0600. Nothing is sent anywhere; delete the folder to remove it. | Until you delete the folder. |
 
@@ -40,7 +41,7 @@ or `jarvis acp`), and the audit log and the chat archive drop it again as they r
 checked at those moments, not continuously: a log left alone, with Jarvis not started, is not trimmed until
 the next start, and a file may outlast its days by as long as Jarvis was off. Every event in the audit log
 expires the same way, the update, Strata update and plugin status events included. Notes, reminders,
-the persona and your settings stay until you remove them.
+the persona, the voice library and your settings stay until you remove them.
 
 A state file Jarvis cannot use (damaged, not text, not private or from a newer version) is set aside beside it as
 `<file>.bad-<time>` (mode 0600, the newest three). `jarvis forget --everything` deletes these copies with their
@@ -64,6 +65,9 @@ on: turn it on only if you accept that. No clip takes audio from the PC-audio st
 its PC wake word heard too, one whose request your speakers played (#86), one in the follow-up window while PC
 audio held speech, and one that dictation takes. A wake not yet 2 s past its end when
 Jarvis stops is not written.
+The voice library is the other exception you choose: `audio.keep_request_audio` is off by default, and on, it
+saves every request that was transcribed, yours at the microphone and other people's in PC audio, with the words
+Jarvis made of it, until its size cap; see the table above.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
 `audio.pc_audio_recall_s` set (0, off, by default), the last that many seconds of PC audio (60 at most) are
@@ -197,7 +201,7 @@ from ever running.
 
 - `jarvis forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
   conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
-  recordings, the wake clips, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
+  recordings, the wake clips, the voice library, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
   (run `jarvis spotify-login` again) and what is in the model server's log, with every set-aside copy
   (`<file>.bad-<time>`) of these. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvis run`, a chat window, a request

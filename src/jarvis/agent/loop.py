@@ -236,6 +236,7 @@ class Agent(AgentSteps):
             ),
         )
         session = self._open(started, (text, origin, request), shared, before)
+        hooks.session(session)
         if pictures and not self._pictures:
             return self._unseen(session)
         words = (

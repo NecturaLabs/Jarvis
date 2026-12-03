@@ -122,8 +122,8 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
     kept sessions, the shared and the chat's own conversation file with the copies of them set
     aside, the typed history, the shown pictures, the output recordings, the wake clips and the
-    session transcripts, each by when it was last written. Notes, reminders, the persona and the
-    settings are kept until the owner removes them. It runs when Jarvis
+    session transcripts, each by when it was last written. Notes, reminders, the persona, the
+    voice library and the settings are kept until the owner removes them. It runs when Jarvis
     starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
     raised: what cannot be deleted is logged and left. `now` is the time to count from.
     """
@@ -212,6 +212,8 @@ def kept() -> list[Kept]:
         ),
         Kept("output recordings", (paths.recordings_dir(),)),
         Kept("wake clips", (paths.wake_clips_dir(),)),
+        # Never expired by `keep_days` (`expire_kept`): a library is meant to last (ADR 0044).
+        Kept("the voice library", (paths.voice_library_dir(),)),
         Kept(
             "notes, reminders and the style you asked for",
             (
@@ -275,6 +277,23 @@ def forget_everything() -> tuple[list[str], list[str]]:
         else:
             deleted.append(item.what)
     return deleted, failed
+
+
+def forget_voice_library(root: Path) -> int:
+    """Delete the whole voice library (ADR 0044); return how many recordings it held.
+
+    A link in its place is removed and never followed. Something in it that cannot be deleted
+    stops it with an `OSError`. It is here, not beside the library's writer, so the chat's
+    `/forget all` loads no audio to delete it.
+    """
+    if root.is_symlink():
+        root.unlink()
+        return 0
+    if not root.is_dir():
+        return 0
+    count = sum(1 for _ in root.glob("*/request-*.wav"))
+    shutil.rmtree(root)
+    return count
 
 
 def _delete(path: Path) -> None:
