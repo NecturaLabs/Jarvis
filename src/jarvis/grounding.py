@@ -22,12 +22,14 @@ PROSE_WORDS = 6  # a value of this many words is also looked for in runs of RUN_
 RUN_WORDS = 4
 RUN_CHARS = 20  # a run shorter than this is a few small words, which any text holds
 MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
-MAX_CHUNK = 50_000  # characters kept of one result
 
 _SCHEME = re.compile(r"\b(?:https?|ftp)://(?:www\.)?|\bwww\.", re.IGNORECASE)
 _NOT_WORD = re.compile(r"[\W_]+")
 _SEPARATORS = re.compile(r"[\\/]")
 _COUNT = re.compile(r"\d{1,9}")
+_LINE = re.compile(r"(?P<path>.+?)(?P<mark>[:-])\d+(?P=mark) ")  # `path:12: text`, `path-12- text`
+_COUNTED = re.compile(r"(?P<path>.+): \d+")  # `path: 3`, a search's count of matches
+_DETAIL = re.compile(r"  \S.*| \((?:link|unreadable)\)")  # a listing's size and date, or a note
 
 
 def plain(text: str) -> str:
@@ -129,3 +131,36 @@ def split_numbers(args: dict[str, object]) -> tuple[dict[str, int], dict[str, ob
     """Return the integer arguments of a call and, apart, the others (an action, mute)."""
     numbers = {k: v for k, v in args.items() if isinstance(v, int) and not isinstance(v, bool)}
     return numbers, {k: v for k, v in args.items() if k not in numbers}
+
+
+def printed_paths(tool: str, text: str) -> set[str]:
+    """Return, in plain form, the paths and names a listing (`list_dir`, `search_files`) printed.
+
+    Read from the listing's own lines: a folder's entries (`- name/`, `- name  size  when`) and a
+    search's files (`path`, `path: 3`, and the path before the `:12:` of a matching line). What
+    follows a line number is a file's text and is not read, nor is a line around a match. For each
+    path its last part is printed too, as a model writes the folder it knows.
+    """
+    found: set[str] = set()
+    for number, line in enumerate(text.splitlines()):
+        if number == 0 or not line.strip() or line == "--" or line.startswith(("… ", "(")):
+            continue  # the heading, a separator, the notes at the end
+        if tool == "list_dir":
+            if not line.startswith("- "):
+                continue
+            path = _DETAIL.split(line[2:], maxsplit=1)[0].removesuffix("/")
+        elif match := _LINE.match(line):
+            if match["mark"] == "-":
+                continue  # a line around a match is a file's text
+            path = match["path"]
+        else:
+            path = match["path"] if (match := _COUNTED.fullmatch(line)) else line
+        for part in (path, *_SEPARATORS.split(path)[-1:]):
+            if len(name := plain(part).strip()) >= MIN_VALUE:
+                found.add(name)
+    return found
+
+
+def listed(value: str, printed: Iterable[str]) -> bool:
+    """Whether a path (or the last part of one) is one a listing printed (`printed_paths`)."""
+    return any(plain(part).strip() in printed for part in (value, _SEPARATORS.split(value)[-1]))

@@ -16,7 +16,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
   not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
   yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
-  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`).
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  search shows, a window title and a process name count as text from outside too; only a path a listing printed
+  may be written.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.

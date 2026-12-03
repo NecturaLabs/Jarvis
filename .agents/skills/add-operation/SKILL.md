@@ -43,8 +43,9 @@ agent before merging.
     that says what it acts on came from that text and not from the owner's words. The default is every string
     argument that is not an `enum` or `verbatim`; name only the ones that say what it acts on, and `()` for none
     (an id from a listing, a sandboxed command). A side effect with no target whose level or effect a page could
-    set (power, a volume) goes in `BY_EFFECT` in `src/jarvis/agent/constants.py`; a read that only lists what is
-    on the PC in `LISTS_NAMES`. `tests/test_outside_refusals_bench.py` fails until the new operation has its row;
+    set (power, a volume) goes in `BY_EFFECT` in `src/jarvis/agent/constants.py`; a target that is a path on the
+    PC is named `path` (`PATH_ARG`), and a read that prints paths goes in `PRINTS_PATHS`, so a path it printed is
+    not refused by its own text. `tests/test_outside_refusals_bench.py` fails until the new operation has its row;
   - an owner-only tool (one only the owner's own words, with no outside text, may use) calls
     `refuse_unless_owner` (`src/jarvis/pc/ownerrequest.py`) in its `run`;
   - `spoken_summary`: the action in a few words, naming the exact target; the model hears it when the outcome is

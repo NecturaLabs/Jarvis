@@ -144,9 +144,11 @@ HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_cha
 # and the PC's power. Each runs then only if that tool already ran before the text, or the owner
 # said every number of the call (`grounding.asked_amount`).
 BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
-# Listings of what is on the PC: outside text, but not kept to compare a target with, since a path
-# or a window number has to come from them. What a file holds, or a page, is kept.
-LISTS_NAMES = frozenset({"list_dir", "search_files", "pc_windows", "find_processes"})
+# Listings that print paths: a call's `path` argument that is one of the paths a listing printed is
+# not refused by that listing's own text (the path has to come from it). Every listing is kept as
+# outside text, since a file's line, a window title or a process name is for anyone to write.
+PRINTS_PATHS = frozenset({"list_dir", "search_files"})
+PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)
 
 
 # What a stay_quiet call beside a failed one is told instead: the owner hears of the failure.

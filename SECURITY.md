@@ -86,7 +86,8 @@ refusal below says otherwise. What exists today and what is in scope:
   text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
   request ran the same action before the text came in or the owner said the number (with its sign). The check compares values, not
   phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
-  name and the origin, never the value. A value the model reworded, a browser click and text from an earlier
+  name and the origin, never the value. Listings of the PC (a file's lines, window titles, process names) count as outside text; only a path
+  they printed may be written. A value the model reworded, a browser click and text from an earlier
   request are not compared ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following

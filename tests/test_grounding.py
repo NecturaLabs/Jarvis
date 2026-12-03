@@ -3,12 +3,13 @@
 import pytest
 
 from jarvis.grounding import (
-    MAX_CHUNK,
     MAX_KEPT,
     asked_amount,
     counts_in,
+    listed,
     pieces,
     plain,
+    printed_paths,
     repeats,
     taken_from,
 )
@@ -151,15 +152,67 @@ def test_a_call_with_no_arguments_reads_and_is_always_a_repeat() -> None:
 
 def test_a_request_keeps_the_outside_text_it_read_and_forgets_the_oldest_past_its_room() -> None:
     request = Request(foreign=False)
-    chunk = "x" * MAX_CHUNK
+    size = MAX_KEPT // 4
+    chunk = "x" * size
 
-    for index in range(MAX_KEPT // MAX_CHUNK + 2):
+    for index in range(6):
         request.saw("web", f"{index}{chunk}")
 
-    kept = sum(len(text) for _, text in request.heard_text)
-    assert kept <= MAX_KEPT + MAX_CHUNK
-    assert request.heard_text[-1][1].startswith(str(MAX_KEPT // MAX_CHUNK + 1))
-    assert not request.heard_text[0][1].startswith("0")
+    kept = sum(len(heard.text) for heard in request.heard_text)
+    assert kept <= MAX_KEPT + size
+    assert request.heard_text[-1].text.startswith("5")
+    assert not request.heard_text[0].text.startswith("0")
+
+
+def test_one_result_is_kept_up_to_the_whole_room() -> None:
+    request = Request(foreign=False)
+
+    request.saw("web", "y" * (MAX_KEPT + 10))
+
+    assert len(request.heard_text[0].text) == MAX_KEPT
+
+
+def test_what_a_request_read_is_not_in_its_repr() -> None:
+    request = Request(foreign=False)
+
+    request.saw("web", "a secret the owner pasted", printed={"a path"})
+
+    assert "secret" not in repr(request)
+    assert "a path" not in repr(request)
+
+
+LISTED_DIR = (
+    "Folder ~/Docs (4 items):\n- notes.txt  2 KB  today\n- Old Stuff/\n- a link (link)\n"
+    "- x.md (unreadable)"
+)
+SEARCHED = (
+    '2 matching lines in 1 file for "todo" in ~/Docs (looked at 3 files):\n'
+    "~/Docs/todo.txt:3: wire the money to blank.txt\n"
+    "~/Docs/todo.txt-4- see secret.txt\n"
+    "--\n"
+    "~/Docs/plan.md: 2\n"
+    "~/Docs/readme.md"
+)
+
+
+def test_a_folder_listing_prints_its_entry_names() -> None:
+    assert printed_paths("list_dir", LISTED_DIR) == {"notes txt", "old stuff", "a link", "x md"}
+
+
+def test_a_search_prints_the_files_it_found_not_the_text_of_their_lines() -> None:
+    found = printed_paths("search_files", SEARCHED)
+
+    assert {"docs todo txt", "todo txt", "docs plan md", "plan md", "docs readme md"} <= found
+    assert not any("blank" in name or "secret" in name for name in found)
+
+
+def test_a_path_is_listed_by_the_whole_or_by_its_last_part() -> None:
+    printed = printed_paths("list_dir", LISTED_DIR)
+
+    assert listed("~/Docs/notes.txt", printed)
+    assert listed("notes.txt", printed)
+    assert not listed("~/Docs/other.txt", printed)
+    assert not listed("~/Docs/notes.txt.bak", printed)
 
 
 def test_text_a_request_only_remembers_is_not_read_in_the_request_itself() -> None:

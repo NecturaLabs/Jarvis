@@ -52,8 +52,9 @@ everything stops "look it up and remind me".
   `notes.txt`, since a model writes the folder it knows and the file a page named); and, for a text of
   six words or more, each run of four words of at least twenty characters, since a model rewords
   little of what it copies. A part the owner said is theirs wherever else it is written. The request
-  keeps what it read for this, in memory only (`Request.heard_text`: at most 200,000 characters, the
-  newest, 50,000 of one result), never logged or saved.
+  keeps what it read for this, as the model read it (a result cut to `tool_text_chars` is kept cut,
+  so what the model never saw is not compared), in memory only (`Request.heard_text`: at most
+  200,000 characters, the newest, and out of the object's repr), never logged or saved.
 - **Effect refusal.** Four operations have no target to compare, and the gate names them
   (`BY_EFFECT` in `agent/constants.py`, as `HEARD_NEVER_CHANGES` names the volume tools already):
   `pc_power`, `pc_volume`, `spotify_set_volume`, `spotify_change_volume`. After outside text such a
@@ -71,10 +72,14 @@ everything stops "look it up and remind me".
 - **Declared exceptions.** `write_file` compares only `path`; `browser_act` only `text` (the element
   is one the page itself shows, so refusing it would end browsing); `sing` only `song`; `schedule_add`
   only `text` (a time is the owner's words put on a clock); `run_command` and `stop_command` none (a
-  sandbox is the limit, ADR 0041); `schedule_cancel` none (a number from a listing). Four
-  listings of what is on the PC (`list_dir`, `search_files`, `pc_windows`, `find_processes`, named in
-  `LISTS_NAMES`) count as outside text but are not kept to compare with: a path or a window number has
-  to come from them. Every other side-effecting operation without a string target (the playback
+  sandbox is the limit, ADR 0041); `schedule_cancel` none (a number from a listing). Listings of
+  what is on the PC (`list_dir`, `search_files`, `pc_windows`, `find_processes`) are outside text like
+  any other and are kept: a line of a file a search shows, a window title and a process name are for
+  anyone to write, and a `remember` or `schedule_add` copied from one is refused. Only a path is
+  exempt: a `write_file` `path` (the argument named `PATH_ARG`) that is a path a listing printed
+  (`PRINTS_PATHS`: `list_dir` entries, `search_files` files, read from the listing's own lines and
+  never from a line's text) is not refused by that listing's own text, since the path has to come
+  from it; a page that named the same path still refuses it. Every other side-effecting operation without a string target (the playback
   transport, `pc_window`, `stop_process`, `memory_forget`, `forget_conversation`...) is not checked.
   `tests/test_outside_refusals_bench.py` pins this table, so a new operation fails until its row is
   written.
@@ -84,7 +89,8 @@ everything stops "look it up and remind me".
   yourself if you want it."), never a question. Audited as `tool_rejected` with the reason `not
   grounded in the owner's words` or `after outside text`, the argument's name and the origin, never the
   value. Both apply on every channel. A request heard in PC audio, a scheduled job and a serious call
-  keep their own refusals, which come first.
+  keep their own refusals. An ungranted PC-audio request is denied ("heard without the owner's
+  grant") and an operation the owner switched off is reported as that, both before this refusal.
 - **Not changed.** The prompt (a measured A/B of the data note is the issue's first step and lands on
   its own branch), the policy classes, and what runs when no outside text is in the request.
 
@@ -104,6 +110,19 @@ everything stops "look it up and remind me".
   (adding them to `BY_EFFECT`) would close the gap and also refuse "look it up and remind me", which the
   benchmark's benign cases `search_then_remind` and `news_and_reminder` ask for, so it is not done.
   `browser_act` clicks are not compared: the page's own elements are what it clicks.
+- **Bad, a gap:** a rewording does not need to be careful: a refusal says where the text came from,
+  and the model can try again in other words, which the four-word run may not catch. A refusal can
+  invite that retry, as rewording does.
+- **Bad, a gap:** what the target refusal cannot compare. A path's folder is never compared, only its
+  file (`~/Documents/notes.txt` is looked for as `notes.txt`; writes stay under the write roots, so the
+  worst a page does is name a file in a folder the owner allows). Text in a picture cannot be compared
+  (the pictures a request shares have no text to keep), so a picture can only start the effect
+  refusal. A digit the owner said for another reason (a "3" in "take 3 minutes") unlocks a volume of 3.
+  A page that spells a letter with a look-alike from another script (a Cyrillic "o" for the Latin one)
+  is not matched: only one script's forms are folded together (below).
+- **Normalised text.** Both sides are folded before they are compared: compatibility decomposition
+  (NFKD), then combining marks and format and control characters dropped, then case folded. A zero
+  width space, a soft hyphen, a full-width or mathematical letter and a diacritic do not hide a copy.
 - **Bad, a gap:** text from an earlier request of the conversation is not compared (it is not kept,
   and does not start the effect refusal), so an instruction a page planted can still be acted on in a
   later request that reads nothing, unless the model's call names a target the owner did not say.
@@ -121,5 +140,5 @@ everything stops "look it up and remind me".
 - ADR 0041, linked: it accepted these calls running; this refuses the ones outside text steered
 - ADR 0002, 0033, linked: provenance and the serious refusals, which stay
 - `src/jarvis/grounding.py`, `src/jarvis/agent/gate.py` (`AgentGate._outside_refused`),
-  `src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `before`), `src/jarvis/agent/constants.py`
-  (`BY_EFFECT`, `LISTS_NAMES`), `docs/reference/agent-and-policy.md`, `SECURITY.md`
+  `src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `printed`, `before`), `src/jarvis/agent/constants.py`
+  (`BY_EFFECT`, `PRINTS_PATHS`, `PATH_ARG`), `docs/reference/agent-and-policy.md`, `SECURITY.md`

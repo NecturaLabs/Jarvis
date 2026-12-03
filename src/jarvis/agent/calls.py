@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING, Any
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
-    LISTS_NAMES,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
     NO_ACTION,
     NO_SOUND,
     PART_SECONDS,
+    PRINTS_PATHS,
     SEEN_NEXT,
     SWITCH_MODEL,
     THINK_HARDER,
@@ -25,6 +25,7 @@ from jarvis.agent.endings import tally
 from jarvis.agent.gate import AgentGate
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
+from jarvis.grounding import printed_paths
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import Result
@@ -204,7 +205,13 @@ class AgentCalls(AgentGate):
             ):
                 turn.outside = result.origin.value
             if turn.request is not None:
-                turn.request.saw(result.origin.value, "" if name in LISTS_NAMES else result.text)
+                # What the model read (`body` below is cut to the same room), listings included: a
+                # file's line, a window title or a process name is for anyone to write.
+                turn.request.saw(
+                    result.origin.value,
+                    body,
+                    printed=printed_paths(name, body) if name in PRINTS_PATHS else None,
+                )
             turn.private = turn.private or result.origin in PRIVATE_ORIGINS
             body = wrapped_data(result.origin.value, text, cap)
         body += note  # Jarvis's own word about the call, after the data wrapper

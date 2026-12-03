@@ -12,13 +12,14 @@ from jarvis.agent.constants import (
     HEARD_NEVER_CHANGES,
     MAX_AUDIT_TEXT,
     NO_ACTION,
+    PATH_ARG,
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
-from jarvis.grounding import asked_amount, repeats, split_numbers, taken_from
+from jarvis.grounding import asked_amount, listed, repeats, split_numbers, taken_from
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
@@ -348,6 +349,8 @@ class AgentGate(AgentWords):
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
+        if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
+            return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
             bound = self._attempt(op.prepare, op, args, asked_for)
             if isinstance(bound, _Failed):
@@ -409,8 +412,7 @@ class AgentGate(AgentWords):
             self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
             return _VOLUME_HEARD
         serious = self._serious(op, args)
-        refused = self._serious_refused(op, turn) if serious else None
-        if (refused := refused or self._outside_refused(op, args, turn)) is not None:
+        if serious and (refused := self._serious_refused(op, turn)) is not None:
             return refused
         return op, args, asked_for, serious
 
@@ -431,7 +433,12 @@ class AgentGate(AgentWords):
         owner = request.words
         for key in op.target_args:
             value = args.get(key)
-            if isinstance(value, str) and (origin := taken_from(value, owner, request.heard_text)):
+            if not isinstance(value, str):
+                continue
+            # A path a listing printed is not refused by the listing's own text, only by the rest.
+            printed = key == PATH_ARG and listed(value, request.printed)
+            heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            if origin := taken_from(value, owner, heard):
                 self._audit.record(
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )

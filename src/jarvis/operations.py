@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from jarvis.grounding import MAX_CHUNK, MAX_KEPT
+from jarvis.grounding import MAX_KEPT
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
@@ -118,6 +118,18 @@ REMEMBERED_ORIGINS = frozenset({REMEMBERED, REMEMBERED_LISTING, REMEMBERED_PRIVA
 MAX_ONCE = 64
 
 
+class Heard(NamedTuple):
+    """Outside text a request read, kept to tell a target the owner named from one a page wrote.
+
+    `listing` is set for a listing of paths on the PC (`list_dir`, `search_files`): a `path`
+    argument one of them printed is not compared with that listing's own text.
+    """
+
+    origin: str
+    text: str
+    listing: bool = False
+
+
 @dataclass(frozen=True, eq=False, slots=True)
 class Request:
     """The request the agent is handling, while it handles it.
@@ -148,9 +160,10 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
-    `heard_text` is the outside text the request read, with the origin of each (at most
-    `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell a target the
-    owner named from one a page wrote (ADR 0042); never logged or saved. `before` holds the calls
+    `heard_text` is the outside text the request read, as the model read it, with the origin of
+    each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
+    a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
+    of its repr. `printed` holds the paths the listings it read printed. `before` holds the calls
     (arguments as made) that ran before any outside text came into the request, by tool, so a call
     with no target to compare (power, a volume level) can be told from one a page asked for;
     outside text a request only remembers (`REMEMBERED_ORIGINS`) is not counted, as the request is
@@ -176,7 +189,8 @@ class Request:
     # What an operation refused once in this request, with the model's message it was refused in:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
-    heard_text: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
+    printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     first_outside: list[str] = field(default_factory=list[str])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
@@ -271,18 +285,23 @@ class Request:
         """Whether outside text came into this request itself, not only the conversation's."""
         return bool(self.first_outside)
 
-    def saw(self, origin: str, text: str = "") -> None:
-        """Note that text of `origin` came into the request, and keep `text` to compare with."""
+    def saw(self, origin: str, text: str = "", *, printed: Iterable[str] | None = None) -> None:
+        """Note that text of `origin` came into the request, and keep `text` to compare with.
+
+        `printed` is given for a listing of paths: the paths (in plain form) it printed.
+        """
         self.outside.add(origin)
         if origin in REMEMBERED_ORIGINS:
             return
         if not self.first_outside:
             self.first_outside.append(origin)
         if text:
-            self.heard_text.append((origin, text[:MAX_CHUNK]))
-            kept = sum(len(kept) for _, kept in self.heard_text)
+            self.heard_text.append(Heard(origin, text[:MAX_KEPT], printed is not None))
+            kept = sum(len(heard.text) for heard in self.heard_text)
             while kept > MAX_KEPT and len(self.heard_text) > 1:
-                kept -= len(self.heard_text.pop(0)[1])
+                kept -= len(self.heard_text.pop(0).text)
+        if printed is not None:
+            self.printed.update(printed)
 
     def ran(self, tool: str, args: dict[str, Any]) -> None:
         """Note that a call to `tool` was allowed to run: before outside text, it is noted."""
