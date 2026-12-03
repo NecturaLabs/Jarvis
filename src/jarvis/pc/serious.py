@@ -30,8 +30,8 @@ _WRAPPERS = frozenset({
     "env", "command", "builtin", "exec", "nohup", "nice", "ionice", "time", "timeout", "xargs",
     "stdbuf", "setsid", "chrt", "taskset", "flock", "watch", "unbuffer", "systemd-run",
     "systemd-inhibit", "ssh", "busybox", "setpriv", "runuser", "nsenter", "chroot", "unshare",
-    "script", "strace", "ltrace", "firejail", "bwrap", "parallel", "fakeroot", "sg", "torsocks",
-    "proxychains", "proxychains4", "valgrind", "catchsegv", "coproc", "trap",
+    "corepack", "script", "strace", "ltrace", "firejail", "bwrap", "parallel", "fakeroot", "sg",
+    "torsocks", "proxychains", "proxychains4", "valgrind", "catchsegv", "coproc", "trap",
 })  # fmt: skip
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "ash", "csh", "tcsh"})
 _RUNNERS = _SHELLS | {"python", "python3", "perl", "ruby", "node", "bun", "deno", "php"}
@@ -125,7 +125,8 @@ _RUN_VERBS: dict[str, frozenset[str]] = {
     "mamba": frozenset({"run"}), "micromamba": frozenset({"run"}), "pipenv": frozenset({"run"}),
     "rye": frozenset({"run"}),
     "npm": frozenset({"exec", "x"}), "pnpm": frozenset({"exec", "dlx"}),
-    "yarn": frozenset({"exec", "dlx"}), "bun": frozenset({"x"}),
+    "yarn": frozenset({"exec", "dlx"}), "bun": frozenset({"x", "run"}),
+    "volta": frozenset({"run"}), "fnm": frozenset({"exec"}), "asdf": frozenset({"exec"}),
 }  # fmt: skip
 _STRICT_RUNNERS = frozenset({"uv", "pipx"})
 _PYTHON_RUNNERS = frozenset(
@@ -342,22 +343,25 @@ def _lex(command: str) -> list[_Token]:  # ruff: ignore[complex-structure, too-m
     return tokens
 
 
+def _interpreter(name: str) -> str:
+    """Return a program's name without a version: `python3.14` and `python3.14t` are `python`."""
+    return re.sub(r"[\d.]+t?$", "", name)
+
+
 def _braced(bare: str) -> bool:
-    """Whether a word holds a brace expansion: a balanced `{ }` with a `,` or `..` inside.
+    """Whether a word holds a brace expansion: a `,` or `..` between its first `{` and last `}`.
 
     `bare` is the word with each quoted or expanded part replaced by `_QUOTED`, because bash
     expands braces before it takes quotes off, and only braces and separators outside quotes
-    count. `{}` (find's), `{a}`, a lone `{` and a `{` never closed expand nothing.
+    count. It is judged by the outermost pair, not by any balanced one: bash reads `{a},}` as one
+    expansion (`{a}` is its first part). `{}` (find's), `{a}`, a lone `{`, a `{` never closed and
+    a `,` outside the braces (`@{u}..HEAD`) expand nothing.
     """
-    opened: list[int] = []
-    for index, char in enumerate(bare):
-        if char == "{":
-            opened.append(index)
-        elif char == "}" and opened:
-            inside = bare[opened.pop() + 1 : index]
-            if "," in inside or ".." in inside:
-                return True
-    return False
+    first, last = bare.find("{"), bare.rfind("}")
+    if first < 0 or last < first:
+        return False
+    inside = bare[first + 1 : last]
+    return "," in inside or ".." in inside
 
 
 def _digits(text: list[str], in_word: bool) -> bool:  # ruff: ignore[boolean-type-hint-positional-argument] - a private helper
@@ -551,9 +555,11 @@ def _launched(name: str, rest: list[_Word]) -> str | None:
         return _wrapped(name, rest)
     if name in _STARTS_COMMANDS:
         return _runner(rest)[0]
-    base = re.sub(r"[\d.]+$", "", name)  # python3.14 is python
+    base = _interpreter(name)
     if base == "python":
         return _python_module(rest)
+    if name == "mise":
+        return _mise(rest) or None
     verbs = _RUN_VERBS.get(name)
     if verbs is None:
         return None
@@ -572,6 +578,24 @@ def _python_module(rest: list[_Word]) -> str | None:
             if not attached:
                 return None  # the interpreter's own `-m`: what follows is the module's
     return None
+
+
+def _mise(rest: list[_Word]) -> str:
+    """Return why the command `mise exec` (or `x`) starts is serious: after `--` or in `-c`."""
+    at = next((i for i, word in enumerate(rest) if word.text in {"exec", "x"}), None)
+    if at is None or any(word.expanded or word.globbed for word in rest[:at]):
+        return _UNREADABLE if _changed_through_subcommand(rest) else ""
+    words = rest[at + 1 :]
+    for index, word in enumerate(words):
+        if word.text == "--":
+            return _serious_words(words[index + 1 :], guessed=True)
+        if word.text in {"-c", "--command"} and index + 1 < len(words):
+            return serious_command(words[index + 1].text)
+        if word.text.startswith("--command="):
+            return serious_command(word.text.partition("=")[2])
+        if not word.text.startswith("-") and "@" not in word.text:  # not a tool@version
+            return _serious_words(words[index:], guessed=True)
+    return ""
 
 
 def _after_runs(name: str, rest: list[_Word], verbs: frozenset[str]) -> str | None:
@@ -694,7 +718,7 @@ def _shell(texts: list[str]) -> str:
 
 def _code(name: str, texts: list[str]) -> str:
     """Return why an interpreter run is serious: it was handed code as text or from input."""
-    base = re.sub(r"[\d.]+$", "", name)  # python3.14 is python
+    base = _interpreter(name)
     if name in _AWKS:
         program = next((word for word in texts if not word.startswith("-")), "")
         if "-f" not in texts and ("system" in program or "|" in program):
@@ -747,7 +771,7 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     to start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts
     in a `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
     """
-    if re.sub(r"[\d.]+$", "", _name(head)) in _JARVIS_STARTERS:
+    if _interpreter(_name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word, rest[i + 1 :])), None)
         if at is None:
             return ""

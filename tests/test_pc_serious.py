@@ -491,6 +491,12 @@ def test_a_jarvis_file_outside_a_bin_folder_run_after_a_wrapper_is_serious(comma
         "pnpm -C x e{xec,} sudo reboot",
         "npx su{do,} reboot",
         "sh -c 'su{do,} id'",
+        # bash reads `{a},}` as a brace expansion: `{a}` then `,`, closed by the last `}`
+        "rm {a},}-rf ~",
+        "rm x {a},}-rf /",
+        "env {a},}jarvis forget",
+        "a{},a}b id",
+        "su{.},}do id",
     ],
 )
 def test_a_brace_expansion_the_shell_makes_hides_what_runs(command: str) -> None:
@@ -571,6 +577,23 @@ def test_braces_that_expand_nothing_are_not_serious(command: str) -> None:
         "bunx sudo reboot",
         "bunx --bun rm -rf ~",
         "bun x sudo reboot",
+        "bun run sudo reboot",
+        "bun --bun run rm -rf ~",
+        "corepack pnpm exec sudo reboot",
+        "corepack yarn dlx rm -rf ~",
+        "corepack npm exec -- sudo reboot",
+        "mise exec -- sudo reboot",
+        "mise x node@22 -- rm -rf ~",
+        "mise exec node@22 -c 'sudo reboot'",
+        "mise exec --command='rm -rf ~'",
+        "mise exec node@22 sudo reboot",
+        "volta run sudo reboot",
+        "volta run --node 22 rm -rf ~",
+        "fnm exec --using=22 sudo reboot",
+        "fnm exec --using 22 rm -rf ~",
+        "asdf exec sudo reboot",
+        "python3.14t -m uv run sudo reboot",
+        "python3.14t -c 'import os'",
         "python -m uv run sudo reboot",
         "python3 -m uv run rm -rf ~",
         "python3.14 -m pipx run sudo reboot",
@@ -665,6 +688,25 @@ def test_a_package_runner_word_the_shell_changes_could_hide_the_run(command: str
         "bunx --bun vite build",
         "bun x vite build",
         "bun run build",
+        "bun run test",
+        "bun --bun run dev",
+        "corepack enable",
+        "corepack pnpm install",
+        "corepack pnpm exec vitest run",
+        "corepack prepare pnpm@9 --activate",
+        "mise install",
+        "mise use node@22",
+        "mise exec -- npm test",
+        "mise exec node@22 -- node app.js",
+        "mise x node@22 npm test",
+        "volta run node app.js",
+        "volta install node@22",
+        "fnm exec --using=22 npm test",
+        "fnm use 22",
+        "asdf exec python tools/run.py",
+        "asdf install nodejs 22",
+        "python3.14t -m pytest -q",
+        "python3.14t -m uv run pytest",
         "python -m uv run pytest",
         "python3 -m uv run pytest tests/*.py",
         "python3 -m pipx run black --check .",
@@ -685,3 +727,20 @@ def test_the_commands_read_after_a_jarvis_file_are_the_commands_it_has() -> None
     assert {name for _group, commands in COMMAND_GROUPS for name, _summary in commands} == (
         JARVIS_COMMANDS
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The price (ADR 0033, 2026-12-03): after an option of an unknown kind the next word may be
+        # its value or the subcommand, so a glob or `$VAR` there could be a hidden `exec`.
+        "pnpm --filter ./pkg/* test",
+        "npm --prefix $DIR test",
+        "npm -C $DIR run build",
+        "conda run -p /opt/env pytest tests/*.py",
+    ],
+)
+def test_a_changed_word_after_an_option_of_a_package_runner_is_the_price_of_failing_closed(
+    command: str,
+) -> None:
+    assert serious_command(command)
