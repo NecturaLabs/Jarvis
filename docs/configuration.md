@@ -102,8 +102,9 @@ and a local Strata (below), then fast-forwards a clean checkout, syncs the check
 and regenerates its Strata profile and user units when needed. It restarts a running voice service
 only when idle, leaves stopped services stopped and keeps a running Strata if its settings are unchanged.
 If validation or service startup fails, it restores the previous commit, environment and generated
-files. If another program edits the checkout during an update, rollback can stop and report the
-previous commit for manual recovery.
+files. If the old environment cannot be synced, rollback still tries to start each service that ran
+and reports both failures. If another program edits the checkout during an update, rollback can stop
+and report the previous commit for manual recovery.
 
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvis doctor`

@@ -481,6 +481,9 @@ class Apply:
     def restore(self) -> None:
         """Restore the old checkout and environment without discarding intervening edits.
 
+        A failed sync of the old environment does not keep the services the update stopped from
+        starting again: each is tried, and the sync failure is reported with any start failure.
+
         When the update stopped before it moved HEAD or wrote a generated file (a merge an edit
         blocked, say), there is nothing to undo in the checkout, so a dirty or changed checkout
         cannot keep the services it stopped from coming back.
@@ -500,6 +503,7 @@ class Apply:
             raise UpdateError(msg)
         if self.started_voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
+        failed: UpdateError | None = None
         if head == self.target:
             _checked(
                 self.root,
@@ -507,8 +511,19 @@ class Apply:
                 "Git could not restore the previous commit",
                 GIT_S,
             )
-            _sync(self.root, self.uv)
-        self._restore_services()
+            try:
+                _sync(self.root, self.uv)
+            except _ERROR as exc:
+                failed = exc if isinstance(exc, UpdateError) else UpdateError(str(exc))
+        try:
+            self._restore_services()
+        except _ERROR as exc:
+            if failed is None:
+                raise
+            msg = f"{failed}; {exc}"
+            raise UpdateError(msg) from exc
+        if failed is not None:
+            raise failed
 
     def _unmoved(self) -> bool:
         """Whether HEAD is still where it was and no generated file has been rewritten."""
@@ -567,7 +582,13 @@ def _apply(
                     f"jarvis: rollback failed ({restore}); previous commit was {before}",
                     file=sys.stderr,
                 )
-                audit.record("update", result="rollback failed", before=before, target=target)
+                audit.record(
+                    "update",
+                    result="rollback failed",
+                    before=before,
+                    target=target,
+                    error=str(restore)[:200],
+                )
             else:
                 print(f"jarvis: restored {before[:12]}", file=sys.stderr)
                 audit.record("update", result="rolled back", before=before, target=target)

@@ -1473,6 +1473,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
+  stopped off. The rollback still tries to start every service that ran before the update, and says both the
+  sync failure and any start failure; the audit row `rollback failed` now carries the reason (`error`).
 - One utterance both the microphone and a named app's PC audio heard is answered once (#115): the
   microphone's copy, already PC audio, is dropped and the PC capture, which holds the caller's whole
   words, is answered. The two are linked only when their times overlap and the echo check finds the
