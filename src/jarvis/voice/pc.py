@@ -108,10 +108,7 @@ class VoicePc(VoiceServe):
             for frame in frames:
                 if self._paused():
                     if not paused:
-                        if hearing is not None:
-                            hearing.forget()
-                        if echo is not None:
-                            echo.forget()
+                        self._forget_pc_audio(hearing)
                         paused = True
                 else:
                     paused = False
@@ -122,11 +119,22 @@ class VoicePc(VoiceServe):
                         echo.feed(frame, quiet=busy and not self._cfg.pc_audio_apps)
                 yield frame
         finally:
+            if not paused and self._paused():
+                # The pause came after the last frame was kept and the watcher stopped on it, so
+                # the loop above never saw it: what that frame left goes now, not at `end`'s expiry.
+                self._forget_pc_audio(hearing)
             if hearing is not None:
                 # A listen that runs goes on with the next stream's frames.
                 hearing.forget_recall()
             if echo is not None:
                 echo.end()
+
+    def _forget_pc_audio(self, hearing: HearingSource | None) -> None:
+        """Drop what `hearing` and the echo check's ring hold (Jarvis was paused)."""
+        if hearing is not None:
+            hearing.forget()
+        if self._pc_echo is not None:
+            self._pc_echo.forget()
 
     def _watch_session(
         self, pc: PcListener, frames: Iterator[NDArray[np.int16]], should_stop: Callable[[], bool]
@@ -311,15 +319,19 @@ class VoicePc(VoiceServe):
             state = self.state
             if (
                 self._pc_answer_window(pc, frame, state)
-                or self._pc_capture_blocked(state)
                 or self._paused()
                 or self._should_stop()
                 or capture.generation != self._pc_generation
             ):
                 capture.blocked = True
                 return
+            # The frame that ends the capture still goes to the wake model, as the watcher feeds
+            # it: it may be part of a wake word the microphone heard first (it marks that request).
             if pc.wake.heard(frame):
                 self.note_pc_wake(self._clock())
+            if self._pc_capture_blocked(state):
+                capture.blocked = True
+                return
             yield frame
 
     def _queue_pc(self, request: PcRequest) -> bool:
