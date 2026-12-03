@@ -24,6 +24,7 @@ from jarvis.voice.constants import (
     time_asleep,
 )
 from jarvis.voice.parts import (
+    AudioSample,
     MicWake,
     PcListener,
     PcRequest,
@@ -222,6 +223,8 @@ class VoiceBase:
         # The PC audio kept to compare microphone requests with (#86).
         self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: MicWake | None = None
+        # Whether other audio played when the wake word came, for the request it begins (#114).
+        self._wake_audio: tuple[float, AudioSample] | None = None
         self._pc_speech: int = 0  # PC speech frames heard while waiting for a follow-up
         self._chiming: threading.Thread | None = None
         self._cue_at: float | None = None  # when the wake chime's player started (`clock`)
@@ -425,6 +428,20 @@ class VoiceBase:
             except queue.Empty:
                 return
             log.info("dropped a PC audio request: %s", reason)
+
+    def _sample_audio_at_wake(self, wake_at: float) -> AudioSample | None:
+        """Start reading whether other audio plays for the wake word at `wake_at`, once.
+
+        Only when PC audio is not listened to: with it, the echo check decides (#114). The wake
+        word's own reading catches a short clip that has ended by the time the request has.
+        """
+        if self._pc_echo is not None:
+            return None
+        if self._wake_audio is not None and self._wake_audio[0] == wake_at:
+            return self._wake_audio[1]
+        sample = AudioSample(self._media_playing)
+        self._wake_audio = (wake_at, sample)
+        return sample
 
     def _direct_pc_wake(self, wake_at: float) -> bool:
         return same_wake(self._pc_capture_at, wake_at) or (

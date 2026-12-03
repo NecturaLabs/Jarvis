@@ -65,11 +65,14 @@ exists today and what is in scope:
   nothing unless the owner granted PC audio authority, it may never make a serious call (a power change, a
   scheduled request, a change to memory) or run a shell command, granted or not, and it stays out of the
   owner's conversation history. A serious call or a shell command from a microphone request that came while
-  PC audio played (only checked with `listen_to_pc` on), and a serious call from a scheduled request, are
-  refused too. See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
+  PC audio played (checked with `listen_to_pc` on), and a serious call from a scheduled request, are
+  refused too. With `listen_to_pc` off there is no echo check, so a serious call from a microphone request
+  made while another program plays audio, or when that cannot be told, is refused instead (ADR 0041,
+  amended 2026-12-03). See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
   [ADR 0031](docs/adr/0031-pc-audio-authority.md). Known limit: only the apps in `pc_audio_apps` are
-  known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's;
-  headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
+  known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's
+  for everything that is not serious, and for a serious call when it was quiet when Jarvis looked (at the wake
+  word and as the request ended) and PC audio is not listened to; headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
   other apps' speech") close that gap.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as
   data and marked with their origin, and the audit log marks a call made while such text was in the

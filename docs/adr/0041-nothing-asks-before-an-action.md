@@ -1,6 +1,6 @@
 # ADR: Nothing asks before an action
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-03 (below): a serious call from the microphone is refused while other audio plays when PC audio is not listened to
 **Date:** 2026-12-02
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0003](0003-pc-audio-is-not-the-owner.md),
 [ADR 0009](0009-lookups-without-a-yes-and-searxng-idle.md), [ADR 0016](0016-headless-browser.md),
@@ -73,7 +73,7 @@ asked is code a later change could wake.
 - **The echo check is off by default.** A request the speakers played that the microphone took for the
   owner's is caught only by the echo check (#86), which compares against the PC audio Jarvis hears and
   so works only with `audio.listen_to_pc` on. With it off (the default), a serious call from such a
-  request runs; before, it was asked about.
+  request runs; before, it was asked about. (Amended 2026-12-03, below: not while other audio plays.)
 - **Scheduled jobs.** A scheduled request runs unasked like any other, and its serious calls are
   refused; adding one tells the model so, so it can tell the owner.
 
@@ -82,3 +82,28 @@ asked is code a later change could wake.
 - ADR 0033, linked: its serious check stays, as a refusal where no owner can be sure
 - ADR 0031, linked: the PC-audio grant is unchanged; without it a caller changes nothing
 - `src/jarvis/policy.py`, `src/jarvis/agent/`, `src/jarvis/config_migrate.py`, `docs/reference/agent-and-policy.md`
+
+## Amendment (2026-12-03): a serious call over other audio, with no echo check
+
+The echo note above left a gap: with `audio.listen_to_pc` off, nothing could tell a caller's voice from the
+speakers from the owner's, so a serious call from the microphone ran even while a call or a video played.
+Now it is refused when another program plays audio (`media_playing`) or that cannot be told, and PC audio is
+not listened to (#114). The refusal is a statement that names the cause ("other audio is playing, or I can't tell;
+pause it and ask again"), never a question. Nothing else changes: a call that is not serious runs, and with
+`audio.listen_to_pc` on the echo check decides as before.
+
+The mark is its own (`Hooks.unchecked_audio`, `Request.unchecked_audio`, audit field `unchecked_audio`), not
+`pc_overlap`: `pc_overlap` also makes playlist changes refuse (`spotify.playlist_changes_by_others` off, #99)
+and the shell tools and `chat_hand_off` refuse, and music playing must not stop "add this song to my
+playlist" or a plain shell request. Only the serious refusal reads `unchecked_audio`. Bad: with music playing
+and PC audio not listened to, the owner must pause it before a serious request (or use the chat), even when
+nobody else is speaking; turning `audio.listen_to_pc` on removes this, since the echo check then decides.
+
+Jarvis reads `media_playing` twice, each reading on its own thread so a slow PipeWire (`pw-dump` waits up to
+5 s) holds up neither the chime nor the transcription: at the wake word (also at a barge-in's own wake word)
+and as the capture ends, and the request is marked when either is true, failed or unfinished (fail closed).
+The first catches a short clip ("power off" from a video) whose stream is idle by the end of the request.
+Limits: a clip that began and ended entirely between the two readings, or before the wake word and not
+heard by it, is not seen; and audio Jarvis started itself (a song from `spotify_play`) counts, so the owner's
+next serious request is refused until it is paused. The spoken line does not claim audio plays when
+that is unknown.
