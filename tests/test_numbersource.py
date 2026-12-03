@@ -185,6 +185,28 @@ def test_a_huge_exponent_is_not_expanded() -> None:
     assert _read("1.5e999999999 and 2.5e400") == set()
 
 
+def test_a_big_number_in_scientific_notation_is_a_source() -> None:
+    # 64! printed by Python: a short number, written with a large exponent
+    sources = Sources()
+    sources.stage("64! = 1.268869322e+89")
+    sources.commit()
+
+    assert unsourced(sources, [Fraction("1.268869322e89")]) == []
+    assert unsourced(sources, [Fraction("1.268869323e89"), Fraction("1.268869322e90")]) == [
+        Fraction("1.268869323e89"),
+        Fraction("1.268869322e90"),
+    ]
+
+
+def test_a_tiny_number_in_scientific_notation_is_a_source() -> None:
+    assert _read("h = 6.62607015e-34") == {Fraction("6.62607015e-34")}
+
+
+def test_a_number_with_too_many_significant_digits_is_not_kept_whatever_its_exponent() -> None:
+    assert not keeps(Fraction(int("1" * (MAX_DIGITS + 1))) * 10**50)
+    assert keeps(Fraction(int("1" * MAX_DIGITS)) * 10**50)
+
+
 def test_what_the_owner_gave_is_found_after_it_is_read_once() -> None:
     sources = Sources()
     sources.give("add 4,812 and 9000.5")

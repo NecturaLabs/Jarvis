@@ -1705,6 +1705,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The calculator refused a big number a result had just printed in scientific notation, such as
+  1.268869322e+89 for 64!, as one it made up. A number now counts by its significant digits, not by how long
+  it is written out.
 - "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name
   sounded cut off. It now ends on its vowel, as the voice was trained to say it.
 - Asking to go into the sandbox just after PC audio played was refused as a serious action. Only switching back
