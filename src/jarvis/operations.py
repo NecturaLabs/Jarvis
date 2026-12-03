@@ -150,10 +150,11 @@ class Request:
     is what an operation refused once in the request, and in which message (`refuse_once`).
     `heard_text` is the outside text the request read, with the origin of each (at most
     `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell a target the
-    owner named from one a page wrote (ADR 0042); never logged or saved. `before` names the tools
-    that ran before any outside text came into the request, so a call with no target to compare
-    (power, a volume level) can be told from one a page asked for; outside text a request only
-    remembers (`REMEMBERED_ORIGINS`) is not counted, as the request is the owner's new words.
+    owner named from one a page wrote (ADR 0042); never logged or saved. `before` holds the calls
+    (arguments as made) that ran before any outside text came into the request, by tool, so a call
+    with no target to compare (power, a volume level) can be told from one a page asked for;
+    outside text a request only remembers (`REMEMBERED_ORIGINS`) is not counted, as the request is
+    the owner's new words.
     """
 
     foreign: bool
@@ -176,7 +177,7 @@ class Request:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
     heard_text: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
-    before: set[str] = field(default_factory=set[str])
+    before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     first_outside: list[str] = field(default_factory=list[str])
     # Held in lists: the rest is frozen. Messages run, calls in the running message, actions tried.
     _messages: list[int] = field(default_factory=lambda: [0, 1, 0])
@@ -283,10 +284,10 @@ class Request:
             while kept > MAX_KEPT and len(self.heard_text) > 1:
                 kept -= len(self.heard_text.pop(0)[1])
 
-    def ran(self, tool: str) -> None:
+    def ran(self, tool: str, args: dict[str, Any]) -> None:
         """Note that a call to `tool` was allowed to run: before outside text, it is noted."""
         if not self.first_outside:
-            self.before.add(tool)
+            self.before.setdefault(tool, []).append(dict(args))
 
     def added(self, words: str) -> None:
         """Note words the owner typed into the request while it ran, as their own."""

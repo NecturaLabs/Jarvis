@@ -84,7 +84,7 @@ refusal below says otherwise. What exists today and what is in scope:
   command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
   string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
   text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
-  request ran that tool before the text came in or the owner said the number. The check compares values, not
+  request ran the same action before the text came in or the owner said the number (with its sign). The check compares values, not
   phrasings; the refusal is a statement, and the audit log records it as `tool_rejected` with the argument's
   name and the origin, never the value. A value the model reworded, a browser click and text from an earlier
   request are not compared ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).

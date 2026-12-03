@@ -9,6 +9,7 @@ from jarvis.grounding import (
     counts_in,
     pieces,
     plain,
+    repeats,
     taken_from,
 )
 from jarvis.operations import REMEMBERED, Request
@@ -95,14 +96,17 @@ def test_the_origin_of_the_text_that_held_the_value_is_named() -> None:
 @pytest.mark.parametrize(
     ("words", "found"),
     [
-        ("turn the volume to 30", {30}),
-        ("set it to 30%", {30}),
-        ("louder by 10, please", {10}),
-        ("volume 30. then 45!", {30, 45}),
+        ("turn the volume to 30", {30, -30}),
+        ("set it to 30%", {30, -30}),
+        ("louder by 10, please", {10, -10}),
+        ("volume 30. then 45!", {30, -30, 45, -45}),
+        ("up by +10", {10}),
+        ("down by -10", {-10}),
         ("open https://example.org/100 now", set[int]()),
         ("version 3.5 is out", set[int]()),
         ("turn it up a bit", set[int]()),
         ("thirty percent", set[int]()),
+        ("pages 5-10", set[int]()),
     ],
 )
 def test_the_amounts_the_owner_said_are_the_digits_they_said(words: str, found: set[int]) -> None:
@@ -111,13 +115,38 @@ def test_the_amounts_the_owner_said_are_the_digits_they_said(words: str, found: 
 
 def test_an_amount_is_the_owners_when_every_number_of_the_call_was_said() -> None:
     assert asked_amount([30], "volume to 30")
-    assert asked_amount([-10], "down by 10")  # a sign is not an amount
+    assert asked_amount([-10], "down by 10")  # said without a sign: either way
     assert not asked_amount([100], "volume to 30")
     assert not asked_amount([30, 100], "volume to 30")
 
 
+def test_a_sign_the_owner_said_is_the_only_sign_that_is_theirs() -> None:
+    assert asked_amount([10], "up by +10")
+    assert not asked_amount([-10], "up by +10")
+    assert asked_amount([-10], "down by -10")
+    assert not asked_amount([10], "down by -10")
+
+
 def test_a_call_with_no_amount_has_nothing_the_owner_could_have_said() -> None:
     assert not asked_amount([], "volume to 30")
+
+
+def test_a_call_repeats_what_ran_when_its_action_and_numbers_are_the_same() -> None:
+    assert repeats({"action": "suspend"}, [{"action": "suspend"}], "")
+    assert repeats({"percent": 30, "mute": True}, [{"percent": 30, "mute": True}], "")
+    assert not repeats({"action": "shut_down"}, [{"action": "suspend"}], "")
+    assert not repeats({"percent": 100}, [{"percent": 20}], "")
+    assert not repeats({"percent": 20}, [], "")
+    assert not repeats({"delta": 20}, [{"percent": 20}], "")  # another argument is not the same
+
+
+def test_a_new_number_the_owner_said_is_a_repeat_of_a_tool_that_ran() -> None:
+    assert repeats({"percent": 50, "mute": False}, [{"percent": 20, "mute": False}], "set 50")
+    assert not repeats({"percent": 50, "mute": True}, [{"percent": 20, "mute": False}], "set 50")
+
+
+def test_a_call_with_no_arguments_reads_and_is_always_a_repeat() -> None:
+    assert repeats({}, [], "")
 
 
 def test_a_request_keeps_the_outside_text_it_read_and_forgets_the_oldest_past_its_room() -> None:
@@ -137,20 +166,20 @@ def test_text_a_request_only_remembers_is_not_read_in_the_request_itself() -> No
     request = Request(foreign=False)
 
     request.saw(REMEMBERED, "from an earlier request")
-    request.ran("pc_power")
+    request.ran("pc_power", {"action": "suspend"})
 
     assert request.outside == {REMEMBERED}
     assert not request.read_outside
     assert request.heard_text == []
-    assert request.before == {"pc_power"}
+    assert request.before == {"pc_power": [{"action": "suspend"}]}
 
 
 def test_a_tool_that_ran_before_outside_text_is_noted_and_one_after_is_not() -> None:
     request = Request(foreign=False)
 
-    request.ran("pc_volume")
+    request.ran("pc_volume", {"percent": 20})
     request.saw("web", "a page")
-    request.ran("pc_power")
+    request.ran("pc_power", {"action": "suspend"})
 
-    assert request.before == {"pc_volume"}
+    assert request.before == {"pc_volume": [{"percent": 20}]}
     assert request.first_outside == ["web"]

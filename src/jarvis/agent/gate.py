@@ -18,7 +18,7 @@ from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
-from jarvis.grounding import asked_amount, taken_from
+from jarvis.grounding import asked_amount, repeats, split_numbers, taken_from
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
@@ -340,6 +340,7 @@ class AgentGate(AgentWords):
         if isinstance(screened, Result):
             return screened
         op, args, asked_for, serious = screened
+        said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self._overrides)
         if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(turn):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
@@ -369,7 +370,7 @@ class AgentGate(AgentWords):
         )
         held = stopped or self._over_limit(op, digest)
         if held is None and turn.request is not None and op.side_effect:
-            turn.request.ran(op.name)  # before outside text: the owner's request asked for it
+            turn.request.ran(op.name, said)  # before outside text: the owner's request asked
         return held or ApprovedCall(op, args, digest)
 
     @staticmethod
@@ -437,10 +438,8 @@ class AgentGate(AgentWords):
                 return _came_from(origin, target=True)
         if (
             op.name in BY_EFFECT
-            and op.name not in request.before
-            and not asked_amount(
-                [v for v in args.values() if isinstance(v, int) and not isinstance(v, bool)], owner
-            )
+            and not repeats(args, request.before.get(op.name, ()), owner)
+            and not asked_amount(split_numbers(args)[0].values(), owner)
         ):
             origin = request.first_outside[0]
             self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)

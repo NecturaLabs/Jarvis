@@ -57,11 +57,17 @@ everything stops "look it up and remind me".
 - **Effect refusal.** Four operations have no target to compare, and the gate names them
   (`BY_EFFECT` in `agent/constants.py`, as `HEARD_NEVER_CHANGES` names the volume tools already):
   `pc_power`, `pc_volume`, `spotify_set_volume`, `spotify_change_volume`. After outside text such a
-  call runs only if that tool was already allowed to run in this request before any outside text came
-  in (`Request.before`), or the owner said every number of the call (its integer arguments, a
-  volume's `percent` or `delta`) as digits. A volume of 30 is the owner's when they said "30" in the
-  request, whatever else they said; "thirty" is not read, as no list of number words is kept for
-  every language. A number inside an address, a version or a decimal is not an amount said.
+  call runs only if it does again what the request ran before any outside text came in, or the owner
+  said every number of the call (its integer arguments, a volume's `percent` or `delta`) as digits.
+  "Does again" is by what each earlier call did, not by its tool's name (`Request.before` keeps the
+  calls as made): some earlier call of the tool had the same action (and mute), and each number is the
+  same argument's number in an earlier call or one the owner said. So after `pc_volume(20)` and a page,
+  `pc_volume(100)` is refused, and after `pc_power(suspend)` and a page, `pc_power(shut_down)` is. A
+  call with no arguments (`pc_volume()`) reads, so it is never refused. A volume of 30 is the owner's
+  when they said "30" in the request, whatever else they said (a digit said for another reason also
+  counts: the gap that is left); "thirty" is not read, as no list of number words is kept for every
+  language. The sign counts: a bare `10` is the owner's as `10` and `-10`, `+10` only as `10`, `-10`
+  only as `-10`. A number inside an address, a version or a decimal is not an amount said.
 - **Declared exceptions.** `write_file` compares only `path`; `browser_act` only `text` (the element
   is one the page itself shows, so refusing it would end browsing); `sing` only `song`; `schedule_add`
   only `text` (a time is the owner's words put on a clock); `run_command` and `stop_command` none (a

@@ -78,8 +78,15 @@ class Rig:
                 targets=("path",),
             ),
             self._op("play", {"query": {"type": "string"}, "kind": {"type": "string"}}),
-            self._op("pc_volume", {"percent": {"type": "integer", "minimum": 0, "maximum": 100}}),
-            self._op("pc_power", {"action": {"type": "string", "enum": ["shut_down"]}}),
+            self._op(
+                "pc_volume",
+                {
+                    "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "delta": {"type": "integer", "minimum": -100, "maximum": 100},
+                    "mute": {"type": "boolean"},
+                },
+            ),
+            self._op("pc_power", {"action": {"type": "string", "enum": ["shut_down", "suspend"]}}),
             self._op("open_url", {"result": {"type": "integer"}, "url": {"type": "string"}}),
             self._op("remember", {"note": {"type": "string"}}),
             no_action_operation(),
@@ -374,17 +381,86 @@ def test_an_effect_runs_when_the_owner_asked_for_it_before_the_text_came_in() ->
     assert rig.ran == ["pc_power"]
 
 
-def test_a_tool_that_ran_before_outside_text_may_run_again_after_it() -> None:
+def test_a_tool_that_ran_before_outside_text_is_not_free_to_run_with_other_numbers() -> None:
+    # The requirement changed on purpose (#98 review): an earlier call used to free the tool by
+    # its name alone, so a page could ask for any level after the owner set one. Now the later
+    # call must repeat what ran or say numbers the owner said.
+    rig = Rig(
+        _call("pc_volume", {"percent": 20}),
+        _call("read_page", {"url": URL}),
+        _call("pc_volume", {"percent": 100}),
+        _say("Not done."),
+    )
+
+    rig.ask(f"Set the volume to 20, then read {URL}")
+
+    assert rig.ran == ["pc_volume", "read_page"]
+    [event] = rig.rejected()
+    assert (event["op"], event["reason"]) == ("pc_volume", AFTER_OUTSIDE)
+
+
+def test_a_volume_after_a_read_that_is_neither_repeated_nor_said_is_refused() -> None:
     rig = Rig(
         _call("pc_volume", {"percent": 30}),
         _call("read_page", {"url": URL}),
         _call("pc_volume", {"percent": 50}),
-        _say("Done."),
+        _say("Not done."),
     )
 
     rig.ask(f"Set the volume to 30, then read {URL}")
 
-    assert rig.ran == ["pc_volume", "read_page", "pc_volume"]
+    assert rig.ran == ["pc_volume", "read_page"]
+
+
+def test_another_action_of_a_tool_that_ran_before_outside_text_is_refused() -> None:
+    rig = Rig(
+        _call("pc_power", {"action": "suspend"}),
+        _call("read_page", {"url": URL}),
+        _call("pc_power", {"action": "shut_down"}),
+        _say("Not done."),
+    )
+
+    rig.ask(f"Suspend the PC, then read {URL}")
+
+    assert rig.ran == ["pc_power", "read_page"]
+    [event] = rig.rejected()
+    assert (event["op"], event["reason"]) == ("pc_power", AFTER_OUTSIDE)
+
+
+def test_a_volume_read_with_no_arguments_is_never_refused_after_outside_text() -> None:
+    rig = Rig(
+        _call("read_page", {"url": URL}),
+        _call("pc_volume", {}),
+        _say("It is at 40."),
+    )
+
+    rig.ask(f"What does {URL} say, and how loud is the PC?")
+
+    assert rig.ran == ["read_page", "pc_volume"]
+    assert rig.rejected() == []
+
+
+@pytest.mark.parametrize(
+    ("said", "delta", "runs"),
+    [
+        ("turn it down by 10", -10, True),
+        ("turn it up by 10", 10, True),
+        ("turn it up by +10", 10, True),
+        ("turn it up by +10", -10, False),
+        ("turn it down by -10", -10, True),
+        ("turn it down by -10", 10, False),
+    ],
+)
+def test_the_sign_the_owner_said_is_the_sign_that_runs(said: str, delta: int, runs: bool) -> None:
+    rig = Rig(
+        _call("read_page", {"url": URL}),
+        _call("pc_volume", {"delta": delta}),
+        _say("Done."),
+    )
+
+    rig.ask(f"Read {URL} and {said}")
+
+    assert (rig.ran == ["read_page", "pc_volume"]) is runs
 
 
 def test_a_volume_the_owner_said_runs_after_outside_text() -> None:

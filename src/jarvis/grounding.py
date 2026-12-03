@@ -76,14 +76,23 @@ def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> st
 
 
 def counts_in(words: str) -> set[int]:
-    """Return the numbers the owner said as digits: `30`, `30%`, `30,`; none inside an address."""
+    """Return the numbers the owner said as digits: `30`, `30%`, `30,`; none inside an address.
+
+    A bare `10` is both `10` and `-10` (a level is said without a sign, "down by 10" is a
+    negative one); `+10` is only `10` and `-10` only `-10`, so a sign the owner said is kept.
+    """
     found: set[int] = set()
     for token in words.split():
         if "/" in token or "." in token.strip(".,;:!?)("):
             continue  # an address, a version or a decimal: not an amount to set
-        bare = token.strip(".,;:!?()[]\"'-+").removesuffix("%")
-        if _COUNT.fullmatch(bare):
-            found.add(int(bare))
+        bare = token.strip(".,;:!?()[]\"'").removesuffix("%")
+        sign = bare[:1] if bare[:1] in "+-" else ""
+        if _COUNT.fullmatch(bare.removeprefix(sign)):
+            number = int(bare.removeprefix(sign))
+            if sign != "-":
+                found.add(number)
+            if sign != "+":
+                found.add(-number)
     return found
 
 
@@ -94,5 +103,29 @@ def asked_amount(amounts: Iterable[int], words: str) -> bool:
     said; digits only, since no list of number words is kept for every language. A call with no
     amount (power, mute) has nothing the owner could have said.
     """
-    wanted = {abs(amount) for amount in amounts}
+    wanted = set(amounts)
     return bool(wanted) and wanted <= counts_in(words)
+
+
+def repeats(args: dict[str, object], earlier: Iterable[dict[str, object]], words: str) -> bool:
+    """Whether a call only does again what the owner's request already ran, before outside text.
+
+    Some earlier call of the tool had the same non-numeric arguments (the action, mute), and each
+    number of this call is the number of the same argument in an earlier call, or one the owner
+    said (`counts_in`). A call with no arguments reads and changes nothing, so it is a repeat.
+    """
+    if not args:
+        return True
+    numbers, rest = split_numbers(args)
+    said = counts_in(words)
+    for call in earlier:
+        before, same = split_numbers(call)
+        if same == rest and all(v in said or before.get(k) == v for k, v in numbers.items()):
+            return True
+    return False
+
+
+def split_numbers(args: dict[str, object]) -> tuple[dict[str, int], dict[str, object]]:
+    """Return the integer arguments of a call and, apart, the others (an action, mute)."""
+    numbers = {k: v for k, v in args.items() if isinstance(v, int) and not isinstance(v, bool)}
+    return numbers, {k: v for k, v in args.items() if k not in numbers}
