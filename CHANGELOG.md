@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The chat shows a reply from the model's first words, typed out smoothly as it is written (`chat.reply_text =
+  "animated"`, the default) or each piece whole as it arrives (`"instant"`); `/config` sets it under Chat. It
+  keeps up with the model, a moment behind at most, shows the rest at once when the reply is whole, and draws
+  frames only while words are left to show. Before, a reply showed a sentence (or a first clause) at a time: the
+  agent passed the window only sentences that had passed the checks for speech, and held a reply's start until
+  its first clause ended in case it opened with "Sure!". The window now gets the words as they stream
+  (`Hooks.preview`), still without a call written as text, and the final reply takes their place as before.
 - Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
   `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
   each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its

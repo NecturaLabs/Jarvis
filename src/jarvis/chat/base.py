@@ -19,6 +19,7 @@ from textual.widgets import Static
 
 from jarvis.activity import Shown, when_said, working_line
 from jarvis.chat.commands import VERBOSITY
+from jarvis.chat.reveal import Reveal
 from jarvis.chat.services import Announcements, Services, Session, Tail
 from jarvis.chat.settings import Pending, SettingsPanel
 from jarvis.chat.widgets import (
@@ -104,7 +105,10 @@ class Work:
     step: int = 0  # the model call the request is on, and the last action it did (`Progress`)
     last: str = ""
     stop: threading.Event = field(default_factory=threading.Event)
-    draft: str = ""
+    draft: str = ""  # the reply as far as its draft shows it
+    reveal: Reveal = field(default_factory=lambda: Reveal(time.monotonic))
+    typing: bool = False  # frames of the draft run: words are left to show
+    done: bool = False  # the request settled: its draft is gone, no frame draws one again
     # (words, source, the row showing them) typed or spoken meanwhile, not yet taken
     steering: list[tuple[str, str, Request]] = field(
         default_factory=list[tuple[str, str, "Request"]]

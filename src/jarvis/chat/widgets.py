@@ -394,10 +394,14 @@ class Reply(Vertical):
         if self._note:
             yield Static(self._note, classes="reply-note", markup=False)
 
-    def write(self, text: str) -> None:
-        """Show `text` in place of what the draft held."""
-        self.text = text
-        self.query_one(Markdown).update(text)
+    async def write(self, text: str) -> None:
+        """Show `text` in place of what the draft held: only its new end, when it grew."""
+        before, self.text = self.text, text
+        markdown = self.query_one(Markdown)
+        if before and text.startswith(before):
+            await markdown.append(text[len(before) :])
+        else:
+            await markdown.update(text)
 
 
 class PictureView(Vertical):

@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING, override
 
 import pytest
@@ -36,6 +37,7 @@ from jarvis.chat import app as chat_app
 from jarvis.chat import commands
 from jarvis.chat.app import NO_REPLY, SETTINGS, ChatApp, Services
 from jarvis.chat.archive import ChatArchive
+from jarvis.chat.base import Work  # ruff: ignore[typing-only-first-party-import] - Textual reads the frame's annotations
 from jarvis.chat.clipboard import Clip, ClipboardError
 from jarvis.chat.feed import HEARD_QUIET_S
 from jarvis.chat.history import InputHistory
@@ -395,7 +397,10 @@ def test_the_reply_grows_while_it_is_written_and_the_whole_one_replaces_it() -> 
     async def test(pilot: Pilot[None]) -> None:
         await _type(pilot, "talk")
         await _until(pilot, lambda: bool(app.query(".reply.draft")))
-        assert app.query_one(".reply.draft", Reply).text == "The first sentence."
+        # Typed out a little at a time now (`chat.reply_text`), so it is waited for.
+        await _until(
+            pilot, lambda: app.query_one(".reply.draft", Reply).text == "The first sentence."
+        )
         release.set()
         await _until(pilot, lambda: _has(app, "And the rest."))
         replies = [w for w in _transcript(app) if isinstance(w, Reply)]
@@ -5563,5 +5568,165 @@ def test_a_request_that_failed_says_so_once() -> None:
         await _until(pilot, lambda: not app.query_one("#working").display)  # it has ended
         await pilot.pause(0.05)
         assert not _has(app, NO_REPLY)
+
+    _run(test, app)
+
+
+# A reply as it is written (`chat.reply_text`)
+
+STREAMED = "The owls in the garden sleep by day, and they hunt mice and beetles at night."
+
+
+class FramedApp(ChatApp):
+    """The window, counting the frames that draw a reply being written."""
+
+    frames = 0
+
+    @override
+    async def _type_frame(self, work: Work) -> None:
+        type(self).frames += 1
+        await super()._type_frame(work)
+
+
+def _streaming(release: threading.Event, pieces: int = 8) -> Callable[[str, Hooks], str]:
+    """An answer written in `pieces`, each passed on as the model would, held until `release`."""
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.preview is not None
+        size = -(-len(STREAMED) // pieces)
+        for end in range(size, len(STREAMED) + size, size):
+            hooks.preview(STREAMED[:end])
+            threading.Event().wait(0.02)
+        release.wait(5)
+        return STREAMED
+
+    return answer
+
+
+def _draft_texts(app: ChatApp, seen: list[str]) -> bool:
+    """Note what the draft shows now; True once it shows the whole reply."""
+    drafts = list(app.query(".reply.draft").results(Reply))
+    if drafts and (not seen or seen[-1] != drafts[0].text):
+        seen.append(drafts[0].text)
+    return bool(drafts) and drafts[0].text == STREAMED
+
+
+def test_a_reply_is_typed_out_in_order_as_it_is_written_and_shown_whole_once() -> None:
+    release = threading.Event()
+    app = _app(session=FakeSession(_streaming(release)))
+
+    async def test(pilot: Pilot[None]) -> None:
+        seen: list[str] = []
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: _draft_texts(app, seen))
+        assert len(seen) > 2  # more than once a piece: typed out
+        assert all(later.startswith(earlier) for earlier, later in pairwise(seen))
+        release.set()
+        await _until(pilot, lambda: not app.query(".reply.draft") and _has(app, STREAMED))
+        assert sum(isinstance(w, Reply) for w in _transcript(app)) == 1
+
+    _run(test, app)
+
+
+def test_instant_reply_text_shows_each_piece_whole_as_it_arrives() -> None:
+    release = threading.Event()
+    gave: list[str] = []
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.preview is not None
+        hooks.preview("The owls in the garden")
+        gave.append("first")
+        release.wait(5)
+        return STREAMED
+
+    app = _app(session=FakeSession(answer), settings=ChatConfig(reply_text="instant"))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: bool(app.query(".reply.draft")))
+        assert app.query_one(".reply.draft", Reply).text == "The owls in the garden"
+        release.set()
+        await _until(pilot, lambda: _has(app, STREAMED))
+
+    _run(test, app)
+
+
+def test_the_rest_of_a_reply_still_being_typed_shows_at_once_when_it_ends() -> None:
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.preview is not None
+        hooks.preview(STREAMED)  # all of it at once: far ahead of the typing
+        return STREAMED
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: _has(app, STREAMED))
+        await pilot.pause(0.2)
+        assert not app.query(".reply.draft")  # no frame brought a draft back
+        assert sum(isinstance(w, Reply) for w in _transcript(app)) == 1
+
+    _run(test, app)
+
+
+def test_a_stop_while_a_reply_is_typed_out_leaves_no_draft_and_no_frames() -> None:
+    release = threading.Event()
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.preview is not None
+        hooks.preview(STREAMED)
+        while not hooks.cancelled():
+            threading.Event().wait(0.01)
+        release.set()
+        return ""
+
+    FramedApp.frames = 0
+    app = _app(session=FakeSession(answer), window=FramedApp)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: bool(app.query(".reply.draft")))
+        await pilot.press("escape")
+        await _until(pilot, lambda: _has(app, "Stopped."))
+        assert not app.query(".reply.draft")
+        frames = FramedApp.frames
+        await pilot.pause(0.3)
+        assert FramedApp.frames == frames  # nothing left to draw: no frames while idle
+
+    _run(test, app)
+
+
+def test_a_reply_being_typed_out_goes_on_whole_through_a_resize() -> None:
+    release = threading.Event()
+    app = _app(session=FakeSession(_streaming(release)))
+
+    async def test(pilot: Pilot[None]) -> None:
+        seen: list[str] = []
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: bool(app.query(".reply.draft")))
+        await pilot.resize_terminal(60, 30)
+        await _until(pilot, lambda: _draft_texts(app, seen))
+        assert all(later.startswith(earlier) for earlier, later in pairwise(seen))
+        release.set()
+        await _until(pilot, lambda: _has(app, STREAMED))
+
+    _run(test, app)
+
+
+def test_frames_run_only_while_words_are_left_to_show() -> None:
+    release = threading.Event()
+    FramedApp.frames = 0
+    app = _app(session=FakeSession(_streaming(release)), window=FramedApp)
+
+    async def test(pilot: Pilot[None]) -> None:
+        seen: list[str] = []
+        await _type(pilot, "owls")
+        await _until(pilot, lambda: _draft_texts(app, seen))
+        await pilot.pause(0.1)
+        frames = FramedApp.frames
+        await pilot.pause(0.3)  # the model still works, but everything written is shown
+        assert FramedApp.frames == frames
+        release.set()
+        await _until(pilot, lambda: _has(app, STREAMED))
 
     _run(test, app)
