@@ -96,6 +96,22 @@ GREETINGS = (
     "Here. What do you need?",
     "Hi, I'm listening.",
 )
+# Greetings that name the owner, mixed in with those above when a name is set, at the microphone
+# or in PC audio (the owner, 2026-12-03): some greetings say it, not every one.
+NAMED_GREETINGS = (
+    "Yes, {name}?",
+    "Hi {name}, I'm listening.",
+    "I'm listening, {name}.",
+    "Go ahead, {name}.",
+)
+
+
+def greetings(name: str) -> list[str]:
+    """Return the greetings to choose from: the plain ones, and with a name those naming it."""
+    name = name.strip()
+    return [*GREETINGS, *(line.format(name=name) for line in NAMED_GREETINGS if name)]
+
+
 PC_PROMPT_WAIT_S = 10.0
 # How long a microphone request taken as PC audio waits for a PC capture still going, to see
 # whether it holds the same words (#115): about a request's trailing silence and a little more.

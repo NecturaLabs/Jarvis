@@ -10,13 +10,13 @@ from jarvis.activity import research_topic, spoken_working, working_label
 from jarvis.policy import Origin
 from jarvis.sentences import split_sentences
 from jarvis.voice.constants import (
-    GREETINGS,
     PROGRESS_AGAIN_S,
     STILL_LINES,
     TAKEN_LINE_S,
     THINKING_EVERY_S,
     THINKING_FIRST_S,
     State,
+    greetings,
 )
 from jarvis.voice.speakable import speakable
 from jarvis.voice.watch import VoiceWatch
@@ -255,9 +255,15 @@ class VoiceSpeech(VoiceWatch):
         if self.state is State.SPEAK:
             self._watch_work()
 
-    def _greet(self) -> None:
-        """Answer a wake word that came alone, never with the same words twice running."""
-        self._greeted = secrets.choice([line for line in GREETINGS if line != self._greeted])
+    def _greet(self, *, owner: bool = True) -> None:
+        """Answer a wake word that came alone, never with the same words twice running.
+
+        Some greetings say a name: the owner's (when one is set), or with `owner` off, the name
+        PC audio's caller goes by.
+        """
+        acks = self._acks
+        lines = greetings(acks.name(owner=owner) if acks is not None else "")
+        self._greeted = secrets.choice([line for line in lines if line != self._greeted])
         self._try_say(self._greeted)
 
     def _working_timer(

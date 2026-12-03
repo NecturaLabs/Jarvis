@@ -1035,6 +1035,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Someone heard in PC audio may ask for the PC's load, temperatures, memory, disks, specs and volume in the
   sandbox too, read-only ([ADR 0043](docs/adr/0043-sandbox-environment.md), amended); reading the volume no
   longer needs your grant anywhere. Changing the volume from PC audio is still refused.
+- Some of the lines Jarvis says when it hears its name, and some of its greetings after a bare wake word,
+  now say a name: yours after your own wake word (when your name is set), and after one heard in PC audio the
+  caller's, `audio.pc_audio_name`, or "Friend" when none is set.
 - Jarvis waits a little longer for the end of a request: 1.0 s of silence ends one, up from 0.7 s
   (`audio.end_silence_s`), so a pause to think no longer cuts a request short. The reply starts that much
   later.
