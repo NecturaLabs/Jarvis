@@ -1,6 +1,6 @@
 # ADR: Keep the audio of microphone wakes, off by default, to retrain the wake word
 
-**Status:** proposed; amended 2026-12-03 (below): the tries that fell short of the score are kept too; amended by
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): the tries that fell short of the score are kept too; amended by
 [ADR 0044](0044-voice-library.md) (2026-12-03): whole requests, PC audio's too, are kept in the voice library
 **Date:** 2026-12-01
 
