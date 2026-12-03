@@ -1,6 +1,6 @@
 # ADR: Treat speech heard in PC audio as someone else's
 
-**Status:** accepted; amended 2026-11-30, and 2026-12-02 (below): a microphone request the speakers played is PC audio; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended 2026-11-30, 2026-12-02 and 2026-12-03 (below): a microphone request the speakers played is PC audio; amended 2026-12-03: one utterance both the microphone and PC audio heard is answered once, by the PC capture; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
 **Date:** 2026-11-21
 
 ## Context and problem statement
@@ -187,3 +187,23 @@ caller's voice from the speakers could otherwise grant itself the owner's tools.
 ## Amendment (2026-12-02): nothing asks before an action
 
 Nothing asks the owner any more (ADR 0041), so no yes or confirm key can be given or blocked by PC audio. A request heard in PC audio still changes nothing without the owner's grant, and a serious call heard in PC audio, or made while PC audio had just played, is refused.
+
+## Amendment (2026-12-03): one utterance heard twice is answered once
+
+With named apps in `audio.pc_audio_apps`, a PC capture in progress is not cut short when the
+microphone's request holds the loop (2026-11-29), so a caller's request that both the microphone and
+PC audio heard was answered twice, both times as PC audio (#115). The owner delegated the choice:
+
+- **The PC capture is answered; the microphone's copy is dropped,** before the agent call. The copy is
+  already PC audio (`_taken_as`), so it carries no authority the capture lacks, and the capture holds the
+  caller's whole words. The request, its history exclusion and the grant rules are the capture's, as
+  before; nothing raises authority.
+- **Linked only by time and sound together.** The microphone request's span must overlap the capture's
+  span, and `echo_of` must find the request in the capture's own samples. Never by transcripts or
+  phrases (rejected above and by the product rule on spoken commands). A capture still going is waited
+  for, up to 3 s.
+- **Unsure answers both,** as before: a missed duplicate repeats an answer, a wrong drop would lose the
+  owner's own request made over a call (the 2026-11-29 case, which stays answered because it is not
+  taken as PC audio, or does not match the capture).
+- **Audited as numbers only:** `pc_duplicate_dropped` (the overlap in seconds, the echo check's peak,
+  share and lag), and logged at info.

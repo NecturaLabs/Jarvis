@@ -215,6 +215,8 @@ class VoiceBase:
         self._pc_woke = threading.Event()
         self._pc_capture_at: float | None = None  # wake already being captured directly
         self._pc_captured_at: float | None = None  # when the last PC capture ended
+        self._pc_capture_ended = threading.Event()  # set while no PC capture is going on (#115)
+        self._pc_capture_ended.set()
         # The PC audio kept to compare microphone requests with (#86).
         self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: MicWake | None = None
