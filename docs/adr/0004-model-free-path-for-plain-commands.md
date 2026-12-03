@@ -52,6 +52,6 @@ not exactly one of the listed phrasings, however close, goes to the model.
 
 ## Related
 
-- `src/jarvis/shortcuts.py`, `src/jarvis/agent.py` (`Agent._shortcut`), `src/jarvis/operations.py`,
+- `src/jarvis/shortcuts.py`, `src/jarvis/agent/` (`Agent._shortcut`), `src/jarvis/operations.py`,
   `src/jarvis/spotify/ops.py`
 - `docs/models.md`: latency

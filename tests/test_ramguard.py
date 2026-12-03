@@ -826,15 +826,11 @@ def test_a_server_that_is_down_with_memory_to_spare_is_just_down(tmp_path: Path)
 
 
 def test_the_owner_hears_why_the_model_did_not_load() -> None:
-    said = agent._model_failure(  # pyright: ignore[reportPrivateUsage] - what is spoken for each model error
-        ModelMemoryError("not enough free memory")
-    )
+    said = agent.model_failure(ModelMemoryError("not enough free memory"))
 
     assert "memory" in said
     assert "jarvis start" in said
-    assert said != agent._model_failure(  # pyright: ignore[reportPrivateUsage] - what is spoken for each model error
-        Exception()
-    )
+    assert said != agent.model_failure(Exception())
 
 
 def test_the_model_client_of_the_app_carries_the_guard(

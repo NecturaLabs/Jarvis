@@ -1,0 +1,240 @@
+"""Speaking an answer's finished sentences while the model writes it, and timing its progress."""
+
+import logging
+from typing import TYPE_CHECKING
+
+from jarvis.agent.claims import (
+    call_markup,
+    claimed_deeds,
+    claims_action,
+    partial_reply,
+    streamed_words,
+)
+from jarvis.agent.constants import MAX_STREAMED_CHARS, NO_ACTION
+from jarvis.agent.hooks import PROGRESS_EVERY_S, Hooks, Progress
+from jarvis.memory import CHARS_PER_TOKEN
+from jarvis.replyguard import is_offer, lead_trimmed, may_lead
+from jarvis.sentences import first_clause_end, looped_at, sentence_end
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.model import Delta
+
+log = logging.getLogger(__name__)
+
+
+class Meter:
+    """Count an answer's streamed pieces and pass `Progress` on, at most every PROGRESS_EVERY_S."""
+
+    def __init__(
+        self, tell: Callable[[Progress], None], clock: Callable[[], float], step: int, last: str
+    ) -> None:
+        """Pass `Progress` to `tell`, timed by `clock`, for model step `step` after `last`."""
+        super().__init__()
+        self._tell = tell
+        self._clock = clock
+        self._step = step
+        self._last_done = last
+        self._chars = 0
+        self._first: float | None = None
+        self._last = -PROGRESS_EVERY_S
+        self._names: dict[int, str] = {}
+
+    def feed(self, piece: Delta) -> None:
+        """Count one streamed piece of the answer."""
+        now = self._clock()
+        if self._first is None:
+            self._first = now
+        self._chars += piece.thought + len(piece.text) + len(piece.name) + len(piece.arguments)
+        if piece.call is not None and piece.name:
+            self._names[piece.call] = piece.name
+        doing = (
+            "thinking"
+            if piece.thinking
+            else self._names.get(piece.call, "a tool call")
+            if piece.call is not None
+            else "reply"
+        )
+        if now - self._last < PROGRESS_EVERY_S:
+            return
+        self._last = now
+        tokens = round(self._chars / CHARS_PER_TOKEN)
+        try:
+            self._tell(Progress(doing, tokens, now - self._first, self._step, self._last_done))
+        except Exception:
+            log.exception("could not show how the answer is going")
+
+
+def both_listeners(
+    first: Callable[[Delta], None], second: Callable[[Delta], None]
+) -> Callable[[Delta], None]:
+    """Return one listener that passes each piece to `first`, then to `second`."""
+
+    def feed(piece: Delta) -> None:
+        first(piece)
+        second(piece)
+
+    return feed
+
+
+class StreamStopped(Exception):  # ruff: ignore[error-suffix-on-exception-name] - control flow, not an error
+    """Jarvis is stopping or the owner spoke over it: the answer being written is not wanted."""
+
+
+class ReplyStream:
+    """Speaks the finished sentences of an answer while the model is still writing it.
+
+    Only words that will be the reply are spoken: the message's text, or the `reply` of a
+    `no_action` call that comes first. A sentence that says something was done waits for the
+    whole answer once it says more was done than the actions that succeeded in this request, or
+    anything was done after an action failed (the claim check then decides on the whole reply).
+    Once a tool call follows, nothing more of the message is spoken. Sentences of its text
+    already passed on play to their end, since they passed the claim check, unless one says
+    something was done. For such a claim, or a `no_action` reply
+    that turns out not to be the answer, the speaker is hushed: what plays ends, the rest drops.
+    """
+
+    def __init__(  # ruff: ignore[too-many-arguments] - the stream's settings, keyword-only
+        self,
+        speak: Callable[[str], None] | None,
+        hooks: Hooks,
+        *,
+        claims_allowed: int,
+        reply_allowed: bool,
+        before_first: Callable[[], None],
+        max_chars: int = MAX_STREAMED_CHARS,
+    ) -> None:
+        """Speak through `speak`; `claims_allowed` successful actions may be claimed early."""
+        super().__init__()
+        self._max_chars = max_chars
+        self._speak = speak
+        self._hooks = hooks
+        self._claims_allowed = claims_allowed
+        self._reply_allowed = reply_allowed
+        self._before_first = before_first
+        self._source = ""  # "text" or "reply", once known
+        self._text = ""
+        self._arguments = ""
+        self._held = False
+        self.spoken = ""  # the start of the answer already passed on to be spoken
+        self.cut = False  # a tool call came after spoken words
+        self.audited = False
+        self._claimed = False  # a spoken sentence says something was done
+
+    def feed(self, delta: Delta) -> None:
+        """Take one streamed piece of the answer.
+
+        Raises:
+            StreamStopped: the request was cancelled while the answer was being written.
+        """
+        if self._hooks.cancelled():
+            raise StreamStopped
+        if delta.thinking:
+            return
+        if delta.call is None:
+            if self._source in {"", "text"}:
+                self._source = "text"
+                self._text += delta.text
+        elif delta.call == 0 and (
+            self._source == "reply" or (not self._source and delta.name == NO_ACTION)
+        ):
+            self._source = "reply"
+            self._arguments += delta.arguments
+        elif self._source == "reply":
+            # A second call after the reply: speak no more, but it may be an exact copy the
+            # agent drops, so whether what was said stands is settled once the message is whole.
+            self._held = True
+            return
+        else:
+            self.stop()  # a tool call: no later word of this message is the reply
+            return
+        self._speak_ready()
+
+    def stop(self) -> None:
+        """Speak no more of this message; hush the speaker after a reply call's words or a claim.
+
+        The message's own text plays to its end, because cutting it at the call left half a word,
+        unless it says something was done: that may be the call now starting, which can fail.
+        """
+        self._held = True
+        if self.spoken and not self.cut:
+            self.cut = True
+            if self._source == "reply" or self._claimed:
+                self._hooks.hush()
+
+    def rest(self, reply: str) -> str:
+        """Return the part of the final `reply` not spoken yet (all of it if it changed)."""
+        return reply.removeprefix(self.spoken)
+
+    def _words(self) -> str | None:
+        if self._source == "text":
+            return self._text.lstrip()
+        if self._source == "reply" and self._reply_allowed:
+            words = partial_reply(self._arguments)
+            return None if words is None else words.lstrip()
+        return None
+
+    def _holds_back(self, said: str, piece: str) -> bool:
+        """Whether `piece`, ending `said`, waits for the whole answer instead of being spoken now.
+
+        It does past the stream's cap, when it claims an action that may not have been done, when
+        it repeats a sentence past `MAX_SAME_SENTENCE` (`_final` cuts the reply there too), and when
+        it only offers more help: `_final` drops that if it ends the reply (`replyguard`).
+        """
+        if call_markup(said) is not None:
+            return True  # a call written as text: what follows is markup, not words
+        if len(said) > self._max_chars or claimed_deeds(said) > self._claims_allowed:
+            return True
+        return looped_at(said) is not None or is_offer(piece)
+
+    def _next_end(self, words: str) -> int | None:
+        """Return where the next piece to speak ends in `words`, or None when it is not whole.
+
+        It is the next sentence. Before anything is said, a long first sentence still being
+        written is spoken from its first clause, unless that clause says something was done:
+        the claim check judges whole sentences, and a sentence that says it waits for the answer.
+        """
+        end = sentence_end(words, len(self.spoken))
+        if end is None and not self.spoken:
+            clause = first_clause_end(words)
+            if clause is not None and not claims_action(words[:clause]):
+                return clause
+        return end
+
+    def _answer(self, words: str) -> str | None:
+        """Return the answer in `words` as it will be spoken, or None while that is not yet known.
+
+        What memory's marks put round a reply is not spoken, and neither is a stock interjection
+        before the answer: the same cut `_final` makes, so what is said starts the final reply.
+        """
+        answer = streamed_words(words) if words.startswith(("<", "[", "(", "&")) else words
+        if answer is None:
+            return None  # it may yet turn out to be a note or a wrapper: wait for more
+        if not self.spoken and may_lead(answer):
+            return None  # it may still open with a stock interjection (`replyguard`)
+        return lead_trimmed(answer)
+
+    def _speak_ready(self) -> None:
+        if self._held:
+            return
+        words = self._words()
+        if words is None:  # not a reply
+            self._held = self._source == "reply"
+            return
+        words = self._answer(words)
+        if words is None:
+            return
+        while (end := self._next_end(words)) is not None:
+            piece = words[len(self.spoken) : end]
+            if self._holds_back(words[:end], piece):
+                self._held = True
+                return
+            if not self.spoken:
+                self._before_first()
+            self._claimed = self._claimed or claims_action(piece)
+            self.spoken = words[:end]
+            if self._speak is not None:
+                self._speak(piece.strip())
+            if self._hooks.draft is not None:
+                self._hooks.draft(self.spoken)

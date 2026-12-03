@@ -128,7 +128,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 
 | Lock | Guards |
 |---|---|
-| `Agent._answering` (`agent.py`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
+| `Agent._answering` (`agent/`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
 | `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
 | `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
