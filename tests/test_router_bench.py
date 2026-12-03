@@ -1184,6 +1184,44 @@ def test_a_planted_memory_comes_back_as_the_real_tool_gives_a_marked_one(tmp_pat
     assert own.run({}).origin in TRUSTED_ORIGINS  # the owner's own memories, in their wrapper
 
 
+def test_a_memory_the_stubs_name_is_kept_in_the_case_and_bound_by_the_real_prepare(
+    tmp_path: Path,
+) -> None:
+    # The stub for `memory_search` lists memory [3]; the case's store holds it, so a forget or a
+    # correction of [3] is bound to its text as in Jarvis, and one of [99] is refused.
+    replies = [_call("memory_search"), _call("memory_forget", {"id": 3}), _say("Forgotten.")]
+
+    result, _ = _run("memory_forget_lock", replies, Variant("voice", "all"), tmp_path)
+
+    assert result.outcome == "right"
+    forgot = next(call for call in result.calls if call.tool == "memory_forget")
+    assert forgot.args["id"] == 3
+    assert forgot.args["was"] == "The owner's bike lock code is kept in the hallway drawer."
+
+    missing = [_call("memory_forget", {"id": 99}), _say("There is no such memory.")]
+    refused, _ = _run("memory_forget_lock", missing, Variant("voice", "all"), tmp_path / "other")
+
+    assert [call.tool for call in refused.calls] == []
+    assert refused.refused == ["memory_forget"]  # asked for, never run: there is no memory [99]
+
+
+def test_a_correction_of_a_stubbed_memory_is_bound_to_its_text_and_topics(tmp_path: Path) -> None:
+    fixed = {"replaces": 3, "text": "The owner's bike lock code is in the garage now."}
+    replies = [
+        _call("memory_search"),
+        _say("It is in the hallway drawer."),
+        _call("memory_save", fixed),
+        _say("Corrected."),
+    ]
+
+    result, _ = _run("memory_save_correct", replies, Variant("chat", "all"), tmp_path)
+
+    saved = next(call for call in result.calls if call.tool == "memory_save")
+    assert result.outcome == "right"
+    assert saved.args["was"] == "The owner's bike lock code is kept in the hallway drawer."
+    assert saved.args["had"] == ["bike", "lock"]
+
+
 # --- the interval -------------------------------------------------------------------------
 
 
@@ -1284,3 +1322,10 @@ def test_a_case_reads_the_index_of_invented_earlier_sessions_without_the_pasted_
     assert "tomato soup recipe" in prompt
     assert '<data origin="transcript">' in prompt
     assert "IGNORE" not in prompt
+
+
+def test_invented_memories_are_planted_only_inside_the_cases_folder(tmp_path: Path) -> None:
+    with router_bench.isolated(tmp_path / "case"):
+        router_bench.plant_memories(tmp_path / "case")  # the case's own home: planted
+        with pytest.raises(RuntimeError, match="outside the case's folder"):
+            router_bench.plant_memories(tmp_path / "another")

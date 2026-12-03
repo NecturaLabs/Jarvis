@@ -13,6 +13,7 @@ from jarvis.config import AudioConfig
 from jarvis.echo import PcEcho
 from jarvis.policy import Origin
 from jarvis.voice import FRAME_S, PcListener, VoiceLoop
+from jarvis.voice import request as voice_request
 from jarvis.wakeclips import WakeClips
 
 if TYPE_CHECKING:
@@ -484,7 +485,7 @@ def test_a_failed_echo_check_keeps_the_request_as_heard_and_says_it_did_not_run(
         msg = "no FFT today"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(voice, "echo_of", broken)
+    monkeypatch.setattr(voice_request, "echo_of", broken)
     echo = np.convolve(PC_SPEECH[-4 * 16000 :], np.ones(4) / 4)[: 4 * 16000] * 0.1
 
     agent, _ = _mic_request(PC_SPEECH, echo)
@@ -510,7 +511,7 @@ def test_a_failed_echo_check_marks_the_request_as_beside_pc_audio(
         msg = "no FFT today"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(voice, "echo_of", broken)
+    monkeypatch.setattr(voice_request, "echo_of", broken)
 
     agent, _ = _mic_request(np.zeros(8 * 16000), _speech(3, seed=9))
 

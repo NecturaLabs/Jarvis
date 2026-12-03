@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import espeak, wording
 from jarvis.jsonutil import obj, objs
-from jarvis.operations import Operation, OperationError, Result, UncertainOutcomeError
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
+from jarvis.pc.ownerrequest import refuse_unless_owner
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, pick_device
@@ -1286,13 +1293,22 @@ class SpotifyOps:
         return {**args, **song, "playlist_id": found["id"], "playlist_name": found.get("name", "")}
 
     def _refuse_playlist_change(self) -> None:
-        """Refuse to change a playlist while `spotify.playlist_changes` is off.
+        """Refuse to change a playlist while `spotify.playlist_changes` is off, or for someone else.
+
+        Only the owner's own request, made now, changes a playlist: not one heard in PC audio
+        (with the grant too), one PC audio played over, a scheduled one, or one begun by a note
+        that a question went unanswered, unless `spotify.playlist_changes_by_others` lets them. A
+        change outside any request is refused.
 
         Raises:
-            OperationError: playlist changes are switched off.
+            OperationError: playlist changes are switched off, or the request is not the owner's
+                own and others may not (an `OperationRefusedError`).
         """
         if not self._settings.playlist_changes:
             raise OperationError(PLAYLIST_CHANGES_OFF)
+        if not self._settings.playlist_changes_by_others:
+            # A microphone request PC audio played over may be the speakers' words (#86).
+            refuse_unless_owner(current_request(), "change a playlist", allow_overlap=False)
 
     def _change_library(self, args: dict[str, Any]) -> Result:
         """Make the library change `_prepare_library` bound."""

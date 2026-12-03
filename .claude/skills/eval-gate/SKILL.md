@@ -32,6 +32,11 @@ is judged here too, with `tools/prompt_size.py` for its size.
   can read. Write the results under a temporary folder outside the repository, never in it.
 - The run is long (over 300 cases, three runs each, two channels). While changing a prompt, iterate on
   `--split dev --only GROUP --channel voice`; run the whole set once, at the end, for the gate.
+- Each case's home holds three invented long-term memories (`KEPT` in `tools/router_bench.py`, [3] being the bike
+  lock one the `memory_search` stub lists), and `memory_save` and `memory_forget` keep their real `prepare`: a
+  correction or deletion of [3] is bound to its text, one of a number not kept is refused. The `memory_*` runners
+  stay stubs. Changing the stubs, `KEPT` or which `prepare` runs moves results without moving a case's digest, so
+  the gate does not ask for a new baseline by itself: record it again with a run.
 - Everything in the cases and the stubs is invented; the result files hold no owner data. They still stay out of
   commits: only `docs/evals/baseline.json` (numbers) and the table in `docs/models.md` are committed.
 

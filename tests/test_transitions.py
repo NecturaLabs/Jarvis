@@ -9,6 +9,7 @@ or Strata.
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
@@ -509,12 +510,12 @@ def test_the_time_asleep_is_how_far_the_boot_clock_has_run_ahead_of_the_monotoni
         return 1000.0
 
     with monkeypatch.context() as patched:  # only for the call: other threads read the clocks too
-        patched.setattr(voice.time, "clock_gettime", boot_clock)
-        patched.setattr(voice.time, "monotonic", lambda: 400.0)
+        patched.setattr(time, "clock_gettime", boot_clock)
+        patched.setattr(time, "monotonic", lambda: 400.0)
         asleep = voice.time_asleep()
 
     assert asleep == pytest.approx(600.0)
-    assert clocks == [voice.time.CLOCK_BOOTTIME]  # the clock that counts the sleep
+    assert clocks == [time.CLOCK_BOOTTIME]  # the clock that counts the sleep
 
 
 def test_awake_the_time_asleep_does_not_move_between_two_reads() -> None:

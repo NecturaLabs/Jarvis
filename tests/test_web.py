@@ -907,6 +907,31 @@ def test_an_error_status_is_kept_on_the_error() -> None:
     assert not isinstance(refused.value, NoTextError)
 
 
+def test_a_403_with_a_body_that_cannot_be_read_is_still_a_403() -> None:
+    client, _ = _guarded(
+        _http("403 Forbidden", b"not gzip", Content_Type="text/html", Content_Encoding="gzip")
+    )
+
+    with pytest.raises(PageError) as refused:
+        PageReader(client).read("http://public.example/blocked")
+
+    assert refused.value.status == 403
+    assert refused.value.url == "http://public.example/blocked"
+
+
+def test_a_redirect_to_an_address_the_caller_refuses_is_not_requested() -> None:
+    client, wire = _guarded(_http("302 Found", b"", Location="http://other.example/in"))
+
+    with pytest.raises(PageError) as refused:
+        PageReader(client).read(
+            "http://public.example/go", refuse=lambda url: "other.example" in url
+        )
+
+    assert refused.value.status == 403
+    assert refused.value.url == "http://other.example/in"
+    assert len(wire.connected) == 1
+
+
 def test_a_page_with_no_text_is_told_apart_from_a_failed_one() -> None:
     page = b"<html><body><script>render()</script></body></html>"
     client, _ = _guarded(_http("200 OK", page, Content_Type="text/html"))

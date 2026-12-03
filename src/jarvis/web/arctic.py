@@ -30,7 +30,7 @@ MAX_IDS = 10
 COMMENT_FETCH = 40
 # The archive answers 429 when it is read too often (by anyone: it is shared), with the seconds
 # until it frees up in `x-ratelimit-reset`. One that frees up this soon is waited for, once.
-SHORT_BUSY_S = 2.0
+SHORT_BUSY_S = 3.0
 BUSY_UNSAID_S = 30.0  # how long one that does not say, or one that failed, is left alone
 MAX_BUSY_S = 300.0
 

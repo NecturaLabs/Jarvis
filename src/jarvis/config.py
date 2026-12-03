@@ -363,6 +363,10 @@ class StrataConfig(_Section):
     # Context cells kept in VRAM (`--kv-resident`); the whole context then lives in pinned RAM, so
     # `context` can grow past them without more VRAM. 0: all of the context in VRAM.
     kv_resident: KvResident = 0
+    # RAM in MiB for the prompts Strata parks between requests (`--conversation-cache-mib`), so a
+    # prompt that comes back (the chat window's after a spoken request) is not read again from
+    # the start. 0 passes nothing: Strata sizes it, or leaves it off, by its engine.
+    conversation_cache_mib: int = Field(default=0, ge=0, le=65536)
     # Keep in RAM only the experts the card does not hold, as far as they fit beside what runs
     # (`--resident-experts`, with `min_free_ram_mib` as `--ram-keep-gib`); Strata reads the rest
     # from the model file. For an engine whose expert cache fills the card (`--expert-cache auto`).
@@ -444,6 +448,11 @@ class SpotifyConfig(_Section):
     library_refresh_s: float = Field(default=6 * 3600.0, ge=60)
     # Off: Jarvis never changes a playlist (no tool offers it, the login does not ask for it).
     playlist_changes: bool = False
+    # With `playlist_changes` on, let a request that is not the owner's own change a playlist too:
+    # a scheduled one, one PC audio played over, one heard in PC audio under the grant (without
+    # the grant it changes nothing anyway). Off: only the owner's own request. It is its own
+    # switch: the PC-audio grant neither turns it on nor follows it.
+    playlist_changes_by_others: bool = False
 
     @model_validator(mode="after")
     def _loose_is_looser(self) -> Self:

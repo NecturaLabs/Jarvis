@@ -62,7 +62,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump
   within a song or restart it; move playback to another device; set or change the volume; shuffle; repeat; queue
   songs; like or unlike the current song, or add it to one of your playlists (only with
-  `spotify.playlist_changes` on; it is off by default); list your playlists;
+  `spotify.playlist_changes` on, off by default, and for your own requests only unless
+  `spotify.playlist_changes_by_others` is on too); list your playlists;
   say what is playing,
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.

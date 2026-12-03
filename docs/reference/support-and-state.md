@@ -134,7 +134,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
 | `ControlServer._live_lock` | The count of connections being served. |
 | `Feed._lock` | Nothing: it is made and never taken. |
-| `VoiceLoop._watch_lock` (`voice.py`) | The barge-in watcher thread: starting one, and ending and joining it. |
+| `VoiceLoop._watch_lock` (`voice/`) | The barge-in watcher thread: starting one, and ending and joining it. |
 | `VoiceLoop._hearing` | Held while the watcher hears a request said over Jarvis; the agent's `cancelled` hook waits for it. |
 | `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
 | `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |

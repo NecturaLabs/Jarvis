@@ -28,7 +28,7 @@ JOINED_THREADS: dict[str, str] = {}
 
 # The `reportPrivateUsage` suppressions in tests/. It only falls: give a test a public name to go
 # through, remove the suppressions that frees and set this to the new count.
-PRIVATE_USAGE_CEILING = 260
+PRIVATE_USAGE_CEILING = 259
 
 # Pyright's own pattern for an ignore comment, at the start of a comment or after another hash.
 # Without rule names it silences every rule on its line, private usage among them.

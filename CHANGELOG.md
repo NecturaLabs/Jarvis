@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
+  requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
+  `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
+- `spotify.playlist_changes_by_others`, off by default. With playlist changes on, only your own request
+  changes a playlist. A request heard in PC audio under the PC-audio grant, one PC audio played over, a
+  scheduled one, or one begun by a note that a question went unanswered is refused unless this switch is on.
 - `audio.transcribe_languages` (default English only): speech is heard only in the configured languages, so
   English is no longer taken for Chinese. One language is pinned for the speech model; with several, a
   transcript in a script none of them uses is heard again in the first, and dropped if it still is.
@@ -868,6 +874,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
+  (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
+  `jarvis.voice` still cover them all.
 - An amount asked past either end of its range is done at that end instead of refused: a volume of 200 is
   set to the most, 100, and a skip, a timer, a repeat, a result count or a watch past its limit runs at the
   limit (`Operation.clamped`). A volume step reaches either end ("up by 80" from 20 is 100), and the audit
@@ -1444,6 +1453,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
+  correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
+  baseline needs a new run to record that.
+- A shell command that runs a Jarvis file outside a `bin` folder after a wrapper, `uv run` or `python`
+  (`env tools/jarvis forget --everything`) is serious like any run of Jarvis's own command; `timeout 60 ruff
+  check src/jarvis tests` and `ls src/jarvis` are not, though a `jarvis` folder followed by a folder named like one
+  of its commands (`ruff check src/jarvis tools`) is ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #108).
 - A request heard in PC audio under your grant can no longer run a shell command (`pc_shell`), and neither
   shell (`pc_shell`, `run_command`) runs for a microphone request PC audio played over (#86): the confirm
   key was the only thing in their way, so with ADR 0041 any command that is not serious, copying your
@@ -1509,6 +1525,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   three results of the same search not read yet, by number, so the model can answer from a snippet or read
   another page. A site that answered 403 is not asked again for any of its pages until the conversation is
   forgotten. Both come as outside text (#88).
+- `web_read`'s description now says to pass an address exactly as `web_search` printed it, or
+  as the owner wrote it, never retyped or built, so fewer reads are refused for an address the model made up.
+  The Reddit archive's 429 is now waited for once when it frees up within 3 seconds (was 2); a longer wait
+  is still reported as busy, without a second request (#88).
+- A page that answers 403 is recorded as a 403 even when its error body cannot be read (broken compression,
+  a cut connection), so the site is not asked again and the result says not to retry. A redirect into a site
+  that already answered 403 in the conversation is no longer followed, and an address two searches returned
+  is offered with the other results of the search the read named, not always the newer one (#88).
 - A Reddit address the model built or retyped (another title in the path, another subreddit name, a query)
   is read when a search returned its post id: the thread comes from the archive by that id and nothing is
   requested from the address. A post id no search returned is still refused (#88).
