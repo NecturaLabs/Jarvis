@@ -6,6 +6,7 @@ the owner's spoken words to the open window as their own input; neither channel 
 work except where the owner's words call for it (a pause, a mode switch).
 """
 
+import argparse
 import asyncio
 import contextlib
 import dataclasses
@@ -29,7 +30,7 @@ from test_control import Loop, Mic, Model
 
 from jarvis import cli, control, handoff, modes, paths
 from jarvis.activity import VOICE_VIA
-from jarvis.agent import Agent, Hooks
+from jarvis.agent import Agent, Hooks, Steer
 from jarvis.app import build, no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.chat.widgets import Reply
@@ -57,13 +58,13 @@ if TYPE_CHECKING:
     from textual.pilot import Pilot
 
 # The chat tests' own fixtures for a window, a transcript and a typed line.
-_app = test_chat._app  # pyright: ignore[reportPrivateUsage]
-_cmd_run = test_cli._cmd_run  # pyright: ignore[reportPrivateUsage]
-_opened_chat = test_cli._opened_chat  # pyright: ignore[reportPrivateUsage]
-_has = test_chat._has  # pyright: ignore[reportPrivateUsage]
-_run = test_chat._run  # pyright: ignore[reportPrivateUsage]
-_type = test_chat._type  # pyright: ignore[reportPrivateUsage]
-_until = test_chat._until  # pyright: ignore[reportPrivateUsage]
+_app = test_chat._app
+_cmd_run = test_cli._cmd_run
+_opened_chat = test_cli._opened_chat
+_has = test_chat._has
+_run = test_chat._run
+_type = test_chat._type
+_until = test_chat._until
 
 SPOKEN = "add a test for the parser to what you are doing"
 
@@ -427,7 +428,7 @@ def test_a_failed_hand_off_does_not_end_the_request() -> None:
 def _names(via: str | None) -> list[str]:
     ensure_api_key(strata_key_file())
     config = Config(spotify=SpotifyConfig(client_id="id"))
-    return build(config, via=via).agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
+    return build(config, via=via).agent._registry.names()  # what the model is given
 
 
 def test_only_the_voice_channel_has_the_tool() -> None:
@@ -467,7 +468,7 @@ def test_spoken_words_start_a_request_in_an_idle_chat_marked_as_spoken() -> None
 
 
 def test_spoken_words_steer_the_request_the_chat_is_running() -> None:
-    steered: list[str] = []
+    steered: list[str | Steer] = []
 
     def answer(text: str, hooks: Hooks) -> str:
         if text == "pause":
@@ -564,7 +565,7 @@ def test_with_sharing_on_a_voice_request_and_its_spoken_reply_show_in_the_open_c
         assert _has(app, "play some jazz")
         assert _has(app, "by voice")
         (reply,) = [w for w in app.query(Reply) if w.text == "Playing jazz."]
-        assert reply._note.endswith("spoken")  # pyright: ignore[reportPrivateUsage] - the line under it
+        assert reply._note.endswith("spoken")  # the line under it
 
     _run(test, app)
 
@@ -771,7 +772,7 @@ def test_a_setting_changed_in_the_chat_leaves_a_note_while_a_spoken_request_runs
 
     with modes.voice_request() as admitted:
         assert admitted
-        said = cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+        said = cli_frontends._apply_from_chat()  # the chat's hook
 
     assert said == cli.APPLIES_WHEN_IDLE
     assert paths.restart_pending_file().exists()
@@ -789,7 +790,7 @@ def test_the_voice_service_restarts_for_the_note_once_it_is_idle(
     stop = threading.Event()
     busy = SimpleNamespace(state="think")
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # pyright: ignore[reportPrivateUsage] - the voice service's watcher
+        target=cli_run._restart_when_pending,  # the voice service's watcher
         args=(busy, stop),
     )
     watcher.start()
@@ -821,7 +822,7 @@ def test_a_request_beginning_at_the_moment_of_the_restart_is_not_admitted(
 
     monkeypatch.setattr(cli_frontends, "restart_if_running", restart)
 
-    assert not cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    assert not cli_frontends._apply_from_chat()  # the chat's hook
     assert admitted_during == [False]
 
 
@@ -833,7 +834,7 @@ def test_a_setting_changed_in_the_chat_restarts_at_once_when_nothing_is_spoken(
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     monkeypatch.setattr(cli_frontends, "restart_if_running", lambda: restarts.append(True) or True)
 
-    assert not cli_frontends._apply_from_chat()  # pyright: ignore[reportPrivateUsage] - the chat's hook
+    assert not cli_frontends._apply_from_chat()  # the chat's hook
     assert restarts == [True]
     assert not paths.restart_pending_file().exists()
 
@@ -1046,7 +1047,7 @@ def test_the_chat_says_when_a_pause_keeps_the_model_loaded_for_its_request(
     monkeypatch.setattr(cli_frontends, "strata_client", strata)
     monkeypatch.setattr(control, "send", paused)
 
-    line = cli_frontends._chat_status(Config())  # pyright: ignore[reportPrivateUsage] - the toolbar's line
+    line = cli_frontends._chat_status(Config())  # the toolbar's line
 
     assert "paused: it unloads when no request is running" in line
 
@@ -1102,7 +1103,7 @@ def test_the_voice_service_starts_its_watcher_for_the_restart_note(
 
     monkeypatch.setattr(cli_run, "_restart_when_pending", watcher)
 
-    def body(run: test_cli._Run, _stop: object) -> None:  # pyright: ignore[reportPrivateUsage]
+    def body(run: test_cli._Run, _stop: object) -> None:
         assert ready.wait(5)
         run.handlers[signal.SIGTERM](signal.SIGTERM, None)
 
@@ -1127,7 +1128,7 @@ def test_a_note_left_before_the_start_is_dropped_before_the_config_is_read(
     monkeypatch.setattr(cli_run, "_load_client", load)
 
     with pytest.raises(SystemExit):
-        cli.cmd_run(SimpleNamespace())  # pyright: ignore[reportArgumentType] - the command takes no arguments
+        cli.cmd_run(argparse.Namespace())
 
     assert seen == [False]
 
@@ -1149,7 +1150,7 @@ def test_a_restart_for_the_note_is_not_blocking_and_the_note_goes_once_it_was_ac
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # pyright: ignore[reportPrivateUsage] - the voice service's watcher
+        target=cli_run._restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()
@@ -1172,7 +1173,7 @@ def test_a_restart_that_was_refused_keeps_the_note(monkeypatch: pytest.MonkeyPat
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # pyright: ignore[reportPrivateUsage] - the voice service's watcher
+        target=cli_run._restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()
@@ -1198,7 +1199,7 @@ def test_a_failure_in_the_watcher_is_logged_and_it_goes_on(
     paths.restart_pending_file().write_text("x", encoding="utf-8")
     stop = threading.Event()
     watcher = threading.Thread(
-        target=cli_run._restart_when_pending,  # pyright: ignore[reportPrivateUsage] - the voice service's watcher
+        target=cli_run._restart_when_pending,  # the voice service's watcher
         args=(SimpleNamespace(state="idle"), stop),
     )
     watcher.start()

@@ -16,7 +16,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
 | [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted |
-| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works; the first sound sooner |
+| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner |
 | [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041 |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
 | [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted |

@@ -746,9 +746,9 @@ def test_the_gates_of_operations_that_act_for_the_owner_refuse_a_request_that_we
         request_scope(foreign=False, noted="timed_out"),
         pytest.raises(OperationError, match="owner's own request"),
     ):
-        WindowOps._owner_request()  # pyright: ignore[reportPrivateUsage] - the gate every window change goes through
+        WindowOps._owner_request()  # the gate every window change goes through
     with request_scope(foreign=False, noted="answer"):
-        WindowOps._owner_request()  # pyright: ignore[reportPrivateUsage] - their pick is their choice
+        WindowOps._owner_request()  # their pick is their choice
 
 
 def test_what_the_owner_typed_under_other_is_theirs_and_a_picked_label_is_not() -> None:
@@ -1073,5 +1073,5 @@ def test_a_question_takes_its_origins_as_a_set_and_not_a_bare_string() -> None:
             multi=False,
             recommended=None,
             wait=False,
-            outside="web",  # pyright: ignore[reportArgumentType] - a string would split into letters
+            outside="web",  # ty: ignore[invalid-argument-type] - a bare string is deliberately invalid
         )

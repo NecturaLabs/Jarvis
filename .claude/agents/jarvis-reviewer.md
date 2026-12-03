@@ -40,6 +40,10 @@ Check, with file:line evidence for every finding:
    (the chime, a greeting, a working line); no change to the system prompt, the tool list or the remembered
    conversation breaks the model server's cached prefix on every request (a per-request time, counter or
    random value at the head of the prompt); spoken words stay short and plain.
+10. **Chat window** — colours are the terminal's own names (no RGB, nothing drawn on colour 0) and never the
+   only signal: words or marks say it too, and it reads with `NO_COLOR`; rows keep the transcript's two columns
+   (marks, then words); passing notices go to the footer, never a toast over the input; a reply's frames run
+   only while words are left to show.
 
 Do not edit files, and never change the shared checkout's state (no `git checkout`, `switch`, `stash`,
 `reset` or `restore`): another session may be working in it. To build or test an exact commit, export it

@@ -374,18 +374,18 @@ def test_the_prompt_stays_silent_about_a_workspace_that_cannot_be_used(home: Pat
 
 def test_doctor_checks_the_workspace(home: Path) -> None:
     cfg = Config()
-    ok, what, _ = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - the doctor's own check
+    ok, what, _ = cli_doctor._workspace_check(cfg)  # the doctor's own check
     assert ok
     assert "made when Jarvis starts" in what
 
     folder = home / "Documents" / "Jarvis"
     folder.mkdir()
     folder.chmod(0o700)
-    ok, what, _ = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
+    ok, what, _ = cli_doctor._workspace_check(cfg)  # same
     assert (ok, what) == (True, f"workspace {folder}")
 
     folder.chmod(0o777)
-    ok, what, fix = cli_doctor._workspace_check(cfg)  # pyright: ignore[reportPrivateUsage] - same
+    ok, what, fix = cli_doctor._workspace_check(cfg)  # same
     assert not ok
     assert "written by other users" in what
     assert "files.workspace" in fix
@@ -394,7 +394,7 @@ def test_doctor_checks_the_workspace(home: Path) -> None:
 def test_setup_makes_the_workspace_and_says_where(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cli_setup._setup_workspace(Config())  # pyright: ignore[reportPrivateUsage] - the setup step itself
+    cli_setup._setup_workspace(Config())  # the setup step itself
 
     assert (home / "Documents" / "Jarvis").is_dir()
     assert f"workspace: {home / 'Documents' / 'Jarvis'}" in capsys.readouterr().out
@@ -415,9 +415,11 @@ def test_a_shell_command_starts_in_the_workspace_with_home_unchanged(home: Path)
 def test_the_chat_exports_into_the_workspace_else_where_it_did_before(home: Path) -> None:
     cfg = Config()
 
-    assert cli_frontends._export_folder(cfg) == home / "Documents" / "Jarvis"  # pyright: ignore[reportPrivateUsage] - the chat's own folder choice
+    assert (
+        cli_frontends._export_folder(cfg) == home / "Documents" / "Jarvis"
+    )  # the chat's own folder choice
     (home / "Documents" / "Jarvis").chmod(0o777)
-    assert cli_frontends._export_folder(cfg) == home / "Documents"  # pyright: ignore[reportPrivateUsage] - same
+    assert cli_frontends._export_folder(cfg) == home / "Documents"  # same
 
 
 # --- review fixes: floor, bound verdict, re-judging, hidden names, links ---
@@ -672,7 +674,7 @@ def test_a_workspace_made_writable_between_judging_and_opening_is_refused(
     workspace.mkdir()
     workspace.chmod(0o700)
     bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module._open_folder  # pyright: ignore[reportPrivateUsage] - the seam under test
+    real = files_module._open_folder  # the seam under test
 
     def opened(
         folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
@@ -695,7 +697,7 @@ def test_a_workspace_swapped_for_another_folder_between_judging_and_opening_is_r
     workspace.mkdir()
     workspace.chmod(0o700)
     bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module._open_folder  # pyright: ignore[reportPrivateUsage] - the seam under test
+    real = files_module._open_folder  # the seam under test
 
     def opened(
         folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None

@@ -2,11 +2,11 @@
 
 One thread owns the microphone and listens for the wake word while IDLE. While Jarvis works or
 speaks, a watcher listens for it too (`audio.barge_in`): the owner saying it holds the speech and
-the work while the request after it is heard; with one, the request in flight ends and the loop
-answers the new one, and without, Jarvis goes on. A wake word that came alone is greeted aloud. A
-sentence that would trigger the wake word by itself cannot be spoken over, and Jarvis's own voice
-is drained from the capture once it is done. Every state has a timeout, and a request that fails is
-apologised for without ending the loop.
+the work while what follows is heard; words said then steer the request in flight (`VoiceSteer`),
+and without any, Jarvis goes on. PC audio steers only a request PC audio began. A wake word that
+came alone is greeted aloud. A sentence that would trigger the wake word by itself cannot be
+spoken over, and Jarvis's own voice is drained from the capture once it is done. Every state has a
+timeout, and a request that fails is apologised for without ending the loop.
 
 `VoiceLoop` stands on a chain of layer classes, one module each, from `base` up to `loop`.
 """
@@ -66,4 +66,5 @@ from jarvis.voice.serve import VoiceServe as VoiceServe
 from jarvis.voice.speakable import CENT_DIGITS as CENT_DIGITS
 from jarvis.voice.speakable import speakable as speakable
 from jarvis.voice.speech import VoiceSpeech as VoiceSpeech
+from jarvis.voice.steer import VoiceSteer as VoiceSteer
 from jarvis.voice.watch import VoiceWatch as VoiceWatch

@@ -318,7 +318,7 @@ def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-o
                 before = log.read_text(encoding="utf-8").split() if log.exists() else []
                 speaker.take_first_audio()
                 # No public seam starts a request past capture and transcription.
-                think = loop._think  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                think = loop._think  # ruff: ignore[private-member-access] - see above
                 think("a question", Origin.OWNER_SPEECH, taken=acknowledge == "spoken")
                 handed = speaker.take_first_audio()
                 pause.wait(0.05)  # the stand-in writes its log as it exits

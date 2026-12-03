@@ -36,12 +36,36 @@ OPENER_BIAS = -10.0
 _SPACE = "\u0120"  # how a byte-level tokenizer writes the space before a word ("Ġ")
 
 # One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."
+_LEAD_WORDS = (
+    "sure thing",
+    "sure",
+    "certainly",
+    "absolutely",
+    "of course",
+    "definitely",
+    "great question",
+    "good question",
+    "excellent question",
+    "interesting question",
+    "great",
+    "perfect",
+    "excellent",
+    "awesome",
+    "alright",
+    "all right",
+    "okay",
+    "ok",
+    "got it",
+    "no problem",
+    "happy to help",
+)
+_LEAD_BEFORE = r"\A\s*(?:(?:oh|ah|well),?\s+)?"  # what may come before one: "Oh, sure!"
 _LEAD = re.compile(
-    r"\A\s*(?:(?:oh|ah|well),?\s+)?"
-    r"(?:sure(?:\s+thing)?|certainly|absolutely|of\s+course|definitely|great|perfect|"
-    r"excellent|awesome|alright|all\s+right|okay|ok|got\s+it|no\s+problem|happy\s+to\s+help|"
-    r"(?:great|good|excellent|interesting)\s+question)"
-    r"(?:\s*[!.,:;\u2014\u2013-])+\s+(?=\S)",
+    _LEAD_BEFORE
+    + "(?:"
+    + "|".join(word.replace(" ", r"\s+") for word in _LEAD_WORDS)
+    + ")"
+    + r"(?:\s*[!.,:;\u2014\u2013-])+\s+(?=\S)",
     re.IGNORECASE,
 )
 # A last sentence that only offers more or hopes it helped: "Let me know if you need anything
@@ -148,6 +172,22 @@ def may_lead(text: str) -> bool:
     start back until then costs nothing (`agent._ReplyStream`).
     """
     return _LEAD_OPEN.match(text) is not None or _BREAK.search(text) is None
+
+
+_LEAD_START = re.compile(_LEAD_BEFORE, re.IGNORECASE)
+
+
+def may_open_with_lead(text: str) -> bool:
+    """Whether `text`, the start of a reply still being written, may yet open with one.
+
+    Unlike `may_lead`, which waits for a clause to end, it is False once the words can no
+    longer become an interjection, so a window shows them from the first word on.
+    """
+    if _LEAD_OPEN.match(text):
+        return True
+    rest = " ".join(_LEAD_START.sub("", text, count=1).lower().split())
+    words = (*_LEAD_WORDS, "oh", "ah", "well")
+    return any(word.startswith(rest) for word in words) or rest in {"oh,", "ah,", "well,"}
 
 
 def _offer_at(text: str) -> int | None:

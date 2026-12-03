@@ -35,8 +35,8 @@ module's line there.
      module owns and must not do goes in the area's `docs/reference/` page, under a heading of its own
      (`tools/check_docs.py` fails for a module the table does not name);
    - `CHANGELOG.md` only if something a user sees changed (it should not have).
-6. **Measure after.** The same affected tests plus those of the new file pass with the same count; lint,
-   pyright and `uv run python tools/check_docs.py` are clean. Commit `refactor(<area>): move <what> out of
+6. **Measure after.** The same affected tests plus those of the new file pass with the same count.
+   Run `uv run .lint/check.sh` and `uv run python tools/check_docs.py`. Commit `refactor(<area>): move <what> out of
    <old>.py`, push, and land through `merge-to-dev`. A split of a security-sensitive file (the `CODEOWNERS`
    list) also gets the `jarvis-security-reviewer` pass.
 
@@ -46,7 +46,7 @@ chain of layer classes, one module each, each subclassing the one below, with th
 - Map which method calls which (walk the class's AST for `self.<method>`) and order the groups so a layer calls
   only itself and the layers below; a small helper that upper layers share goes down to the base.
 - `__init__` with all the state goes to the bottom layer. A subclass that assigns an attribute set below needs
-  its type declared there (`self._reads: int = 0`), or pyright strict reports it unknown.
+  its type declared there (`self._reads: int = 0`).
 - Textual finds `@on` handlers and `on_*` methods along the MRO, so they work in any layer; keep every handler
   of one message class in one layer. `BINDINGS`, `CSS` and `compose` stay on the top class.
 - A module-level name goes to the lowest layer that uses it; a private one that crosses modules gets a public

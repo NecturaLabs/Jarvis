@@ -694,7 +694,7 @@ def test_a_hush_ends_a_repeated_sound_before_its_other_passes(tmp_path: Path) ->
 def test_a_sound_with_nothing_in_it_is_checked_without_an_error(tmp_path: Path) -> None:
     speaker = Speaker(_voice, player=_taking(tmp_path / "pid", tmp_path / "heard.raw"))
     try:
-        spans = speaker._song_spans(b"", RATE, (), 0)  # pyright: ignore[reportPrivateUsage]
+        spans = speaker._song_spans(b"", RATE, (), 0)
     finally:
         speaker.hush()
 

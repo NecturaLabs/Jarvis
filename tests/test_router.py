@@ -150,7 +150,7 @@ def test_every_group_member_is_an_operation_somewhere(
         for name in _registry(
             monkeypatch,
             tmp_path,
-            channel,  # type: ignore[arg-type]
+            channel,
             routed=True,
             coding=coding,
         ).names()
@@ -852,7 +852,7 @@ def test_routed_budget_counts_every_group_but_a_call_counts_what_it_is_offered(
     # The remembered conversation's room is sized for the request that loads every group, since
     # the window must hold it; making room inside a request counts what that call is offered.
     counted: list[int] = []
-    made_room = Agent._make_room  # pyright: ignore[reportPrivateUsage]
+    made_room = Agent._make_room
 
     def record(self: Agent, turn: TurnState, schemas: int) -> None:
         counted.append(schemas)

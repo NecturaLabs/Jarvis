@@ -31,17 +31,46 @@ _CACHE_SAMPLES = 64
 RWF_NOWAIT: int = getattr(os, "RWF_NOWAIT", 8)
 
 
-def _in_memory(fd: int, size: int) -> bool:
-    """Whether a file's data is in the system's file cache, judged from samples spread over it."""
+def _cached(fd: int, size: int) -> bool | None:
+    """Whether a file's data is in the system's file cache, judged from samples spread over it.
+
+    None when this system or this Python cannot say (a file system without `RWF_NOWAIT`).
+    """
     sample = bytearray(1)
     for number in range(_CACHE_SAMPLES):
         try:
             os.preadv(fd, [sample], size * number // _CACHE_SAMPLES, RWF_NOWAIT)
+        except BlockingIOError:
+            return False  # that part is on the disk
         except OSError, NotImplementedError:
-            # BlockingIOError: that part is on the disk. Anything else: this system or this
-            # Python cannot say, and the file is read.
-            return False
+            return None
     return True
+
+
+def _in_memory(fd: int, size: int) -> bool:
+    """Whether a file's data is surely in the file cache: one that cannot be told is read."""
+    return _cached(fd, size) is True
+
+
+def in_memory(path: Path) -> bool | None:
+    """Whether a file's data is in the system's file cache, judged from samples; None: unknown.
+
+    Asks without waiting for the disk (`RWF_NOWAIT`), so it costs microseconds. A file that is
+    not a regular one with data, or cannot be opened, is unknown.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError, ValueError:  # ValueError: a NUL in the path
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            return None
+        return _cached(fd, info.st_size)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def read_into_memory(path: Path, clock: Callable[[], float] = time.monotonic) -> float | None:
@@ -175,15 +204,19 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
     return PinnedFile(path, size, address, c)
 
 
+class _Pin(Protocol):
+    def release(self) -> None: ...
+
+
 class PinOnThread:
     """Pins a file (`pin_into_memory`) on a thread of its own: a start never waits for the disk."""
 
-    def __init__(self, path: Path, pin: Callable[[Path], PinnedFile | None] | None = None) -> None:
+    def __init__(self, path: Path, pin: Callable[[Path], _Pin | None] | None = None) -> None:
         """Pin `path` once `start` is called; `pin` replaces `pin_into_memory` in tests."""
         super().__init__()
         self._path = path
         self._pin = pin or pin_into_memory
-        self._pinned: PinnedFile | None = None
+        self._pinned: _Pin | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:

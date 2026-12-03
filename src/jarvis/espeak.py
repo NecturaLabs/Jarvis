@@ -23,7 +23,7 @@ def lock() -> threading.Lock:
     from piper import voice
 
     # Piper's voices take this lock; sharing it keeps their calls and ours apart.
-    return voice._ESPEAK_PHONEMIZER_LOCK  # pyright: ignore[reportPrivateUsage]  # ruff: ignore[private-member-access] - Piper's own lock
+    return voice._ESPEAK_PHONEMIZER_LOCK  # ruff: ignore[private-member-access] - Piper's own lock
 
 
 def clauses(text: str, voice: str) -> list[tuple[str, str, bool]]:

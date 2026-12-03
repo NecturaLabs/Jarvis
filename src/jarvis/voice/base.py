@@ -31,6 +31,8 @@ from jarvis.voice.parts import (
     PcListener,
     PcRequest,
     ScreenChecks,
+    Steering,
+    Transcription,
     VadModel,
     WakeDetector,
     Watching,
@@ -134,6 +136,8 @@ class VoiceBase:
         prewarm: Callable[[], object] = lambda: None,
         pc: PcListener | None = None,
         *,
+        prime: Callable[[], bool | None] = lambda: None,
+        speech_model_cached: Callable[[], bool | None] = lambda: None,
         clock: Callable[[], float] = boot_clock,
         pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
@@ -159,8 +163,13 @@ class VoiceBase:
     ) -> None:
         """Wire the loop to its parts.
 
-        `pc` also takes requests heard in PC audio. `clock` times wake words for telling one
-        request heard twice from two.
+        `pc` also takes requests heard in PC audio. `prewarm` loads the model and warms the
+        speech model's file at any wake word; after it, at the microphone's wake word only,
+        `prime` has the model read what the owner's request will start with
+        (`Agent.prime_conversation`: True read, False failed, None nothing done).
+        `speech_model_cached` says whether the speech model's file is in memory, for
+        `voice_timing` (None: unknown). `clock` times wake words for telling one request heard
+        twice from two.
         `dictating` says whether the owner's own dictation is recording or transcribing, and None
         when that is not known: a wake word heard meanwhile is ignored (and said to `audit`), and
         no follow-up is taken (also while the answer is unknown). `meeting` says whether a Voxtype
@@ -222,6 +231,15 @@ class VoiceBase:
         self._transcribe = transcribe
         self._early = EarlyTranscript(transcribe)
         self._prewarm = prewarm
+        self._prime = prime
+        self._speech_cached = speech_model_cached
+        # The read-ahead begun at a microphone wake word: when that wake was, and what it gave
+        # once it ended (`prime`).
+        self._read_ahead: tuple[float, list[bool | None]] | None = None
+        # The tokens the first model call of the request in flight read: (prompt, reused).
+        self._first_call: tuple[int, int] | None = None
+        # What the transcription of the request in flight had to work with, for `voice_timing`.
+        self._transcription: Transcription | None = None
         self._pc = pc
         self._clock = clock
         self._pc_retry_s = pc_retry_s
@@ -269,7 +287,26 @@ class VoiceBase:
         self._watcher: tuple[threading.Thread, threading.Event] | None = None
         # `_hearing` is held while the wake watcher holds the speech to hear whether a request
         # follows: the agent waits at its next step meanwhile, so nothing is done under a stop.
+        # `_pc_hearing` is the same for PC audio's watcher, while it hears words said over a
+        # reply to PC audio (`VoiceSteer`).
         self._watch_lock, self._hearing = threading.Lock(), threading.Lock()
+        self._pc_hearing = threading.Lock()
+        # How many watchers hold the speech now, and whether one of them took words that steer
+        # the request: the last to let it go resumes it, or drops the rest when one did.
+        self._holds_lock = threading.Lock()
+        self._holds = 0
+        self._hush_held = False
+        # Words said over the request in flight, waiting for its agent to take them
+        # (`Hooks.steer`), under `_steer_lock`; `_steer_added` is set while any wait.
+        self._steer_lock = threading.Lock()
+        self._steer_added = threading.Event()
+        self._steers: list[Steering] = []
+        # Whether the request in flight takes words said over it, whose request it is, and
+        # whether it came just after PC audio played or over other audio no check could hear
+        # (`pc_overlap`, `unchecked_audio`).
+        self._steerable = False
+        self._steer_origin: Origin | None = None
+        self._steer_marks = (False, False)
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
@@ -330,9 +367,39 @@ class VoiceBase:
 
         self._chime("listening", started)
 
+    def _hold_speech(self) -> None:
+        """Hold the speech while a watcher hears what is said over it (`Speaker.hold`)."""
+        with self._holds_lock:
+            self._holds += 1
+            if self._holds == 1:
+                self._speaker.hold()
+
+    def _release_speech(self, *, hush: bool) -> None:
+        """Let the speech go once no watcher holds it: on from where it stopped, or dropped.
+
+        With `hush`, what was not heard yet is dropped (`Speaker.hush`) once the last hold ends:
+        words that steer the request, or a new request, came over it.
+        """
+        with self._holds_lock:
+            self._holds -= 1
+            self._hush_held = self._hush_held or hush
+            if self._holds > 0:
+                return
+            hush, self._hush_held = self._hush_held, False
+            if hush:
+                self._speaker.hush()
+            else:
+                self._speaker.resume()
+
     def _silent(self) -> bool:
-        """Whether this request may say nothing more: spoken over, hushed or paused."""
-        return self._barged_at is not None or self._muted or self._paused()
+        """Whether this request may say nothing more: spoken over, hushed or paused.
+
+        Also while words said over it wait for its agent (`VoiceSteer`): nothing more of the
+        answer they came over is said, and a song being made stops, until the agent takes them.
+        """
+        with self._steer_lock:
+            steered = bool(self._steers)
+        return self._barged_at is not None or self._muted or self._paused() or steered
 
     def _stop_songs(self) -> None:
         """Drop the songs from the chat that wait, and count the stop (the owner ended the singing).

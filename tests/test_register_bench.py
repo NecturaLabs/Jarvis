@@ -392,7 +392,7 @@ def test_a_run_checks_each_reply_and_reads_what_the_guard_dropped() -> None:
         model,
         router_bench.Variant("voice", "all"),
         runs=2,
-        clock=Clock(),  # type: ignore[arg-type]
+        clock=Clock(),
     )
 
     assert [r.run for r in replies] == [1, 2]
@@ -412,7 +412,7 @@ def test_a_failed_request_is_an_error_and_is_not_checked() -> None:
         config.Config(),
         model,
         router_bench.Variant("chat", "all"),
-        clock=Clock(),  # type: ignore[arg-type]
+        clock=Clock(),
     )
 
     assert reply.error
@@ -427,7 +427,7 @@ def test_a_tool_name_in_a_spoken_reply_is_found_against_the_session_registry() -
         config.Config(),
         model,
         router_bench.Variant("voice", "all"),
-        clock=Clock(),  # type: ignore[arg-type]
+        clock=Clock(),
     )
 
     assert reply.failures == {"tool_names": "spotify_play"}
@@ -575,7 +575,7 @@ def test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table(
     status = register_bench.main(
         argv,
         connector=_answers(model),
-        clock=Clock(),  # type: ignore[arg-type]
+        clock=Clock(),
         today=lambda: "2026-12-01",
     )
 
@@ -597,7 +597,7 @@ def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:
     argv = _argv(tmp_path, "--only", "fact_capital", "--channel", "chat")
 
     assert (
-        register_bench.main(argv, connector=_answers(model), clock=Clock())  # type: ignore[arg-type]
+        register_bench.main(argv, connector=_answers(model), clock=Clock())
         == register_bench.EXIT_ERRORS
     )
 

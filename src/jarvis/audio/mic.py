@@ -276,10 +276,10 @@ class PausableMic:
             pauses = self._pauses
             self._interrupt.clear()
             self._mic.stop()  # the ended capture's process is reaped
-        if self._wait(self._interrupt, delay) and self._stopped:
+        if self._wait(self._interrupt, delay) and self._stopped:  # ty: ignore[redundant-condition-strict] - stop can run during the wait
             return False
         with self._lock:
-            if self._stopped:
+            if self._stopped:  # ty: ignore[redundant-condition-strict] - stop can run before the lock is reacquired
                 return False
             if self._pauses != pauses:  # paused meanwhile; a resume has started its own capture
                 return True

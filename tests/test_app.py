@@ -3,7 +3,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, override
+from typing import Any, Literal, override
 
 import pytest
 from scripted_model import ScriptedModel, call, say
@@ -879,7 +879,7 @@ def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
     monkeypatch.setattr(audio, "playerctl", timed_out)
 
     with pytest.raises(UncertainOutcomeError):
-        app_module._playerctl(["-p", "vlc", "next"])  # pyright: ignore[reportPrivateUsage] - the wrapper itself
+        app_module._playerctl(["-p", "vlc", "next"])  # the wrapper itself
 
 
 def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
@@ -889,7 +889,7 @@ def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
         boundaries=BoundariesConfig(classes={"reddit_search": "deny", "weather": "safe"}),
     )
 
-    offered = build(config).agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
+    offered = build(config).agent._registry.names()  # what the model is given
 
     assert "reddit_search" not in offered
     assert "weather" in offered
@@ -924,7 +924,7 @@ def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offer
     ensure_api_key(strata_key_file())
     config = Config(spotify=SpotifyConfig(client_id="id"))
 
-    names = build(config, via=via).agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
+    names = build(config, via=via).agent._registry.names()  # what the model is given
 
     assert ("sing" in names) is offered
 
@@ -936,23 +936,25 @@ def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no
     acp = build(config, via="acp", session="s1").agent
     chat = build(config, via="chat", session="s2").agent
 
-    names = acp._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
+    names = acp._registry.names()  # what the model is given
     # The chat's written style, without the picture rule: an ACP client is not offered the tools.
-    picture_rule = [line for line in chat._system.splitlines() if "image_search" in line]  # pyright: ignore[reportPrivateUsage] - what the model is told
+    picture_rule = [
+        line for line in chat._system.splitlines() if "image_search" in line
+    ]  # what the model is told
     assert len(picture_rule) == 1
-    assert "image_search" not in acp._system  # pyright: ignore[reportPrivateUsage] - what the model is told
-    acp_lines = acp._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
+    assert "image_search" not in acp._system  # what the model is told
+    acp_lines = acp._system.splitlines()  # what the model is told
     assert "The owner types to you in a coding app's thread; replies show as Markdown." in acp_lines
     assert "The owner types to you in a chat window; replies show as Markdown." in (
-        chat._system.splitlines()  # pyright: ignore[reportPrivateUsage] - what the model is told
+        chat._system.splitlines()  # what the model is told
     )
     assert not [line for line in acp_lines if line.startswith("  name it, don't describe it")]
-    assert acp._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation per session
-    assert chat._memory_file is None  # pyright: ignore[reportPrivateUsage] - one conversation with the voice
-    assert chat._shared is not None  # pyright: ignore[reportPrivateUsage] - ADR 0035
-    assert chat._shared.path == paths.conversation_file()  # pyright: ignore[reportPrivateUsage] - ADR 0035
+    assert acp._memory_file is None  # one conversation per session
+    assert chat._memory_file is None  # one conversation with the voice
+    assert chat._shared is not None  # ADR 0035
+    assert chat._shared.path == paths.conversation_file()  # ADR 0035
     assert not {"sing", "show_image", "image_search"} & set(names)
-    assert {"show_image", "image_search"} <= set(chat._registry.names())  # pyright: ignore[reportPrivateUsage] - the chat keeps them
+    assert {"show_image", "image_search"} <= set(chat._registry.names())  # the chat keeps them
 
 
 def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone() -> None:
@@ -967,17 +969,19 @@ def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone(
         modes.effective(config, "coding"),
         "chat",
         coding=True,
-        registry=coding._registry,  # pyright: ignore[reportPrivateUsage] - an ACP agent's tools, no pictures
+        registry=coding._registry,  # an ACP agent's tools, no pictures
         via="acp",
     )
-    assert coding._system == code  # pyright: ignore[reportPrivateUsage] - the coding prompt part
+    assert coding._system == code  # the coding prompt part
     assert "You are in coding mode" in code
-    assert plain._system == system_prompt(config, "chat", registry=plain._registry, via="acp")  # pyright: ignore[reportPrivateUsage] - none for the normal one
-    limits = coding._limits  # pyright: ignore[reportPrivateUsage] - the coding overlay on [chat]
+    assert plain._system == system_prompt(
+        config, "chat", registry=plain._registry, via="acp"
+    )  # none for the normal one
+    limits = coding._limits  # the coding overlay on [chat]
     assert limits.max_steps == config.coding.chat.max_steps
     assert limits.reply_tokens == config.coding.chat.reply_tokens
-    assert coding._memory_file is None  # pyright: ignore[reportPrivateUsage] - still its own conversation
-    assert SWITCH_MODEL not in coding._registry.names()  # pyright: ignore[reportPrivateUsage] - it stays put
+    assert coding._memory_file is None  # still its own conversation
+    assert SWITCH_MODEL not in coding._registry.names()  # it stays put
     assert modes.current() == "normal"
     assert not modes.state_file().exists()  # building and asking never wrote the owner's mode
 
@@ -1006,15 +1010,17 @@ def test_the_coding_prompt_says_how_much_one_write_carries_as_the_write_enforces
 def test_a_fixed_coding_agent_drops_what_coding_mode_switches_off() -> None:
     ensure_api_key(strata_key_file())
     config = Config(spotify=SpotifyConfig(client_id="id"))
-    names = build(config, via="acp", session="s1").agent._registry.names()  # pyright: ignore[reportPrivateUsage] - what the model is given
+    names = build(
+        config, via="acp", session="s1"
+    ).agent._registry.names()  # what the model is given
     victim = next(name for name in names if name.startswith(("web", "fetch", "search")))
     coding = config.model_copy(update={"coding": CodingConfig(tools_off=[victim])})
 
     fixed = build(coding, via="acp", session="s2", mode="coding").agent
     plain = build(coding, via="acp", session="s3").agent
 
-    assert victim not in fixed._registry.names()  # pyright: ignore[reportPrivateUsage] - switched off in coding mode
-    assert victim in plain._registry.names()  # pyright: ignore[reportPrivateUsage] - the normal mode keeps it
+    assert victim not in fixed._registry.names()  # switched off in coding mode
+    assert victim in plain._registry.names()  # the normal mode keeps it
 
 
 def test_a_fixed_coding_request_holds_the_answering_mark_and_refreshes_coding_idle_time(
@@ -1067,7 +1073,7 @@ def test_a_fixed_same_model_coding_agent_budgets_for_the_normal_context() -> Non
     config = Config(coding=CodingConfig(context=65536))
     agent = build(config, via="acp", mode="coding").agent
 
-    assert agent._limits.context_tokens == config.strata.context  # pyright: ignore[reportPrivateUsage] - the request budget
+    assert agent._limits.context_tokens == config.strata.context  # the request budget
 
 
 def test_the_chat_prompt_follows_the_response_format() -> None:
@@ -1618,11 +1624,13 @@ def test_starting_keeps_everything_when_no_days_are_set() -> None:
 
 
 @pytest.mark.parametrize(("words", "kept"), [("full", True), ("digest", False)])
-def test_the_audit_log_keeps_words_as_the_privacy_setting_says(words: str, *, kept: bool) -> None:
+def test_the_audit_log_keeps_words_as_the_privacy_setting_says(
+    words: Literal["full", "digest"], *, kept: bool
+) -> None:
     ensure_api_key(strata_key_file())
     config = Config(
         spotify=SpotifyConfig(client_id="id"),
-        privacy=PrivacyConfig(audit_text=words),  # pyright: ignore[reportArgumentType] - "full" or "digest"
+        privacy=PrivacyConfig(audit_text=words),  # "full" or "digest"
     )
 
     jarvis = build(config, via="chat", session="s1")

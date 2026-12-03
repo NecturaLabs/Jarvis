@@ -4,7 +4,7 @@
 user's systemd manager and on `setpriv` for its limits. The unit tests use a fake runner, so these checks
 run the real one.
 
-## On the owner's own user (`local` tests)
+## On your own setup (`local` tests)
 
 ```sh
 PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent uv run pytest tests/test_pc_shell.py -m local -p no:randomly
@@ -21,10 +21,10 @@ They run harmless commands (`env`, `sleep`, a Python allocation) and check that:
 
 Seen on 2026-11-23: all five passed (systemd's user manager, `setpriv` from util-linux).
 
-## On a disposable user (owner-run)
+## On a disposable user
 
-This shows that cleanup and the limits hold for a user with nothing of the owner's. It needs `sudo` to
-create and remove the user, so the owner runs it:
+This optional check exercises cleanup and limits with a fresh user account. Creating and removing
+the account requires `sudo`.
 
 ```sh
 sudo useradd --create-home jarvis-shell-check
@@ -33,5 +33,3 @@ sudo -iu jarvis-shell-check bash -c 'cd /path/to/Jarvis && uv run pytest tests/t
 sudo loginctl disable-linger jarvis-shell-check
 sudo userdel --remove jarvis-shell-check
 ```
-
-Record the date and the result here. Not yet run.

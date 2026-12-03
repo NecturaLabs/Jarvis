@@ -92,7 +92,7 @@ def refusal(
         fields: tuple[object, ...] = (
             cast("tuple[object, ...]", address) if isinstance(address, tuple) else ()
         )
-        host = cast("object", fields[0] if fields else address)
+        host: object = fields[0] if fields else address
         if isinstance(host, str) and _is_loopback(host):
             port = fields[1] if len(fields) > 1 else None
             if isinstance(port, int) and port in bound_ports:
@@ -260,7 +260,7 @@ def _guard_network(
 
 def _guard_programs(monkeypatch: pytest.MonkeyPatch, refuse: Callable[[str | None], None]) -> None:
     """Refuse to start any of the programs Jarvis drives."""
-    real_init: Callable[..., None] = subprocess.Popen.__init__
+    real_init = cast("Callable[..., None]", subprocess.Popen.__init__)
 
     def guarded_init(
         self: subprocess.Popen[bytes], args: object, *rest: object, **kwargs: object

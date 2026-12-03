@@ -63,6 +63,7 @@ from jarvis.agent.content import part_chars as part_chars
 from jarvis.agent.hooks import ContextUse as ContextUse
 from jarvis.agent.hooks import Hooks as Hooks
 from jarvis.agent.hooks import Progress as Progress
+from jarvis.agent.hooks import Steer as Steer
 from jarvis.agent.limits import Limits as Limits
 from jarvis.agent.limits import Setup as Setup
 from jarvis.agent.loop import Agent as Agent

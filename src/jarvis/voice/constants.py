@@ -35,6 +35,9 @@ WAKE_DEDUPE_S = 2.0
 # is held meanwhile: with no request by then, the reply goes on from the sentence it cut. LiveKit
 # Agents resumes after the same 2 s (`false_interruption_timeout`).
 RESUME_AFTER_S = 2.0
+# How often the agent, waiting for its reply to be heard (`Hooks.until_heard`), looks whether it
+# has played.
+STEER_POLL_S = 0.05
 # With `audio.barge_in_mode = "speech"`, this much unbroken speech in the microphone while Jarvis
 # speaks holds the speech as the wake word does; the frames heard stay the start of the request.
 BARGE_SPEECH_S = 0.5

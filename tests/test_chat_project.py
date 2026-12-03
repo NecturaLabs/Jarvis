@@ -74,9 +74,26 @@ def test_the_project_line_starts_only_its_fixed_commands(
 
     real = subprocess.Popen[bytes]
 
-    def recorded(args: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
+    def recorded(
+        args: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        stdin: int,
+        stdout: int,
+        stderr: int,
+        start_new_session: bool,
+    ) -> subprocess.Popen[bytes]:
         started.append([Path(args[0]).name, *args[1:]])
-        return real(args, **kwargs)  # pyright: ignore[reportCallIssue, reportArgumentType] - passed on
+        return real(
+            args,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=start_new_session,
+        )
 
     monkeypatch.setattr(project_module.subprocess, "Popen", recorded)
 
