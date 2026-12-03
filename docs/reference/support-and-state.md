@@ -141,6 +141,9 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `Feed._lock` | Nothing: it is made and never taken. |
 | `VoiceLoop._watch_lock` (`voice/`) | The barge-in watcher thread: starting one, and ending and joining it. |
 | `VoiceLoop._hearing` | Held while the watcher hears a request said over Jarvis; the agent's `cancelled` hook waits for it. |
+| `VoiceLoop._pc_hearing` | Held while PC audio's watcher hears words said over a request PC audio began; the agent's `cancelled` hook waits for it too, after `_hearing`. |
+| `VoiceLoop._holds_lock` | How many watchers hold the speech, so the last one lets it go (`_hold_speech`, `_release_speech`). |
+| `VoiceLoop._steer_lock` | The words said over the request in flight, waiting for its agent (`_steers`), and whether it takes them. |
 | `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
 | `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |
 | `_Screens.lock` | The lines the screen checks found, waiting to be said. |
@@ -209,7 +212,9 @@ Where one lock is held while another is taken; take them in this order.
 | `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
 | `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
-| `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock` | `VoiceLoop._hold_for_request` |
+| `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock`, `_holds_lock`, `_steer_lock` | `VoiceLoop._hold_for_request` |
+| `VoiceLoop._pc_hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock`, `_holds_lock`, `_steer_lock` | `VoiceSteer._held_for_pc` |
+| `VoiceLoop._holds_lock` | `Speaker._lock` | `_hold_speech`, `_release_speech` |
 | `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
 | `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
 | `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `_load_voice` (`cli/run.py`) |

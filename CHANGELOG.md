@@ -957,6 +957,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Words said over Jarvis steer the request instead of replacing it (owner, 2026-12-03; ADR 0008 amended): the
+  wake word while Jarvis works or speaks pauses the reply and the work, and what is said after it joins the
+  request in flight, with whose words they are, before the model's next step. The model decides whether the rest
+  of the reply changes, more tools are needed, or it stops; what was heard stays said, and only what was heard is
+  shown to it. Words said while the reply plays continue the same request. The owner steers any request; PC audio
+  steers only a request PC audio began, and never pauses or steers the owner's (`steer_refused` in the audit
+  log); the owner's words lend a request PC audio began no authority. Words that come with a mark their request
+  lacks (PC audio just played, or other audio no check could hear), or that the request ended before taking, are
+  answered as a request of their own, as before. The audit log keeps each steer as `steered` with its origin.
+
 - The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
 - Wake word retrains use LiveKit's trainer 2.1.4 with `livekit-wakeword-bench` 0.1.2 (`tools/wake_train.sh`, the
   [wake training](docs/playbook/wake-training.md) page). Its setup needs no gated dataset, so `wake_train.sh

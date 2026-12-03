@@ -29,7 +29,7 @@ from test_control import Loop, Mic, Model
 
 from jarvis import cli, control, handoff, modes, paths
 from jarvis.activity import VOICE_VIA
-from jarvis.agent import Agent, Hooks
+from jarvis.agent import Agent, Hooks, Steer
 from jarvis.app import build, no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.chat.widgets import Reply
@@ -467,7 +467,7 @@ def test_spoken_words_start_a_request_in_an_idle_chat_marked_as_spoken() -> None
 
 
 def test_spoken_words_steer_the_request_the_chat_is_running() -> None:
-    steered: list[str] = []
+    steered: list[str | Steer] = []
 
     def answer(text: str, hooks: Hooks) -> str:
         if text == "pause":

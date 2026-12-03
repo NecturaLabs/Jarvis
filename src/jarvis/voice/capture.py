@@ -72,6 +72,7 @@ class EarlyTranscript:
         self._last: object | None = None  # the capture's last pause, told apart by identity
         self._run: tuple[object, threading.Thread, list[str | AudioError]] | None = None
         self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
+        self._known: tuple[NDArray[np.int16], str] | None = None  # a transcript made already
 
     def begin(self, min_speech_s: float, may_start: Callable[[], bool] = lambda: True) -> None:
         """Start a capture whose request needs at least `min_speech_s` of speech.
@@ -131,18 +132,30 @@ class EarlyTranscript:
         if run is not None:
             run[1].join()
 
+    def keep(self, samples: NDArray[np.int16], text: str) -> None:
+        """Keep `text`, made already, as the transcript `take` gives for `samples`, once.
+
+        Words said over Jarvis are made out to steer the request in flight; when it cannot take
+        them they are answered on their own, and are not transcribed twice (`VoiceSteer`).
+        """
+        with self._lock:
+            self._known = (samples, text)
+
     def take(self, samples: NDArray[np.int16]) -> str | None:
         """Return the early transcript of `samples`, waiting for it; None when there is none.
 
         A transcription made for other speech is waited out and dropped, so two never run at
-        once.
+        once. One kept for `samples` (`keep`) is given first.
         """
         with self._lock:
-            run, ready = self._run, self._ready
-            self._run = self._ready = None
+            run, ready, known = self._run, self._ready, self._known
+            self._run = self._ready = self._known = None
+        if run is not None:
+            run[1].join()
+        if known is not None and known[0] is samples:
+            return known[1]
         if run is None:
             return None
-        run[1].join()
         if ready is not samples or not run[2] or isinstance(run[2][0], AudioError):
             return None  # a failed early run: the request is transcribed again on its own
         return run[2][0]

@@ -23,10 +23,12 @@ from jarvis.voice.constants import (
     MIN_REQUEST_SPEECH_S,
     PC_ECHO_WAIT_S,
     RESUME_AFTER_S,
+    STEER_POLL_S,
     State,
 )
 from jarvis.voice.hearing import VoiceHearing
 from jarvis.voice.parts import (
+    Steering,
     Utterance,
     VadModel,
 )
@@ -36,6 +38,13 @@ if TYPE_CHECKING:
 
     import numpy as np
     from numpy.typing import NDArray
+
+    from jarvis.agent import Steer
+
+
+# How words said over the request in flight ended once it could take them (`_steer_with`): they
+# steer it, or the speech goes on (nothing to take, or words it may not take).
+type SteerEnd = Literal["steered", "resume"]
 
 
 log = logging.getLogger(__name__)
@@ -206,21 +215,25 @@ class VoiceWatch(VoiceHearing):
         speaking: bool = True,
         lead: Sequence[NDArray[np.int16]] | None = None,
     ) -> bool:
-        """Hold the speech and hear the request said over it; True when there is one.
+        """Hold the speech and the work, and hear what is said over them; True for a new request.
 
-        With a request, the request in flight ends and the one heard is answered next; without
-        one (nothing said within `RESUME_AFTER_S`, or too little), the speech goes on from the
-        sentence it cut, as it does when the microphone fails meanwhile. `lead` is speech that
-        already held it (`_held_on_speech`), kept as the request's start. Meanwhile the agent
-        waits at its next step (`_cancelled_once_heard`). When the owner's dictation starts
-        meanwhile, it takes what was said, and Jarvis says nothing more of this request.
+        Words the request in flight takes (`_steer_with`) steer it: what was not heard of the
+        speech is dropped, the agent goes on with them, and listening goes on. Words it cannot
+        take end it, and are answered next as a request of their own. With nothing said within
+        `RESUME_AFTER_S` (or too little), or words it may not take (PC audio over the owner's
+        reply), the speech goes on from the sentence it cut, as it does when the microphone
+        fails meanwhile. `lead` is speech that already held it (`_held_on_speech`), kept as the
+        words' start. Meanwhile the agent waits at its next step (`_cancelled_once_heard`). When
+        the owner's dictation starts meanwhile, it takes what was said, and Jarvis says nothing
+        more of this request.
         """
         started = time.perf_counter()
         heard: Utterance | Literal["failed"] | None = "failed"
+        end: SteerEnd | None = None
         try:
             with self._hearing:
                 try:
-                    self._speaker.hold()
+                    self._hold_speech()
                     log.info(
                         "%s while %s: holding to listen",
                         "wake word" if lead is None else "speech",
@@ -231,19 +244,18 @@ class VoiceWatch(VoiceHearing):
                     # Speech that held it is not yet a request: a cough or a word to someone
                     # else lets the reply go on; more speech after it makes it one.
                     held_by = len(lead) * FRAME_S if lead is not None else 0.0
-                    self._take_held_request(
+                    end = self._take_held_request(
                         heard, wake_at, time.perf_counter() - started, held_by=held_by
                     )
-                    if self._barged_request is None:  # else `handle_wake` ends its clip
-                        self._end_held_clip(heard, wake_at)
-        finally:  # the agent goes on now, and sees the request to stop if there is one
-            if self._barged_request is not None or heard is None:
-                self._speaker.hush()
-            else:
+                    if self._barged_request is None and end is None:
+                        self._end_held_clip(heard, wake_at)  # else its request ends it
+        finally:  # the agent goes on now, and sees what came of it
+            hush = self._barged_request is not None or heard is None or end == "steered"
+            if not hush and end is None:
                 why = why_no_request(heard) if isinstance(heard, Utterance) else "microphone failed"
                 what = "wake" if lead is None else "speech over Jarvis"
                 log.info("%s without a request (%s): going on", what, why)
-                self._speaker.resume()
+            self._release_speech(hush=hush)
         return self._barged_request is not None
 
     def _end_held_clip(self, heard: Utterance | Literal["failed"] | None, wake_at: float) -> None:
@@ -263,19 +275,101 @@ class VoiceWatch(VoiceHearing):
         capture_s: float,
         *,
         held_by: float = 0.0,
-    ) -> None:
-        """Keep a request heard over held speech to be answered next; mute after dictation.
+    ) -> SteerEnd | None:
+        """Take what was heard over held speech; mute after dictation.
 
-        `held_by` is the speech that held it (`_held_on_speech`), which does not count toward it.
+        Words the request in flight takes steer it (`_steer_with`, which says how that ended);
+        others are kept as a request to be answered next. `held_by` is the speech that held it
+        (`_held_on_speech`), which does not count toward it.
         """
         if isinstance(heard, Utterance) and heard.samples is not None:
             if heard.speech_s - held_by >= MIN_REQUEST_SPEECH_S:
-                self._barged_request = (heard.samples, capture_s)
-                self._barged_at = wake_at
+                end = self._steer_with(heard.samples, wake_at, capture_s)
+                if end is not None:
+                    return end
+                self._barge_later(heard.samples, capture_s, wake_at)
                 self._stop_songs()  # the owner took over: no song from the chat plays on
         elif heard is None:
             self._muted = True
             self._stop_songs()
+        return None
+
+    def _barge_later(self, samples: NDArray[np.int16], capture_s: float, wake_at: float) -> None:
+        """Keep a request heard over Jarvis to be answered next: the request in flight ends."""
+        self._barged_request = (samples, capture_s)
+        self._barged_at = wake_at
+
+    def _steer_with(  # ruff: ignore[no-self-use] - `VoiceSteer` overrides it
+        self, samples: NDArray[np.int16], wake_at: float, capture_s: float
+    ) -> SteerEnd | None:
+        """Take words said over the request in flight into it, as `VoiceSteer` decides.
+
+        None: the words are a request of their own, answered next, and the request in flight
+        ends, as before steering (and while no request takes words).
+        """
+        del samples, wake_at, capture_s
+        return None
+
+    def _open_steering(self, origin: Origin, marks: tuple[bool, bool]) -> None:
+        """Let the request now in flight take words said over it; `origin` says whose it is.
+
+        `marks` are its `pc_overlap` and `unchecked_audio`: words heard with a mark the request
+        lacks are a request of their own, so they keep the refusals it brings.
+        """
+        with self._steer_lock:
+            self._steerable, self._steer_origin, self._steer_marks = True, origin, marks
+
+    def _close_steering(self) -> None:
+        """Take no more words into the request in flight: from now, they are their own request."""
+        with self._steer_lock:
+            self._steerable = False
+
+    def _add_steer(self, steering: Steering) -> bool:
+        """Have the request in flight take `steering` at its next step; False once it ended."""
+        with self._steer_lock:
+            if not self._steerable:
+                return False
+            self._steers.append(steering)
+            self._steer_added.set()
+            return True
+
+    def _take_steers(self) -> list[Steer]:
+        """Hand the agent the words said over its request, once (the agent's `steer` hook)."""
+        with self._steer_lock:
+            taken, self._steers = self._steers, []
+            self._steer_added.clear()
+        return [steering.steer for steering in taken]
+
+    def _steering(self) -> bool:
+        """Whether words said over the request wait for its agent (the `steering` hook)."""
+        with self._steer_lock:
+            return bool(self._steers)
+
+    def _until_heard(self) -> bool:
+        """Wait until the reply has played, or words said over it wait; True for those.
+
+        It is the agent's `until_heard` hook, asked once a reply is written: a request whose
+        reply is still playing can still be steered. Held speech (a wake word over it) counts as
+        playing. False once the request is cancelled.
+        """
+        while not self._cancelled():
+            if self._steering():
+                return True
+            if not self._speaker.busy:
+                return self._steering()
+            self._steer_added.wait(STEER_POLL_S)
+        return False
+
+    def _answer_late_steers(self) -> None:
+        """Answer the words said over the last request that it ended before taking, on their own."""
+        with self._steer_lock:
+            late, self._steers = self._steers, []
+            self._steer_added.clear()
+        for steering in late:
+            log.info(
+                "words said over a request came as it ended: answered as a request of their own"
+            )
+            steering.fallback()
 
     def _hear_over_held(
         self,
@@ -367,9 +461,10 @@ class VoiceWatch(VoiceHearing):
     def _cancelled_once_heard(self) -> bool:
         """Say whether the request must stop, once a request said over the speech is heard out.
 
-        It is the agent's `cancelled` hook: while the wake watcher holds the speech to hear
-        whether a request follows the wake word, the agent waits here, so it takes no step under
-        a request to stop. Only the agent's own thread calls it, never the wake watcher.
+        It is the agent's `cancelled` hook: while a watcher (the microphone's, or PC audio's over
+        a reply to PC audio) holds the speech to hear what follows the wake word, the agent waits
+        here, so it takes no step before it knows whether it must stop or take words that steer
+        it. Only the agent's own thread calls it, never a watcher.
         """
-        with self._hearing:
+        with self._hearing, self._pc_hearing:
             return self._cancelled()

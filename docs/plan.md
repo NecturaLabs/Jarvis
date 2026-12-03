@@ -151,11 +151,13 @@ enforced in code before any tool runs.
 
 ### Speaking and barge-in
 - Built: the reply is spoken sentence by sentence while the model writes it, one player for the whole reply, and
-  the wake word stays on while Jarvis speaks: saying it stops the speech and the request and starts a new one
+  the wake word stays on while Jarvis speaks: saying it holds the speech and the work to hear what follows
   (`audio.barge_in`), at the lower score of `audio.barge_in_threshold` since Jarvis's own voice in the
   microphone lowers the owner's. A sentence that would trigger the wake word by itself is checked before it
   plays, against that score, and cannot be spoken over while it plays. A wake word over a reply with no
-  request after it (2 s) lets the reply go on from the sentence it cut (#60). See [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
+  request after it (2 s) lets the reply go on from the sentence it cut (#60). Words said after it steer the
+  request in flight in the same turn; PC audio steers only a request PC audio began (2026-12-03). See
+  [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md).
 - Confirmation was built (a spoken yes for 8 s bound to one exact action, a key for the highest-risk class) and
   removed on 2026-12-02: nothing asks before an action
   ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)).
