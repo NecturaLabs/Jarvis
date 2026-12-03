@@ -84,6 +84,7 @@ from jarvis.audio.stt import VOXTYPE_FOLLOW as VOXTYPE_FOLLOW
 from jarvis.audio.stt import VOXTYPE_RETRY_MAX_S as VOXTYPE_RETRY_MAX_S
 from jarvis.audio.stt import VOXTYPE_RETRY_S as VOXTYPE_RETRY_S
 from jarvis.audio.stt import VOXTYPE_STOP_S as VOXTYPE_STOP_S
+from jarvis.audio.stt import StopRun as StopRun
 from jarvis.audio.stt import VoxtypeState as VoxtypeState
 from jarvis.audio.stt import VoxtypeWatch as VoxtypeWatch
 from jarvis.audio.stt import foreign_language as foreign_language
@@ -96,7 +97,9 @@ from jarvis.audio.stt import model_in_settings as model_in_settings
 from jarvis.audio.stt import next_retry_wait as next_retry_wait
 from jarvis.audio.stt import parse_transcript as parse_transcript
 from jarvis.audio.stt import parse_voxtype_status as parse_voxtype_status
+from jarvis.audio.stt import run_stoppable as run_stoppable
 from jarvis.audio.stt import screen_locked as screen_locked
+from jarvis.audio.stt import stoppable as stoppable
 from jarvis.audio.stt import transcribe as transcribe
 from jarvis.audio.stt import voxtype_command as voxtype_command
 from jarvis.audio.stt import voxtype_settings as voxtype_settings
@@ -136,5 +139,6 @@ from jarvis.audio.warm import WARM_COOL_S as WARM_COOL_S
 from jarvis.audio.warm import FileWarmer as FileWarmer
 from jarvis.audio.warm import PinnedFile as PinnedFile
 from jarvis.audio.warm import PinOnThread as PinOnThread
+from jarvis.audio.warm import in_memory as in_memory
 from jarvis.audio.warm import pin_into_memory as pin_into_memory
 from jarvis.audio.warm import read_into_memory as read_into_memory

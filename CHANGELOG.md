@@ -8,6 +8,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The wake word has the model read the conversation ahead (#91): at the microphone's wake word, after the
+  prewarm, the model reads the prompt, the tools and the remembered conversation as the request will send
+  them (`conversation_primed` in the audit log), while the request is said. Before, every spoken request
+  read the whole remembered conversation again before its first word, 600 to 7,200 tokens (0.6 to 6 s),
+  since the conversation is remembered in a form the model's checkpoint cannot continue. The request's
+  first model call waits for a read still under way; a plain command does not. `voice_timing` gains
+  `audio_s`, `stt_runs`, `model_cached`, `primed` and `first_read_tokens`, and `tools/audit_stats.py
+  --latency` prints the numeric ones.
+
 - Structured logs (#126): beside the journal, Jarvis writes every log record as one JSON line to
   `~/.local/state/jarvis/logs/<local date>/<HH-MM-SS>-<command>.jsonl` (folders 0700, files 0600), one file for
   each run of the voice service, the chat, `jarvis acp` and `jarvis ask`. A record has a local timestamp with its
@@ -1585,6 +1594,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that. A paste is your own words at any length.
 
 ### Fixed
+
+- A request with a pause in it no longer pays for two transcriptions one after the other (#91): the early
+  transcription made at a pause the owner spoke on after is stopped as the speech goes on (its `voxtype
+  transcribe` process group, Voxtype's model worker with it), where it was waited out before the next pause's
+  run, or the request's own, could start. A transcription that runs past its time is now ended with its
+  worker too.
 
 - Pause and resume clicks in the Omarchy bar have no effect when Jarvis is stopped or unavailable, or when
   the status check fails (#14). The tooltip marks both actions as disabled. For an existing setup, replace both

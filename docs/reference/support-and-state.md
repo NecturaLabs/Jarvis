@@ -69,7 +69,7 @@ Threads in the `jarvis run` process:
 | `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `Agent.prime`), the unload after a pause, the check after a suspend. |
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
-| `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript. |
+| `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript, or at once when its speech goes on (its Voxtype run is stopped). |
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
 | `jarvis-voice-library` | `VoiceLibrary`'s writer (`ThreadPoolExecutor`, one thread), made at the first request kept with `audio.keep_request_audio`; it writes each recording 2 s after its request and waits for the next one, using nothing while idle. Joined by `close` when the service stops. |
@@ -78,7 +78,7 @@ Threads in the `jarvis run` process:
 | `jarvis-dns` | One name lookup of the web tools, given up on after its timeout. |
 | `jarvis-shell-output` | Drains the output of a `pc_shell` or `run_command` program. |
 | `jarvis-proxy`, `jarvis-preview` | Serve the browser's egress proxy and a project preview on loopback; `jarvis-browser-idle` is the timer that closes an unused browser. |
-| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime or a spoken acknowledgement (`jarvis-chime`), the spoken acknowledgements made at start and after a voice or name change (`jarvis-acknowledge`, one at a time), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
+| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort; at the microphone's wake word it then has the model read the conversation ahead, `Agent.prime_conversation`), the chime or a spoken acknowledgement (`jarvis-chime`), the spoken acknowledgements made at start and after a voice or name change (`jarvis-acknowledge`, one at a time), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
 
 Every thread and timer Jarvis starts with `threading` has a name and is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a
@@ -133,7 +133,8 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 
 | Lock | Guards |
 |---|---|
-| `Agent._answering` (`agent/`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
+| `Agent._answering` (`agent/`, re-entrant) | A request being answered; `prime_if_changed` and `prime_conversation` read ahead only when they get the lock without waiting. |
+| `Agent._priming` (`agent/`) | A read-ahead of the conversation under way (`prime_conversation`), taken under `_answering` without waiting and held only over its model call; a request's model call waits for it (`_after_prime`), never holding it. |
 | `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
 | `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |

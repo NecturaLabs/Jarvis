@@ -6216,6 +6216,174 @@ def test_a_new_day_reads_the_prompt_ahead_of_the_request() -> None:
     assert agent.prime_if_changed() is True
 
 
+# #91: the remembered conversation is written differently from how the model read it in the
+# request that made it, so the model server held nothing past the pinned prompt and every spoken
+# request read the whole conversation again (600 to 7,000 tokens, 0.6 to 6 s). The wake word now
+# has the model read what the request will start with, while the request is being said.
+@dataclass
+class _ToolsSeen(ScriptedModel):
+    """A scripted model that also keeps the tools and the cap of each call."""
+
+    calls: list[tuple[list[dict[str, Any]], list[dict[str, Any]], int | None]] = field(
+        default_factory=list[tuple[list[dict[str, Any]], list[dict[str, Any]], int | None]]
+    )
+    entered: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event | None = None
+    hold: threading.Event | None = None  # a request's own call waits for it
+
+    @override
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        require_tool: bool | str = False,
+        timeout_s: float | None = None,
+        on_delta: Callable[[Delta], None] | None = None,
+        max_tokens: int | None = None,
+        load_s: float = 0.0,
+        thinking: Thinking | None = None,
+    ) -> dict[str, Any]:
+        self.calls.append((json.loads(json.dumps(messages)), list(tools), max_tokens))
+        if max_tokens == 1:  # the prime
+            self.entered.set()
+            if self.release is not None:
+                assert self.release.wait(5.0)
+            self.seen.append([dict(m) for m in messages])
+            return _say("")
+        if self.hold is not None:
+            self.entered.set()
+            assert self.hold.wait(5.0)
+        return super().chat(
+            messages,
+            tools,
+            require_tool=require_tool,
+            timeout_s=timeout_s,
+            on_delta=on_delta,
+            max_tokens=max_tokens,
+            load_s=load_s,
+            thinking=thinking,
+        )
+
+
+def test_the_wake_word_reads_the_conversation_the_request_will_start_with() -> None:
+    counter = Counter()
+    model = _ToolsSeen([_call("look", {"q": "a"}), _say("It is a."), _say("Noted.")])
+    agent, audit = _agent(model, [counter.op("look", side_effect=False)])
+    agent.handle("what is a", SPOKEN, spoken=True)
+
+    assert agent.prime_conversation() is True
+    agent.handle("and b", SPOKEN, spoken=True)
+
+    primed, primed_tools, cap = model.calls[-2]
+    asked, asked_tools, _ = model.calls[-1]
+    assert cap == 1
+    assert [m["role"] for m in primed] == ["system", "user", "assistant"]  # the first request
+    assert asked[: len(primed)] == primed  # the request goes on from what was read: no re-read
+    assert asked[len(primed) :] == [{"role": "user", "content": "and b"}]
+    assert asked_tools == primed_tools
+    assert "conversation_primed" in _events(audit)
+
+
+def test_a_conversation_read_once_is_not_read_again_at_the_next_wake_word() -> None:
+    model = _ToolsSeen([_say("Hi.")])
+    agent, _ = _agent(model, [])
+    agent.handle("hello", SPOKEN, spoken=True)
+
+    assert agent.prime_conversation() is True
+    assert agent.prime_conversation() is None  # a wake word with no request after it
+
+    assert len(model.calls) == 2
+
+
+def test_the_first_request_reads_ahead_only_the_prompt_it_starts_with() -> None:
+    model = _ToolsSeen([_say("Hi.")])
+    agent, _ = _agent(model, [])
+
+    assert agent.prime_conversation() is True
+    agent.handle("hello", SPOKEN, spoken=True)
+
+    primed, _, _ = model.calls[0]
+    asked, _, _ = model.calls[1]
+    assert [m["role"] for m in primed] == ["system"]
+    assert asked[:1] == primed
+
+
+def test_a_request_calls_the_model_only_once_the_read_ahead_is_over() -> None:
+    release = threading.Event()
+    model = _ToolsSeen([_say("Hi."), _say("It is noon.")], release=release)
+    agent, _ = _agent(model, [])
+    agent.handle("hello", SPOKEN, spoken=True)
+    priming = threading.Thread(target=agent.prime_conversation)
+    priming.start()
+    assert model.entered.wait(5.0)
+    answered: list[str] = []
+    request = threading.Thread(target=lambda: answered.append(agent.handle("time?", SPOKEN)))
+
+    request.start()
+    request.join(0.2)
+    assert request.is_alive()  # the request waits at its model call, not before the call
+    assert len(model.calls) == 2
+    release.set()
+    priming.join(5.0)
+    request.join(5.0)
+
+    assert answered == ["It is noon."]
+
+
+def test_a_plain_command_does_not_wait_for_the_read_ahead() -> None:
+    release = threading.Event()
+    counter = Counter()
+    model = _ToolsSeen([_say("Hi.")], release=release)
+    pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    agent, _ = _agent(model, [pause])
+    agent.handle("hello", SPOKEN, spoken=True)
+    priming = threading.Thread(target=agent.prime_conversation)
+    priming.start()
+    assert model.entered.wait(5.0)
+
+    try:
+        assert agent.handle("pause", SPOKEN) == "Paused."  # while the model still reads
+        assert len(counter.runs) == 1
+    finally:
+        release.set()
+        priming.join(5.0)
+
+
+def test_a_wake_word_over_a_request_in_flight_reads_nothing_ahead() -> None:
+    hold = threading.Event()
+    model = _ToolsSeen([_say("It is noon.")], hold=hold)
+    agent, _ = _agent(model, [])
+    request = threading.Thread(target=lambda: agent.handle("time?", SPOKEN))
+    request.start()
+    assert model.entered.wait(5.0)  # the request is at its model call
+
+    try:
+        assert agent.prime_conversation() is None
+        assert len(model.calls) == 1  # the request's own call only
+    finally:
+        hold.set()
+        request.join(5.0)
+
+
+def test_a_read_ahead_that_fails_leaves_the_request_to_read_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _ToolsSeen([_say("Hi.")])
+    agent, audit = _agent(model, [])
+    agent.handle("hello", SPOKEN, spoken=True)
+
+    def refuse(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        msg = "down"
+        raise ModelError(msg)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(model, "chat", refuse)
+        assert agent.prime_conversation() is False
+    assert "conversation_primed" not in _events(audit)
+    assert agent.prime_conversation() is True  # tried again at the next wake word
+
+
 # Practices audit A-05: the claim checks read English only, so a reply in another language after an
 # action that did not go through ends with Jarvis's own word on it, in that language.
 @pytest.mark.parametrize("language", sorted(STATUS_LINES))

@@ -92,6 +92,7 @@ class VoiceHearing(VoiceBase):
             cfg,
             lead_frames=lead,
             on_pause=None if early is None else early.pause,
+            on_resume=None if early is None else early.resumed,
         )
         if early is not None:
             early.settle(heard)

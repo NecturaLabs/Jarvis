@@ -24,6 +24,7 @@ from jarvis.agent import MODEL_MISSING, STOPPED
 from jarvis.agent import Agent as RealAgent
 from jarvis.app import no_action_operation
 from jarvis.audio import FRAME, AudioError, PausableMic
+from jarvis.audio import stt as audio_stt
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.memory import Conversation, Turn
@@ -389,6 +390,9 @@ def _loop(
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
     songs: SongQueue | None = None,
+    prewarm: Callable[[], object] = lambda: None,
+    prime: Callable[[], bool | None] = lambda: None,
+    speech_model_cached: Callable[[], bool | None] = lambda: None,
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -399,7 +403,10 @@ def _loop(
         speaker,
         cfg,
         transcribe or (lambda _samples: heard),
+        prewarm,
         pc=listener,
+        prime=prime,
+        speech_model_cached=speech_model_cached,
         clock=clock or Clock(),
         pc_retry_s=0,
         dictating=dictating,
@@ -5368,6 +5375,92 @@ def test_each_spoken_request_records_its_timing_as_numbers_only() -> None:
     assert 0 <= cast("float", fields["first_words_s"]) <= cast("float", fields["spoken_s"])
 
 
+def test_a_spoken_request_records_what_its_transcription_and_first_read_had() -> None:
+    # #91: enough to tell where a slow request's time went, without its words.
+    audit = AuditLog(None)
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "model_call", "prompt_tokens": 14000, "reused_tokens": 13960})
+        hooks.recorded({"event": "model_call", "prompt_tokens": 14100, "reused_tokens": 0})
+        return "Done."
+
+    heard: list[int] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        heard.append(samples.size)
+        return "pause the music"
+
+    _run(
+        _loop(
+            Agent(reply),
+            Mic(*REQUEST),
+            Speaker(),
+            audit=audit,
+            transcribe=transcribe,
+            prime=lambda: True,
+            speech_model_cached=lambda: True,
+        )
+    )
+
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    assert timing["audio_s"] == round(heard[0] / 16000, 2)
+    assert timing["stt_runs"] == 1
+    assert timing["model_cached"] is True
+    assert timing["primed"] is True
+    assert timing["first_read_tokens"] == 40  # the first call's, not the second's
+
+
+def test_a_microphone_wake_word_warms_then_reads_the_request_start_ahead() -> None:
+    order: list[str] = []
+    agent = Agent()
+
+    def prime() -> bool:
+        order.append("prime")
+        return True
+
+    _run(
+        _loop(
+            agent,
+            Mic(WAKE, until(lambda: "prime" in order), *REQUEST[1:]),
+            Speaker(),
+            prewarm=lambda: order.append("prewarm"),
+            prime=prime,
+        )
+    )
+
+    assert order == ["prewarm", "prime"]
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+
+
+def test_a_wake_word_in_pc_audio_reads_nothing_of_the_owners_conversation_ahead() -> None:
+    primed: list[None] = []
+    agent = Agent()
+
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: bool(agent.calls))),
+            Speaker(),
+            pc=PcAudio(*REQUEST),
+            prime=lambda: bool(primed.append(None)),
+        )
+    )
+
+    assert agent.calls == [("pause the music", Origin.PC_AUDIO)]
+    assert primed == []
+
+
+def test_a_request_whose_read_ahead_read_nothing_new_records_no_primed_field() -> None:
+    audit = AuditLog(None)
+
+    _run(_loop(Agent(), Mic(*REQUEST), Speaker(), audit=audit, prime=lambda: None))
+
+    (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
+    assert "primed" not in timing
+    assert "first_read_tokens" not in timing  # no model call was recorded
+
+
 def _events_but_moves(audit: AuditLog) -> list[object]:
     """The events other than the loop's moves (`voice_state`), which every request makes."""
     return [event["event"] for event in audit.events if event["event"] != "voice_state"]
@@ -5544,6 +5637,65 @@ def test_an_early_transcript_is_dropped_when_speech_goes_on_after_its_pause() ->
     assert len(lengths) == 2
     assert lengths[1] > lengths[0]
     assert running[1] == 1  # never two transcriptions at once
+
+
+def test_an_early_run_is_stopped_once_speech_goes_on_so_the_request_never_waits_for_it() -> None:
+    # #91: the run made at a pause the owner spoke on after was waited out before the request's
+    # own, so a request with a pause in it paid for two transcriptions, one after the other.
+    lengths: list[int] = []
+    started = threading.Event()
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        lengths.append(len(samples))
+        if len(lengths) == 1:
+            started.set()
+            audio_stt.run_stoppable(  # a slow Voxtype run, which only a stop ends early
+                ["sh", "-c", "sleep 10"], capture_output=True, timeout=30, check=False
+            )
+            return "pause"
+        return "pause the music"
+
+    agent = Agent()
+    mic = Mic(WAKE, *[SPEECH] * 3, *PAUSE, until(started.is_set), *[SPEECH] * 3, *END)
+    began = time.monotonic()
+
+    _run(_loop(agent, mic, Speaker(), cfg=EARLY, transcribe=transcribe))
+
+    assert time.monotonic() - began < WAIT_S  # not the stopped run's 10 s
+    assert agent.calls == [("pause the music", Origin.OWNER_SPEECH)]
+    assert len(lengths) == 2
+    assert lengths[1] > lengths[0]
+
+
+def test_an_early_run_ends_as_soon_as_speech_goes_on_after_its_pause() -> None:
+    ended = threading.Event()
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        try:
+            audio_stt.run_stoppable(
+                ["sh", "-c", "sleep 10"], capture_output=True, timeout=30, check=False
+            )
+        finally:
+            ended.set()
+        return "never taken"
+
+    early = voice.EarlyTranscript(transcribe)
+    request = np.concatenate([SPEECH] * 3)
+    early.begin(0.0)
+    early.pause(request, 0.3)
+    told: list[str] = []
+    frames = iter([*[SPEECH] * 3, *PAUSE, SPEECH, *END])  # speech goes on after a pause
+    voice.capture_utterance(
+        frames,
+        Vad(),
+        EARLY,
+        on_pause=lambda _s, _sp: told.append("pause"),
+        on_resume=early.resumed,
+    )
+
+    assert told == ["pause", "pause"]  # the second, before the end, never reaches `early`
+    assert ended.wait(WAIT_S)  # stopped as the speech went on
+    assert early.runs == 1
 
 
 def test_a_request_waits_for_its_early_transcript_still_running_at_the_end() -> None:

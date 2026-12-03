@@ -18,7 +18,8 @@ Two views:
   when its rate is below 3%.
 - `--latency`: the median, 90th and 99th percentile and the largest of each timing the voice
   service records per spoken request in its `voice_timing` event (`capture_s`, `stt_s`, `agent_s`,
-  `spoken_s`, `first_words_s`, `first_audio_s`, `wake_to_cue_ms`), over the newest `--last`
+  `spoken_s`, `first_words_s`, `first_audio_s`, `wake_to_cue_ms`, `audio_s`, `stt_runs`,
+  `first_read_tokens`), over the newest `--last`
   requests (default 500). A log written before the voice service recorded those events has none,
   and `--latency` says so.
 
@@ -63,6 +64,9 @@ TIMING_FIELDS = (
     "first_words_s",
     "first_audio_s",
     "spoken_s",
+    "audio_s",
+    "stt_runs",
+    "first_read_tokens",
 )
 ATTEMPTS = frozenset({"tool_call", "tool_rejected"})
 PROBLEMS = {"tool_failed": "failed", "tool_rejected": "rejected", "tool_repeated": "repeated"}

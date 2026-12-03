@@ -178,6 +178,7 @@ class AgentSteps(AgentCalls):
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
+        self._after_prime(turn.limit_s - (self._clock() - turn.started))
         began = turn.step_began = self._clock()
         try:
             message = self._model.chat(
