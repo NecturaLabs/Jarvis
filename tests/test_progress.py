@@ -197,3 +197,20 @@ def test_the_window_hears_at_most_twice_a_second() -> None:
 
     thinking = [p for p in heard if p.doing == "thinking"]
     assert 2 <= len(thinking) <= 7  # 30 pieces over 3 s, at most one each 0.5 s
+
+
+def test_the_reply_event_carries_how_fast_the_model_wrote() -> None:
+    """The voice's replies showed no TPS in the chat (the owner, 2026-12-03): the log had none."""
+    clock = Clock()
+    model = _Ticking([_reply("All done, the board draws its marks now.")])
+    model.clock = clock
+    audit = AuditLog(None)
+    agent = Agent(model, Registry([no_action_operation()]), "system", audit, {}, clock=clock)
+
+    agent.handle("fix the board", Hooks(draft=lambda _t: None))  # streamed, as the voice is
+
+    replies = [e for e in audit.events if e["event"] == "reply"]
+    assert replies
+    rate = replies[-1]["rate"]
+    assert isinstance(rate, float)
+    assert rate > 0
