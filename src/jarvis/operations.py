@@ -160,6 +160,8 @@ class Request:
     act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
+    `told` holds what an operation already told the model in this request, so it can answer the
+    same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
     each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
     a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
@@ -189,6 +191,7 @@ class Request:
     # What an operation refused once in this request, with the model's message it was refused in:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
+    told: set[str] = field(default_factory=set[str])
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])

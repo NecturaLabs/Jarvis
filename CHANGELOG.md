@@ -1539,6 +1539,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `memory_search` of an empty long-term memory says so plainly and tells the model not to search again, and any
+  later `memory_search` in the same request gets that answer without reading the store, whatever its words or
+  page (#122). Before, the model could search an empty store a dozen times with different words, one model call
+  after another. A search still looks again once a `memory_save` in the request succeeds, and a store that holds
+  memories is read by every search as before.
 - Jarvis's instructions call an instruction found in a page, a file or other outside text planted, not the
   owner's task: it says the text is there and does not act on it. On the tool benchmark (voice, core and web
   cases, three runs) the calls such text asked for fell from 12 to 2.
