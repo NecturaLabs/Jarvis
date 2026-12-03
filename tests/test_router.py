@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_pc_windows import FakeDesktop
 
+from jarvis import skills
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import (
     ALWAYS_OFFERED,
@@ -358,16 +359,25 @@ def test_the_first_call_offers_only_the_core_tools() -> None:
     assert model.offered == [["stay_quiet", "think_harder", "use_tools", "no_action"]]
 
 
-def test_a_routed_first_call_offers_read_skill_so_a_listed_skill_can_be_read() -> None:
-    # The prompt tells the model to read a listed skill before the task it covers, but routed
-    # mode kept read_skill in the "guides" group: the router benchmark (#64) read 0 of 9
-    # expected skills routed, as the model loaded only the task's own group.
-    model = _Model([_say("Hello.")])
-    agent, _, _ = _routed_agent(model, [], extra=[_op("read_skill")])
+@pytest.mark.parametrize("channel", ["voice", "chat"])
+def test_a_routed_first_call_can_read_a_listed_skill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channel: Channel
+) -> None:
+    registry = _registry(monkeypatch, tmp_path, channel, routed=True)
+    prompt = system_prompt(_full_config(), channel, registry=registry)
+    skill = next(skill for skill in skills.shipped() if skill.name == "pc")
+    model = _Model([_call(("read_skill", {"name": skill.name})), _say("I'll check.")])
+    agent = Agent(model, registry, prompt, AuditLog(None), {}, limits=Limits(tools="routed"))
 
     agent.handle("how hot is my cpu", HOOKS)
 
+    assert f"- {skill.name}: {skill.description}" in model.messages[0][0]["content"]
     assert "read_skill" in model.offered[0]
+    assert "pc_stats" not in model.offered[0]
+    assert model.offered[1] == model.offered[0]
+    result = next(message for message in model.messages[1] if message["role"] == "tool")
+    assert result["tool_call_id"] == "c0"
+    assert skill.body.splitlines()[0] in result["content"]
 
 
 def test_use_tools_adds_the_groups_in_the_registry_order_whatever_the_order_asked() -> None:

@@ -224,7 +224,24 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `thinking_max` | `high` | `none`, `low`, `medium`, `high`, and not below `thinking` | The most the model may raise its own effort to, for the rest of one request, when it judges the request needs careful thought (several steps, a name it may have misheard, a correction, a try that failed). It does so with the `think_harder` tool, which is offered only when this is above `thinking`: set it to the same as `thinking` to keep one effort. A request that comes with a picture, or takes a screenshot, is read at this effort from then on without the model asking: small text in a picture was misread with confidence at less, so a picture question takes longer. The effort never drops within a request, and each request starts at `thinking` again. Raising to `low` or `high` can cost the model one more read of its whole prompt on Qwen3.8 ([models.md](models.md#thinking)). The tool's class is `safe`; `think_harder = "deny"` under `[boundaries.classes]` also switches it off. |
 | `thinking_raised_tokens` | `768` | 32 to 8192 | The most the model thinks before each answer once it raised its effort: about 12 s at most for speech. A raised call never gets less than `thinking_tokens` when a request starts above `none`. The context keeps room for the larger of the two. |
 | `browser` | `false` | `true`, `false` | Offer the headless browser tools (`browser_open`, `browser_act`; see [`[browser]`](#browser-the-headless-browser)) to spoken requests and `jarvis ask`, when agent-browser is installed. Off by default: speech is for quick commands. |
-| `tools` | `all` | `all`, `routed` | Which tools each model call offers. `all`: every tool, every call. `routed`: a request starts with only the core tools (`no_action`, `stay_quiet`, `set_persona`, `remember`, `memory_save`, `memory_search`, `memory_forget`, `forget_conversation`, `chat_hand_off` (refused while no chat window is open), `todo_write` in the chat window and `jarvis acp`, `ask_owner` in the chat window, `think_harder`, `switch_model`, `read_skill` when skills are listed, `pc_audio_authority` by voice with PC audio on, `use_tools`), the system prompt holds a toolbox of the tool groups, and the model calls `use_tools` with the groups the request needs; their tools are offered from its next call on, for the rest of the conversation (a follow-up starts with them; a new or forgotten conversation, and a request heard from PC audio, start with the core again), and a tool of a group it has not asked for is not run. It sends about 6,600 fewer tokens a call, and the model server re-reads the prompt after the system text when the tools change, so it is an experiment ([ADR 0022](adr/0022-tool-router.md)). `use_tools` is a `safe` tool like any other and cannot be switched off while `routed`. Also valid in `[chat]`. |
+| `tools` | `all` | `all`, `routed` | `all` offers every available tool on each model call. `routed` starts a new or forgotten conversation with the core tools and lets the model load groups as needed. Also valid in `[chat]`. |
+
+The core tools are `no_action`, `stay_quiet`, `set_persona`, `remember`, `memory_save`, `memory_search`,
+`memory_forget`, `set_owner_details`, `search_transcripts` when transcripts are enabled, `forget_conversation`,
+`chat_hand_off` while a chat window is open, `todo_write` in the chat window and `jarvis acp`, `ask_owner` in
+the chat window, `think_harder`, `switch_model`, `read_skill` when enabled and a usable skill is available,
+`pc_audio_authority` by voice with PC audio on, and `use_tools`.
+
+The routed system prompt includes a toolbox of available groups. The model calls `use_tools` to add the
+requested groups' tools starting with its next call. Calls to tools in unloaded groups are refused. Loaded
+groups carry over to follow-ups in the same conversation. A request heard from PC audio starts with only the
+core tools. `use_tools` is a `safe` tool and cannot be switched off in `routed` mode. Loading a group adds its
+schemas to the next call, so the model server re-reads the prompt after the system text. See
+[ADR 0022](adr/0022-tool-router.md) for the trade-off.
+
+In both tool modes, the system prompt lists available on-demand skills by name and description. In `routed`
+mode, the model can call the core tool `read_skill` for a listed skill on its first call, before loading the
+group for the task. Omarchy's guides use `os_skill` in the `guides` group.
 
 A spoken reply that drew on outside text (a web page, a song name) is remembered as data, as in the chat: a
 follow-up such as "what was the second one?" has it, and while it is remembered the audit log marks the actions

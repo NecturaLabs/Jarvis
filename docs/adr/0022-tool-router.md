@@ -35,14 +35,14 @@ Chosen option 3, as a setting: `tools = "all" | "routed"` in `[agent]` and `[cha
   answers; the hand-off is refused while no chat window is open, [ADR 0028](0028-voice-and-chat-as-two-channels.md)),
   `think_harder` and `switch_model` (ways to go on; `switch_model` must be the first and only call of its reply, so a
   detour through `use_tools` would only cost a call), `read_skill` (since 2026-11-28, below) and `use_tools`.
-  Everything else is a group.
-- **The toolbox** (`Registry.groups()`, `router.toolbox_section`): in the system prompt of a routed agent, each
-  group, its summary and its tool names, then Jarvis's own skills and Omarchy's guides as before (`read_skill`
-  is a core tool, `os_skill` the `guides` group). It is generated from the registry, so a tool switched off or not installed is not
-  in it. It costs about 730 tokens by voice and 790 in the chat (estimate), and is left out when every tool is
-  offered anyway: there it would only take room from the remembered conversation, whose defaults the
-  window tests pin.
-- **Routing.** A routed request's first call offers the core tools alone (about 1,000 tokens, against 7,600).
+  See the [`tools` setting](../configuration.md#agent-what-one-spoken-request-may-do-and-what-jarvis-remembers)
+  for the full list.
+- **The toolbox** (`Registry.groups()`, `router.toolbox_section`) lists the groups in the routed registry,
+  with each group's summary and available tools. It costs about 730 tokens by voice and 790 in the chat
+  (estimate). Both modes list available on-demand skills by name and description in the system prompt and
+  also list Omarchy's guides where available.
+- **Routing.** The first model call in a new or forgotten routed conversation offers only the available
+  core tools.
   `use_tools(groups)` is a `safe` operation with no side effect, classified by the policy, audited (`tool_call`,
   then `tools_loaded`) and open to `boundaries.classes` like any other. The agent offers the named groups
   from the next call to the end of the request, always as the core tools, then the loaded groups in the
@@ -89,9 +89,6 @@ inside a request counts only what that call is offered.
 - A conversation remembered with `memory_detail = "full"` can show a past call to a tool the new request has
   not been offered; calling it is refused with the hint, which costs a call. Since the amendment below this
   happens only after a new or forgotten conversation.
-- Owner-written skills stay in the skills list, read with the core `read_skill`, and Omarchy's guides in the
-  `guides` group; the router never
-  reads anything outside Jarvis's own files and Omarchy's guides.
 
 ## Amendment (2026-11-28): the groups stay for the conversation
 
@@ -113,10 +110,12 @@ the scope of the run. Routing remains available for owners who value a smaller p
 
 ## Amendment (2026-11-28): `read_skill` is a core tool
 
-The prompt tells the model to read a listed skill before the task it covers, but `read_skill` was in the
-`guides` group. A routed request loads only the group of the tool it needs, so in the router benchmark it read
-none of the 9 skills its cases expected, on voice and in the chat (#64). `read_skill` is now offered with the
-core tools whenever skills are listed; `os_skill` stays in `guides`.
+Routed mode offers `read_skill` with the core tools on the first model call when the tool is enabled and
+skills are available to read. The model can read a listed skill before it uses `use_tools` to load the task's
+tool group. Omarchy's guides still use `os_skill` from the `guides` group.
+
+The [router benchmark](../models.md#router-benchmark) recorded 0 of 9 expected reads in routed mode for
+both voice and chat, before and after `read_skill` moved from `guides` to the core (#64).
 
 ## Amendment (2026-12-01): any future routing keeps every schema in the prompt
 
