@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from strata_fixture import engine_run_config
 
-from jarvis import cli, config, modes, paths, ramguard, services, update
+from jarvis import cli, config, installed, modes, paths, ramguard, services, update
 from jarvis.cli import doctor as cli_doctor
 from jarvis.cli import entry as cli_entry
 
@@ -300,12 +300,18 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert str(local / ".venv" / "bin" / "jarvis") in text
     assert "update --apply --quiet" in text
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
+    record = installed.read()
+    assert record is not None
+    assert record.units == (update.TIMER, update.JOB)  # so `jarvis uninstall` removes them
 
     assert cli.main(["update", "--auto", "off"]) == 0
 
     assert not config.load().update.auto
     assert not timer.exists()
     assert not service.exists()
+    record = installed.read()
+    assert record is not None
+    assert record.units == ()
     assert _results() == ["auto on", "auto off"]
 
 

@@ -7,7 +7,7 @@ does not repeat them.
 Jarvis is one Python process, `jarvis run`, started as a systemd user unit. One thread owns the
 microphone and runs the whole request path: wake word, speech capture, transcription, the agent, the
 spoken reply. There is one agent and no subagents. Strata runs as a separate service on loopback
-by default. It can also serve the model from another machine you own. Every tool call goes
+or on another machine you own. Every tool call goes
 through a typed operation and a policy decision before it runs, and
 every step is written to an audit log. The tools are Spotify's, and the time, the weather, web search,
 Reddit and a headless browser (`web/`).
@@ -43,7 +43,7 @@ The remote voice unit has no dependency on Strata. See
 
 ## Modules
 
-All paths are under `src/jarvis/`. Each row says what a module owns and what it must not do; the detail is in the reference page each section links to.
+All paths are under `src/jarvis/`. Each row says what a module owns and must not do; each section links its detail.
 
 ### Voice pipeline
 
@@ -141,13 +141,13 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `toolswitch.py` | Each tool's on/off setting for `jarvis tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
+| `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/shared.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/data.py`, `cli/uninstall.py` | The `jarvis` command and the voice service's wiring, one module per group of commands. | Hold logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logview.py` | The live terminal log from journal entries. | Read the journal itself. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the two user units, rendered and written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and the verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py` | `jarvis update`: fast-forward, checks, rollback. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `installed.py` | `jarvis update`: fast-forward, checks, rollback; the install record. | Cut a request; overwrite edits; start stopped services. |
 | `strataupdate.py` | Keeping local Strata current with its own commands (ADR 0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess an unmeasured time. |
@@ -158,7 +158,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |
 | `voices.py` | The voice catalogue `jarvis voice` lists. | List a voice the file lacks. |
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
-| `speechlang.py` | Which language and espeak voice each piece of a reply uses. | Speak a language Kokoro lacks. |
+| `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvis memory`: the owner lists, searches, corrects and forgets memories at the terminal. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |

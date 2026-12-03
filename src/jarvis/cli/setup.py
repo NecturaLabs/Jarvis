@@ -10,7 +10,7 @@ import termios
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import config, modes, paths, services
+from jarvis import config, installed, modes, paths, services, update
 from jarvis.cli.common import load_config, pinned_bytes
 from jarvis.cli.shared import setup_persona
 from jarvis.cli.units import SYSTEMCTL_S, systemctl, unit_state
@@ -153,6 +153,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     ensure_api_key(strata_key_file())
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
+        _record_setup(updated, args)
         print(f"config: {paths.config_file()}")
         print(
             "next: run `strata launch` for the model, then "
@@ -166,6 +167,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}")
     print("units: " + ", ".join(str(u) for u in units))
     result = _setup_units(STRATA_UNIT, JARVIS_UNIT, enable=args.enable)
@@ -206,6 +208,49 @@ def _setup_workspace(cfg: config.Config) -> None:
         )
     else:
         print(f"workspace: {folder}")
+
+
+def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> None:
+    """Add what this setup made to the install record, which `jarvis uninstall` removes.
+
+    That is the units it wrote, the update timer when automatic updates are on, a model folder
+    that was not there (made now), and from the installer its environment and `jarvis` link.
+    """
+    folders: tuple[Path, ...] = ()
+    if not cfg.data_dir.exists():
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        folders = (cfg.data_dir,)
+    if cfg.update.auto and (services.unit_dir() / update.TIMER).is_file():
+        units = (*units, update.TIMER, update.JOB)
+    venv, link = _installer_files() if args.from_installer else (None, None)
+    try:
+        installed.record(units=units, venv=venv, link=link, folders=folders)
+    except OSError as exc:
+        print(
+            f"jarvis: the install record could not be written ({exc}); "
+            "`jarvis uninstall` will go by the names Jarvis installs under",
+            file=sys.stderr,
+        )
+
+
+def _installer_files() -> tuple[Path | None, Path | None]:
+    """Return the environment the installer synced and the `jarvis` link to it, made if missing.
+
+    A file of another's at the link's place is left as it is, and said.
+    """
+    venv = Path(sys.prefix)
+    if venv.name != ".venv" or not (venv / "pyvenv.cfg").is_file():
+        print(f"jarvis: {venv} is not a checkout's .venv; the installer's files are not recorded")
+        return None, None
+    link, target = installed.link_file(), venv / "bin" / "jarvis"
+    if not link.is_symlink() and not link.exists():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+    if link.is_symlink() and link.readlink() == target:
+        print(f"command: {link}")
+        return venv, link
+    print(f"jarvis: {link} is not Jarvis's link, so it stays; run {target} instead")
+    return venv, None
 
 
 def _setup_units(*units: str, enable: bool) -> int:
@@ -327,6 +372,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
             services.write_remote_key(cfg, key)
         config.save(cfg, base=current)
     _setup_workspace(cfg)
+    _record_setup(cfg, args, JARVIS_UNIT)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
     active = args.enable and unit_state(JARVIS_UNIT) == "active"
     code = _setup_units(JARVIS_UNIT, enable=args.enable)
@@ -349,6 +395,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
         profile = services.write_strata_profile(cfg)
         unit = services.write_strata_unit(cfg, key_file)
         config.save(cfg, base=current)
+    _record_setup(cfg, args, STRATA_UNIT)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
         print(PLAIN_BACKEND)

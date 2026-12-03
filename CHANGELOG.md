@@ -8,6 +8,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis uninstall` (#118, [ADR 0019](docs/adr/0019-install-and-update.md) amended): stops and disables Jarvis's
+  user units and removes them, the Python environment the installer made and its `jarvis` command link, going by
+  an install record that `jarvis setup`, the installer and `jarvis update --auto on` now keep
+  (`installed.json` in the state folder). An install from before the record goes by the unit names Jarvis
+  installs under. It prints all of it and asks for a typed `yes` (or `--yes`); your config, data and model files
+  stay unless `--remove-config`, `--remove-data` or `--remove-models` says otherwise, and the source checkout,
+  the workspace, Strata and Voxtype's settings are never touched. A second run changes nothing. `--agent`
+  answers with what goes and what stays, also before `--yes`.
+- The installer links the `jarvis` command into `~/.local/bin` (where no file of that name is), so the README's
+  commands work without the checkout's path, and installing and starting Jarvis is one command (`--enable`).
+- `jarvis language [list|add|remove CODE]` (#118): lists the languages Jarvis hears, each checked against the
+  speech model (Whisper's languages, none but English for a `.en` model, and those of the models in Voxtype's
+  catalogue), and the ones it speaks; `add` and `remove` change `audio.transcribe_languages`, refuse a
+  language the model cannot hear with the reason, and keep at least one. The chat's `/config` shows and sets
+  the same under Listening, with the same check. A shell command the model writes that runs `jarvis uninstall`
+  or `jarvis language` is serious, as Jarvis's other commands that change something are.
 - Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
   offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
   so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken

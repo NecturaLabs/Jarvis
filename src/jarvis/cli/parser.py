@@ -70,6 +70,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("unload", "free the model's memory now"),
             ("doctor", "check every part without loading the model"),
             ("update", "check for updates, apply them, or manage automatic updates"),
+            ("uninstall", "stop and remove Jarvis; your config, data and models stay"),
         ),
     ),
     (
@@ -79,6 +80,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("tools", "list the tools, or switch one on or off"),
             ("speed", "show or set how fast Jarvis speaks (1.0 is normal)"),
             ("voice", "list the voices Jarvis can speak with, or switch to one"),
+            ("language", "list the languages heard and spoken, or add or remove one"),
             ("pc-audio", "let Jarvis take requests from PC audio (Discord by default)"),
             ("plugins", "list, install, uninstall, update and review skill plugins"),
         ),
@@ -149,6 +151,19 @@ _DETAILS = {
         "takes it at the next update. Nothing is downloaded while no plugin is enabled. Jarvis "
         "uses only a plugin's skills; its hooks, commands, agents, MCP servers and scripts are "
         "never run."
+    ),
+    "uninstall": (
+        "Stops and disables Jarvis's user units and removes their files, the Python environment "
+        "the installer made and its jarvis command link, as the install record lists them (an "
+        "older install without one: the names Jarvis installs under). It prints all of it first "
+        "and asks you to type yes. The source checkout, the workspace, Strata and Voxtype are "
+        "never touched."
+    ),
+    "language": (
+        "With no argument, lists the languages Jarvis hears, each checked against the "
+        "speech-to-text model, and the ones it speaks. add and remove change "
+        "the languages it hears; one the model cannot hear is refused, with the reason. The voice "
+        "service restarts to take a change."
     ),
     "pc-audio": (
         "With no argument and no option, shows the settings. --apps and --all-output change "
@@ -404,6 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="on: runs; off: not offered; default: as Jarvis ships it",
     )
     _plugins_options(made["plugins"])
+    _uninstall_options(made["uninstall"], made["language"])
     memory_cli.add_arguments(made["memory"])
     _pc_audio_options(made["pc-audio"])
     return parser
@@ -428,6 +444,28 @@ def _plugins_options(plugins: argparse.ArgumentParser) -> None:
         metavar="COMMIT",
         help="review: take the waiting commit, given by its first 12 or more characters as "
         "review shows them, at the next update without waiting out the cooldown",
+    )
+
+
+def _uninstall_options(
+    uninstall: argparse.ArgumentParser, language: argparse.ArgumentParser
+) -> None:
+    """Add the options of `uninstall` and `language`."""
+    language.add_argument(
+        "action", nargs="?", choices=["list", "add", "remove"], default="list", help="what to do"
+    )
+    language.add_argument("code", nargs="?", help="add and remove: the language's code, such as es")
+    uninstall.add_argument("--yes", action="store_true", help="go on without asking")
+    uninstall.add_argument(
+        "--remove-config", action="store_true", help="also remove your config (~/.config/jarvis)"
+    )
+    uninstall.add_argument(
+        "--remove-data",
+        action="store_true",
+        help="also remove the state: memory, transcripts, the audit log and keys",
+    )
+    uninstall.add_argument(
+        "--remove-models", action="store_true", help="also remove the model and voice files"
     )
 
 
@@ -485,6 +523,7 @@ def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     setup = made["setup"]
     setup.add_argument("--has-run-config", action="store_true", help=argparse.SUPPRESS)
+    setup.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
     setup.add_argument("--update-branch", metavar="NAME", help="release branch for jarvis update")
     setup.add_argument(
         "--strata-vram-reserve-mib",
