@@ -59,6 +59,9 @@ PROGRESS_AGAIN_S = (20.0, 40.0)
 # with nothing said, then one each `THINKING_EVERY_S` while still nothing is.
 THINKING_FIRST_S = 1.0
 THINKING_EVERY_S = 2.5
+# With spoken acknowledgements, the line for a request taken is due this far into the agent's work,
+# unless words are on their way or anything plays by then (#119).
+TAKEN_LINE_S = 0.5
 # Said instead when the work has not changed since the last line.
 STILL_LINES = ("Still working on it.", "This one is taking a while.")
 

@@ -410,6 +410,7 @@ class Speaker:
         self._chimes: set[subprocess.Popen[bytes]] = set()
         self._chimes_lock = threading.Lock()
         self._cues = {kind: render_cue(kind, cue_level) for kind in CUES}
+        self._voice = 0  # raised by `set_synthesizer`
         self._first_audio: float | None = (
             None  # when the first sound since `take_first_audio` plays
         )
@@ -451,8 +452,30 @@ class Speaker:
         with self._lock:
             self._synthesize = synthesize
             old, self._converter = self._converter, converter
+            self._voice += 1
         if old is not None and old is not converter:
             old.close()
+
+    @property
+    def voice(self) -> int:
+        """A number that changes each time the voice does (`set_synthesizer`)."""
+        with self._lock:
+            return self._voice
+
+    def render(self, text: str) -> tuple[bytes, int]:
+        """Return `text` as the voice in use says it, trimmed as a first sentence, to play later.
+
+        It is made now, apart from the queue, and a hush does not cut it short: a line kept for
+        later (`play_clip`) costs no synthesis when it plays. A failure of the synthesizer is
+        raised; one of the converter leaves the line in the voice it converts from, as it does a
+        sentence.
+        """
+        with self._lock:
+            synthesize, converter = self._synthesize, self._converter
+        pcm, rate = synthesize(text)
+        if pcm and converter is not None:
+            pcm, rate = converter.convert(pcm, rate, self._stopped.is_set)
+        return trim_silence(pcm, rate, lead_s=LEAD_KEEP_S, tail_s=TAIL_KEEP_S), rate
 
     def queue(self, text: str, *, track_reply: bool = False) -> None:
         """Have `text` spoken after what is already queued, and return at once."""
@@ -911,6 +934,14 @@ class Speaker:
         soft note, Jarvis is still working. `started` is called as the player starts.
         """
         self._play(self._cues[kind], CUE_RATE, started)
+
+    def play_clip(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        """Play int16 mono `pcm` at `rate` on a player of its own, as a cue is; return once played.
+
+        It is not queued: what is queued plays beside it, and `hush` does not end it (`stop`
+        does). `started` is called as the player starts.
+        """
+        self._play(pcm, rate, started)
 
     def stop(self) -> None:
         """Stop speaking now and for good (Jarvis is shutting down); safe from any thread.

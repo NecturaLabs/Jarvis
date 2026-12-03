@@ -122,7 +122,7 @@ def test_the_key_tables_were_read() -> None:
     assert {"audio.follow_up_s", "audio.working_line_s", "audio.end_silence_s"} <= {
         _id(q) for q in QUOTES
     }
-    assert {"audio.heard_cue", "agent.max_lookups", "coding.voice.max_steps"} <= {
+    assert {"audio.acknowledge", "agent.max_lookups", "coding.voice.max_steps"} <= {
         _id(q) for q in QUOTES
     }
 

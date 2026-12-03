@@ -2223,6 +2223,16 @@ class _Part:
     def meeting() -> bool:
         return False
 
+    voice = 0  # as the speaker's, whose lines the spoken acknowledgements are made with
+
+    @staticmethod
+    def render(_text: str) -> tuple[bytes, int]:
+        return b"\x00\x01", 24000
+
+    @staticmethod
+    def play_clip(_pcm: bytes, _rate: int, _started: Callable[[], None] | None = None) -> None:
+        pass
+
 
 @dataclass
 class _Run:

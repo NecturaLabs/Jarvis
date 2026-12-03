@@ -1,0 +1,625 @@
+"""Spoken acknowledgements (#119): a line on the wake word and when a request is taken.
+
+The lines are made ahead with a fake synthesizer and played by a fake player, so each test reads
+which line played, and that nothing was synthesized while a request ran.
+"""
+
+import itertools
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+from test_voice import (
+    CFG,
+    REQUEST,
+    SILENCE,
+    SPEECH,
+    WAKE,
+    Agent,
+    Clock,
+    DueJobs,
+    Idle,
+    Mic,
+    PcAudio,
+    Playing,
+    Speaker,
+    Wake,
+    until,
+)
+
+from jarvis.audio import FRAME
+from jarvis.config import AudioConfig
+from jarvis.policy import Origin
+from jarvis.schedule import Due, Job
+from jarvis.voice import GREETINGS, PcListener, VoiceLoop
+from jarvis.voice import speech as voice_speech
+from jarvis.voice.acklines import (
+    LINE_TAIL_S,
+    TAKEN_LINES,
+    WAKE_LINES,
+    Acknowledgements,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Hashable, Sequence
+
+    from numpy.typing import NDArray
+
+    from jarvis.agent import Hooks
+
+RATE = 16000
+LINE_S = 0.4  # every line the fake synthesizer makes lasts this long
+ECHO = np.full(FRAME, 4, dtype=np.int16)  # the wake line as the microphone hears it
+SPOKEN = CFG.model_copy(update={"acknowledge": "spoken"})
+SOUNDS = CFG.model_copy(update={"acknowledge": "sounds"})
+OFF = CFG.model_copy(update={"acknowledge": "off"})
+NAMED = {line.format(name="Alex") for line, _plain in WAKE_LINES}
+PLAIN = {plain for _line, plain in WAKE_LINES}
+SLOW_S = 0.3  # how long a slow request works before it answers
+
+
+@dataclass
+class Lines:
+    """Makes each line as its own sound, and plays one by noting its words."""
+
+    rendered: list[str] = field(default_factory=list[str])
+    played: list[str] = field(default_factory=list[str])
+    failing: bool = False
+    _texts: dict[bytes, str] = field(default_factory=dict[bytes, str])
+
+    def render(self, text: str) -> tuple[bytes, int]:
+        self.rendered.append(text)
+        if self.failing:
+            msg = "the voice failed"
+            raise RuntimeError(msg)
+        pcm = np.full(int(RATE * LINE_S), len(self._texts) + 1, dtype=np.int16).tobytes()
+        self._texts[pcm] = text
+        return pcm, RATE
+
+    def play(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        assert rate == RATE
+        if started is not None:
+            started()
+        self.played.append(self._texts[pcm])
+
+
+@dataclass
+class EchoVad:
+    """Hears the owner's speech and the wake line's echo as speech."""
+
+    @staticmethod
+    def speech_probability(frame: NDArray[np.int16]) -> float:
+        return 1.0 if frame[0] in {SPEECH[0], ECHO[0]} else 0.0
+
+    def reset(self) -> None:
+        pass
+
+
+def _acks(
+    lines: Lines, name: Callable[[], str] = lambda: "Alex", voice: Callable[[], Hashable] = int
+) -> Acknowledgements:
+    acks = Acknowledgements(lines.render, lines.play, voice=voice, name=name)
+    until(acks.refresh)()
+    return acks
+
+
+def _voice_loop(
+    agent: Agent,
+    mic: Mic,
+    speaker: Speaker,
+    acks: Acknowledgements | None,
+    *,
+    cfg: AudioConfig = SPOKEN,
+    pc: PcAudio | None = None,
+    transcribe: Callable[[NDArray[np.int16]], str] = lambda _samples: "pause the music",
+    due: Callable[[], Sequence[Due]] = tuple,
+    vad: EchoVad | None = None,
+    clock: Clock | None = None,
+) -> VoiceLoop:
+    listener = None if pc is None else PcListener(pc, Wake(), EchoVad(), None)
+    return VoiceLoop(
+        agent,
+        mic,
+        Wake(),
+        vad or EchoVad(),
+        speaker,
+        cfg,
+        transcribe,
+        pc=listener,
+        clock=clock or Clock(),
+        pc_retry_s=0,
+        due=due,
+        acknowledgements=acks,
+    )
+
+
+def _run(loop: VoiceLoop) -> None:
+    stop = threading.Event()
+    try:
+        loop.run(stop.is_set)
+    finally:
+        stop.set()
+
+
+def _line_over() -> None:
+    """A script step: wait until the line's player has ended, so the cut is told it at once."""
+    until(
+        lambda: not any(t.name == "jarvis-chime" and t.is_alive() for t in threading.enumerate())
+    )()
+
+
+# A request said once the wake line is over: words said over the line are cut with it.
+SAID_AFTER = [WAKE, _line_over, *[SILENCE] * 10, SPEECH, SPEECH, SPEECH, *[SILENCE] * 5]
+
+
+def _slow(text: str = "Done.") -> Callable[[str, Hooks, Origin], str]:
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(SLOW_S)
+        return text
+
+    return reply
+
+
+@pytest.fixture
+def quick_taken_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_speech, "TAKEN_LINE_S", 0.02)
+
+
+def test_spoken_acknowledgements_are_the_default() -> None:
+    assert AudioConfig().acknowledge == "spoken"
+
+
+def test_the_wake_word_is_answered_with_a_line_that_names_the_owner() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    _run(_voice_loop(Agent(), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1
+    assert lines.played[0] in NAMED
+    assert "listening" not in speaker.cues  # the line takes the chime's place
+    assert speaker.said == ["Done."]
+
+
+def test_without_an_owner_name_the_wake_line_names_nobody() -> None:
+    lines = Lines()
+
+    _run(_voice_loop(Agent(), Mic(*SAID_AFTER), Speaker(), _acks(lines, name=str)))
+
+    assert len(lines.played) == 1
+    assert lines.played[0] in PLAIN
+
+
+def test_nothing_is_synthesized_between_the_wake_word_and_the_answer() -> None:
+    lines = Lines()
+    acks = _acks(lines)
+    made = list(lines.rendered)
+    heard: list[int] = []
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        heard.append(len(lines.rendered))  # listening started and ended with nothing made
+        return "pause the music"
+
+    _run(_voice_loop(Agent(), Mic(*SAID_AFTER), Speaker(), acks, transcribe=transcribe))
+
+    assert lines.played  # a line was spoken
+    assert heard == [len(made)]
+    assert lines.rendered == made
+
+
+def test_the_wake_line_is_cut_out_of_what_is_transcribed() -> None:
+    heard: list[NDArray[np.int16]] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        heard.append(samples)
+        return "pause the music"
+
+    def capture(cfg: AudioConfig) -> list[NDArray[np.int16]]:
+        heard.clear()
+        lines = Lines()
+        # The line's echo, then more silence than ends a request, then the request. The line and
+        # the silence after it are longer than the no-speech wait (1 s), which waits that much
+        # longer for the request.
+        mic = Mic(
+            WAKE,
+            _line_over,
+            *[ECHO] * 5,
+            *[SILENCE] * 8,
+            SPEECH,
+            SPEECH,
+            SPEECH,
+            *[SILENCE] * 5,
+        )
+        _run(_voice_loop(Agent(), mic, Speaker(), _acks(lines), cfg=cfg, transcribe=transcribe))
+        return list(heard)
+
+    spoken = capture(SPOKEN)
+    assert len(spoken) == 1
+    assert ECHO[0] not in spoken[0]
+    assert SPEECH[0] in spoken[0]
+    # Without the line, the chime is all that plays, and what the microphone heard is the request.
+    sounds = capture(SOUNDS)
+    assert ECHO[0] in sounds[0]
+
+
+def test_the_wake_line_is_cut_while_it_still_plays() -> None:
+    # A player that starts late: the line is cut for as long as it plays, and a moment after.
+    heard: list[NDArray[np.int16]] = []
+    playing = threading.Event()
+    ended = threading.Event()
+    lines = Lines()
+
+    def play(pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+        lines.play(pcm, rate, started)
+        playing.set()
+        ended.wait(5)
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        heard.append(samples)
+        return "pause the music"
+
+    acks = Acknowledgements(lines.render, play, voice=int, name=lambda: "Alex")
+    until(acks.refresh)()
+    tail = int(np.ceil(LINE_TAIL_S / (FRAME / RATE)))
+    mic = Mic(
+        WAKE,
+        until(playing.is_set),
+        *[ECHO] * 12,  # longer than the line itself
+        ended.set,
+        _line_over,
+        *[ECHO] * tail,  # the moment after it ended
+        *[SILENCE] * 2,
+        SPEECH,
+        SPEECH,
+        *[SILENCE] * 5,
+    )
+    loop = _voice_loop(Agent(), mic, Speaker(), acks, cfg=SPOKEN, transcribe=transcribe)
+
+    _run(loop)
+
+    assert len(heard) == 1
+    assert ECHO[0] not in heard[0]
+    assert SPEECH[0] in heard[0]
+
+
+def test_a_wake_line_takes_the_greeting_s_place() -> None:
+    greeting = CFG.model_copy(update={"wake_greeting_s": 0.2, "no_speech_timeout_s": 1.0})
+    alone = [WAKE, *[SILENCE] * 60]
+
+    sounds = Speaker()
+    _run(
+        _voice_loop(
+            Agent(),
+            Mic(*alone),
+            sounds,
+            _acks(Lines()),
+            cfg=greeting.model_copy(update={"acknowledge": "sounds"}),
+        )
+    )
+    spoken = Speaker()
+    lines = Lines()
+    _run(_voice_loop(Agent(), Mic(*alone), spoken, _acks(lines), cfg=greeting))
+
+    assert set(sounds.said) <= set(GREETINGS)
+    assert sounds.said  # today's greeting, after the chime
+    assert len(lines.played) == 1
+    assert spoken.said == []  # the line said it already
+    assert spoken.cues == ["dropped"]  # nothing was taken
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_a_request_that_takes_a_moment_is_acknowledged_before_its_answer() -> None:
+    lines = Lines()
+    speaker = Speaker()
+    agent = Agent()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: len(lines.played) == 2)()
+        return "Done."
+
+    agent.reply = reply
+
+    _run(_voice_loop(agent, Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert lines.played[1] in TAKEN_LINES
+    assert speaker.said == ["Done."]
+    assert "heard" not in speaker.cues  # the spoken line takes the heard cue's place
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_taken_line_is_skipped_when_the_answer_is_ready_first() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Here it is.")
+        threading.Event().wait(SLOW_S)
+        return ""
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1  # the wake line only
+    assert speaker.said == ["Here it is."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_the_taken_line_is_skipped_while_something_else_plays() -> None:
+    lines = Lines()
+    speaker = Speaker(busy=True)
+
+    _run(_voice_loop(Agent(_slow()), Mic(*SAID_AFTER), speaker, _acks(lines)))
+
+    assert len(lines.played) == 1
+
+
+def test_a_slow_operation_is_named_as_it_starts() -> None:
+    speaker = Speaker()
+    lines = Lines()
+    patient = SPOKEN.model_copy(update={"working_line_s": 30.0})
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.recorded is not None
+        hooks.recorded({"event": "tool_call", "op": "weather"})
+        hooks.started_slow("weather")
+        return "Done."
+
+    _run(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(lines), cfg=patient))
+
+    assert speaker.said == ["Checking the weather.", "Done."]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_sounds_mode_keeps_the_cues() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    _run(_voice_loop(Agent(_slow()), Mic(*SAID_AFTER), speaker, _acks(lines), cfg=SOUNDS))
+
+    assert lines.played == []
+    assert speaker.cues == ["listening", "heard"]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_off_keeps_only_the_wake_chime() -> None:
+    lines = Lines()
+    speaker = Speaker()
+
+    _run(_voice_loop(Agent(_slow()), Mic(*SAID_AFTER), speaker, _acks(lines), cfg=OFF))
+
+    assert lines.played == []
+    assert speaker.cues == ["listening"]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_before_the_lines_are_made_the_cues_stand_in() -> None:
+    held = threading.Event()
+    lines = Lines()
+
+    def render(text: str) -> tuple[bytes, int]:
+        held.wait(5)
+        return lines.render(text)
+
+    acks = Acknowledgements(render, lines.play, voice=int, name=lambda: "Alex")
+    speaker = Speaker()
+    try:
+        _run(_voice_loop(Agent(_slow()), Mic(*SAID_AFTER), speaker, acks))
+    finally:
+        held.set()
+
+    assert lines.played == []
+    assert speaker.cues == ["listening", "heard"]
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_pc_audio_gets_a_wake_line_with_no_name_and_no_taken_line() -> None:
+    lines = Lines()
+    speaker = Speaker()
+    agent = Agent(_slow())
+
+    _run(
+        _voice_loop(
+            agent, Mic(Idle(lambda: bool(agent.calls))), speaker, _acks(lines), pc=PcAudio(*REQUEST)
+        )
+    )
+
+    assert [origin for _, origin in agent.calls] == [Origin.PC_AUDIO]
+    assert len(lines.played) == 1
+    assert lines.played[0] in PLAIN
+    assert speaker.cues == []  # neither the wake chime nor the heard cue
+
+
+def test_a_wake_word_pc_audio_said_too_is_answered_without_the_name() -> None:
+    # Whoever said it may be anyone in a call.
+    clock = Clock()
+    lines = Lines()
+    holder: list[VoiceLoop] = []
+
+    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
+        holder[0].note_pc_wake(clock.now)
+
+    mic = Mic(pc_heard, *SAID_AFTER)
+    holder.append(_voice_loop(Agent(), mic, Speaker(), _acks(lines), clock=clock))
+
+    _run(holder[0])
+
+    assert len(lines.played) == 1
+    assert lines.played[0] in PLAIN
+
+
+@pytest.mark.usefixtures("quick_taken_line")
+def test_a_scheduled_request_is_not_acknowledged() -> None:
+    lines = Lines()
+    speaker = Speaker()
+    agent = Agent(_slow())
+    job = Job(2, "do", "pause the music", "none", "", (), 0, 1000.0)
+
+    _run(_voice_loop(agent, Mic(SILENCE), speaker, _acks(lines), due=DueJobs([Due(job, 1.0)])))
+
+    assert agent.scheduled == [True]  # it ran
+    assert lines.played == []
+    assert speaker.cues == []
+
+
+def test_the_wake_word_spoken_over_jarvis_keeps_the_chime() -> None:
+    lines = Lines()
+    speaker = Playing()
+    replies = iter(["Here is a long answer.", "Done."])
+    mic = Mic(*SAID_AFTER, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_voice_loop(Agent(lambda _t, _h, _o: next(replies)), mic, speaker, _acks(lines)))
+
+    assert len(lines.played) == 1  # the first wake word's line
+    assert speaker.cues.count("listening") == 1  # the wake word said over the answer
+
+
+def test_a_progress_line_can_be_said_while_the_request_is_quiet() -> None:
+    # The seam for the model's own narration (#120): said only while no answer is on its way.
+    speaker = Speaker()
+    loops: list[VoiceLoop] = []
+    said: list[bool] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        said.append(loops[0].say_progress("Checking your playlists."))
+        assert hooks.speak is not None
+        hooks.speak("Found them.")
+        said.append(loops[0].say_progress("Still checking."))
+        return ""
+
+    loops.append(_voice_loop(Agent(reply), Mic(*SAID_AFTER), speaker, _acks(Lines())))
+    _run(loops[0])
+
+    assert said == [True, False]
+    assert speaker.said == ["Checking your playlists.", "Found them."]
+
+
+def test_no_progress_line_outside_a_request() -> None:
+    loop = _voice_loop(Agent(), Mic(), Speaker(), None)
+
+    assert loop.say_progress("Checking.") is False
+
+
+# The lines themselves: made ahead on a thread of their own, again when the voice or the name
+# changes, and never the same one twice running.
+
+
+def test_the_lines_are_made_on_a_thread_and_ready_once_made() -> None:
+    lines = Lines()
+    acks = Acknowledgements(lines.render, lines.play, voice=int, name=lambda: "Alex")
+
+    until(acks.refresh)()
+
+    named = acks.wake_line(named=True)
+    plain = acks.wake_line(named=False)
+    taken = acks.taken_line()
+    assert named is not None
+    assert named.text in NAMED
+    assert plain is not None
+    assert plain.text in PLAIN
+    assert taken is not None
+    assert taken.text in TAKEN_LINES
+    assert named.seconds == pytest.approx(LINE_S)
+    assert set(lines.rendered) == NAMED | PLAIN | set(TAKEN_LINES)
+
+
+def test_the_lines_are_made_again_when_the_name_changes() -> None:
+    lines = Lines()
+    name = ["Alex"]
+    acks = _acks(lines, name=lambda: name[0])
+
+    name[0] = "Sam"
+
+    assert acks.wake_line(named=True) is None  # never the old name
+    until(acks.refresh)()
+    line = acks.wake_line(named=True)
+    assert line is not None
+    assert line.text in {template.format(name="Sam") for template, _plain in WAKE_LINES}
+
+
+def test_the_lines_are_made_again_when_the_voice_changes() -> None:
+    lines = Lines()
+    voice = [1]
+    acks = _acks(lines, voice=lambda: voice[0])
+    made = len(lines.rendered)
+
+    voice[0] = 2
+
+    assert acks.taken_line() is None  # not in the old voice
+    until(acks.refresh)()
+    assert len(lines.rendered) == 2 * made
+
+
+def test_nothing_is_made_again_while_nothing_changed() -> None:
+    lines = Lines()
+    acks = _acks(lines)
+    made = len(lines.rendered)
+
+    for _ in range(5):
+        assert acks.refresh()
+        assert acks.wake_line(named=True) is not None
+
+    assert len(lines.rendered) == made
+
+
+def test_lines_that_cannot_be_made_are_not_tried_again_for_the_same_voice() -> None:
+    lines = Lines(failing=True)
+    acks = Acknowledgements(lines.render, lines.play, voice=int, name=lambda: "Alex")
+
+    assert acks.refresh() is False
+    until(lambda: len(lines.rendered) == 1)()
+    for _ in range(5):
+        assert acks.refresh() is False
+        threading.Event().wait(0.01)
+
+    assert len(lines.rendered) == 1
+    assert acks.wake_line(named=True) is None
+
+
+def test_a_line_never_comes_twice_running() -> None:
+    acks = _acks(Lines())
+
+    for draw in (
+        lambda: acks.wake_line(named=True),
+        lambda: acks.wake_line(named=False),
+        acks.taken_line,
+    ):
+        texts = [line.text for _ in range(40) if (line := draw()) is not None]
+        assert len(texts) == 40
+        assert all(a != b for a, b in itertools.pairwise(texts))
+
+
+def test_a_named_and_a_plain_line_of_one_kind_count_as_the_same_line() -> None:
+    acks = _acks(Lines())
+    plain = {template.format(name="Alex"): bare for template, bare in WAKE_LINES}
+
+    texts: list[str] = []
+    for named in [True, False] * 20:
+        line = acks.wake_line(named=named)
+        assert line is not None
+        texts.append(plain.get(line.text, line.text))
+
+    assert all(a != b for a, b in itertools.pairwise(texts))
+
+
+def test_no_line_holds_the_wake_word() -> None:
+    every = [*NAMED, *PLAIN, *TAKEN_LINES]
+
+    assert not [line for line in every if "jarvis" in line.lower()]
+
+
+def test_a_name_that_cannot_be_read_leaves_the_cues_in_place() -> None:
+    def name() -> str:
+        msg = "the config file is gone"
+        raise OSError(msg)
+
+    lines = Lines()
+    acks = Acknowledgements(lines.render, lines.play, voice=int, name=name)
+    speaker = Speaker()
+
+    assert acks.refresh() is False
+    _run(_voice_loop(Agent(), Mic(*SAID_AFTER), speaker, acks))
+
+    assert lines.rendered == []
+    assert speaker.cues == ["listening", "heard"]

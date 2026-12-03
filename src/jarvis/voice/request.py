@@ -17,6 +17,7 @@ from jarvis.echo import OVERLAP_S, echo_of
 from jarvis.levels import levels
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
+from jarvis.voice.acknowledge import VoiceAcknowledge
 from jarvis.voice.capture import (
     keep_for_debugging,
     same_wake,
@@ -35,7 +36,6 @@ from jarvis.voice.parts import (
     AudioSample,
     MicWake,
 )
-from jarvis.voice.speech import VoiceSpeech
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -62,7 +62,7 @@ class _PcBeside:
         return self.echo == "echo"
 
 
-class VoiceRequest(VoiceSpeech):
+class VoiceRequest(VoiceAcknowledge):
     """Captures a request after the wake word, transcribes it and hands it to the agent."""
 
     def handle_wake(
@@ -109,17 +109,21 @@ class VoiceRequest(VoiceSpeech):
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not
         # change what Whisper hears even at full level over the first words.
         self._cue_at = None
-        self._chiming = threading.Thread(
-            target=self._listening_chime, name="jarvis-chime", daemon=True
-        )
-        self._chiming.start()
+        line = self._start_wake_ack(wake_at)  # or a spoken line in its place
         self.state = State.CAPTURE
         started = time.perf_counter()
         frames, lead = with_lead(self._wake, self._mic.frames())
-        greet_s = self._cfg.wake_greeting_s
-        greets = 0 < greet_s < self._cfg.no_speech_timeout_s
-        first = self._cfg.model_copy(update={"no_speech_timeout_s": greet_s}) if greets else None
-        heard = self._hear_request(frames, lead, first or self._cfg)
+        listen, greet_s = self._cfg, self._cfg.wake_greeting_s
+        if line is not None:
+            # The line's sound is cut from what is heard, the wait for the request is that much
+            # longer, and no greeting follows: the line was one. Words said over it are lost.
+            frames, greet_s = line.cut(frames), 0.0
+            listen = listen.model_copy(
+                update={"no_speech_timeout_s": listen.no_speech_timeout_s + line.seconds}
+            )
+        greets = 0 < greet_s < listen.no_speech_timeout_s
+        first = listen.model_copy(update={"no_speech_timeout_s": greet_s}) if greets else None
+        heard = self._hear_request(frames, lead, first or listen)
         if greets and heard is not None and heard.samples is None and heard.reason == NO_SPEECH:
             if self._heard_on_pc(wake_at):
                 # PC audio said it too (a video): no greeting, the rest of the usual wait.
@@ -145,7 +149,7 @@ class VoiceRequest(VoiceSpeech):
         if heard.samples is None or heard.speech_s < MIN_REQUEST_SPEECH_S:
             log.info("wake without a request (%s)", why_no_request(heard))
             self._note_wake_end("no_request")
-            if self._cfg.heard_cue and not self._heard_on_pc(wake_at) and not self._silent():
+            if self._cues_on() and not self._heard_on_pc(wake_at) and not self._silent():
                 self._chime("dropped")  # the owner hears that nothing was taken
             self.state = State.IDLE
             return
@@ -334,8 +338,10 @@ class VoiceRequest(VoiceSpeech):
     ) -> None:
         beside = self._beside_pc(samples, wake_at) if origin is Origin.OWNER_SPEECH else None
         audio = self._sample_unchecked_audio(origin, wake_at)  # read while it is transcribed
+        spoken = self._speaks()  # a spoken line, once the request is taken, in the chime's place
         if (
-            self._cfg.heard_cue
+            self._cues_on()
+            and not spoken
             and not follow_up
             and origin in {Origin.OWNER_SPEECH, Origin.PC_AUDIO}
         ):
@@ -392,6 +398,7 @@ class VoiceRequest(VoiceSpeech):
             commands=commands,
             beside=beside,
             unchecked_audio=self._unchecked_audio(audio),
+            taken=spoken and origin is Origin.OWNER_SPEECH,
         )
         if not (self._cancelled() or self._muted):
             self._note_wake_end("answered")
@@ -401,7 +408,6 @@ class VoiceRequest(VoiceSpeech):
         )
         first = self._first_words
         first_audio = self._speaker.take_first_audio()
-        spoken_s = time.perf_counter() - started
         log.debug(
             "timing: capture %.2f s, transcription %.2f s, first words after %s, agent %.2f s, "
             "done speaking after %.2f s",
@@ -409,7 +415,7 @@ class VoiceRequest(VoiceSpeech):
             stt_s,
             "-" if first is None else f"{first - started:.2f} s",
             agent_s,
-            spoken_s,
+            time.perf_counter() - started,
         )
         if from_owner:
             self._record_timing(
@@ -470,6 +476,7 @@ class VoiceRequest(VoiceSpeech):
         commands: Reach = Reach.NONE,
         beside: _PcBeside | None = None,
         unchecked_audio: bool = False,
+        taken: bool = False,
     ) -> float:
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
@@ -478,7 +485,7 @@ class VoiceRequest(VoiceSpeech):
         `commands` is how far the way the words were heard lets them take a plain command.
         `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`);
         `unchecked_audio` that it was made over other audio with no echo check
-        (`Hooks.unchecked_audio`).
+        (`Hooks.unchecked_audio`). `taken` says a line once the work is under way (`_say_taken`).
         """
         self.state = State.THINK
         started = time.perf_counter()
@@ -504,7 +511,9 @@ class VoiceRequest(VoiceSpeech):
         self._work_label, self._work_topic, self._told = None, "", False
         self._arm_failed(origin, scheduled=scheduled)
         self._watch_work()
-        working = self._working_timer(origin, scheduled=scheduled)
+        working = self._working_timer(
+            origin, scheduled=scheduled, taken=self._say_taken if taken else None
+        )
         try:
             reply = self._agent.handle(
                 text,

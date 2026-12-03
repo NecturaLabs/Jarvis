@@ -1,6 +1,6 @@
 # Architecture
 
-This is a map of how Jarvis is put together. If it differs from the code, the code wins; please fix
+This is a map of how Jarvis is put together. If it differs from the code, the code wins; fix
 this file. The decisions behind the shape are in [plan.md](plan.md) and the [ADRs](adr/); this file
 does not repeat them.
 
@@ -38,12 +38,12 @@ In remote mode the HTTP arrow leads to the owner's Strata backend, normally thro
 tunnel. The client still owns wake, speech-to-text, the agent loop, policy, tools, audit and
 speech. It sends a bearer key and the model's conversation input, which can include tool results
 and pictures. Backend-only setup installs the Strata unit under the user's `default.target`.
-The remote voice unit has no dependency on Strata. See
+The remote voice unit does not depend on Strata. See
 [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
-All paths are under `src/jarvis/`. Each row says what a module owns and must not do; each section links its detail.
+Paths are under `src/jarvis/`. Each row: what a module owns and must not do; sections link detail.
 
 ### Voice pipeline
 
@@ -51,7 +51,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/request.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop`, layers `base` to `loop`: wake, capture, transcribe, think, speak, follow-up; the PC-audio listener; due reminders; screen watches; `speakable`; capture. | Decide what an operation may do; touch a device directly. |
+| `voice/loop.py`, `voice/speakable.py`, `voice/constants.py`, `voice/parts.py`, `voice/capture.py`, `voice/base.py`, `voice/hearing.py`, `voice/watch.py`, `voice/speech.py`, `voice/acknowledge.py`, `voice/acklines.py`, `voice/request.py`, `voice/serve.py`, `voice/pc.py`, `voice/due.py`, `voice/screens.py` | `VoiceLoop`, layers `base` to `loop`: wake, capture, transcribe, think, speak, follow-up; acknowledgements; PC audio; due jobs; screen watches; `speakable`. | Decide what an operation may do; touch a device directly. |
 | `audio/speaker.py`, `audio/base.py`, `audio/graph.py`, `audio/mic.py`, `audio/apps.py`, `audio/wake.py`, `audio/vad.py`, `audio/warm.py`, `audio/stt.py` | Microphone and per-app capture, wake words, VAD, Voxtype runs and status, the speaker and its queue. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, the last 10 s of PC audio in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
@@ -248,7 +248,7 @@ One thread owns the microphone and walks the states `IDLE`, `CAPTURE`, `TRANSCRI
 
 ## One request, from wake word to spoken reply
 
-Wake word, capture, transcription, the agent's model and tool calls through policy, then the reply spoken sentence by sentence while it is written. The step-by-step path, with its timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
+Wake word, capture, transcription, the agent's model and tool calls through policy, then the reply spoken sentence by sentence as it is written. The path step by step, with timings, is in [one request](reference/voice-and-audio.md#one-request-from-wake-word-to-spoken-reply).
 
 ## Threads and processes
 
