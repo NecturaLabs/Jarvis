@@ -171,6 +171,7 @@ class Net:
         self.down: set[str] = set()
         self.picture: bytes = _png()
         self.page: bytes = PAGE
+        self.image_results: object = IMAGES  # what SearXNG answers an image search with
         self.results: object = SEARCH  # what SearXNG answers a web search with
         self.statuses: dict[str, int] = {}  # page hosts that answer with an error status
         self.bodies: dict[str, bytes] = {}  # page hosts that answer with a page of their own
@@ -195,8 +196,8 @@ class Net:
                 return httpx.Response(
                     200, json={"results": [], "unresponsive_engines": self.engines}
                 )
-            return httpx.Response(200, json=IMAGES if images else self.results)
-        if host == "img.example":
+            return httpx.Response(200, json=self.image_results if images else self.results)
+        if host == "img.example" and host not in self.moved:
             return httpx.Response(
                 200, stream=httpx.ByteStream(self.picture), headers={"content-type": "image/png"}
             )
@@ -256,6 +257,7 @@ def _ops(
     uptime: list[float] | None = None,
     *,
     found: Found | None = None,
+    browser_offered: bool = False,
 ) -> WebOps:
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
     seconds = uptime if uptime is not None else [0.0]
@@ -272,6 +274,7 @@ def _ops(
         shown=shown,
         uptime=lambda: seconds[0],
         found=found,
+        browser_offered=browser_offered,
     )
 
 
@@ -1805,7 +1808,10 @@ def test_a_made_up_picture_id_or_an_address_fetches_nothing(tmp_path: Path) -> N
 
 
 def _wired(
-    monkeypatch: pytest.MonkeyPatch, net: Net, channel: app_module.Channel = "chat"
+    monkeypatch: pytest.MonkeyPatch,
+    net: Net,
+    channel: app_module.Channel = "chat",
+    off: tuple[str, ...] = (),
 ) -> Registry:
     """Return a channel's registry as `build` makes it, its web clients answered by `net`."""
     client = httpx.Client(transport=httpx.MockTransport(net.handle))
@@ -1824,7 +1830,7 @@ def _wired(
     monkeypatch.setattr(app_module, "ArcticShift", reddit)
     config = Config()
     return app_module.channel_registry(
-        config, [], app_module.channel_limits(config, channel), channel
+        config, [], app_module.channel_limits(config, channel), channel, off=off
     )
 
 
@@ -2316,3 +2322,184 @@ def test_a_refusal_lists_an_address_two_searches_returned_once() -> None:
         _run(ops, "web_read", url="https://site.example/other")
 
     assert str(refused.value).count("https://site.example/page") == 1
+
+
+# --- a page's picture passes the same checks as a page (#88) -------------------------------------
+
+
+def _blocked_site(ops: WebOps, net: Net, *hosts: str) -> None:
+    """Search for pages on `hosts` and read the first: it answers 403, so its site is blocked."""
+    net.results = _snippets(*hosts)
+    net.statuses[hosts[0]] = 403
+    _run(ops, "web_search", query="kettle")
+    _unreadable(ops, result=1)
+
+
+def test_a_picture_on_a_site_that_refused_is_not_offered_with_a_page(tmp_path: Path) -> None:
+    net = Net()
+    ops = _ops(net, shown=_shown(tmp_path))
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+    net.bodies["ok.example"] = PAGE_WITH_PICTURE.replace(
+        b"https://img.example/k.png", b"https://blocked.example/k.png"
+    )
+
+    page = _run(ops, "web_read", result=2)
+
+    assert "citric acid" in page.text
+    assert "Picture:" not in page.text
+
+
+def test_a_picture_on_another_site_is_still_offered_with_a_page(tmp_path: Path) -> None:
+    net = Net()
+    ops = _ops(net, shown=_shown(tmp_path))
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+    net.bodies["ok.example"] = PAGE_WITH_PICTURE
+
+    assert "Picture: [image_id i1]" in _run(ops, "web_read", result=2).text
+
+
+def test_a_picture_offered_before_its_site_refused_is_not_fetched(tmp_path: Path) -> None:
+    net = Net()
+    net.image_results = {
+        "results": [{"title": "Kettle", "img_src": "https://blocked.example/k.png"}]
+    }
+    ops = _ops(net, shown=_shown(tmp_path))
+    assert "[image_id i1]" in _run(ops, "image_search", query="kettle").text
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+    asked = net.hosts().count("blocked.example")
+
+    with pytest.raises(OperationError, match="refused to be read earlier"):
+        _run(ops, "show_image", image_id="i1")
+    assert net.hosts().count("blocked.example") == asked  # nothing was sent
+
+
+def test_a_picture_search_does_not_list_a_picture_of_a_site_that_refused(tmp_path: Path) -> None:
+    net = Net()
+    net.image_results = {
+        "results": [
+            {"title": "Kettle", "img_src": "https://blocked.example/k.png"},
+            {"title": "Teapot", "img_src": "https://img.example/t.png"},
+        ]
+    }
+    ops = _ops(net, shown=_shown(tmp_path))
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+
+    listed = _run(ops, "image_search", query="kettle").text
+
+    assert "Kettle" not in listed
+    assert "Teapot (img.example)" in listed
+
+
+def test_a_picture_that_redirects_into_a_site_that_refused_is_not_followed(tmp_path: Path) -> None:
+    net = Net()
+    net.moved["img.example"] = "https://blocked.example/landing.png"
+    ops = _ops(net, shown=_shown(tmp_path))
+    _run(ops, "image_search", query="red panda")
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+    asked = net.hosts().count("blocked.example")
+
+    with pytest.raises(OperationError, match="refused to be read earlier"):
+        _run(ops, "show_image", image_id="i1")
+    assert net.hosts().count("blocked.example") == asked  # the redirect was not followed
+
+
+def test_a_picture_is_forgotten_with_the_conversation_and_its_site_asked_again(
+    tmp_path: Path,
+) -> None:
+    net = Net()
+    net.image_results = {"results": [{"title": "Kettle", "img_src": "https://img.example/k.png"}]}
+    ops = _ops(net, shown=_shown(tmp_path))
+    _blocked_site(ops, net, "blocked.example", "ok.example")
+    ops.reset()
+
+    assert "[image_id" in _run(ops, "image_search", query="kettle").text
+
+
+# --- a page built by scripts points to the browser where one is offered (#88) --------------------
+
+
+def _script_page_failure(ops: WebOps, net: Net) -> OperationError:
+    net.results = _snippets("app.example", "b.example")
+    net.bodies["app.example"] = SCRIPT_PAGE
+    _run(ops, "web_search", query="kettle")
+    return _unreadable(ops, result=1)
+
+
+def test_a_page_with_no_text_points_to_the_browser_where_one_is_offered() -> None:
+    net = Net()
+    ops = _ops(net, browser_offered=True)
+
+    failed = _script_page_failure(ops, net)
+
+    assert "no readable text" in str(failed)
+    assert "browser_open" in str(failed)
+    assert "scripts" in str(failed)
+    assert wording.NO_RETRY in failed.note
+    assert failed.origin is Origin.WEB  # the snippets are still outside text
+
+
+def test_a_page_with_no_text_without_a_snippet_still_points_to_the_browser() -> None:
+    net = Net()
+    net.results = _listing("https://app.example/a")
+    net.bodies["app.example"] = SCRIPT_PAGE
+    ops = _ops(net, browser_offered=True)
+    _run(ops, "web_search", query="kettle")
+
+    failed = _unreadable(ops, result=1)
+
+    assert "browser_open" in str(failed)
+    assert wording.NO_RETRY in str(failed)
+
+
+def test_a_page_with_no_text_keeps_its_message_where_no_browser_is_offered() -> None:
+    net = Net()
+    plain = _script_page_failure(_ops(net), net)
+
+    assert "browser_open" not in str(plain)
+    assert "browser_open" not in plain.note
+
+
+def test_a_403_does_not_point_to_the_browser() -> None:
+    net = Net()
+    net.results = _snippets("blocked.example", "b.example")
+    net.statuses["blocked.example"] = 403
+    ops = _ops(net, browser_offered=True)
+    _run(ops, "web_search", query="kettle")
+
+    assert "browser_open" not in str(_unreadable(ops, result=1))
+
+
+@pytest.mark.parametrize(
+    ("channel", "off", "installed", "points"),
+    [
+        ("chat", (), True, True),
+        ("chat", ("browser_open",), True, False),
+        ("chat", (), False, False),
+        ("voice", (), True, False),
+    ],
+    ids=["chat-with-browser", "browser_open-off", "not-installed", "voice-without-browser"],
+)
+def test_the_channel_tells_web_read_whether_the_browser_is_offered(
+    monkeypatch: pytest.MonkeyPatch,
+    channel: app_module.Channel,
+    off: tuple[str, ...],
+    installed: bool,
+    points: bool,
+) -> None:
+    program = "/usr/bin/agent-browser" if installed else None
+
+    def which(_name: str) -> str | None:
+        return program
+
+    monkeypatch.setattr("jarvis.app.shutil.which", which)
+    net = Net()
+    net.results = _snippets("app.example", "b.example")
+    net.bodies["app.example"] = SCRIPT_PAGE
+    registry = _wired(monkeypatch, net, channel, off)
+    _web_run(registry, "web_search", query="kettle")
+
+    with pytest.raises(OperationError) as failed:
+        _web_run(registry, "web_read", result=1)
+
+    assert ("browser_open" in str(failed.value)) is points
+    assert (registry.get("browser_open") is not None) is points

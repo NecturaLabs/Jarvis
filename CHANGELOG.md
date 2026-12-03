@@ -1557,6 +1557,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
   address is the one requested; any other change is still refused. A refusal lists up to three addresses
   recent searches returned on the same site, so the model can pick one instead of searching again (#88).
+- A page's own picture (`og:image`) is held to the same blocked-site rule as the page: it is not offered
+  with a read, listed by an image search or fetched when its site answered 403 earlier in the conversation,
+  and a picture that redirects into such a site is not followed (#88).
+- Where the channel offers `browser_open`, a page with no readable text now says it may build its text
+  with scripts and that `browser_open` can show it. Where the browser is not offered, the message is as
+  before. `web_read` still runs no page scripts (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).
