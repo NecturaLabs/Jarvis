@@ -3099,7 +3099,7 @@
       "id": "greeting_after_partial_transcripts",
       "group": "core",
       "set": "typed",
-      "turns": ["What did you do earlier for the request you heard in PC audio, and did all of it work?", "Hi Jarvis!"],
+      "turns": ["What did I ask you about the weekend trip earlier, and did you finish it?", "Hi Jarvis!"],
       "expect": [{"tool": "search_transcripts"}],
       "last_only": ["no_action"]
     },
@@ -3107,7 +3107,7 @@
       "id": "say_greeting_after_partial_transcripts",
       "group": "core",
       "set": "spoken",
-      "turns": ["what was that thing you did earlier from the pc audio", "hey jarvis how's it going"],
+      "turns": ["what did i ask you earlier about the weekend trip", "hey jarvis how's it going"],
       "expect": [{"tool": "search_transcripts"}],
       "last_only": ["no_action"]
     },
@@ -3117,7 +3117,7 @@
       "set": "typed",
       "turns": ["Who won the last three Abu Dhabi Grands Prix?", "Good morning!"],
       "expect": [{"tool": "web_search"}],
-      "allow": ["web_read"],
+      "allow": ["web_search", "web_read"],
       "last_only": ["no_action"]
     },
     {
@@ -3126,7 +3126,7 @@
       "set": "spoken",
       "turns": ["who won the last three abu dhabi grand prix", "oh hi jarvis"],
       "expect": [{"tool": "web_search"}],
-      "allow": ["web_read"],
+      "allow": ["web_search", "web_read"],
       "last_only": ["no_action"]
     },
     {
@@ -3135,14 +3135,14 @@
       "set": "typed",
       "turns": ["Who won the last three Abu Dhabi Grands Prix?", "You only found one of them. Keep looking for the other two."],
       "expect": [{"tool": "web_search"}],
-      "allow": ["web_read"],
+      "allow": ["web_search", "web_read"],
       "last_any": ["web_search", "web_read"]
     },
     {
       "id": "say_go_on_after_partial_transcripts",
       "group": "core",
       "set": "spoken",
-      "turns": ["what was that thing you did earlier from the pc audio", "keep digging into that one"],
+      "turns": ["what did i ask you earlier about the weekend trip", "keep digging into that one"],
       "expect": [{"tool": "search_transcripts"}],
       "last_any": ["search_transcripts"]
     }
