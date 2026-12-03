@@ -1142,7 +1142,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offer
         (forgetter or Forgetter()).operation(),
         *(
             [
-                (transcripts or TranscriptSearch(transcripts_dir())).operation(
+                (transcripts or TranscriptSearch.here()).operation(
                     room=limits.tool_text_chars - PAGE_HEADROOM
                 )
             ]
@@ -1549,7 +1549,7 @@ def build(  # ruff: ignore[too-many-arguments, too-many-locals] - what each fron
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
     # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), TranscriptSearch(transcripts_dir())
+    forgetter, transcripts = Forgetter(), TranscriptSearch.here()
     persona = PersonaStore(paths.persona_file())  # one style for every front end
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.

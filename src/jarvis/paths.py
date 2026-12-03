@@ -167,6 +167,18 @@ def transcripts_dir() -> Path:
     return state_dir() / "transcripts"
 
 
+def transcript_folders() -> tuple[tuple[str, Path], ...]:
+    """Return the session transcripts this process reads, each with the environment it keeps.
+
+    The environment in use first, then, in live only, the sandbox's: live reads, forgets and
+    expires both, the sandbox only its own (ADR 0043).
+    """
+    own = (environment(), transcripts_dir())
+    if _selected[0] == SANDBOX:
+        return (own,)
+    return (own, (SANDBOX, sandbox_state_dir() / "transcripts"))
+
+
 def chat_archive_dir() -> Path:
     """Return the folder that keeps every chat conversation for `/resume` and reading back."""
     return state_dir() / "chat-archive"

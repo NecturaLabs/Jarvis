@@ -112,7 +112,10 @@ The sandbox environment ([ADR 0043](adr/0043-sandbox-environment.md)) keeps its 
 `~/.config/jarvis/sandbox/` and `~/.local/state/jarvis/sandbox/` (mode 0700): its memory, conversation,
 transcripts, reminders, notes, persona and audit log. It reads nothing from yours, apart from the
 `environment` file that records which one is in use and a copy of the model server's key made when it is
-chosen. `jarvis forget` and `jarvis archive` act on the environment in use.
+chosen. `jarvis forget` and `jarvis archive` act on the environment in use, with one exception: run in
+live, `jarvis forget`, the chat's `/forget all` and the days kept (`privacy.keep_days`) also delete the
+sandbox's session transcripts, and live reads the sandbox's transcripts back, each marked `(sandbox)`, as
+text from outside (what people heard in PC audio may have steered). The sandbox reads only its own.
 
 ## What leaves your PC
 

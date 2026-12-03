@@ -84,6 +84,31 @@ Nothing else changes: an operation that is not contained keeps live's rules, a s
 contained, the outside-text refusals of [ADR 0041](0041-nothing-asks-before-an-action.md) apply as
 before, and in live nothing is different.
 
+**Memory and past sessions.** The sandbox's long-term memory is its own database, `memory.sqlite` in
+its state folder, and its short-term memory is its own session transcripts, `transcripts/` there
+([ADR 0036](0036-session-transcripts.md)): sandbox sessions are written only there, live's only to live's.
+A request heard in PC audio is still never written to a transcript, so a caller's own words are not kept;
+what the sandbox keeps is the owner's sessions in it, with the replies and tool results of every request
+that ran there, which a caller or a web page may have steered.
+Past sessions are read back by `search_transcripts` (a query, or a session's `[tag]`) and by the prompt's
+index of earlier sessions (`TranscriptSearch.here`, `transcript.index_note`):
+
+- **In the sandbox**, only the sandbox's own transcripts: nothing of live's is listed, searched or read,
+  and a tag of a live session names no session.
+- **In live**, both live's and the sandbox's, newest first, each hit, each index line and each session read
+  by tag marked with its environment (`(live)` or `(sandbox)`), and the index says what the mark means.
+  Text from a sandbox transcript is `Origin.TRANSCRIPT`, as live's own transcripts are: private and
+  outside text at once, so it is data and cannot steer a tool or make a serious call
+  ([ADR 0036](0036-session-transcripts.md)). It gets no weaker origin because
+  people heard in PC audio may have steered what the sandbox kept, and no stronger one because the
+  owner's own words in it are the owner's only when they are heard now. Only the owner's own request
+  reads either.
+- **Forgetting and the days kept.** `jarvis forget`, the chat's `/forget all` and the expiry of old
+  transcripts (`privacy.keep_days`) cover the sandbox's transcripts too when run in live
+  (`paths.transcript_folders`, `privacy.forget_transcripts`), and in the sandbox only its own. They do not
+  reach the sandbox's memory, notes or other files from live: those go with `jarvis forget` while the
+  sandbox is chosen.
+
 ## Consequences
 
 - **Good:** other people can use Jarvis's lookups, memory and voice without a grant, and nothing of the
@@ -94,6 +119,8 @@ before, and in live nothing is different.
   copy of the server's key goes stale if the key is changed, until the sandbox is chosen again. A
   caller in PC audio can make Jarvis search the web in the sandbox, so their words go to the search
   provider (`docs/privacy.md`, `SECURITY.md`). A reminder a caller sets is the sandbox's own and runs there.
+  Live reading the sandbox's sessions puts text a caller may have steered into live's context: as outside
+  text, which cannot act, but the model reads it and may repeat it to the owner.
 - **Unmeasured:** the time from the spoken switch to the first request in the other environment; the
   prompt grows by the one tool (see `CHANGELOG.md`).
 

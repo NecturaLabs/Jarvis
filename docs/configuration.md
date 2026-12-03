@@ -68,7 +68,11 @@ show the environment.
   (`~/.config/jarvis/sandbox/`) and its own memory, conversation, transcripts, reminders, notes and audit log
   (`~/.local/state/jarvis/sandbox/`). It starts from the defaults, never a copy of your config. It reads none
   of yours: no memory, transcripts, owner details or Spotify login, and Spotify, the browser and coding mode
-  are not set up in it unless you do so in the sandbox's own config.
+  are not set up in it unless you do so in the sandbox's own config. Its memory is its own database and its
+  short-term memory is its own session transcripts. In the sandbox, `search_transcripts` and the index of
+  earlier sessions read only the sandbox's; in live they read both, each marked `(live)` or `(sandbox)`, and
+  the sandbox's are outside text. Run in live, `jarvis forget`, `/forget all` and `privacy.keep_days` cover the
+  sandbox's transcripts too (not its memory or notes: forget those while the sandbox is chosen).
 - **Shared, read-only.** The Strata server and its model, the microphone and speakers, and the downloaded
   models and voices. The sandbox never starts, stops or reconfigures the model server, so `jarvis setup`,
   `start`, `update`, `model` and `unload` refuse in it (run `jarvis env live` first). Its `[strata]` section is

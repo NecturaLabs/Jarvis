@@ -26,6 +26,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   nothing changes. A caller's words that reach a web search in the sandbox leave the PC as any search does
   ([privacy](docs/privacy.md)). The new tool adds 173 tokens (measured, with its description) to the tool list when its group is loaded
   (the voice's first call grows by 173, 17,476 to 17,649; see `tests/test_prompt_size.py`).
+- The sandbox's memory and past sessions are its own, and live can read them (#116, ADR 0043): the sandbox
+  keeps its long-term memory and its session transcripts in its own state folder and reads none of live's.
+  `search_transcripts` and the prompt's index of earlier sessions read only the sandbox's there; in live they
+  read both, each result marked `(live)` or `(sandbox)`, the sandbox's as outside text that cannot steer a
+  tool. Run in live, `jarvis forget`, the chat's `/forget all` and `privacy.keep_days` also delete the
+  sandbox's transcripts; in the sandbox they cover only its own.
 - A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
   falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
   one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few

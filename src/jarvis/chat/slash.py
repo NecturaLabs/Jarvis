@@ -22,8 +22,8 @@ from jarvis.paths import (
     state_dir,
     transcripts_dir,
 )
+from jarvis.privacy import forget_transcripts
 from jarvis.statefile import set_aside_copies
-from jarvis.transcript import forget_all as forget_transcripts
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -340,8 +340,8 @@ class ChatSlash(ChatPrompt):
         archive = self._services.archive
         if argument != "all":
             self._note(
-                "/forget all deletes every archived conversation, the session transcripts and the "
-                "kept T3 Code sessions, "
+                "/forget all deletes every archived conversation, the session transcripts (the "
+                "sandbox's too, from live) and the kept T3 Code sessions, "
                 "and forgets this one too, as /clear does, so none of it is archived again."
                 + ("" if archive is not None else " The archive is off (chat.archive_keep is 0)."),
             )
@@ -398,7 +398,7 @@ class ChatSlash(ChatPrompt):
         self._forget_here()  # first: forgetting notes the end in the transcript being deleted
         self._delete_set_aside_conversations()
         try:
-            talks = forget_transcripts(transcripts_dir())
+            talks = forget_transcripts()
         except OSError as exc:
             self._note(
                 f"This conversation is forgotten, but not all of the session transcripts could be "
