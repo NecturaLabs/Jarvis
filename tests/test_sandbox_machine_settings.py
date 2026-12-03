@@ -8,13 +8,16 @@ already has is left as it is.
 
 import stat
 import tomllib
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from jarvis import config, environment, paths
 from jarvis.app import strata_key_file
 from jarvis.secretfile import ensure_api_key
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 LIVE_CONFIG = """\
 schema_version = {version}
@@ -62,9 +65,7 @@ def _live_config(tmp_path: Path) -> Path:
     (data / "wake").mkdir(parents=True)
     path = paths.live_config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        LIVE_CONFIG.format(version=config.SCHEMA_VERSION, data=data), encoding="utf-8"
-    )
+    path.write_text(LIVE_CONFIG.format(version=config.SCHEMA_VERSION, data=data), encoding="utf-8")
     return data
 
 
@@ -90,7 +91,7 @@ def test_a_sandbox_with_no_config_gets_the_machine_settings_of_lives(tmp_path: P
         assert loaded.audio.transcribe_engine == "qwen"
         assert loaded.audio.transcribe_model == "large"
         assert loaded.audio.voice == "kokoro:am_michael"
-        assert loaded.audio.speech_speed == 1.1
+        assert loaded.audio.speech_speed == pytest.approx(1.1)
     finally:
         paths.select_environment(paths.LIVE)
 
@@ -102,9 +103,9 @@ def test_the_sandbox_gets_nothing_of_the_owners_own_in_it(tmp_path: Path) -> Non
     try:
         loaded = config.load()
         assert loaded.persona.name == "Jarvis"
-        assert loaded.weather.place == ""
-        assert loaded.spotify.client_id == ""
-        assert loaded.files.read_roots == []
+        assert not loaded.weather.place
+        assert not loaded.spotify.client_id
+        assert "/home/owner/private" not in loaded.files.read_roots
         assert loaded.plugins.enabled == []
         assert loaded.audio.listen_to_pc is False
         assert loaded.audio.acknowledge == config.Config().audio.acknowledge

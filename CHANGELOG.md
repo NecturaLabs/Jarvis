@@ -1695,6 +1695,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Switching to a sandbox that had no config of its own left the voice service failing to start: it looked for
+  its models in the default folder. The first switch now gives the sandbox this PC's own settings from yours
+  (models folder, model server, microphone, wake words, speech-to-text, voice) and nothing personal.
 - Someone heard in PC audio who asked what had been said earlier in the conversation got a model that tried
   the transcript search, was refused, and then told them the search had failed. The search's description now says
   the conversation in progress is already known, and its refusal for a request heard in PC audio tells the model

@@ -216,6 +216,15 @@ read nothing else, so the sandbox read the PC. Decided by the agent on the owner
 - `set_owner_details` keeps no `heard` mark (its fields are single lines of at most 300 characters).
 - Speaker playback is shared (above); a caller can make the sandbox sing or speak aloud.
 
+## Amendment (2026-12-03): the sandbox starts with this PC's settings
+
+A sandbox with no config of its own ran on the built-in defaults, looked for its models in the wrong folder
+and could not start. The first switch into a sandbox with no `config.toml` now writes one (mode 0600) from
+live's machine settings only (`environment.MACHINE_KEYS`, `MACHINE_TABLES`, `MACHINE_AUDIO`: where the models
+are, the model server, the microphone, the wake words, speech-to-text and the voice). Nothing of the owner's
+own is copied (persona, places, accounts, folders, plugins, PC audio, recordings). A config the sandbox has is
+never changed, and with no readable live config the sandbox keeps the defaults.
+
 ## Related
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md): the grant that
