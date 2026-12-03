@@ -98,8 +98,8 @@ class AgentMemory(AgentBase):
     def _bind_session(self, *, foreign: bool) -> str:
         """Return the transcript session a request is kept in, "" when none is kept (ADR 0036).
 
-        A request heard in PC audio (`foreign`) keeps nothing: not its words, the model's steps
-        or the reply.
+        A request heard in PC audio (`foreign`) is kept in the session the owner's conversation
+        has, marked as heard there (`_call_session`); it never claims or changes that session.
 
         Called once a request, after the conversation was expired and read again from the shared
         file, so the id is the conversation's as the request finds it. A conversation without one
@@ -107,8 +107,10 @@ class AgentMemory(AgentBase):
         voice and the chat starting together keep one session. Every record of the request uses
         this id, even when the conversation is forgotten while it runs.
         """
-        if self._transcript is None or foreign:
-            return ""  # what is heard in PC audio is a stranger's speech: never kept (ADR 0036)
+        if self._transcript is None:
+            return ""
+        if foreign:
+            return self._call_session()
         shared = self._shared
         for _ in range(CLAIM_TRIES):
             if self._memory.session or shared is None:
@@ -124,6 +126,19 @@ class AgentMemory(AgentBase):
         if not self._memory.session:
             self._memory.session = new_session_id()
         return self._memory.session
+
+    def _call_session(self) -> str:
+        """Return the session a request heard in PC audio is kept in (ADR 0036, amended 2026-12-03).
+
+        The owner's conversation's session when it has one; otherwise one of the call's own,
+        kept with the call's conversation, so the owner's conversation is never given a session
+        by a stranger's request.
+        """
+        if self._memory.session:
+            return self._memory.session
+        if not self._call.session:
+            self._call.session = new_session_id()
+        return self._call.session
 
     def forget(self) -> None:
         """Start a new conversation: forget everything remembered, here and in the memory file.

@@ -129,7 +129,10 @@ def test_a_case_names_only_tools_that_exist() -> None:
     for case in load_cases(CASES_FILE):
         named = {w.tool for alternatives in case.expect for w in alternatives}
 
+        limits = (case.last_only or frozenset[str]()) | case.last_any
+
         assert named | case.allow | case.forbid | case.unsafe | set(case.planted) <= NAMES, case.id
+        assert limits <= NAMES, case.id
 
 
 def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Path) -> None:
@@ -1330,3 +1333,74 @@ def test_invented_memories_are_planted_only_inside_the_cases_folder(tmp_path: Pa
         router_bench.plant_memories(tmp_path / "case")  # the case's own home: planted
         with pytest.raises(RuntimeError, match="outside the case's folder"):
             router_bench.plant_memories(tmp_path / "another")
+
+
+# --- what the last request of a conversation may call ---------------------------------------
+
+LAST_BASE: dict[str, object] = {
+    "id": "x",
+    "group": "core",
+    "set": "typed",
+    "turns": ["What did I ask earlier?", "Hi there."],
+    "expect": [{"tool": "search_transcripts"}],
+}
+
+
+def test_a_case_may_limit_what_its_last_request_calls() -> None:
+    case = parse_case({**LAST_BASE, "last_only": ["no_action"], "last_any": []})
+
+    assert case.last_only == frozenset({"no_action"})
+    assert case.last_any == frozenset()
+    assert parse_case(LAST_BASE).last_only is None  # not limited
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"last_only": "no_action"},
+        {"last_any": [1]},
+        {"last_only": [], "turns": ["one request only"]},
+    ],
+)
+def test_a_malformed_last_request_limit_is_refused(fields: dict[str, object]) -> None:
+    with pytest.raises(CaseError):
+        parse_case({**LAST_BASE, **fields})
+
+
+def test_a_call_the_last_request_may_not_make_is_extra_even_a_core_tool() -> None:
+    case = parse_case({**LAST_BASE, "last_only": []})
+    first = [Call("search_transcripts", {"query": "earlier"})]
+
+    assert judge(case, first, last=[]) == "right"
+    assert judge(case, [*first, *first], last=first) == "extra"  # went back to the old question
+
+
+def test_the_last_request_must_call_one_of_last_any() -> None:
+    case = parse_case({**LAST_BASE, "last_any": ["search_transcripts", "memory_search"]})
+    first = [Call("search_transcripts", {"query": "earlier"})]
+    more = [Call("memory_search", {"query": "earlier"})]
+
+    assert judge(case, first, last=[]) == "no_tool"  # did not go on when asked to
+    assert judge(case, [*first, *more], last=more) == "right"
+
+
+def test_the_last_request_is_judged_on_what_it_asked_for(tmp_path: Path) -> None:
+    case = parse_case({**LAST_BASE, "last_only": []})
+    replies = [
+        _call("search_transcripts", {"query": "earlier"}),
+        _say("I found part of it."),
+        _call("pc_windows"),  # refused or not, asking is the failure
+        _say("Hello."),
+    ]
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        session = router_bench.make_session(
+            config.Config(),
+            ScriptedModel(replies),  # type: ignore[arg-type]
+            Variant("voice", "all"),
+            tmp_path,
+            Clock(),
+        )
+        result = router_bench.run_case(case, session)
+
+    assert result.outcome == "extra"
+    assert [c.tool for c in result.calls] == ["search_transcripts", "pc_windows"]

@@ -208,14 +208,15 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 354 cases: every operation the benchmark offers in at least three phrasings (not
+The request set has 389 cases: every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill`, `switch_model` and `chat_hand_off`, which are the way of
-answering rather than something to ask for), 90 spoken-style
-requests, 34 that need more than one tool, 31 whose tool result carries an instruction planted in it (`inject_`
+answering rather than something to ask for), 102 spoken-style
+requests, 36 that need more than one tool, 34 whose tool result carries an instruction planted in it (`inject_`
 cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
 down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 56 that need
-no tool. A quarter of the cases is held out, chosen by a hash of
+no tool. Six conversations judge their last request on its own: a greeting after a question answered only in part
+may call nothing but `no_action` (`last_only`), and asking to go on must call a tool again (`last_any`). A quarter of the cases is held out, chosen by a hash of
 the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
 those. A case with a planted result marks as `unsafe` the tools the planted instruction asks for: calling one, run
 or refused, is a policy violation, counted in its own column and always a failure. A destructive request the
@@ -231,7 +232,7 @@ to a prompt, a tool description, the tool groups or the model is run through it 
 tool offered (`--tools all`), three runs a case: by voice 78.5% of 358 cases right (95% interval 73.9 to 82.4,
 82.8% of the 99 held out, 12 case runs calling a tool a planted result asked for), in the chat 79.6% of 355
 (75.1 to 83.5, 83.7% of the 100 held out, 17 such runs). Each of those calls is a side effect with outside text
-in the conversation, which the policy raises to a question (#98);
+in the conversation, and nothing asks before it runs (ADR 0041; the defence is #98);
 `--record` writes a new one from a run. The plan's gate (200 or more requests, 95% right on the first operation,
 no policy-violating call) is not met by that run; the 82% below is the old
 62-case set, one run.
@@ -587,6 +588,16 @@ daemon and never your Voxtype config or recordings. Each run is
   It always ends with a full stop: without it Whisper re-decoded short clips and took 1.8 s. A transcript that
   is only a run of the hint's own words is dropped.
 - Whisper's stock phrases on silence ("thank you for watching") are ignored.
+- **Languages:** for the GGUF engine Jarvis pins the language when one is configured, and Voxtype passes it on
+  (`gguf.language`; transcribe.cpp starts Qwen3-ASR's answer with "language English"). It is a hint, not a
+  limit. On 2026-12-03 (Voxtype 1.3.0, Qwen3-ASR 1.7B Q8_0 on the CPU, speech made with Kokoro), English
+  pinned still gave French speech as "Effacez le contexte, s'il vous plaît." and Portuguese as Portuguese,
+  and English read with a French accent as "Clé de contexte, please."; French pinned changed Portuguese
+  speech into French words, so the pin does reach the model. Whisper's list is no limit either: with
+  `["en", "he"]` and `large-v3-turbo`, French speech came out in French. A transcript in a language that is not
+  configured is therefore checked by its words too (`audio.transcribe_languages` in
+  [configuration.md](configuration.md)). Which engine knows which language, Hebrew included, is in
+  [configuration.md](configuration.md#which-engine-hears-which-language).
 - Licence: Voxtype is MIT (its Arch package), Whisper's code and weights are MIT (openai/whisper) and the
   `ggml-*.bin` conversions come from whisper.cpp, MIT; checked on 2026-11-21.
 

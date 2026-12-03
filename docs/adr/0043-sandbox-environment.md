@@ -87,9 +87,10 @@ before, and in live nothing is different.
 **Memory and past sessions.** The sandbox's long-term memory is its own database, `memory.sqlite` in
 its state folder, and its short-term memory is its own session transcripts, `transcripts/` there
 ([ADR 0036](0036-session-transcripts.md)): sandbox sessions are written only there, live's only to live's.
-A request heard in PC audio is still never written to a transcript, so a caller's own words are not kept;
-what the sandbox keeps is the owner's sessions in it, with the replies and tool results of every request
-that ran there, which a caller or a web page may have steered.
+A request heard in PC audio is kept in a transcript as in live ([ADR 0036](0036-session-transcripts.md),
+amended 2026-12-03): marked as heard there, with no `words`, in the sandbox's own `transcripts/`. What the
+sandbox keeps is therefore the owner's sessions in it and the callers' requests, with the replies and tool
+results of every request that ran there, which a caller or a web page may have steered.
 Past sessions are read back by `search_transcripts` (a query, or a session's `[tag]`) and by the prompt's
 index of earlier sessions (`TranscriptSearch.here`, `transcript.index_note`):
 

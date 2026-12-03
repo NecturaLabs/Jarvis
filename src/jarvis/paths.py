@@ -90,6 +90,11 @@ def environment_file() -> Path:
     return live_state_dir() / "environment"
 
 
+def logs_dir() -> Path:
+    """Return the folder of the diagnostic logs: a folder for each local date (#126)."""
+    return state_dir() / "logs"
+
+
 def runtime_dir() -> Path:
     """Return `$XDG_RUNTIME_DIR/jarvis` (the user's runtime folder, emptied at logout)."""
     value = os.environ.get("XDG_RUNTIME_DIR", "")
@@ -207,6 +212,11 @@ def recordings_dir() -> Path:
 def wake_clips_dir() -> Path:
     """Return the folder of the microphone wake clips kept with `audio.keep_wake_clips`."""
     return state_dir() / "wake-clips"
+
+
+def voice_library_dir() -> Path:
+    """Return the folder of the requests kept with `audio.keep_request_audio` (ADR 0044)."""
+    return state_dir() / "voice-library"
 
 
 def t3_pushed_file() -> Path:

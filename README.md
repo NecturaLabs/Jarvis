@@ -41,7 +41,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   reads its notes with every request, by voice and in the chat, so they outlast the conversation, its
   summary and a restart. Ask it to forget one and it goes. Only your own request can change them.
 - **Long-term memory:** tell Jarvis a fact to keep, in any words (your dentist's name, where the spare key
-  is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 2,000 of
+  is, what you decided about the hallway), and it saves one line in a private file on this PC, up to 100,000 of
   them. With each request of yours it looks your words up and has the few facts that bear on them in front
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
   or forget one and it changes exactly the line it found. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
@@ -276,7 +276,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis unload` | Free the model's memory now, for example before a game. |
 | `jarvis model` | Show the mode (normal or coding), each mode's model and whether it is loaded; `jarvis model coding` and `jarvis model normal` switch ([configuration](docs/configuration.md#coding-coding-mode)). |
 | `jarvis doctor` | Check every part without loading the model: one line per check (`ok`, `FAIL` with its fix, or `note`), then how many checks ran and which failed. It warns when a local Strata is out of date. |
-| `jarvis logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). |
+| `jarvis logs` | Follow service logs with local timestamps and colour-coded service and severity tags (Ctrl+C to leave). `--files` reads the JSON log files kept for 3 days instead, by `--since`, `--level` and `--request`. |
 | `jarvis help` | List the commands by group, each with what it does (the same as `jarvis --help`); `jarvis <command> --help` explains one command and its options, and a mistyped command gets a suggestion when one is close. |
 | `jarvis ask <text>` | Send one typed request as if spoken. On a terminal, the lines of a long answer in progress (what the model is writing, how many tokens) go to standard error; the reply on standard output is unchanged. |
 | `jarvis chat` | Open a Textual window where you type requests and watch what Jarvis does, live. Spoken requests are the voice's own and do not show there; ask Jarvis to pass something to the chat and it hands your words to the open window ([ADR 0028](docs/adr/0028-voice-and-chat-as-two-channels.md)). The window also shows Jarvis's todo list (Ctrl+T) and questions it puts to you. One window opens at a time. |

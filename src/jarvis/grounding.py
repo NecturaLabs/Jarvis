@@ -2,8 +2,11 @@
 
 Once outside text has come into a request, a side-effecting call is refused in code when the thing
 it acts on came from that text and not from the owner (`taken_from`), or, for a call with nothing
-to compare (power, a volume level), when the owner did not ask for that effect (`asked_amount`).
-Both are comparisons of values, never of phrasings: no list of commands or keywords is read, and a
+to compare (power, a volume level), when the owner did not say that effect (`owns_effect`). A
+request set for later is the owner's when at least half its words are words they said (`owned`),
+with any short ending (`same_word`), and the page's when a word they did not say is in its text
+(`word_from`).
+All are comparisons of values, never of phrasings: no list of commands or keywords is read, and a
 value the owner said, in any words, is theirs.
 
 Values are compared in a plain form: letters folded to one form (compatibility decomposition, no
@@ -25,6 +28,9 @@ if TYPE_CHECKING:
 MIN_VALUE = 4
 RUN_WORDS = 4  # a value of this many words or more is also looked for in runs of this many
 MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
+# Letters a word may run on past what it shares with another and still be that word ("shut" and
+# "shuts", "delete" and "deleting"); "down" and "download" are two words.
+ENDING = 3
 
 _DROPPED = frozenset({"Cf", "Cc"})  # zero width and soft characters, controls
 _SCHEME = re.compile(r"\b(?:https?|ftp)://(?:www\.)?|\bwww\.", re.IGNORECASE)
@@ -88,6 +94,79 @@ def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> st
             if part in text:
                 return origin
     return ""
+
+
+def words_of(value: str) -> list[str]:
+    """Return the words of `value` to tell whose it is, in plain form, each once.
+
+    Its words of `MIN_VALUE` characters or more, which say what it does; a value with none such
+    ("log out") is told by all its words.
+    """
+    every = list(dict.fromkeys(plain(value).split()))
+    return [word for word in every if len(word) >= MIN_VALUE] or every
+
+
+def same_word(one: str, other: str) -> bool:
+    """Whether two words in plain form are one word with another ending: "shut" and "shuts".
+
+    They share at least `MIN_VALUE` characters from the start and neither runs on past that by
+    more than `ENDING`. No list of endings is kept, so it reads every language alike.
+    """
+    if one == other:
+        return True
+    shared = next(
+        (i for i, (a, b) in enumerate(zip(one, other, strict=False)) if a != b),
+        min(len(one), len(other)),
+    )
+    return shared >= MIN_VALUE and max(len(one), len(other)) - shared <= ENDING
+
+
+def _said(word: str, words: set[str]) -> bool:
+    """Whether `word` is one of `words` with any ending (`same_word`)."""
+    return word in words or any(same_word(word, other) for other in words)
+
+
+def owned(value: str, owner: str, *, share: float = 0.5) -> bool:
+    """Whether `value` is in the owner's words: at least `share` of its words (`words_of`) said.
+
+    Half for a text the model wrote (a request to carry out later), which may reword some of what
+    the owner said; every word (`share` 1) for a choice from a fixed list, which the model only
+    picks. A value with no words is nobody's.
+    """
+    words = words_of(value)
+    said = set(plain(owner).split())
+    mine = [word for word in words if _said(word, said)]
+    return bool(mine) and len(mine) >= share * len(words)
+
+
+def word_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> str:
+    """Return the origin of outside text holding a word of `value` the owner did not say, or ""."""
+    said = set(plain(owner).split())
+    texts = [(origin, set(plain(text).split())) for origin, text in outside]
+    for word in words_of(value):
+        if _said(word, said):
+            continue
+        for origin, text in texts:
+            if _said(word, text):
+                return origin
+    return ""
+
+
+def owns_effect(args: dict[str, object], owner: str) -> bool:
+    """Whether the owner said a call with no target to compare (power, a volume level) themselves.
+
+    Each number as digits (`counts_in`, with its sign), every word of each choice ("shut_down" is
+    the owner's when they said "shut" and "down", in any order and with any ending), and the name
+    of each switch turned on ("mute"). A call with none of these has nothing the owner could say.
+    """
+    numbers, rest = split_numbers(args)
+    choices = [v for v in rest.values() if isinstance(v, str)]
+    choices += [k for k, v in rest.items() if v is True]
+    if not choices:
+        return asked_amount(numbers.values(), owner)
+    return set(numbers.values()) <= counts_in(owner) and all(
+        owned(choice, owner, share=1.0) for choice in choices
+    )
 
 
 def counts_in(words: str) -> set[int]:

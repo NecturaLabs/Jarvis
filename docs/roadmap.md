@@ -17,7 +17,7 @@ says which parts are built.
   live in #22.
 - **Operating the PC**: typed PC operations (#9; stats, files, stopping and opening programs, the PC's volume and
   other media players are built; workspaces and Omarchy's commands are not), and an off-by-default shell
-  operation behind strong confirmation (#19, built).
+  operation that refuses serious commands (#19, built; nothing asks before an action since ADR 0041).
 - **Research**: built (web search, page reading and Reddit through a local SearXNG); the owner's spoken check
   of a sourced answer and SearXNG in the installer remain (#10, #20).
 - **Voice polish**: speaking the first sentence while the rest is generated (#12) and follow-up requests

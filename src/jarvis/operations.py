@@ -164,6 +164,8 @@ class Request:
     (ADR 0043), as it is seen by an operation declared `contained`: it counts as the owner's own,
     since what the operation changes is the sandbox's and nothing of the owner's. The agent makes
     that copy for the one call (`Request.as_contained`); no other operation sees it.
+    `told` holds what an operation already told the model in this request, so it can answer the
+    same again without the work (`memory_search` of an empty store).
     `heard_text` is the outside text the request read, as the model read it, with the origin of
     each (at most `grounding.MAX_KEPT` characters, the newest), kept in memory for the gate to tell
     a target the owner named from one a page wrote (ADR 0042); never logged or saved, and left out
@@ -194,6 +196,7 @@ class Request:
     # What an operation refused once in this request, with the model's message it was refused in:
     # at most `MAX_ONCE` keys, none dropped (`refuse_once`).
     refused: dict[str, int] = field(default_factory=dict[str, int])
+    told: set[str] = field(default_factory=set[str])
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])

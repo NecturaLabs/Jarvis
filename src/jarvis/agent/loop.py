@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jarvis import environment, shortcuts
+from jarvis import environment, logfiles, shortcuts
 from jarvis.agent.claims import copied_head
 from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, STOPPED
 from jarvis.agent.content import (
@@ -38,7 +38,7 @@ from jarvis.operations import (
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from jarvis.operations import Request
     from jarvis.pictures import Picture
@@ -75,6 +75,15 @@ class _Closed:
     reply: str
     kept: Turn | None  # the remembered turn; None for a request heard in PC audio
     call: Turn | None = None  # the turn a request heard in PC audio left in the call's conversation
+
+
+def _log_source(origin: Origin, *, scheduled: bool, spoken: bool, tags: Mapping[str, str]) -> str:
+    """Return how a request was given, for its log records: a scheduled job, PC audio, the mic."""
+    if scheduled:
+        return "job"
+    if origin is Origin.PC_AUDIO:
+        return "pc"
+    return "mic" if spoken or tags.get("via", "voice") == "voice" else "typed"
 
 
 class Agent(AgentSteps):
@@ -157,6 +166,12 @@ class Agent(AgentSteps):
 
         with (
             self._modes.answering(),
+            logfiles.request_labels(
+                channel=self._audit.tags.get("via", "voice"),
+                source=_log_source(
+                    origin, scheduled=scheduled, spoken=spoken, tags=self._audit.tags
+                ),
+            ),
             request_scope(
                 foreign=foreign,
                 delegated=(
@@ -238,6 +253,8 @@ class Agent(AgentSteps):
             ),
         )
         session = self._open(started, (text, origin, request), shared, before)
+        logfiles.label(session=session)
+        hooks.session(session)
         if pictures and not self._pictures:
             return self._unseen(session)
         words = (

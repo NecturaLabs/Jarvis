@@ -1,6 +1,7 @@
 """`jarvis start`, `stop`, `restart` and `logs`, and the bar shown while the model loads."""
 
 import contextlib
+import logging
 import os
 import queue
 import subprocess
@@ -10,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, cast
 
-from jarvis import cliout, config, loadbar, logview, modes, paths, ramguard, services
+from jarvis import cliout, config, loadbar, logfiles, logview, modes, paths, ramguard, services
 from jarvis.cli.common import load_config, strata_client
 from jarvis.cli.units import RUNNING, SYSTEMCTL_QUERY_S, reset_failed, systemctl, unit_state
 from jarvis.paths import strata_key_file
@@ -299,8 +300,37 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     return code
 
 
-def cmd_logs(_args: argparse.Namespace) -> int:
-    """Follow the local services' journals."""
+def _read_log_files(args: argparse.Namespace) -> int:
+    """Print the records of the JSON log files that match the options; `--agent` keeps them too."""
+    records = logfiles.read(
+        paths.logs_dir(),
+        since=args.since,
+        level=logging.getLevelNamesMapping()[(args.level or "debug").upper()],
+        request=args.request,
+        limit=args.limit,
+    )
+    args.log_records = records
+    if not records:
+        print("no log records match")
+    for record in records:
+        print(logfiles.render(record))
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    """Follow the local services' journals, or with `--files` read the JSON log files."""
+    if getattr(args, "files", False):  # the bare `jarvis` overview follows the journal, no options
+        return _read_log_files(args)
+    if (
+        getattr(args, "since", None)
+        or getattr(args, "level", None)
+        or getattr(args, "request", None)
+    ):
+        print(
+            "jarvis: --since, --level and --request read the log files: add --files",
+            file=sys.stderr,
+        )
+        return 2
     units = {
         "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT],
         "remote": ["-u", JARVIS_UNIT],

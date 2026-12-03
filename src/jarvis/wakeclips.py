@@ -30,6 +30,7 @@ from jarvis.files import write_atomic_bytes
 from jarvis.secretfile import private_folder, write_private
 
 if TYPE_CHECKING:
+    import collections
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
@@ -80,14 +81,20 @@ class TappedMic:
     def __init__(
         self,
         mic: _Mic,
-        clips: WakeClips,
+        clips: WakeClips | None,
         forget: Callable[[], None],
         dictating: Callable[[], bool | None],
+        ring: collections.deque[NDArray[np.int16]] | None = None,
     ) -> None:
-        """Read `mic`, showing each frame to `clips`.
+        """Read `mic`, showing each frame to `clips` (None: no clips, only `forget` is called).
+
+        `ring` keeps the last frames read for the voice library's wake recordings: references to
+        frames already read, one append a frame. It holds only an unbroken run of them: emptied
+        at a drain and a failed capture, and while and after the owner dictates.
 
         `forget` drops the audio the detector kept: it is called where the audio so far must not
-        lead a later wake's clip, at a drain, a failed capture and while and after `dictating`.
+        lead a later wake's clip or recording (`jarvis.voicelibrary`), at a drain, a failed
+        capture and while and after `dictating`.
         """
         super().__init__()
         self._mic = mic
@@ -95,6 +102,7 @@ class TappedMic:
         self._forget = forget
         self._dictating = dictating
         self._dictated = False  # the last frame was read while the owner dictated
+        self._ring = ring
 
     def frames(self) -> Iterator[NDArray[np.int16]]:
         """Yield the microphone's frames; a capture that fails ends what a clip is given.
@@ -108,7 +116,10 @@ class TappedMic:
                 yield frame
         except AudioError:
             self._forget()
-            self._clips.cut()
+            if self._ring is not None:
+                self._ring.clear()
+            if self._clips is not None:
+                self._clips.cut()
             raise
 
     def _show(self, frame: NDArray[np.int16]) -> None:
@@ -116,15 +127,25 @@ class TappedMic:
         if dictated or self._dictated:
             self._forget()
         self._dictated = dictated
+        if self._ring is not None:
+            if dictated:
+                self._ring.clear()
+            else:
+                self._ring.append(frame)
+        if self._clips is None:
+            return
         if dictated:
             self._clips.cut()
         else:
             self._clips.feed(frame)
 
     def drain(self) -> None:
-        """Drop the frames captured so far, which no clip is given."""
+        """Drop the frames captured so far, which no clip or wake recording is given."""
         self._forget()
-        self._clips.cut()
+        if self._ring is not None:
+            self._ring.clear()
+        if self._clips is not None:
+            self._clips.cut()
         self._mic.drain()
 
 

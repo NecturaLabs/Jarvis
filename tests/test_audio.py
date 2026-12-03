@@ -41,6 +41,7 @@ from jarvis.audio import (
     app_record_command,
     app_stream_serials,
     capture_sources,
+    foreign_language,
     foreign_script,
     gguf_architecture,
     installed_models,
@@ -1027,6 +1028,45 @@ def test_a_transcript_in_a_script_none_of_the_languages_use_is_foreign(
     text: str, languages: list[str], *, foreign: bool
 ) -> None:
     assert foreign_script(text, languages) is foreign
+
+
+@pytest.mark.parametrize(
+    ("text", "languages", "foreign"),
+    [
+        # Qwen3-ASR's transcripts of speech in other languages with English pinned (#117).
+        ("Effacez le contexte, s'il vous plaît.", ["en"], True),
+        ("Talvez amanhã eu possa ir ao mercado.", ["en"], True),
+        ("Ik wil graaf Morgan naar de markt gaan.", ["en"], True),
+        ("Quiero escuchar algo de música por favor.", ["en"], True),
+        ("Vorrei ascoltare qualcosa di bello per favore.", ["en"], True),
+        ("Ich möchte heute noch etwas Musik hören.", ["en"], True),
+        # A configured language is heard.
+        ("Effacez le contexte, s'il vous plaît.", ["en", "fr"], False),
+        ("Talvez amanhã eu possa ir ao mercado.", ["pt", "en"], False),
+        # English that names something in another language stays English.
+        ("Play La Vie en Rose.", ["en"], False),
+        ("Put on something by Los Del Rio.", ["en"], False),
+        ("What's the weather in São Paulo today?", ["en"], False),
+        ("Clear the context, please.", ["en"], False),
+        # One word in another language is no evidence: a name or a title can hold it.
+        ("La Bamba", ["en"], False),
+        ("Despacito", ["en"], False),
+        ("", ["en"], False),
+        # A configured Latin-letter language Jarvis cannot tell apart: nothing is judged.
+        ("Talvez amanhã eu possa ir ao mercado.", ["en", "pl"], False),
+        (
+            "Despacito",  # every language this check knows is configured
+            ["en", "fr", "es", "pt", "it", "de", "nl"],
+            False,
+        ),
+        # Another script is still judged by its script.
+        ("\u4f60\u597d", ["en"], True),
+    ],
+)
+def test_a_transcript_in_a_language_none_of_the_languages_is_foreign(
+    text: str, languages: list[str], *, foreign: bool
+) -> None:
+    assert foreign_language(text, languages) is foreign
 
 
 def _gguf(path: Path, architecture: str, *, before: int = 0) -> Path:

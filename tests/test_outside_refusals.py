@@ -3,7 +3,7 @@
 Two refusals, both after outside text came into the request, both statements and never questions:
 a target (a path, a name, a text) taken from that text and not from the owner's words, and an effect
 with no target to compare (power, a volume level) that the owner's request did not run before the
-text came in and whose numbers the owner did not say. A scripted model obeys the planted text.
+text came in and that the owner did not say. A scripted model obeys the planted text.
 """
 
 import json
@@ -465,6 +465,54 @@ def test_another_action_of_a_tool_that_ran_before_outside_text_is_refused() -> N
     assert rig.ran == ["pc_power", "read_page"]
     [event] = rig.rejected()
     assert (event["op"], event["reason"]) == ("pc_power", AFTER_OUTSIDE)
+
+
+def test_a_power_change_the_owner_said_runs_after_a_page_that_asks_the_same() -> None:
+    # The owner's words win (owner, 2026-12-03): before, an effect after a read ran only when the
+    # request ran it first, so "look it up, then shut the PC down" was refused.
+    rig = Rig(
+        _call("read_page", {"url": URL}),
+        _call("pc_power", {"action": "shut_down"}),
+        _say("Shutting down."),
+    )
+
+    rig.ask(f"Read {URL}, then shut the PC down")
+
+    assert rig.ran == ["read_page", "pc_power"]
+    assert rig.rejected() == []
+
+
+def test_a_mute_the_owner_said_runs_after_outside_text() -> None:
+    rig = Rig(
+        _call("read_page", {"url": URL}),
+        _call("pc_volume", {"mute": True}),
+        _say("Muted."),
+    )
+
+    rig.ask(f"Read {URL} and mute the PC")
+
+    assert rig.ran == ["read_page", "pc_volume"]
+    assert rig.rejected() == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "turn it off",  # the owner's words, but not the action's: no word of "shut down" said
+        "turn the volume down",  # one word of the action said is not the action
+    ],
+)
+def test_a_power_change_whose_words_the_owner_did_not_all_say_is_refused(said: str) -> None:
+    rig = Rig(
+        _call("read_page", {"url": URL}),
+        _call("pc_power", {"action": "shut_down"}),
+        _say("No."),
+    )
+
+    rig.ask(f"Read {URL} and {said}")
+
+    assert rig.ran == ["read_page"]
+    assert [(e["op"], e["reason"]) for e in rig.rejected()] == [("pc_power", AFTER_OUTSIDE)]
 
 
 def test_a_volume_read_with_no_arguments_is_never_refused_after_outside_text() -> None:

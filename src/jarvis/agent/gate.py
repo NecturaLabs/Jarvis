@@ -20,7 +20,7 @@ from jarvis.agent.content import uncertain_note
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
 from jarvis.agent.words import AgentWords
-from jarvis.grounding import asked_amount, listed, repeats, split_numbers, taken_from
+from jarvis.grounding import listed, owned, owns_effect, repeats, taken_from, word_from
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
@@ -40,7 +40,7 @@ from jarvis.toolgroups import CORE_NAME, group_name
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.operations import Operation
+    from jarvis.operations import Operation, Request
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +135,27 @@ _SOURCES = {
 }
 NOT_GROUNDED = "not grounded in the owner's words"
 AFTER_OUTSIDE = "after outside text"
+
+
+def _schedules_action(op: Operation, args: dict[str, Any]) -> bool:
+    """Whether a call sets a request Jarvis carries out later (`do`), not a reminder it says."""
+    return op.name == "schedule_add" and args.get("action") == "do"
+
+
+def _schedule_refused(origin: str) -> Result:
+    """Return the refusal of a request for later not in the owner's words (ADR 0042)."""
+    source = _SOURCES.get(origin, "outside text")
+    return Result(
+        wording.line(
+            wording.REFUSED,
+            "this request to carry out later is not in the owner's own words, and text that came "
+            f"from {source} is in this request",
+            "Say that, and that the owner can ask for it in their own words.",
+        ),
+        ok=False,
+        spoken=f"That isn't in your words, and text from {source} came in, so I won't set it. "
+        "Ask me in your own words.",
+    )
 
 
 def _came_from(origin: str, *, target: bool) -> Result:
@@ -442,12 +463,19 @@ class AgentGate(AgentWords):
         Once outside text came into the request, a call is refused when an argument naming what it
         acts on (`Operation.target_args`) was taken from that text and is not the owner's own, or
         when it is an effect with no target (`BY_EFFECT`) that the owner's request did not run
-        before the text came in and whose numbers the owner did not say. Statements, never
-        questions, for every channel; a scheduled job and PC audio keep their own refusals too.
+        before the text came in and that the owner did not say themselves (`owns_effect`). A
+        request set for later (`schedule_add` with action `do`), which acts on its own later, is
+        refused unless at least half its words are the owner's (`owned`), with any ending, so a
+        model's rewording of a page's order is refused as well as a copy; a reminder keeps the
+        target refusal alone. The owner's words win. Statements, never questions, for every
+        channel; a scheduled job and PC audio keep their own refusals too.
         """
         request = turn.request
         if request is None or not op.side_effect or not request.read_outside:
             return None
+        job = _schedules_action(op, args)
+        if job and args in request.before.get(op.name, ()):
+            return None  # the very call the request made before any outside text came in
         owner = request.words
         for key in op.target_args:
             value = args.get(key)
@@ -461,15 +489,36 @@ class AgentGate(AgentWords):
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )
                 return _came_from(origin, target=True)
+        if job:
+            return self._job_refused(op, str(args.get("text", "")), request)
         if (
             op.name in BY_EFFECT
             and not repeats(args, request.before.get(op.name, ()), owner)
-            and not asked_amount(split_numbers(args)[0].values(), owner)
+            and not owns_effect(args, owner)
         ):
             origin = request.first_outside[0]
             self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
             return _came_from(origin, target=False)
         return None
+
+    def _job_refused(self, op: Operation, text: str, request: Request) -> Result | None:
+        """Refuse a request for later whose words are not the owner's; None when they are.
+
+        At least half its words are the owner's (`owned`) and it runs. Else it is the page's when a
+        word the owner did not say is in the outside text the request read (`word_from`), and
+        nobody's otherwise: refused either way, as it would act later on its own.
+        """
+        owner = request.words
+        if owned(text, owner):
+            return None
+        if origin := word_from(text, owner, [(h.origin, h.text) for h in request.heard_text]):
+            self._audit.record(
+                "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg="text", origin=origin
+            )
+            return _came_from(origin, target=True)
+        origin = request.first_outside[0]
+        self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
+        return _schedule_refused(origin)
 
     def _serious_refused(self, op: Operation, turn: TurnState) -> Result | None:
         """Refuse a serious call that may not be the owner's own; None when it may be weighed."""

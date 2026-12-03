@@ -86,6 +86,7 @@ from jarvis.audio.stt import VOXTYPE_RETRY_S as VOXTYPE_RETRY_S
 from jarvis.audio.stt import VOXTYPE_STOP_S as VOXTYPE_STOP_S
 from jarvis.audio.stt import VoxtypeState as VoxtypeState
 from jarvis.audio.stt import VoxtypeWatch as VoxtypeWatch
+from jarvis.audio.stt import foreign_language as foreign_language
 from jarvis.audio.stt import foreign_script as foreign_script
 from jarvis.audio.stt import gguf_architecture as gguf_architecture
 from jarvis.audio.stt import installed_models as installed_models
@@ -121,6 +122,7 @@ from jarvis.audio.wake import Detection as Detection
 from jarvis.audio.wake import FallbackWake as FallbackWake
 from jarvis.audio.wake import KeepsDetections as KeepsDetections
 from jarvis.audio.wake import NearMiss as NearMiss
+from jarvis.audio.wake import NotesDetections as NotesDetections
 from jarvis.audio.wake import OverSpeech as OverSpeech
 from jarvis.audio.wake import OwnVoiceCheck as OwnVoiceCheck
 from jarvis.audio.wake import WakeWord as WakeWord

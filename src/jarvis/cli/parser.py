@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import __version__, cliout, config, modes
+from jarvis import __version__, cliout, config, logfiles, modes
 from jarvis.cli.common import WAKE_SUFFIX
 from jarvis.cli.shared import TRAIT_SEPARATOR
 from jarvis.longterm import cli as memory_cli
@@ -14,6 +14,7 @@ from jarvis.toolswitch import WORDS as TOOL_WORDS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from datetime import timedelta
 
 
 def _app_names(value: str) -> list[str]:
@@ -109,7 +110,10 @@ _DETAILS = {
     "memory": memory_cli.DETAILS,
     "logs": (
         "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
-        "Routine successful model checks are hidden."
+        "Routine successful model checks are hidden. With --files it reads the JSON log files "
+        "in ~/.local/state/jarvis/logs/ instead (kept for three days by default): the newest "
+        "records, oldest first, narrowed by --since, --level and --request; with --agent, one "
+        "line of JSON holding them."
     ),
     "acp": (
         "A coding app starts this and talks to it on standard input and output, one JSON "
@@ -513,7 +517,8 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 
 
 def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
-    """Add the options of `archive` and `forget`, the two commands that copy or delete the data."""
+    """Add the options of `archive` and `forget`, which copy or delete the data, and of `logs`."""
+    _logs_options(made)
     archive = made["archive"]
     archive.add_argument("destination", type=Path, metavar="ZIP", help="new ZIP file to write")
     archive.add_argument(
@@ -524,6 +529,44 @@ def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         action="store_true",
         required=True,
         help="delete what Jarvis kept about you, leaving the config and the model files",
+    )
+
+
+def _span(text: str) -> timedelta:
+    try:
+        return logfiles.parse_since(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
+    """Add the options of `logs`: reading the JSON log files instead of following the journal."""
+    logs = made["logs"]
+    logs.usage = "jarvis logs [options]"  # the options would wrap the usage past its one line
+    logs.add_argument(
+        "--files", action="store_true", help="read the JSON log files instead of the journal"
+    )
+    logs.add_argument(
+        "--since",
+        type=_span,
+        metavar="SPAN",
+        help="only the last SPAN: 30m, 2h or 1d (with --files)",
+    )
+    logs.add_argument(
+        "--level",
+        type=str.lower,
+        choices=("debug", "info", "warning", "error", "critical"),
+        help="only records at this level or worse (with --files)",
+    )
+    logs.add_argument(
+        "--request", metavar="ID", help="only the records of one request, by its id (with --files)"
+    )
+    logs.add_argument(
+        "--limit",
+        type=int,
+        default=logfiles.DEFAULT_LIMIT,
+        metavar="N",
+        help=f"at most the newest N records (with --files; default {logfiles.DEFAULT_LIMIT})",
     )
 
 

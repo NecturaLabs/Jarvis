@@ -1,6 +1,6 @@
 # ADR: Grant persistent tool access to monitored PC audio
 
-**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0043](0043-sandbox-environment.md) (2026-12-03): in the sandbox, a contained operation needs no grant
+**Status:** accepted; amended 2026-11-30 (below, #81, and the revoke amendment) and 2026-12-01 (a grant waits for the confirm key); amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `jarvis pc-audio --authority on|off` sets the same grant, and a serious action heard in PC audio is refused even with the grant; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below, #99 and #117); amended by [ADR 0043](0043-sandbox-environment.md) (2026-12-03): in the sandbox, a contained operation needs no grant
 **Date:** 2026-11-28
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md)
 
@@ -91,3 +91,16 @@ grant still changes nothing, as before. A request that read outside text still c
 owner's own, as for the other lasting changes ADR 0041 lists. Granting or revoking PC-audio authority
 never changes it, and it never widens the grant. It is a config key rather than a spoken grant, so
 no voice in the room can turn it on; each start of the voice service records it while it is on.
+
+## Amendment (2026-12-03): how Jarvis talks is the owner's alone
+
+Decided on the owner's delegation (#117). `set_persona` changes the style and the reply language of
+the owner's own Jarvis, for every later request, so a caller under the grant had changed the
+language for the owner too. It is now refused in code for any request that is not the owner's own
+and present: one heard in PC audio, granted or not, a microphone request PC audio played over
+(`Request.pc_overlap`), a scheduled one, and one begun by the note that a question went
+unanswered. This replaces the owner's decision of 2026-12-02 that a caller under the grant could
+set a style held for the call only. A language changes only when the owner's own words in the
+request name it, in English, in the language itself or by its code (`speechlang.named_in`): a value
+check like the web tools' address check, with no list of how a request is phrased, so a misheard
+word the model reads as another language changes nothing.

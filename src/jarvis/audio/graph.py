@@ -322,7 +322,7 @@ class GraphWatch:
                 self._command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
             )
         except OSError as exc:
-            log.info("cannot follow the PipeWire graph: %s", exc)
+            log.warning("cannot follow the PipeWire graph: %s", exc)
             return
         self._process = process
         try:

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
 from jarvis.audio.base import RATE, AudioError
+from jarvis.audio.textlang import other_language
 from jarvis.jsonutil import obj, objs
 
 if TYPE_CHECKING:
@@ -225,7 +226,8 @@ def voxtype_settings(  # ruff: ignore[too-many-arguments] - Voxtype's own settin
     `languages` are the only ones speech is heard in (`audio.transcribe_languages`): Whisper takes
     them as its allowlist; the GGUF engine takes one language only (checked 2026-12-02 on Voxtype
     1.3.0: a list there loses its whole section), so it is pinned to a single one and otherwise
-    left detecting, with `foreign_script` catching what it gets wrong.
+    left detecting. Pinned, it is still only a hint to Qwen3-ASR (`foreign_language` catches what
+    gets through).
     """
     text = (
         "[audio]\n"
@@ -279,6 +281,19 @@ def foreign_script(text: str, languages: Sequence[str]) -> bool:
     """Whether `text` holds a script that none of `languages` is written in (English as Chinese)."""
     allowed = set(languages)
     return any(script.search(text) and not codes & allowed for script, codes in _SCRIPTS)
+
+
+def foreign_language(text: str, languages: Sequence[str]) -> bool:
+    """Whether `text` is in none of `languages`: by its script, or by its words (`textlang`).
+
+    The GGUF engine's pinned language is only a hint to Qwen3-ASR, which writes French speech as
+    French with English pinned (checked 2026-12-03 on Voxtype 1.3.0), so Latin letters are judged
+    by their words too, against the configured languages written in them.
+    """
+    if foreign_script(text, languages):
+        return True
+    written = {code for _, codes in _SCRIPTS for code in codes}
+    return bool(other_language(text, [code for code in languages if code not in written]))
 
 
 def voxtype_command(
