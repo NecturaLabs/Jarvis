@@ -1695,6 +1695,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A model whose engine takes no token biases (Strata's Inkling engine) failed every request, because Jarvis
+  sends a small bias against stock openers with each one. Such an engine is now asked again without the bias,
+  and is never sent it again while it serves that model.
 - The chat window drew its words black on black with `NO_COLOR` set: Textual chose its no-colour filter before
   the window took the terminal's colours. Every word now keeps the terminal's own colour, and bold, reverse and
   strike-through still mark what they marked.
