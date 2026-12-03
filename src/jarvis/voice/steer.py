@@ -69,9 +69,14 @@ class VoiceSteer(VoiceRequest):
             self._end_steer(wake_at, refused)
             return "resume"
         fallback = functools.partial(self._answer_later, samples, capture_s, (wake_at, text))
-        if refused == "own" or not self._steer(text, origin, fallback):
+        takes_over = origin is Origin.OWNER_SPEECH and over is Origin.PC_AUDIO
+        mark = (overlap, self._unchecked_now(wake_at)) if takes_over else (False, False)
+        if refused == "own" or not self._steer(text, origin, fallback, mark):
             self._early.keep(samples, text)  # answered on their own, not made out again
             return None
+        if takes_over:
+            with self._steer_lock:  # now the owner's: PC audio steers it no more
+                self._steer_origin = Origin.OWNER_SPEECH
         if origin is Origin.OWNER_SPEECH:
             self._stop_songs()  # the owner took over: no song from the chat plays on
         self._end_steer(wake_at, "answered")
@@ -173,13 +178,22 @@ class VoiceSteer(VoiceRequest):
         finally:  # the agent goes on now, and sees what came of it
             self._release_speech(hush=steered[0])
 
-    def _steer(self, text: str, origin: Origin, fallback: Callable[[], None]) -> bool:
+    def _steer(
+        self,
+        text: str,
+        origin: Origin,
+        fallback: Callable[[], None],
+        mark: tuple[bool, bool] = (False, False),
+    ) -> bool:
         """Hand the request in flight `text` as words of `origin`; False once it has ended.
 
-        The model is told what of the answer was heard before them (`Steer.heard`).
+        The model is told what of the answer was heard before them (`Steer.heard`). `mark` is
+        the owner's words' `pc_overlap` and `unchecked_audio`, for a request PC audio began that
+        they take over.
         """
         heard = " ".join(self._speaker.take_heard())
-        if not self._add_steer(Steering(Steer(text, origin, heard), fallback)):
+        steer = Steer(text, origin, heard, pc_overlap=mark[0], unchecked_audio=mark[1])
+        if not self._add_steer(Steering(steer, fallback)):
             return False
         log.info("heard over the request (%s): it is steered", origin.value)
         if self._cues_on():
@@ -210,10 +224,11 @@ class VoiceSteer(VoiceRequest):
 
     def _marked_more(self, wake_at: float, marks: tuple[bool, bool], *, overlap: bool) -> bool:
         """Whether the owner's words carry a mark their request lacks (`pc_overlap`, #114)."""
-        unchecked = self._unchecked_audio(
-            self._sample_unchecked_audio(Origin.OWNER_SPEECH, wake_at)
-        )
-        return (overlap and not marks[0]) or (unchecked and not marks[1])
+        return (overlap and not marks[0]) or (self._unchecked_now(wake_at) and not marks[1])
+
+    def _unchecked_now(self, wake_at: float) -> bool:
+        """Whether the owner's words came over other audio no echo check could hear (#114)."""
+        return self._unchecked_audio(self._sample_unchecked_audio(Origin.OWNER_SPEECH, wake_at))
 
     def _end_steer(self, wake_at: float, outcome: RequestEnd) -> None:
         """End the clip and the recording of the wake word the words were said after."""

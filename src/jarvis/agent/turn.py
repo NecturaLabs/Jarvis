@@ -177,6 +177,8 @@ class TurnState:
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile
     # Words heard in PC audio that joined a request PC audio began, each as the model read it.
     overheard: list[str] = field(default_factory=list[str])
+    # What PC audio said in a request it began: its first words and its steers, as said.
+    pc_words: list[str] = field(default_factory=list[str])
     # The answer being said was stopped for words said over it: the steer says what was heard.
     interrupted: bool = False
     noted: list[str] = field(default_factory=list[str])  # Jarvis's own notes that joined it

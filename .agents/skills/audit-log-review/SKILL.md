@@ -40,7 +40,8 @@ holds transcripts too: the same rule applies.
   mark on `tool_call`. Nothing asks before an action (ADR 0041), so there are no `confirmation` events after
   2026-12-02; older ones in the log are from before. Words said over a running request are `steered` (with
   their `origin`) or `steer_refused` (PC audio over the owner's request, `reason` `owner_request`, or refused by
-  the agent), and `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03).
+  the agent), `taken_over` marks a request PC audio began that the owner's words made theirs, and
+  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03).
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
   `conversation_merged`, `request_too_long`.
 

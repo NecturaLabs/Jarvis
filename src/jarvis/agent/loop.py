@@ -293,6 +293,7 @@ class Agent(AgentSteps):
             limit_s=self._limits.max_seconds,
             first=1 + len(remembered),
             foreign=foreign,
+            pc_words=[text] if foreign else [],  # outside text, if the owner takes it over
             request=request,
             thinking=self._limits.thinking,
             loaded=self._kept_groups(call=foreign) if remembered else (),

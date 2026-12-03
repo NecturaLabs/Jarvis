@@ -963,7 +963,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   of the reply changes, more tools are needed, or it stops; what was heard stays said, and only what was heard is
   shown to it. Words said while the reply plays continue the same request. The owner steers any request; PC audio
   steers only a request PC audio began, and never pauses or steers the owner's (`steer_refused` in the audit
-  log); the owner's words lend a request PC audio began no authority. Words that come with a mark their request
+  log). The owner's words over a request PC audio began make it the owner's (`taken_over`): their own words act,
+  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come with a mark their request
   lacks (PC audio just played, or other audio no check could hear), or that the request ended before taking, are
   answered as a request of their own, as before. The audit log keeps each steer as `steered` with its origin.
 

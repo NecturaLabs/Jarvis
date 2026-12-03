@@ -316,6 +316,27 @@ class Request:
         self.steered.append(words)
         self.sources.give(words)
 
+    def take_over(self, heard: str, *, pc_overlap: bool, unchecked_audio: bool) -> None:
+        """Make a request PC audio began the owner's: the owner spoke over it (ADR 0008).
+
+        From now on it acts with the owner's authority. What PC audio said in it (`heard`) stays
+        outside text with its origin, so a side effect it steered is refused as for any owner's
+        request that read outside text (ADR 0042); the owner's words carry their own marks
+        (`pc_overlap`, `unchecked_audio`). A frozen record changes only here, once.
+        """
+        if not self.foreign:
+            return
+        changed = {
+            "foreign": False,
+            "delegated": False,
+            "pc_overlap": pc_overlap,
+            "unchecked_audio": unchecked_audio,
+        }
+        for name, value in changed.items():
+            # The record is frozen so nothing else changes whose it is; this is its one change.
+            object.__setattr__(self, name, value)  # ruff: ignore[unnecessary-dunder-call] - frozen
+        self.saw(Origin.PC_AUDIO.value, heard)
+
 
 @dataclass(frozen=True, slots=True)
 class Notice:

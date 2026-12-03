@@ -208,11 +208,15 @@ Decided, all in code:
   request back the time it waited and a step budget for the words. A call already running finishes
   and its result is kept. One request, one `request` audit event, the words audited as `steered` with
   their origin.
-- **Authority.** The owner's words steer any request: the owner's, a scheduled one, or one PC audio
-  began, where they join as the owner's words but lend it no authority (it stays PC audio's, granted
-  or not, ADR 0031). Words heard in PC audio steer only a request PC audio began, and join as heard
-  text in the same wrapper as its first words; over the owner's request they never steer it: the
-  speech goes on, and `steer_refused` is audited. The agent refuses them too, whatever the voice
+- **Authority.** The owner's words steer any request. Over a request PC audio began they make it the
+  owner's from then on (`Request.take_over`, audited `taken_over`; decided for the owner on
+  2026-12-03): it acts with the owner's authority, and everything PC audio said in it (its first
+  words and its steers) stays outside text with its origin, so ADR 0042's refusals apply as for any
+  owner's request that read outside text: an action whose target came only from PC audio's words, or
+  an effect only they asked for, is refused. The owner's words keep their own `pc_overlap` and
+  `unchecked_audio` marks there. Words heard in PC audio steer only a request PC audio began and the
+  owner has not taken over, and join as heard text in the same wrapper as its first words; over the
+  owner's request they never steer it: the speech goes on, and `steer_refused` is audited. The agent refuses them too, whatever the voice
   sends. Words are PC audio's when PC audio held the same wake word or the speakers played them (the
   echo check), as for any microphone request. PC audio's own watcher holds and steers a reply to PC
   audio only from named apps (`audio.pc_audio_apps`); a wake word in PC audio never holds the owner's
@@ -225,8 +229,9 @@ Decided, all in code:
 Considered: keeping the old replacement (the work was thrown away and the owner had to repeat the
 request); steering only at the next model call (the answer being spoken went on over the owner's
 words); passing the unheard rest of the answer to the model (it would treat words nobody heard as
-said); letting the owner's words give a request PC audio began the owner's authority (a caller's
-words already in it would act with it).
+said); keeping a request PC audio began as PC audio's after the owner spoke over it (their own words
+did not act, against the rule that they always do); tracing each call to the words it came from (ADR
+0042's outside-text checks already refuse what only PC audio's words asked for).
 
 Consequences: the agent keeps a voice turn, and condenses the conversation, only once its reply has
 been heard, so a summary no longer overlaps the reply's playing; words said in the last moment of a

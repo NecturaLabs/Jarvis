@@ -131,9 +131,9 @@ class AgentSteps(AgentCalls):
     def _take_steering(self, turn: TurnState, hooks: Hooks) -> None:
         """Add the words said or typed while the request ran, each as whose they are.
 
-        The owner's words join as theirs, in any request; they lend a request PC audio began
-        no authority of theirs (it stays PC audio's). Words heard in PC audio join only a request
-        PC audio began, as heard text like its own words; over the owner's request they are
+        The owner's words join as theirs, in any request; a request PC audio began becomes theirs
+        (`_take_over`). Words heard in PC audio join only a request PC audio began and the owner
+        has not taken over, as heard text like its own words; over the owner's request they are
         refused and audited (`steer_refused`), never shown to the model. Before words said over
         an answer being spoken, the model is told what of it was heard.
         """
@@ -182,17 +182,41 @@ class AgentSteps(AgentCalls):
         if self._transcript is not None:
             self._transcript.user(turn.session, words, origin=steer.origin.value, steering=True)
         if owner:
+            if turn.foreign:
+                self._take_over(turn, steer)
             line = f"{STEERED} {words}"
             turn.steered.append(words)
-            if turn.request is not None and not turn.foreign:
+            if turn.request is not None:
                 turn.request.added(words)  # the owner's own: an address in them is theirs
         else:
             delegated = turn.request is not None and turn.request.delegated
             note = self._audio_note(delegated=delegated)
             line = f"{HEARD_STEERED} {note} <heard>{inert(words)}</heard>"
             turn.overheard.append(line)
+            turn.pc_words.append(words)
         turn.messages.append({"role": "user", "content": line})
         turn.stuck = False  # new words: the model may act on them, not only answer
+
+    def _take_over(self, turn: TurnState, steer: Steer) -> None:
+        """Make a request PC audio began the owner's, from their words on (ADR 0008, 0042).
+
+        What PC audio said in it stays outside text with its origin, so a side effect only it
+        steered is refused; words heard in PC audio no longer steer it. The owner's words keep
+        their marks (`Steer.pc_overlap`, `Steer.unchecked_audio`).
+        """
+        turn.foreign = False
+        turn.outside = turn.outside or Origin.PC_AUDIO.value
+        if turn.request is not None:
+            turn.request.take_over(
+                "\n".join(turn.pc_words),
+                pc_overlap=steer.pc_overlap,
+                unchecked_audio=steer.unchecked_audio,
+            )
+        self._audit.record(
+            "taken_over",
+            **({"pc_overlap": True} if steer.pc_overlap else {}),
+            **({"unchecked_audio": True} if steer.unchecked_audio else {}),
+        )
 
     @staticmethod
     def _note_heard(turn: TurnState, steer: Steer) -> None:

@@ -68,12 +68,17 @@ class Steer:
     (`PC_AUDIO`). Words heard in PC audio join only a request PC audio began; the agent refuses
     them anywhere else, and they stay outside data. `heard` is what was heard of the request's
     answer before they were said over it ("" when nothing was), so the model knows what the
-    owner or the caller has already heard.
+    owner or the caller has already heard. The owner's words over a request PC audio began make
+    it the owner's (`Request.take_over`), and words heard in PC audio no longer steer it.
     """
 
     text: str
     origin: Origin = Origin.OWNER_SPEECH
     heard: str = ""
+    # The owner's words came just after PC audio played, or over other audio no check could hear:
+    # a request PC audio began that they take over carries the mark (`Request.take_over`).
+    pc_overlap: bool = False
+    unchecked_audio: bool = False
 
 
 @dataclass(frozen=True, slots=True)
