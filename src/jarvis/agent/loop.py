@@ -10,14 +10,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis import shortcuts
-from jarvis.agent.claims import (
-    copied_head,
-)
-from jarvis.agent.constants import (
-    MAX_AUDIT_TEXT,
-    MAX_LOOK_UPS_KEPT,
-    STOPPED,
-)
+from jarvis.agent.claims import copied_head
+from jarvis.agent.constants import MAX_AUDIT_TEXT, MAX_LOOK_UPS_KEPT, STOPPED
 from jarvis.agent.content import (
     ON_THE_PC_VALUES,
     failed_note,
@@ -25,20 +19,14 @@ from jarvis.agent.content import (
     picture_content,
     with_pictures,
 )
-from jarvis.agent.endings import (
-    outcome_of,
-)
+from jarvis.agent.endings import outcome_of
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.steps import AgentSteps
 from jarvis.agent.turn import Cues, TurnState, count_steered, kept_work
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
-from jarvis.memory import (
-    NOTED,
-    STEERED,
-    Turn,
-)
+from jarvis.memory import NOTED, STEERED, Turn
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
@@ -47,10 +35,7 @@ from jarvis.operations import (
     inert,
     request_scope,
 )
-from jarvis.policy import (
-    TRUSTED_ORIGINS,
-    Origin,
-)
+from jarvis.policy import TRUSTED_ORIGINS, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
