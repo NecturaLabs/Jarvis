@@ -19,14 +19,75 @@ def xdg_data_home() -> Path:
     return _xdg("XDG_DATA_HOME", ".local/share")
 
 
+def xdg_state_home() -> Path:
+    """Return `$XDG_STATE_HOME` (default `~/.local/state`)."""
+    return _xdg("XDG_STATE_HOME", ".local/state")
+
+
+LIVE = "live"
+SANDBOX = "sandbox"
+ENVIRONMENTS = (LIVE, SANDBOX)
+_selected = [LIVE]  # the environment this process runs in; `select_environment` sets it once
+
+
+def environment() -> str:
+    """Return the environment this process runs in: `live` or `sandbox` (ADR 0043)."""
+    return _selected[0]
+
+
+def select_environment(name: str) -> None:
+    """Make every store of this process use environment `name`'s folders.
+
+    It is called once, as the process starts, before any store is made: a process never changes
+    environment (a switch restarts the voice service), so no store keeps the other one's path.
+
+    Raises:
+        ValueError: `name` is not an environment.
+    """
+    if name not in ENVIRONMENTS:
+        msg = f"{name!r} is not an environment ({', '.join(ENVIRONMENTS)})"
+        raise ValueError(msg)
+    _selected[0] = name
+
+
+def live_config_dir() -> Path:
+    """Return `$XDG_CONFIG_HOME/jarvis`, live's config folder (sandbox's lies inside it)."""
+    return xdg_config_home() / "jarvis"
+
+
+def live_state_dir() -> Path:
+    """Return `$XDG_STATE_HOME/jarvis`, live's state folder (sandbox's lies inside it)."""
+    return xdg_state_home() / "jarvis"
+
+
+def sandbox_config_dir() -> Path:
+    """Return the sandbox's own config folder."""
+    return live_config_dir() / SANDBOX
+
+
+def sandbox_state_dir() -> Path:
+    """Return the sandbox's own state folder."""
+    return live_state_dir() / SANDBOX
+
+
 def config_dir() -> Path:
-    """Return `$XDG_CONFIG_HOME/jarvis`."""
-    return _xdg("XDG_CONFIG_HOME", ".config") / "jarvis"
+    """Return the config folder of the environment in use (`live`: `$XDG_CONFIG_HOME/jarvis`)."""
+    return sandbox_config_dir() if _selected[0] == SANDBOX else live_config_dir()
 
 
 def state_dir() -> Path:
-    """Return `$XDG_STATE_HOME/jarvis`, which holds tokens, keys and the audit log."""
-    return _xdg("XDG_STATE_HOME", ".local/state") / "jarvis"
+    """Return the state folder of the environment in use, which holds its tokens and audit log."""
+    return sandbox_state_dir() if _selected[0] == SANDBOX else live_state_dir()
+
+
+def protected_dirs() -> tuple[Path, ...]:
+    """Return the folders no file operation may reach: live's, with the sandbox's inside them."""
+    return (live_state_dir(), live_config_dir())
+
+
+def environment_file() -> Path:
+    """Return the file, in live's state folder, that keeps the chosen environment (one word)."""
+    return live_state_dir() / "environment"
 
 
 def logs_dir() -> Path:
@@ -109,6 +170,18 @@ def acp_sessions_dir() -> Path:
 def transcripts_dir() -> Path:
     """Return the folder that keeps every session's transcript, as it happens (ADR 0036)."""
     return state_dir() / "transcripts"
+
+
+def transcript_folders() -> tuple[tuple[str, Path], ...]:
+    """Return the session transcripts this process reads, each with the environment it keeps.
+
+    The environment in use first, then, in live only, the sandbox's: live reads, forgets and
+    expires both, the sandbox only its own (ADR 0043).
+    """
+    own = (environment(), transcripts_dir())
+    if _selected[0] == SANDBOX:
+        return (own,)
+    return (own, (SANDBOX, sandbox_state_dir() / "transcripts"))
 
 
 def chat_archive_dir() -> Path:

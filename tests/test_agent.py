@@ -211,6 +211,7 @@ class Counter:
         then: Callable[[], None] = lambda: None,
         side_effect: bool = True,
         more_args: tuple[str, ...] = (),
+        contained: bool = False,
     ) -> Operation:
         def run(args: dict[str, Any]) -> Result:
             self.runs.append({"op": name, **args})
@@ -232,6 +233,7 @@ class Counter:
             spoken_summary=summary,
             prepare=prepare,
             shortcuts=shortcuts,
+            contained=contained,
         )
 
 

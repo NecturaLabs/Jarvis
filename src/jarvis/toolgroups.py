@@ -206,8 +206,9 @@ GROUPS = (
     ),
     ToolGroup(
         "jarvis",
-        "Jarvis itself: its version, model, voice, settings, limits and config files.",
-        ("about_jarvis", "read_jarvis_file"),
+        "Jarvis itself: its version, model, voice, settings, limits, config files and which "
+        "environment, live or sandbox, it runs in.",
+        ("about_jarvis", "read_jarvis_file", "switch_environment"),
     ),
 )
 

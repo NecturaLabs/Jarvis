@@ -7,6 +7,7 @@ import shutil
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 
 from jarvis import acpstore, logfiles, paths
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 
     from jarvis.config import PrivacyConfig
 
-from jarvis.transcript import PICTURES
+from jarvis.transcript import PICTURES, forget_all
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +117,22 @@ def _folder(path: Path) -> list[Path]:
         return []
 
 
+def _expire_transcripts(folder: Path, cutoff: float) -> int:
+    """Delete the old session transcripts in `folder` and the pictures kept beside them."""
+    return _expire_files(_folder(folder), cutoff) + _expire_files(
+        _folder(folder / PICTURES), cutoff
+    )
+
+
+def forget_transcripts() -> int:
+    """Delete every session transcript and its pictures; return how many sessions there were.
+
+    In live that is the sandbox's transcripts too, in the sandbox only its own (ADR 0043). A file
+    that cannot be deleted stops it with an `OSError`.
+    """
+    return sum(forget_all(folder) for _, folder in paths.transcript_folders())
+
+
 def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     """Delete what Jarvis kept for over `privacy.keep_days` days (0: all stays); return how many.
 
@@ -151,8 +168,7 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
         lambda: _expire_files(_folder(paths.chat_pictures_dir()), cutoff),
         lambda: _expire_files(_folder(paths.recordings_dir()), cutoff),
         lambda: _expire_files(_folder(paths.wake_clips_dir()), cutoff),
-        lambda: _expire_files(_folder(paths.transcripts_dir()), cutoff),
-        lambda: _expire_files(_folder(paths.transcripts_dir() / PICTURES), cutoff),
+        *(partial(_expire_transcripts, folder, cutoff) for _, folder in paths.transcript_folders()),
     )
     for step in steps:
         try:
@@ -205,6 +221,11 @@ def kept() -> list[Kept]:
         ),
         Kept("the chat archive", (paths.chat_archive_dir(),)),
         Kept("the session transcripts", (paths.transcripts_dir(),)),
+        *(
+            Kept("the sandbox's session transcripts", (folder,))
+            for where, folder in paths.transcript_folders()
+            if where == paths.SANDBOX and paths.environment() == paths.LIVE
+        ),
         Kept("T3 Code sessions", (paths.acp_sessions_dir(),)),
         Kept(
             "what you typed in the chat, and the pictures it showed",

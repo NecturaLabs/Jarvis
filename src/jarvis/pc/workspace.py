@@ -12,11 +12,23 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jarvis.config import OMARCHY_SHARE
+
 if TYPE_CHECKING:
     from jarvis.config import FilesConfig
 
 FOLDER_MODE = 0o700
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
+
+
+def sandbox_files(config: FilesConfig) -> FilesConfig:
+    """Return `config` as the sandbox may use it: none of the owner's files (ADR 0043).
+
+    Only Omarchy's own documents, to read, whatever the config says; nothing to write; no hidden
+    file opened. Its caller gives no workspace either, which is live's folder.
+    """
+    update = {"read_roots": [OMARCHY_SHARE], "write_roots": [], "hidden_allow": []}
+    return config.model_copy(update=update)
 
 
 def workspace_path(config: FilesConfig, home: Path) -> Path:

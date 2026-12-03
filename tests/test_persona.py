@@ -13,6 +13,7 @@ from jarvis.operations import (
     OperationRefusedError,
     Registry,
     Request,
+    contained_call,
     request_scope,
     validate_args,
 )
@@ -136,6 +137,77 @@ def test_a_language_the_owners_words_do_not_name_is_refused(
         op.run(validate_args(op, {"style": "a pirate", "language": language}))
 
     assert not store.style()  # the whole call is refused
+    assert not store.language()
+
+
+# ADR 0043, 2026-12-03: a contained call from PC audio (`Request.sandboxed`, only in the sandbox)
+# may change the sandbox's own persona, style and language; the language still has to be named in
+# that request's own words. `contained_call` is what the gate wraps such a call in.
+def test_a_contained_call_from_pc_audio_may_set_a_style_and_a_named_language(
+    tmp_path: Path,
+) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with (
+        request_scope(foreign=True, said="talk like a pirate and speak French"),
+        contained_call(),
+    ):
+        result = op.run(validate_args(op, {"style": "a pirate", "language": "fr"}))
+
+    assert result.ok
+    assert (store.style(), store.language()) == ("a pirate", "fr")  # kept, not for the call only
+    assert (PersonaStore(tmp_path / "persona.json").style(), store.language()) == ("a pirate", "fr")
+
+
+@pytest.mark.parametrize(
+    ("said", "language"),
+    [
+        ("talk like a pirate", "fr"),  # no language named
+        ("eu sei", "pt-br"),  # a misheard request that looks Portuguese (#117)
+        ("hi there, can you do it", "it"),
+    ],
+)
+def test_a_contained_call_from_pc_audio_cannot_change_to_a_language_its_words_do_not_name(
+    tmp_path: Path, said: str, language: str
+) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with (
+        request_scope(foreign=True, said=said),
+        contained_call(),
+        pytest.raises(OperationRefusedError, match="do not name"),
+    ):
+        op.run(validate_args(op, {"style": "a pirate", "language": language}))
+
+    assert not store.style()  # the whole call is refused
+    assert not store.language()
+
+
+def test_pc_audio_words_name_a_language_only_inside_a_contained_call(tmp_path: Path) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+
+    with (
+        request_scope(foreign=True, said="speak French"),
+        pytest.raises(OperationRefusedError, match="only the owner's own request"),
+    ):
+        op.run(validate_args(op, {"language": "fr"}))  # live: no contained call
+
+    assert not store.language()
+
+
+def test_a_contained_call_leaves_a_scheduled_job_and_a_note_refused(tmp_path: Path) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    op = store.operation()
+    for scope in (
+        request_scope(foreign=True, scheduled=True, said="speak French"),
+        request_scope(foreign=True, noted="timed_out", said="speak French"),
+    ):
+        with scope, contained_call(), pytest.raises(OperationRefusedError):
+            op.run(validate_args(op, {"language": "fr"}))
+
     assert not store.language()
 
 

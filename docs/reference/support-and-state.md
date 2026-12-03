@@ -6,7 +6,21 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `paths.py`
 
-**Owns.** XDG config, state and data folders, and the fixed file names inside them.
+**Owns.** XDG config, state and data folders, and the fixed file names inside them. The environment in use (`live` or `sandbox`, [ADR 0043](../adr/0043-sandbox-environment.md)) is chosen once per process by `select_environment`; `config_dir()` and `state_dir()` then name that environment's folders, so every store, the memory database included, opens only files there. `live_config_dir()` and `live_state_dir()` always name live's, which hold the sandbox's folders (`sandbox/`) inside them and the one-word `environment` file that keeps the choice.
+
+**Must not.** Change environment in a process that has opened a store.
+
+### `environment.py`
+
+**Owns.** The choice (`chosen`, `switch`, default `live`), `start_process` (each command runs in the environment chosen as it starts), `provision` (the sandbox's folders, 0700, and the model server's key copied into its state folder by a process that runs in live), `stale` (this process runs in another environment than the one chosen), and the status keys `environment` and `switching_to`. A switch audits `environment_switched` in both environments' logs. `refuse_links` and `linked` (a switch into the sandbox, and a process that starts in it, refuse a symbolic link in its folders: `SandboxLinkError`; `start_process` then returns the reason and chooses live), and `own_files_refused` (what `read_jarvis_file` refuses; in the sandbox it reads only the sandbox's own config folder, on the resolved path).
+
+**Must not.** Read anything of live's from the sandbox but the `environment` file; touch a store.
+
+### `envops.py`
+
+**Owns.** `switch_environment`: serious in both directions, so the gate refuses PC audio (granted or not), a scheduled job and a request made over PC audio; the tool itself refuses a request that read outside text. It writes the choice and the restart note.
+
+**Must not.** Switch for anyone but the owner's own request.
 
 ### `files.py`
 
@@ -32,7 +46,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips, the sandbox's transcripts too when run in live (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `logfiles.py`
 
@@ -245,7 +259,7 @@ and the model are shared on purpose. They cooperate in three ways and never bloc
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
-  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `_restart_when_pending` in `cli/run.py`); a
+  service acts on once idle (`_apply_from_chat` in `cli/frontends.py`, `restart_when_pending` in `cli/run.py`); a
   pause unloads the model only while holding off new requests and once none is answering in any process
   (`Controls._unload_when_idle`). A mode switch that restarts Strata still waits for every request
   (`modes.Answering`).

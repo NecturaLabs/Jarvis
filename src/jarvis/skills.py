@@ -349,7 +349,7 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
     """
     base = home or Path.home()
     files_ = config.files
-    shut = (paths.state_dir(), paths.config_dir())
+    shut = paths.protected_dirs()
 
     def shown(roots: list[str]) -> str:
         outer = [  # a folder inside another one listed adds nothing
@@ -498,4 +498,5 @@ def skill_operation(
         run,
         side_effect=False,
         spoken_summary=lambda args: f"read the {args.get('name', '')} instructions",
+        contained=True,
     )

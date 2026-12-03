@@ -17,6 +17,7 @@ from textual.css.query import NoMatches
 from textual.message import Message
 from textual.widgets import Static
 
+from jarvis import paths
 from jarvis.activity import Shown, when_said, working_line
 from jarvis.chat.commands import VERBOSITY
 from jarvis.chat.reveal import Reveal
@@ -392,7 +393,7 @@ class ChatBase(App[None]):
         mode, name = self._who
         model = name or (f"{mode} mode" if mode else "")
         project = self._project if mode == "coding" else None
-        return footer_items(model, self._effort, project, self._status)
+        return footer_items(model, self._effort, project, self._status, paths.environment())
 
     def _draw_toolbar(self) -> None:
         use = self._session.context_use() if self._session is not None else None

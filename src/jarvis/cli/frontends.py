@@ -145,7 +145,7 @@ def _apply_from_chat() -> str:
 
     A restart ends a spoken request in flight. It is made while no voice request can begin
     (`modes.voice_idle`); with one under way, a note is left (`paths.restart_pending_file`) and
-    the voice service restarts itself once it is idle (`_restart_when_pending`), whether this
+    the voice service restarts itself once it is idle (`restart_when_pending`), whether this
     window is still open or not, and later changes ride on the same restart. The answer is the
     line that says so, else "".
 
@@ -314,7 +314,7 @@ class _CodingFirst:
             return self._ready, line
 
 
-def _acp_models(cfg: config.Config, *, coding_first: bool) -> list[acp.ModelChoice]:
+def acp_models(cfg: config.Config, *, coding_first: bool) -> list[acp.ModelChoice]:
     """Return Jarvis's modes as a coding app lists them: model, what it is for, starting effort.
 
     The title is the model's short name (`modes.model_titles`), which an app's model menu shows
@@ -326,6 +326,7 @@ def _acp_models(cfg: config.Config, *, coding_first: bool) -> list[acp.ModelChoi
             mode, titles[mode], modes.PURPOSE[mode], modes.effective(cfg, mode).chat.thinking
         )
         for mode in modes.MODES
+        if not (mode == "coding" and paths.environment() == paths.SANDBOX)  # ADR 0043
     ]
     return sorted(choices, key=lambda choice: choice.id != "coding") if coding_first else choices
 
@@ -347,7 +348,7 @@ def shown_effort(agent: Agent | None) -> Callable[[str, config.ChatConfig], str]
     return effort
 
 
-def _model_choices() -> dict[str, tuple[str, str]]:
+def model_choices() -> dict[str, tuple[str, str]]:
     """Return each mode's model name and purpose for the chat's `/model` menu.
 
     Empty, so the menu offers the modes alone, while the config cannot be read.
@@ -356,7 +357,11 @@ def _model_choices() -> dict[str, tuple[str, str]]:
         cfg = config.load()
     except config.ConfigError, OSError, ValueError, RecursionError:
         return {}  # typing a command must not end the chat, whatever the file holds
-    return {mode: (modes.list_name(cfg, mode), modes.PURPOSE[mode]) for mode in modes.MODES}
+    return {
+        mode: (modes.list_name(cfg, mode), modes.PURPOSE[mode])
+        for mode in modes.MODES
+        if not (mode == "coding" and paths.environment() == paths.SANDBOX)  # ADR 0043
+    }
 
 
 def _at_effort(section: config.ChatConfig, level: str) -> config.ChatConfig:
@@ -490,11 +495,12 @@ def cmd_acp(args: argparse.Namespace) -> int:
     cfg = load_config()
     setup_logging("acp")
     first = _CodingFirst()
-    default: modes.Mode = "coding" if args.coding else "normal"
+    coding = paths.environment() != paths.SANDBOX  # the sandbox takes none (ADR 0043)
+    default: modes.Mode = "coding" if args.coding and coding else "normal"
 
     def make(session_id: str, model: str = "") -> acp.AgentSession:
         try:
-            if (model or default) == "coding":
+            if (model or default) == "coding" and coding:
                 return _CodingSession(cfg, session_id, first)
             return _NormalSession(cfg, session_id)
         except SetupError as exc:
@@ -513,7 +519,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
         follow=control.subscribe,
         pusher=pusher,
         record=AuditLog(paths.audit_file(), tags={"via": "acp"}, privacy=cfg.privacy).record,
-        models=_acp_models(cfg, coding_first=args.coding),
+        models=acp_models(cfg, coding_first=args.coding and coding),
         store=_acp_store(cfg.chat.archive_keep),
     )
 
@@ -636,7 +642,7 @@ def _run_chat_window() -> int:
         switch_model=lambda to, say, only_if: switch_model(
             config.load(), to, say, "chat", only_if=only_if
         ),
-        model_choices=_model_choices,
+        model_choices=model_choices,
         mode=lambda: str(modes.current()),
         effort=shown_effort(agent),
         project=project_line.read,

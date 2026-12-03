@@ -163,6 +163,12 @@ def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
 
 def cmd_stop(_args: argparse.Namespace) -> int:
     """Stop the voice service, then the model server (which frees the model)."""
+    if paths.environment() == paths.SANDBOX:  # the model server is live's too (ADR 0043)
+        code = systemctl("stop", JARVIS_UNIT)
+        print(
+            f"jarvis: {unit_state(JARVIS_UNIT)}; the model server is shared and was left as it is"
+        )
+        return code
     cfg = load_config()
     if cfg.strata.mode != "local":
         return _split_lifecycle("stop", cfg)
@@ -266,6 +272,9 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     it cut one, and requests are not held off then. It is also made when the modes' lock cannot
     be opened, which is said.
     """
+    if paths.environment() == paths.SANDBOX:  # the sandbox's settings never reach the shared server
+        reset_failed(JARVIS_UNIT)
+        return systemctl("restart", JARVIS_UNIT)
     try:
         cfg = config.load()
     except config.ConfigError as exc:

@@ -3,16 +3,18 @@
 import hashlib
 import json
 import logging
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import wording
+from jarvis import paths, wording
 from jarvis.agent.constants import (
     BY_EFFECT,
     HEARD_NEVER_CHANGES,
     MAX_AUDIT_TEXT,
     NO_ACTION,
     PATH_ARG,
+    SANDBOX_CALLER_READS,
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
@@ -29,6 +31,7 @@ from jarvis.operations import (
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
+    contained_call,
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, action_hash, decide
@@ -175,6 +178,19 @@ def _came_from(origin: str, *, target: bool) -> Result:
     )
 
 
+_SANDBOX_CALLER = Result(
+    "Refused: PC audio can use only what stays inside the sandbox, and this tool reaches the PC. "
+    "Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+_PRIVATE_OUT = Result(
+    "Refused: this request read private text from the PC, and what a caller heard in PC audio "
+    "asked for may not go into a search that leaves the PC. Say that, and that the owner can "
+    "ask in their own words.",
+    ok=False,
+    spoken="That would send something private off this PC, so I won't search for it.",
+)
 _HEARD_UNGRANTED = Result(
     "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
     "there. Say that only the owner can ask for this.",
@@ -364,16 +380,23 @@ class AgentGate(AgentWords):
         op, args, asked_for, serious = screened
         said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self._overrides)
-        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(turn):
+        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(op, turn):
             # A caller heard in PC audio may look things up, never act, unless the owner granted
             # PC audio their authority (ADR 0031).
             self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
             return _HEARD_UNGRANTED
+        if decision.verdict is Verdict.RUN and (refused := self._sandbox_refused(op, turn)):
+            return refused  # read-only or granted: the sandbox lets PC audio use only its own
+        if op.sends_out and turn.private and self._caller_without_authority(turn):
+            # What a caller asked for may not carry the owner's files or command output off the PC.
+            self._audit.record("tool_denied", op=op.name, reason="private text, heard in PC audio")
+            return _PRIVATE_OUT
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
         if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
             return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
-            bound = self._attempt(op.prepare, op, args, asked_for)
+            with self._contained_scope(op):
+                bound = self._attempt(op.prepare, op, args, asked_for)
             if isinstance(bound, _Failed):
                 stopped = bound.result
                 # Nothing ran: the same call may be made again once what refused it changed
@@ -391,6 +414,7 @@ class AgentGate(AgentWords):
             verdict=decision.verdict.value,
             reason=decision.reason,
             **({"serious": serious} if serious else {}),
+            **({"contained": True} if turn.foreign and self._grants_contained(op) else {}),
         )
         held = stopped or self._over_limit(op, digest)
         if held is None and turn.request is not None and op.side_effect:
@@ -398,8 +422,51 @@ class AgentGate(AgentWords):
         return held or ApprovedCall(op, args, digest)
 
     @staticmethod
-    def _ungranted(turn: TurnState) -> bool:
-        """Whether the request was heard in PC audio, and the owner has not granted PC audio."""
+    def _grants_contained(op: Operation) -> bool:
+        """Whether `op` is a contained operation in the sandbox (ADR 0043)."""
+        return op.contained and paths.environment() == paths.SANDBOX
+
+    def _contained_scope(self, op: Operation) -> AbstractContextManager[None]:
+        """Return the scope `op`'s `prepare` and `run` go in: the sandbox's, for a contained one."""
+        return contained_call() if self._grants_contained(op) else nullcontext()
+
+    @staticmethod
+    def _caller_without_authority(turn: TurnState) -> bool:
+        """Whether the request was heard in PC audio with no live grant of the owner's authority.
+
+        In the sandbox a grant counts for nothing: it opens no more than the contained
+        operations (`_sandbox_refused`).
+        """
+        delegated = turn.request is not None and turn.request.delegated
+        return turn.foreign and not (delegated and paths.environment() == paths.LIVE)
+
+    def _sandbox_refused(self, op: Operation, turn: TurnState) -> Result | None:
+        """Refuse a call of a caller heard in PC audio to what is not the sandbox's (ADR 0043).
+
+        In the sandbox a request heard in PC audio, granted or not, may use only the contained
+        operations and `SANDBOX_CALLER_READS`: read-only or not, nothing else reaches the PC's
+        files, windows or programs. That is no question of a side effect or of a grant.
+        """
+        if (
+            paths.environment() != paths.SANDBOX
+            or not turn.foreign
+            or op.contained
+            or op.name in SANDBOX_CALLER_READS
+        ):
+            return None
+        self._audit.record(
+            "tool_denied", op=op.name, reason="not available to PC audio in the sandbox"
+        )
+        return _SANDBOX_CALLER
+
+    def _ungranted(self, op: Operation, turn: TurnState) -> bool:
+        """Whether the request was heard in PC audio, and the owner has not granted PC audio.
+
+        In the sandbox, a contained operation counts as granted: that is the one difference
+        from live (ADR 0043), and `contained_call` lets the operation act on it.
+        """
+        if self._grants_contained(op):
+            return False
         return turn.foreign and not (turn.request is not None and turn.request.delegated)
 
     def _screened(
@@ -473,12 +540,19 @@ class AgentGate(AgentWords):
                 return _came_from(origin, target=True)
         if job:
             return self._job_refused(op, str(args.get("text", "")), request)
+        # A call that names no target to compare (power, a volume, a memory's number, a reminder's
+        # number) is also refused after the text of an earlier session was read (live reading the
+        # sandbox's): nobody's words there ordered it. A memory recalled as outside text is no
+        # such reading, and a change after it still runs (ADR 0041).
+        session = not op.target_args and any(
+            heard.origin == Origin.TRANSCRIPT.value for heard in request.heard_text
+        )
         if (
-            op.name in BY_EFFECT
+            (op.name in BY_EFFECT or session)
             and not repeats(args, request.before.get(op.name, ()), owner)
             and not owns_effect(args, owner)
         ):
-            origin = request.first_outside[0]
+            origin = request.first_outside[0] if op.name in BY_EFFECT else Origin.TRANSCRIPT.value
             self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
             return _came_from(origin, target=False)
         return None
@@ -563,7 +637,8 @@ class AgentGate(AgentWords):
         """
         if op.side_effect and not self._actions.take():
             return _Failed(self._limited(op, digest))
-        return self._attempt(op.run, op, args, digest)
+        with self._contained_scope(op):
+            return self._attempt(op.run, op, args, digest)
 
     def _limited(self, op: Operation, digest: str) -> Result:
         """Audit a side effect refused by the cap on actions in a window, and say why."""

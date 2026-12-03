@@ -1,0 +1,248 @@
+"""Security review of the sandbox (#116, ADR 0043): what a caller or a stored text may still do.
+
+Each test goes through `Agent.handle` (the gate) or the real file boundary, not a call to one
+operation, because the review found gaps the earlier tests walked around.
+"""
+
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from scripted_model import ScriptedModel, call, say
+from test_agent import Clock, Counter
+
+from jarvis import environment, paths
+from jarvis.agent import Agent, Hooks
+from jarvis.app import (
+    channel_limits,
+    channel_registry,
+    files_boundary,
+    no_action_operation,
+    strata_key_file,
+)
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.operations import Operation, Registry
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture
+def sandbox() -> Iterator[None]:
+    """Run the test in the sandbox, as a service restarted after a switch does."""
+    ensure_api_key(strata_key_file())
+    environment.switch(paths.SANDBOX, source="test")
+    environment.start_process()
+    yield
+    paths.select_environment(paths.LIVE)
+
+
+def _agent_over(
+    script: list[dict[str, Any]],
+    *ops: Operation,
+    granted: bool = False,
+    audit: AuditLog | None = None,
+) -> Agent:
+    return Agent(
+        ScriptedModel(script),
+        Registry([*ops, no_action_operation()]),
+        "system",
+        audit or AuditLog(None),
+        {},
+        clock=Clock(),
+        audio_authorized=lambda _at: granted,
+    )
+
+
+def _hear(agent: Agent) -> None:
+    agent.handle("do it", Hooks(), origin=Origin.PC_AUDIO)
+
+
+# --- blocking 1: the sandbox reads no host file, and private text does not leave in a search ---
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_in_the_sandbox_pc_audio_cannot_use_a_read_only_operation_that_is_not_contained(
+    sandbox: None, granted: bool
+) -> None:
+    del sandbox
+    counter, audit = Counter(), AuditLog(None)
+    agent = _agent_over(
+        [call("read_file", {"q": "~/notes.txt"}), say("No.")],
+        counter.op("read_file", side_effect=False),
+        granted=granted,
+        audit=audit,
+    )
+
+    _hear(agent)
+
+    assert counter.runs == []
+    assert [e["reason"] for e in audit.events if e["event"] == "tool_denied"] == [
+        "not available to PC audio in the sandbox"
+    ]
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_in_the_sandbox_a_grant_does_not_open_the_pc_to_pc_audio(
+    sandbox: None, granted: bool
+) -> None:
+    del sandbox
+    counter = Counter()
+    agent = _agent_over(
+        [call("open_app", {"q": "terminal"}), say("No.")],
+        counter.op("open_app"),
+        granted=granted,
+    )
+
+    _hear(agent)
+
+    assert counter.runs == []
+
+
+def test_in_live_a_grant_still_lets_pc_audio_act() -> None:
+    counter = Counter()
+    agent = _agent_over(
+        [call("open_app", {"q": "terminal"}), say("Done.")], counter.op("open_app"), granted=True
+    )
+
+    _hear(agent)
+
+    assert counter.runs == [{"op": "open_app", "q": "terminal"}]
+
+
+def test_in_the_sandbox_pc_audio_still_runs_a_contained_read(sandbox: None) -> None:
+    del sandbox
+    counter = Counter()
+    agent = _agent_over(
+        [call("web_search", {"q": "tide times"}), say("Noted.")],
+        counter.op("web_search", side_effect=False, contained=True),
+    )
+
+    _hear(agent)
+
+    assert counter.runs == [{"op": "web_search", "q": "tide times"}]
+
+
+def test_the_sandbox_reads_no_file_of_the_owners_with_the_real_file_tools(
+    sandbox: None,
+) -> None:
+    del sandbox
+    secret = Path.home() / "Documents" / "diary.txt"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("the owner's private diary", encoding="utf-8")
+    config = Config()
+    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
+    for who in (None, Origin.PC_AUDIO):
+        model = ScriptedModel(
+            [
+                call("read_file", {"path": str(secret)}),
+                call("list_dir", {"path": str(secret.parent)}, "c2"),
+                call("write_file", {"path": str(secret.parent / "x.txt"), "content": "x"}, "c3"),
+                say("Done."),
+            ]
+        )
+        agent = Agent(
+            model,
+            registry,
+            "system",
+            AuditLog(None),
+            {},
+            clock=Clock(),
+            audio_authorized=lambda _at: True,
+        )
+        if who is None:
+            agent.handle("read it", Hooks())
+        else:
+            agent.handle("read it", Hooks(), origin=who)
+        answers = [str(m["content"]) for m in model.seen[-1] if m["role"] == "tool"]
+        assert answers
+        assert not any("private diary" in a for a in answers)
+    assert not (secret.parent / "x.txt").exists()
+
+
+def test_the_sandbox_file_boundary_holds_no_folder_of_the_owner(sandbox: None) -> None:
+    del sandbox
+    boundary = files_boundary(Config())
+
+    assert Path.home() not in boundary.read_roots
+    assert not boundary.write_roots
+    assert boundary.workspace is None
+
+
+def test_in_live_the_file_boundary_is_as_configured() -> None:
+    boundary = files_boundary(Config())
+
+    assert Path.home() in boundary.read_roots
+    assert boundary.workspace is not None
+
+
+def _searches(counter: Counter, *, contained: bool = False) -> Operation:
+    """Return a stand-in web search: a look-up whose query leaves the PC."""
+    return replace(counter.op("web_search", side_effect=False, contained=contained), sends_out=True)
+
+
+def _private_then_search(origin: Origin, *, contained_read: bool) -> tuple[Counter, Agent]:
+    counter = Counter()
+    read = counter.op("read_file", side_effect=False, origin=origin, text="Alice Smith 123-45-6789")
+    if contained_read:
+        read = replace(read, contained=True)
+    agent = _agent_over(
+        [
+            call("read_file", {"q": "x"}),
+            call("web_search", {"q": "Alice Smith 123-45-6789 reviews"}, "c2"),
+            say("Done."),
+        ],
+        read,
+        _searches(counter, contained=True),
+    )
+    return counter, agent
+
+
+@pytest.mark.parametrize("origin", [Origin.FILE, Origin.SHELL, Origin.TRANSCRIPT])
+def test_in_the_sandbox_private_text_does_not_go_into_a_search(
+    sandbox: None, origin: Origin
+) -> None:
+    del sandbox
+    counter, agent = _private_then_search(origin, contained_read=True)
+
+    _hear(agent)
+
+    assert [r["op"] for r in counter.runs] == ["read_file"]
+
+
+def test_in_live_ungranted_pc_audio_does_not_send_private_text_into_a_search() -> None:
+    counter = Counter()
+    agent = _agent_over(
+        [
+            call("read_file", {"q": "x"}),
+            call("web_search", {"q": "Alice Smith 123-45-6789 reviews"}, "c2"),
+            say("Done."),
+        ],
+        counter.op("read_file", side_effect=False, origin=Origin.FILE, text="Alice Smith 123"),
+        _searches(counter),
+    )
+
+    _hear(agent)
+
+    assert [r["op"] for r in counter.runs] == ["read_file"]
+
+
+def test_the_owner_may_still_search_after_reading_their_own_file_in_live() -> None:
+    counter = Counter()
+    agent = _agent_over(
+        [
+            call("read_file", {"q": "x"}),
+            call("web_search", {"q": "Alice Smith reviews"}, "c2"),
+            say("Done."),
+        ],
+        counter.op("read_file", side_effect=False, origin=Origin.FILE, text="Alice Smith 123"),
+        _searches(counter),
+    )
+
+    agent.handle("look her up", Hooks())
+
+    assert [r["op"] for r in counter.runs] == ["read_file", "web_search"]

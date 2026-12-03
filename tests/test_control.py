@@ -260,20 +260,35 @@ class Later:
 def test_status_reports_the_loop_the_pause_and_the_model() -> None:
     controls = control.Controls(Loop("speak"), Mic(), Model("loaded"))
 
-    assert controls("status") == {"state": "speaking", "paused": False, "model": "loaded"}
+    assert controls("status") == {
+        "state": "speaking",
+        "paused": False,
+        "model": "loaded",
+        "environment": "live",
+    }
 
 
 def test_an_unreachable_model_server_shows_unavailable() -> None:
     controls = control.Controls(Loop(), Mic(), Model(None))
 
-    assert controls("status") == {"state": "unavailable", "paused": False, "model": "unreachable"}
+    assert controls("status") == {
+        "state": "unavailable",
+        "paused": False,
+        "model": "unreachable",
+        "environment": "live",
+    }
 
 
 def test_a_model_server_down_for_a_missing_model_file_says_so() -> None:
     # The model's drive not mounted: systemd skips Strata, whose model file is not there.
     controls = control.Controls(Loop(), Mic(), Model(None, missing=True))
 
-    assert controls("status") == {"state": "unavailable", "paused": False, "model": "missing"}
+    assert controls("status") == {
+        "state": "unavailable",
+        "paused": False,
+        "model": "missing",
+        "environment": "live",
+    }
 
 
 def test_a_missing_model_file_does_not_matter_while_the_server_answers() -> None:
@@ -682,6 +697,7 @@ def test_status_json_when_jarvis_is_not_running(
         "paused": False,
         "model": "loaded",
         "running": False,
+        "environment": "live",
     }
 
 
@@ -697,7 +713,7 @@ def test_status_without_jarvis_names_a_missing_model_file(
     assert json.loads(capsys.readouterr().out)["model"] == "missing"
     assert cli.main(["status"]) == 1
     assert capsys.readouterr().out == (
-        "jarvis: not running, model: file missing (is its drive mounted?)\n"
+        "jarvis: not running, model: file missing (is its drive mounted?), environment: live\n"
     )
 
 
@@ -707,7 +723,9 @@ def test_status_without_jarvis_or_model_server_fails(
     monkeypatch.setattr(cli_status, "strata_client", _model_server(None))
 
     assert cli.main(["status"]) == 1
-    assert capsys.readouterr().out == "jarvis: not running, model: server unreachable\n"
+    assert capsys.readouterr().out == (
+        "jarvis: not running, model: server unreachable, environment: live\n"
+    )
 
 
 def test_status_json_from_the_running_jarvis(capsys: pytest.CaptureFixture[str]) -> None:
@@ -722,6 +740,7 @@ def test_status_json_from_the_running_jarvis(capsys: pytest.CaptureFixture[str])
         "paused": False,
         "model": "loaded",
         "running": True,
+        "environment": "live",
     }
 
 
@@ -732,7 +751,7 @@ def test_status_text_from_the_running_jarvis(capsys: pytest.CaptureFixture[str])
     finally:
         server.close()
 
-    assert capsys.readouterr().out == "jarvis: idle, model: loaded\n"
+    assert capsys.readouterr().out == "jarvis: idle, model: loaded, environment: live\n"
 
 
 @pytest.mark.parametrize(
@@ -894,7 +913,12 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
     warming.start()
     assert started.wait(5)
     try:
-        assert controls("status") == {"state": "model loading", "paused": False, "model": "loading"}
+        assert controls("status") == {
+            "state": "model loading",
+            "paused": False,
+            "model": "loading",
+            "environment": "live",
+        }
     finally:
         release.set()
         warming.join(5)
@@ -905,19 +929,19 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
     [
         (
             {"state": "model loading", "paused": False, "model": "loading"},
-            "jarvis: model loading\n",
+            "jarvis: model loading, environment: live\n",
         ),
         (
             {"state": "unavailable", "paused": False, "model": "unreachable"},
-            "jarvis: unavailable, model: server unreachable\n",
+            "jarvis: unavailable, model: server unreachable, environment: live\n",
         ),
         (
             {"state": "unavailable", "paused": False, "model": "missing"},
-            "jarvis: unavailable, model: file missing (is its drive mounted?)\n",
+            "jarvis: unavailable, model: file missing (is its drive mounted?), environment: live\n",
         ),
         (
             {"state": "paused", "paused": True, "model": "unloaded"},
-            "jarvis: paused, model: unloaded\n",
+            "jarvis: paused, model: unloaded, environment: live\n",
         ),
     ],
 )
