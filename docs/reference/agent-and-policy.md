@@ -82,6 +82,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run a tool call.
 
+### `agent/gate.py`
+
+**Owns.** `AgentGate`: the checks a call passes before it runs: parsing and validation, the tools offered, policy, the serious refusals, the cap on actions in a window, and the audit of each.
+
+**Must not.** Run an operation that policy refused, or one that was not offered.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.
