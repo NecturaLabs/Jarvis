@@ -122,6 +122,21 @@ def test_a_word_a_little_past_the_end_of_the_song_is_taken() -> None:
     assert handover.take(str(handover.write(song))) == song
 
 
+def test_the_words_of_a_song_played_many_times_are_timed_within_one_pass() -> None:
+    # The sound is one pass and the words are its words: the passes play the same sound again.
+    pass_end = json.dumps({"times": 3, "lyrics": [[0, 0.5, "la"]]}).encode()
+
+    assert handover.take(str(_put(_wav(meta=pass_end)))).times == 3
+
+
+def test_a_word_timed_past_one_pass_of_a_song_played_many_times_is_refused() -> None:
+    # Within the three passes' 1.5 s, but past the one pass the file holds.
+    later = json.dumps({"times": 3, "lyrics": [[0, 1.0, "la"]]}).encode()
+
+    with pytest.raises(SongRefusedError):
+        handover.take(str(_put(_wav(meta=later))))
+
+
 def test_the_chat_closes_the_file_it_could_not_make_private(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -528,6 +543,19 @@ def test_a_folder_that_cannot_be_listed_does_not_stop_the_service(
         raise OSError(errno.EIO, "input/output error")
 
     monkeypatch.setattr(handover.os, "listdir", broken)
+
+    assert handover.sweep() == 0
+
+
+def test_a_folder_that_cannot_be_checked_does_not_stop_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _folder()
+
+    def broken(_fd: int) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(handover, "_check_folder", broken)
 
     assert handover.sweep() == 0
 

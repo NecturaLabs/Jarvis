@@ -132,7 +132,7 @@ def _open_folder(folder: Path) -> int:
         raise SongRefusedError(msg) from exc
     try:
         _check_folder(fd)
-    except SongRefusedError:
+    except Exception:
         os.close(fd)
         raise
     return fd
@@ -259,6 +259,9 @@ def sweep(folder: Path | None = None, clock: Callable[[], float] = time.time) ->
     try:
         dir_fd = _open_folder(folder or songs_dir())
     except SongRefusedError:
+        return 0
+    except OSError as exc:
+        log.warning("the songs folder cannot be checked to sweep it: %s", exc.strerror)
         return 0
     removed = 0
     try:

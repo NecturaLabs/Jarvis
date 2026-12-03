@@ -52,7 +52,7 @@ class Singer:
     """Renders one second of quiet sound per song and keeps the scores it was given.
 
     `raises` is raised instead of a song; `during` runs while the song is being made. `seconds`
-    is how long the sound is (a real singer renders the score's own length).
+    is how long the sound is; `None` renders the score's own length, as a real singer does.
     """
 
     name = "test"
@@ -62,7 +62,7 @@ class Singer:
         *,
         raises: Exception | None = None,
         during: Callable[[], object] = lambda: None,
-        seconds: float = 1.0,
+        seconds: float | None = 1.0,
     ) -> None:
         super().__init__()
         self.seconds = seconds
@@ -77,7 +77,8 @@ class Singer:
         if self.raises is not None:
             raise self.raises
         self.scores.append(score)
-        return np.ones(round(16000 * self.seconds), dtype=np.int16), 16000
+        seconds = score.seconds if self.seconds is None else self.seconds
+        return np.ones(round(16000 * seconds), dtype=np.int16), 16000
 
 
 def _op(singer: Singer, made: list[int] | None = None) -> Operation:
@@ -451,7 +452,7 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
     server.start()
     try:
         (sing,) = SingOps(
-            lambda: Singer(seconds=2.0), offered=lambda: True, plays=PLAYS_FROM_CHAT
+            lambda: Singer(seconds=None), offered=lambda: True, plays=PLAYS_FROM_CHAT
         ).operations()
         args = {"song": "", "notes": rows(LINE), "tempo_bpm": 120}  # four beats: two seconds
         call = {

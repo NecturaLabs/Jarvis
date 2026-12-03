@@ -246,8 +246,9 @@ singing. Option 2 was taken.
   refuses it, so no file is left after a song and a refused one is never read twice. A path outside the folder
   is refused and the file it names is left alone; each word is at most 64 characters, all printable (no
   control, format, surrogate, unassigned, private-use or line, paragraph or other separator character, so no
-  no-break or ideographic space; an ordinary space passes) and within the song's own length. A file left behind
-  (a chat that died mid-handover) is swept when the service starts. At most four songs wait, each for at most a
+  no-break or ideographic space; an ordinary space passes) and within the song's own length, a quarter
+  second over taken for a singer's rounding. A file left behind (a chat that died mid-handover) is swept
+  when the service starts. At most four songs wait, each for at most a
   minute; a song dropped for waiting too long is audited as `song_dropped`, numbers only.
 - The voice loop plays it like a reply, through its own play path (`VoiceSpeech._play`), between requests,
   with no chime and no follow-up window after it. The wake word held while it plays, `jarvis hush` and a pause
