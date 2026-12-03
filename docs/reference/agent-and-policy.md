@@ -88,6 +88,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run an operation that policy refused, or one that was not offered.
 
+### `agent/calls.py`
+
+**Owns.** `AgentCalls`: running the calls of one model message (read-only ones side by side), recording what each did, loading tool groups, thinking harder, and switching model.
+
+**Must not.** Run a call without passing it through the gate.
+
 ### `policy.py`
 
 **Owns.** `Origin` (provenance; Omarchy's guides are `os_skill` text and a plugin skill read on request is `plugin_skill` text, outside like a web page; what a search of the session transcripts finds is `transcript` text, private and outside at once), `OpClass` (`safe` or `deny`), `decide` (the decision table: an operation runs unless the owner set it to `deny`; an unknown operation is denied, and a class this release no longer has runs as shipped), `action_hash`. Plain data and pure functions.

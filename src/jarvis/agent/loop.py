@@ -4,19 +4,16 @@ A request that is nothing but a plain command ("pause", "volume 40") takes the s
 call the model writes (validation, policy, audit) without waiting for the model.
 """
 
-import contextvars
 import itertools
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis import shortcuts
+from jarvis.agent.calls import AgentCalls
 from jarvis.agent.claims import (
-    asked_args,
     call_markup,
-    call_outcome,
     copied_head,
     own_words,
 )
@@ -24,7 +21,6 @@ from jarvis.agent.constants import (
     AFTER_ACTION_CALL_S,
     CALL_AS_TEXT,
     CALL_TOO_LONG,
-    CANT_SEE,
     COLD_LOAD_S,
     CUT_BEFORE_ARGUMENTS,
     CUT_SHORT,
@@ -32,48 +28,35 @@ from jarvis.agent.constants import (
     LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
-    MAX_SIDE_BY_SIDE,
-    MAX_SOUND_PARTS,
     MAX_STREAMED_CHARS,
     MIN_CALL_S,
     NO_ACTION,
-    NO_SOUND,
-    PART_SECONDS,
-    SEEN_NEXT,
     STOPPED,
-    SWITCH_MODEL,
-    THINK_HARDER,
-    THINKING,
     WORDS_REMINDER,
 )
 from jarvis.agent.content import (
     ON_THE_PC_VALUES,
     failed_note,
-    handed_body,
     look_content,
     message_text,
     picture_content,
     with_pictures,
-    wrapped_data,
 )
 from jarvis.agent.endings import (
     missed_actions,
     out_of_time,
     outcome_of,
     stopped_words,
-    tally,
     too_many_steps,
 )
-from jarvis.agent.gate import AgentGate
 from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
-from jarvis.agent.turn import REPEATED, ApprovedCall, Cues, TurnState, count_steered, kept_work
+from jarvis.agent.turn import Cues, TurnState, count_steered, kept_work
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import (
     NOTED,
-    PRIVATE_ORIGINS,
     STEERED,
     Turn,
     tokens,
@@ -88,13 +71,9 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import (
-    ON_THE_PC,
     TRUSTED_ORIGINS,
     Origin,
 )
-from jarvis.todos import NAME as TODO_WRITE
-from jarvis.todos import Status
-from jarvis.toolgroups import USE_TOOLS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -106,12 +85,6 @@ if TYPE_CHECKING:
     from jarvis.pictures import Picture
 
 log = logging.getLogger(__name__)
-
-_UNKNOWN = "unknown operation"
-_NOT_LOOK_UPS = frozenset(
-    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
-)
-_WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
 
 
 def _carried(turn: TurnState, before: TurnState | None) -> None:
@@ -137,36 +110,6 @@ def _carried(turn: TurnState, before: TurnState | None) -> None:
 
 
 @dataclass(frozen=True, slots=True)
-class _Caught:
-    """What an operation run in a worker thread returned or raised, to report in order."""
-
-    outcome: Result | Exception
-
-    def get(self, _args: dict[str, Any]) -> Result:
-        """Return the result; what the run raised is raised again here, in the agent's thread."""
-        if isinstance(self.outcome, Exception):
-            raise self.outcome
-        return self.outcome
-
-
-def _caught(
-    run: Callable[[dict[str, Any]], Result],
-    args: dict[str, Any],
-    cancelled: Callable[[], bool] = lambda: False,
-) -> _Caught:
-    """Run an operation in a worker thread and keep its outcome for the agent's own thread.
-
-    A look-up still waiting for a worker when the request is stopped does not start.
-    """
-    if cancelled():
-        return _Caught(Result("Stopped: Jarvis is shutting down.", ok=False))
-    try:
-        return _Caught(run(args))
-    except Exception as exc:  # ruff: ignore[blind-except] - raised again in the agent's thread
-        return _Caught(exc)
-
-
-@dataclass(frozen=True, slots=True)
 class _Closed:
     """A request remembered as answered, until `Agent._settle` knows what was heard of it."""
 
@@ -175,7 +118,7 @@ class _Closed:
     call: Turn | None = None  # the turn a request heard in PC audio left in the call's conversation
 
 
-class Agent(AgentGate):
+class Agent(AgentCalls):
     """Turns one owner request into tool calls and a short spoken reply."""
 
     def handle(  # ruff: ignore[too-many-arguments] - a request's words and where each part came from
@@ -963,362 +906,3 @@ class Agent(AgentGate):
             return ""
         self._show_looks(turn)
         return None
-
-    def _run_calls(
-        self, calls: list[dict[str, Any]], hooks: Hooks, turn: TurnState, *, cut: bool = False
-    ) -> list[Result]:
-        """Run the calls of one assistant message and add their results to the conversation.
-
-        `cut` says the length cap ended the message, so these may not be all it was to hold.
-        """
-        if turn.request is not None:
-            turn.request.next_message(
-                len(calls)
-            )  # these calls were written before any of their results
-        results: list[Result] = []
-        if any(call_name(call) == SWITCH_MODEL for call in calls) and self._offers_switch():
-            ran = self._run_switch(calls, hooks, turn, cut=cut)
-            alone = len(calls) == 1 and not cut  # beside other calls, none of them was tried
-            return [
-                self._record(call, result, turn, tried=alone)
-                for call, result in zip(calls, ran, strict=True)
-            ]
-        for group in self._side_by_side(calls):
-            ran = self._run_group(group, hooks, turn)
-            results += (
-                self._record(call, self._play(result, hooks, turn), turn)
-                for call, result in zip(group, ran, strict=True)
-            )
-        turn.stuck = any(result is REPEATED for result in results)
-        return results
-
-    def _play(self, result: Result, hooks: Hooks, turn: TurnState) -> Result:
-        """Play the sound a result carries; a channel that cannot play it gets a failure instead."""
-        if result.sound is None:
-            return result
-        if hooks.play is None:
-            self._audit.record("sound_not_played", reason="no sound on this channel")
-            return Result(NO_SOUND, ok=False)
-        if not hooks.cancelled():
-            hooks.play(result.sound)
-            turn.played = True
-            if turn.earned < MAX_SOUND_PARTS:
-                # A part of a longer piece is being heard: the request goes on to the next one.
-                turn.earned += 1
-                turn.limit_s += min(PART_SECONDS, max(0.0, self._clock() - turn.step_began))
-        return replace(result, sound=None)  # played: the conversation keeps only its words
-
-    @staticmethod
-    def _note_tried(turn: TurnState, *, ran: bool) -> None:
-        """Note that a call that could change something was tried, in the turn and the request.
-
-        When it `ran`, what a look-up read may have changed, so it may be made again: reading,
-        acting and reading again to check is no loop. A call that never ran frees nothing.
-        """
-        turn.tried = True
-        if ran:
-            turn.acted += 1
-            turn.seen -= turn.reads
-            turn.reads.clear()
-        if turn.request is not None:
-            turn.request.note_action()
-
-    def _with_look(self, result: Result, turn: TurnState) -> str:
-        """Return a result's text, saying whether the model sees the screenshot it brought.
-
-        A model that can see pictures gets it in the next message (`_show_looks`).
-        """
-        if result.look is None:
-            return result.text
-        if self._pictures:
-            turn.looks.append(result.look)
-        return f"{result.text} {SEEN_NEXT if self._pictures else CANT_SEE}"
-
-    def _record(
-        self, call: dict[str, Any], result: Result, turn: TurnState, *, tried: bool = True
-    ) -> Result:
-        """Note what one call did in the request, add its result to the conversation, return it.
-
-        Without `tried` the call was not even decided, so it is not an action that was tried.
-        """
-        name = str(obj(call.get("function")).get("name", ""))
-        op = self._registry.get(name)
-        # A call refused as not offered did nothing and is no action tried: the model may still
-        # ask for the group and call it, or switch modes. Whether it was offered is what the
-        # screen found before it ran: one that ran stays an action if hidden by now (chat closed).
-        refused = op is not None and (id(call) in turn.hidden or self._routed_away(op, turn))
-        going_on = op is not None and (name in _WAYS_TO_GO_ON or refused)
-        turn.refused += refused
-        self._note_tasks(turn, name, call, result)
-        if going_on:
-            # How hard to think, and in which mode, is not an action: the request still needs
-            # its own tools.
-            result = self._think_harder(turn, result) if name == THINK_HARDER else result
-            result = self._load_groups(turn, result, call) if name == USE_TOOLS else result
-        else:
-            turn.actions.append(f"{name if op is not None else _UNKNOWN} -> {call_outcome(result)}")
-        if op is not None and not op.side_effect and result.ok and name not in _NOT_LOOK_UPS:
-            asked = asked_args(obj(call.get("function")))
-            turn.lookups += result.origin is Origin.WEB  # a search or a page: off the PC
-            if asked:
-                turn.looked.append(f"{name} {asked}")
-                del turn.looked[:-MAX_LOOK_UPS_KEPT]  # the newest are what a follow-up asks about
-        if tried and not going_on and (op is None or op.side_effect):
-            self._note_tried(turn, ran=result.ok or result.acted or result.uncertain)
-            turn.uncertain = turn.uncertain or result.uncertain
-            # A call refused as a repeat ran nothing: what the first one did stands. A failure
-            # stands for the rest of the request (decided 2026-12-01): the exact call cannot run
-            # again (`REPEATED`), and one with other arguments that worked does not show that
-            # what failed got done, so a wordless answer is not called "Done." over it.
-            turn.spoiled = turn.spoiled or (
-                op is not None and not result.ok and result is not REPEATED
-            )
-            tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
-            turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
-        text = self._with_look(result, turn)
-        cut = self._part_note(name, used=result.ok) if call is turn.part else ""
-        note = "".join(
-            f"\n{line}" for line in (result.note, self._essentials(op, result), cut) if line
-        )
-        cap = max(0, self._limits.tool_text_chars - len(note))
-        body = text[:cap]
-        if result.origin not in TRUSTED_ORIGINS:
-            # A process listing is remembered as such only when nothing else outside came in,
-            # and text from the PC itself only when nothing came in from off it.
-            if turn.outside in {"", Origin.PROCESS.value} or (
-                turn.outside in ON_THE_PC_VALUES and result.origin not in ON_THE_PC
-            ):
-                turn.outside = result.origin.value
-            if turn.request is not None:
-                turn.request.saw(result.origin.value)
-            turn.private = turn.private or result.origin in PRIVATE_ORIGINS
-            body = wrapped_data(result.origin.value, text, cap)
-        body += note  # Jarvis's own word about the call, after the data wrapper
-        if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
-            given = op.answer_of(body) if op is not None and op.answer_of is not None else body
-            turn.request.sources.stage(given)  # read by the model's next message, not this one
-        turn.messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": str(call.get("id", "")),
-                "content": handed_body(result, body),
-            }
-        )
-        if self._transcript is not None:
-            self._transcript.tool_result(
-                turn.session,
-                str(call.get("id", "")),
-                name,
-                f"{result.text}{note}",
-                ok=result.ok,
-                origin=result.origin.value,
-            )
-        return result
-
-    def _side_by_side(self, calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-        """Split one message's calls, in order, into the groups that run together.
-
-        Neighbouring calls of `concurrent` (read-only) operations form one group; every other
-        call is a group of its own, so an action never runs beside anything.
-        """
-        groups: list[list[dict[str, Any]]] = []
-        together = False
-        for call in calls:
-            op = self._registry.get(str(obj(call.get("function")).get("name", "")))
-            joins = op is not None and op.concurrent
-            if joins and together:
-                groups[-1].append(call)
-            else:
-                groups.append([call])
-            together = joins
-        return groups
-
-    def _run_group(
-        self, group: list[dict[str, Any]], hooks: Hooks, turn: TurnState
-    ) -> list[Result]:
-        """Run one group of calls and return their results in the order of the calls.
-
-        Every call of the group is decided (and asked about, where the policy says so) before any
-        of them runs; the allowed ones then run side by side, and their outcomes are audited in
-        the order of the calls, not the order they finished in.
-        """
-        if len(group) == 1:
-            return [self._guarded(group[0], hooks, turn)]
-        admitted = [self._admitted(call, hooks, turn) for call in group]
-        ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
-        caught: dict[int, _Caught] = {}
-        if ready and hooks.cancelled():  # stopped while a later call of the group was asked about
-            stopped = Result("Stopped: Jarvis is shutting down.", ok=False)
-            return [
-                item if isinstance(item, Result) else self._finished(item, stopped)
-                for item in admitted
-            ]
-        if ready:
-            slow = next((item.op.name for item in ready.values() if item.op.slow), None)
-            if slow is not None:
-                hooks.started_slow(slow)
-            workers = min(len(ready), MAX_SIDE_BY_SIDE)
-            with ThreadPoolExecutor(workers, thread_name_prefix="jarvis-lookup") as pool:
-                # Each run gets its own copy of the request's context (`current_request`).
-                futures = {
-                    n: pool.submit(
-                        contextvars.copy_context().run,
-                        _caught,
-                        item.op.run,
-                        item.args,
-                        hooks.cancelled,
-                    )
-                    for n, item in ready.items()
-                }
-                caught = {n: future.result() for n, future in futures.items()}
-        return [
-            item
-            if isinstance(item, Result)
-            else self._finished(item, self._attempt(caught[n].get, item.op, item.args, item.digest))
-            for n, item in enumerate(admitted)
-        ]
-
-    def _think_harder(self, turn: TurnState, result: Result) -> Result:
-        """Raise how hard the model thinks for the rest of the request; never lower it.
-
-        `result` is what the `think_harder` call returned. Only the efforts the limits offer are
-        taken; asking again is answered, not treated as a stuck loop; a refused or rejected call
-        is reported as it is. The next request starts again at the configured effort.
-        """
-        now = turn.thinking
-        if result is REPEATED:
-            if now is None:
-                return Result("Thinking was not raised; go on with the request.", ok=False)
-            return Result(f"Already thinking at {now.effort} effort; go on with the request.")
-        if not result.effort:
-            return result
-        wanted = next((t for t in self._limits.raised if t.effort == result.effort), None)
-        if wanted is None:
-            offered = ", ".join(level.effort for level in self._limits.raised) or "none"
-            return Result(
-                f"Not run: effort must be one of {offered}. Call it again with one of them.",
-                ok=False,
-            )
-        if now is not None and THINKING.index(now.effort) >= THINKING.index(wanted.effort):
-            return Result(f"Already thinking at {now.effort} effort; go on with the request.")
-        turn.thinking = wanted
-        self._audit.record("thinking_raised", effort=wanted.effort, tokens=wanted.tokens)
-        return Result(
-            f"From now on in this request you think at {wanted.effort} effort. Work the request "
-            "out again, then call the tools it needs or answer."
-        )
-
-    def _look_hard(self, turn: TurnState) -> None:
-        """Think at the highest effort the limits offer for the rest of a request with a picture.
-
-        Small text in a screenshot was misread with confidence until the model thought harder, so
-        a picture is never read at less. Without a raise offered (`thinking_max` is `thinking`),
-        the request thinks as configured.
-        """
-        if not self._limits.raised:
-            return
-        top = self._limits.raised[-1]
-        now = turn.thinking
-        if now is not None and THINKING.index(now.effort) >= THINKING.index(top.effort):
-            return
-        turn.thinking = top
-        self._audit.record(
-            "thinking_raised", effort=top.effort, tokens=top.tokens, reason="picture"
-        )
-
-    def _load_groups(self, turn: TurnState, result: Result, call: dict[str, Any]) -> Result:
-        """Offer the tool groups a `use_tools` call asked for from the next model call on.
-
-        `result` is what the call returned: a refused or rejected call is reported as it is. A
-        group this registry has no tools in is said not to exist; one already offered is said so.
-        The model is told the names of the tools it got, as it has not seen their definitions.
-        """
-        if result is REPEATED:
-            # The same call again: told so only when what it asks for is offered; one the owner
-            # declined stays a repeat, which is how every repeated call is treated.
-            asked = self._asked_groups(call)
-            if asked and set(asked) <= set(turn.loaded):
-                return Result("Those tools are already offered; go on with the request.")
-            return result
-        if not result.groups:
-            return result
-        have = {group.name: group for group in self._registry.groups()}
-        new = [name for name in dict.fromkeys(result.groups) if name in have]
-        fresh = [name for name in new if name not in turn.loaded]
-        missing = [name for name in result.groups if name not in have]
-        turn.loaded = (*turn.loaded, *fresh)
-        if fresh:
-            self._audit.record("tools_loaded", groups=fresh)
-        got = "; ".join(f"{name}: {', '.join(have[name].tools)}" for name in fresh)
-        parts = [
-            f"Offered from your next reply, to the end of this request: {got}." if fresh else ""
-        ]
-        if kept := [name for name in new if name not in fresh]:
-            parts.append(f"Already offered: {', '.join(kept)}.")
-        if missing:
-            parts.append(
-                f"No tools here in: {', '.join(missing)}. Groups: {', '.join(have) or 'none'}."
-            )
-        return Result(" ".join(part for part in parts if part), ok=bool(fresh or new))
-
-    def _run_switch(
-        self,
-        calls: list[dict[str, Any]],
-        hooks: Hooks,
-        turn: TurnState,
-        *,
-        cut: bool = False,
-    ) -> list[Result]:
-        """Decide a reply that holds a `switch_model` call, and make the switch it may make.
-
-        The request is answered again in the new mode, so nothing else of it may have run or run
-        with it: a switch is made only when its call stands alone in the reply, and then no call
-        of that reply runs. Only the owner's own request switches, once, before any of its
-        actions was tried, and never to a mode that cannot see the pictures it came with. A call the
-        length cap cut off the reply (`cut`) stood beside it, so the switch is not made then. A
-        switch that is refused or cannot be made is the call's result, and the request goes on
-        in the mode it is in.
-        """
-        if len(calls) > 1 or cut:
-            alone = Result(
-                "Not run: switch_model must be the only call of a reply, as the request is "
-                "answered again in the other mode. Call it alone, or go on without it.",
-                ok=False,
-            )
-            return [alone] * len(calls)
-        call = calls[0]
-        refusal = self._no_switch(call, turn)
-        if refusal is not None:
-            return [refusal]
-        result = self._guarded(call, hooks, turn)
-        if not (result.ok and result.mode):
-            return [result]
-        if hooks.cancelled():
-            return [Result("Stopped: Jarvis is shutting down.", ok=False)]
-        refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
-        if refused:
-            return [
-                Result(
-                    f"The switch was not made: {refused} Go on with the request in "
-                    f"{self._mode} mode, and tell the owner the switch was not made and why.",
-                    ok=False,
-                )
-            ]
-        self._switched = True
-        turn.switch = result.mode
-        return [result]
-
-    def _note_tasks(self, turn: TurnState, name: str, call: dict[str, Any], result: Result) -> None:
-        """Note what a call means for the open tasks (`_carry_on`)."""
-        if name != NO_ACTION:
-            turn.carrying_on = False  # work was done: an answer alone may be sent back again
-        if name == TODO_WRITE and result.ok:
-            turn.open_tasks = self._open_tasks(call)
-
-    def _open_tasks(self, call: dict[str, Any]) -> int:
-        """Return how many tasks a `todo_write` call that succeeded leaves not completed."""
-        try:
-            rows = objs(obj(self._arguments(obj(call.get("function")))).get("todos"))
-        except ValueError, TypeError, RecursionError:
-            return 0
-        return sum(1 for row in rows if row.get("status") != Status.COMPLETED.value)
