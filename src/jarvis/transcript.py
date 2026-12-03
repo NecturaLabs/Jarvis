@@ -8,14 +8,16 @@ the line before it, a UTC `timestamp`, the `sessionId` and the `channel` that wr
 token use. A `system` record holds what the owner was given (`reply`) and when the session was
 cleared. The voice and the chat write the same session's file (ADR 0035), each line under a lock.
 
-Nothing heard in PC audio is kept: a request heard there writes no record (`Agent`), and what a
-tool heard there is kept as its length only. Token-shaped secrets are masked in every record, as
-in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by its
-SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
+A request heard in PC audio is kept in the session the owner's conversation has, marked `origin:
+"pc_audio"` with no `words` (they are never the owner's), and read back marked as heard there
+(`_texts`, `_source`). What a tool heard in PC audio, and the model's thinking and tool arguments
+after it, are kept as their length only. Token-shaped secrets are masked in every record,
+as in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by
+its SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
 never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvis forget --everything` and
 the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. Not
-`archivezip.py`, which exports an account of past requests from the audit log and the chat
-archive (`jarvis archive`).
+`archivezip.py`, which exports an account of past requests from the audit log and the chat archive
+(`jarvis archive`).
 """
 
 import contextlib
@@ -67,6 +69,7 @@ LOCK_WAIT_S = 2.0
 SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
 HEAD_BYTES = 4 * 1024 * 1024  # of a transcript's start, read for its first request
 MAX_KIND_CHARS = 40  # of a tool's name, as a hit prints it
+HEARD_REQUEST = "request heard in PC audio, not the owner"  # a hit's kind (ADR 0036, amended)
 _PRIVATE = 0o600
 _EXTENSIONS = {
     "image/png": ".png",
@@ -509,9 +512,10 @@ def _texts(record: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
         yield "reply", str(record.get("content", ""))
         return
     message = obj(record.get("message"))
+    heard = record.get("origin") == Origin.PC_AUDIO.value
     for block in objs(message.get("content")):
         if block.get("type") == "text" and kind == "user":
-            yield "request", str(block.get("text", ""))
+            yield HEARD_REQUEST if heard else "request", str(block.get("text", ""))
         elif block.get("type") == "tool_result":
             name = str(obj(record.get("toolUseResult")).get("name", "tool"))
             yield f"{name} result", str(block.get("content", ""))
@@ -618,6 +622,8 @@ def _source(record: Mapping[str, Any]) -> str:
         return "a scheduled job"
     if noted := one_line(str(record.get("noted", "")))[:MAX_KIND_CHARS]:
         return f"a note ({noted})"
+    if record.get("origin") == Origin.PC_AUDIO.value:
+        return "someone heard in PC audio, not the owner"
     if record.get("origin") != "owner_speech":
         return f"{one_line(str(record.get('origin', '')))[:MAX_KIND_CHARS]} text"
     pasted = record.get("pasted")

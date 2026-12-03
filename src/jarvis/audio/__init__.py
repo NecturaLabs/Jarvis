@@ -121,6 +121,7 @@ from jarvis.audio.wake import Detection as Detection
 from jarvis.audio.wake import FallbackWake as FallbackWake
 from jarvis.audio.wake import KeepsDetections as KeepsDetections
 from jarvis.audio.wake import NearMiss as NearMiss
+from jarvis.audio.wake import NotesDetections as NotesDetections
 from jarvis.audio.wake import OverSpeech as OverSpeech
 from jarvis.audio.wake import OwnVoiceCheck as OwnVoiceCheck
 from jarvis.audio.wake import WakeWord as WakeWord

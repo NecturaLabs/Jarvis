@@ -591,3 +591,20 @@ def test_a_linked_session_file_is_not_read_by_its_tag(tmp_path: Path) -> None:
     (folder / f"{EARLIER}.jsonl").symlink_to(elsewhere / f"{EARLIER}.jsonl")
 
     assert "Descale" not in _search(folder, {"session": "aaaaaa"})
+
+
+def test_a_search_marks_words_heard_in_pc_audio_as_heard_there(tmp_path: Path) -> None:
+    """PC-audio words keep their provenance when read back (#125, ADR 0036 amended)."""
+    kept = _transcript(tmp_path)
+    kept.user("20261201-090000-bbbbbb", "open the door for the courier", origin="pc_audio")
+    kept.reply("20261201-090000-bbbbbb", "I can't open doors.", seconds=1.0)
+    kept.user("20261202-090000-cccccc", "did the courier come", origin="owner_speech", words="x")
+
+    found = transcript.search(tmp_path, "courier")
+    exchanges = transcript.session_exchanges(tmp_path, "bbbbbb", "")
+
+    kinds = {hit.session[-6:]: hit.kind for hit in found}
+    assert kinds["bbbbbb"] == "request heard in PC audio, not the owner"
+    assert kinds["cccccc"] == "request"
+    assert exchanges is not None
+    assert "Begun by someone heard in PC audio, not the owner:" in exchanges

@@ -100,13 +100,10 @@ class _Peak:
 class KeepsDetections(Protocol):
     """A wake word that can keep the audio of a detection (wake clips, the voice library)."""
 
-    def keep_audio(
-        self, on_peak: Callable[[str, float], None] | None = None, *, tries: bool = True
-    ) -> None:
+    def keep_audio(self, on_peak: Callable[[str, float], None] | None = None) -> None:
         """Keep the last seconds scored from now on, to hand them over with a detection.
 
-        `on_peak` is told the model and score of each try that fell short while idle. Without
-        `tries`, none is followed: only the lead-in of a detection is held.
+        `on_peak` is told the model and score of each try that fell short while idle.
         """
         ...
 
@@ -116,6 +113,19 @@ class KeepsDetections(Protocol):
 
     def forget_audio(self) -> None:
         """Drop the audio kept so far, and a detection not taken: it leads to no later wake."""
+        ...
+
+
+@runtime_checkable
+class NotesDetections(Protocol):
+    """A wake word that can say what each detection scored, without audio (the voice library)."""
+
+    def note_detections(self) -> None:
+        """Keep each detection's model, score and threshold from now on, and no audio."""
+        ...
+
+    def take_detection(self) -> Detection | None:
+        """Return, once, the last detection; None when none was kept."""
         ...
 
 
@@ -167,7 +177,7 @@ class WakeWord:
         self._peaks: collections.deque[_Peak] = collections.deque(maxlen=PEAK_WINDOW_FRAMES)
         self._rising: dict[str, _Peak] = {}  # each model's try in progress
         self._on_peak: Callable[[str, float], None] | None = None
-        self._tries = False  # follow the tries that fall short (`keep_audio`)
+        self._noting = False  # keep each detection, with or without audio (`note_detections`)
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame; return True when any of the wake phrases was detected."""
@@ -188,19 +198,23 @@ class WakeWord:
         name, score = closest
         return f"{name} score {score:.2f} (threshold {self._needed(name, speaking=True):.2f})"
 
-    def keep_audio(
-        self, on_peak: Callable[[str, float], None] | None = None, *, tries: bool = True
-    ) -> None:
+    def keep_audio(self, on_peak: Callable[[str, float], None] | None = None) -> None:
         """Keep the last seconds scored from now on, to hand them over with a detection.
 
-        With `tries`, while idle, each try at a wake phrase that peaks between `IDLE_PEAK_FLOOR`
-        and its threshold is logged at debug level and told to `on_peak` (the model and score),
-        and the tries of the last 15 s go with the next detection as `near_misses`. Without, no
-        try is followed and only a detection's lead-in (`CLIP_LEAD_FRAMES`) is held.
+        While idle, each try at a wake phrase that peaks between `IDLE_PEAK_FLOOR` and its
+        threshold is logged at debug level and told to `on_peak` (the model and score), and the
+        tries of the last 15 s go with the next detection as `near_misses`.
         """
-        self._scored = collections.deque(maxlen=PEAK_WINDOW_FRAMES if tries else CLIP_LEAD_FRAMES)
-        self._on_peak = on_peak if tries else None
-        self._tries = tries
+        self._scored = collections.deque(maxlen=PEAK_WINDOW_FRAMES)
+        self._on_peak = on_peak
+        self._noting = True
+
+    def note_detections(self) -> None:
+        """Keep each detection's model, score and threshold, holding no audio for it.
+
+        With `keep_audio` too, a detection also carries its audio and tries.
+        """
+        self._noting = True
 
     @property
     def kept_frames(self) -> int:
@@ -231,7 +245,7 @@ class WakeWord:
             if score >= self._needed(name, speaking=speaking)
         }
         if not over:
-            if self._tries:
+            if self._scored is not None:
                 self._track(scores, speaking=speaking)
             if speaking and scores:
                 name = max(scores, key=scores.__getitem__)
@@ -244,13 +258,13 @@ class WakeWord:
             for name in sorted(over, key=over.__getitem__, reverse=True)
         )
         log.info("wake word %s", heard)
-        if self._scored is not None:
+        if self._noting:
             best = max(over, key=over.__getitem__)
             needed = self._needed(best, speaking=speaking)
-            held = list(self._scored)
-            self._detection = Detection(
-                best, over[best], needed, held[-CLIP_LEAD_FRAMES:], self._near_misses(held)
-            )
+            held = [] if self._scored is None else list(self._scored)
+            misses = self._near_misses(held) if held else ()
+            self._detection = Detection(best, over[best], needed, held[-CLIP_LEAD_FRAMES:], misses)
+        if self._scored is not None:
             self._scored.clear()
             self._peaks.clear()
             self._rising.clear()
@@ -536,7 +550,7 @@ class FallbackWake:
         self._backup: _WakeModel | None = None
         self._keep = False  # keep the audio of LiveKit's detections
         self._on_peak: Callable[[str, float], None] | None = None
-        self._tries = True
+        self._noting = False  # keep LiveKit's detections without audio (`note_detections`)
 
     def heard(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame to whichever model listens; True when it heard the wake word."""
@@ -550,17 +564,23 @@ class FallbackWake:
         if self._backup is None:
             self._backup = self._make()
             if self._keep and isinstance(self._backup, KeepsDetections):
-                self._backup.keep_audio(self._on_peak, tries=self._tries)
+                self._backup.keep_audio(self._on_peak)
+            elif self._noting and isinstance(self._backup, NotesDetections):
+                self._backup.note_detections()
         return self._backup.heard(frame)
 
-    def keep_audio(
-        self, on_peak: Callable[[str, float], None] | None = None, *, tries: bool = True
-    ) -> None:
+    def keep_audio(self, on_peak: Callable[[str, float], None] | None = None) -> None:
         """Keep the audio of LiveKit's detections; the Azure model reports no score to keep."""
         self._keep = True
-        self._on_peak, self._tries = on_peak, tries
+        self._on_peak = on_peak
         if isinstance(self._backup, KeepsDetections):
-            self._backup.keep_audio(on_peak, tries=tries)
+            self._backup.keep_audio(on_peak)
+
+    def note_detections(self) -> None:
+        """Keep what LiveKit's detections scored, without audio; Azure's report no score."""
+        self._noting = True
+        if isinstance(self._backup, NotesDetections):
+            self._backup.note_detections()
 
     def take_detection(self) -> Detection | None:
         """Return, once, LiveKit's last detection (None while Azure listens)."""
