@@ -71,8 +71,7 @@ from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis.session import Session
-from jarvis.sing.engines import singer_for
-from jarvis.sing.ops import SingOps
+from jarvis.sing.engines import sing_ops
 from jarvis.spotify.api import SpotifyApi
 from jarvis.spotify.auth import TokenStore
 from jarvis.spotify.ops import SpotifyOps
@@ -1018,7 +1017,7 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     return Limits.of(section, config.strata.context)
 
 
-def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
+def channel_registry(  # ruff: ignore[too-many-arguments] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
     limits: Limits,
@@ -1154,11 +1153,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
             if channel == "chat"
             else []
         ),
-        *(
-            SingOps(singer_for(config, voice=speech_voice), voice=speech_voice).operations()
-            if channel == "voice"
-            else []
-        ),
+        *sing_ops(config, channel, voice_running, speech_voice).operations(),
         *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
         *([switch_operation(config, coding=coding)] if switches_itself(config, channel) else []),
@@ -1167,7 +1162,7 @@ def channel_registry(  # ruff: ignore[too-many-arguments, too-many-locals] - wha
         ),
     ]
     ops = [op for op in ops if op.name not in off]
-    offered = {op.name for op in ops}
+    online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.usable(shipped, offered.__contains__)  # a skill needing a missing tool is out
     if usable != shipped:
         ops = [read_skill(usable) if op.name == "read_skill" else op for op in ops]

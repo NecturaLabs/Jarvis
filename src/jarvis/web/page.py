@@ -167,6 +167,18 @@ def _decoded(data: bytes, encoding: str) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+def site_of(url: str) -> str:
+    """Return the host `url` reaches, as one spelling of its site, or "" when it has none.
+
+    IDNA-decoded as the request itself sends it, so `xn--` and Unicode names and the ideographic
+    and fullwidth dots are one site, in lower case and without a fully qualified name's dot.
+    """
+    try:
+        return httpx.URL(url).host.rstrip(".")
+    except httpx.InvalidURL, ValueError, TypeError:
+        return ""
+
+
 def check_url(url: str) -> str:
     """Return `url` when it is a plain http or https address Jarvis may open.
 
@@ -491,14 +503,18 @@ class PageReader:
             raise NoTextError(msg)
         return Page(body.url, title, main, image)
 
-    def picture(self, url: str) -> bytes:
+    def picture(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> bytes:
         """Return the bytes of the picture at `url`, following redirects as `read` does.
+
+        An address `refuse` is true for, `url` or a redirect's target, is not requested.
 
         Raises:
             PageError: the address or a redirect is refused, the answer failed, is not a
                 picture, or is larger than `max_picture_bytes`.
         """
-        body = self._follow(url, _PICTURE_TYPES, self._max_picture_bytes, picture=True)
+        body = self._follow(
+            url, _PICTURE_TYPES, self._max_picture_bytes, picture=True, refuse=refuse
+        )
         if len(body.data) > self._max_picture_bytes:
             msg = "that picture is too big to show"
             raise PageError(msg)
@@ -515,13 +531,16 @@ class PageReader:
     ) -> _Body:
         """Return what `url` answers in the end, one checked redirect hop at a time.
 
-        A picture's body is read to one byte past `limit`, so one over it can be told apart.
+        A picture's body is read to one byte past `limit`, so one over it can be told apart. An
+        address `refuse` is true for, the first or a redirect's target, is not requested.
 
         Raises:
             PageError: a refused address, a failed or slow answer, a type outside `kinds`, or
                 too many redirects.
         """
         current = check_url(url)
+        if refuse is not None and refuse(current):
+            raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
         # Each read keeps its own deadline: two pages of one request may be read side by side.
         deadline = self._clock() + READ_LIMIT_S
         accept = _ACCEPT_PICTURE if picture else _ACCEPT_PAGE

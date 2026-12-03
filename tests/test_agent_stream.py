@@ -733,7 +733,7 @@ def _spoken_in_pieces(text: str, size: int, *, as_call: bool) -> tuple[list[str]
     what was left for the end, and the reply as it ends up."""
     heard: list[str] = []
     hooks = Hooks(speak=heard.append)
-    stream = agent_module._ReplyStream(  # pyright: ignore[reportPrivateUsage] - the stream under test
+    stream = agent_module.ReplyStream(
         heard.append, hooks, claims_allowed=99, reply_allowed=True, before_first=lambda: None
     )
     written = json.dumps({"reply": text}) if as_call else text

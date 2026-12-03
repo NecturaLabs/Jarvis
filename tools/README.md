@@ -7,7 +7,7 @@ a file here is not listed.
 |---|---|---|
 | `check.sh` | Everything CI runs, in one command, with audio cut. Exits 1 on a failure and 3 when a check could not run: the advisories check without PyPI, the workflow check without `actionlint`. | you, for CI-equivalent checks |
 | `voice_loudness.py` | Measures how loud each catalogued Kokoro voice speaks before and after its gain in `src/jarvis/voices.py`, and the gain that would bring it to the median. Needs the Kokoro files; makes no sound. | you |
-| `affected_tests.py` | Lists the tests a change can affect: the changed tests, those that reach a changed module through the imports of the package, the tools and the test helpers, and those that name a changed packaged file, tool or hook; a fixed set of fast contract tests is added to every selection. Takes changed paths or `--staged`; the count goes to stderr. | `hooks/`, you |
+| `affected_tests.py` | Lists changed tests and tests that depend on changed modules, packaged data, test fixtures, tools or hooks. Dependencies through imported helpers count. Every selection adds a fixed set of fast contract tests. Takes changed paths or `--staged`. The count goes to stderr. | `hooks/`, you |
 | `affected_replay.py` | Replays the diffs of the last failed CI runs (`gh`) through `affected_tests.py`, in each commit's own tree, and prints for each run whether every failing test file was chosen, and the hit rate. Changes nothing. | the maintainer, after changing the selector |
 | `check_licences.py` | Every installed package's licence is compatible with GPL-3.0-or-later, and `uv.lock` resolves only from PyPI. | `check.sh`, CI |
 | `check_coverage.py` | After `coverage run`, prints the branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) and fails when it is below `security_floor` in `[tool.jarvis.coverage]` of `pyproject.toml`. A listed file the tests never loaded counts as uncovered. | `check.sh`, CI |
@@ -27,6 +27,7 @@ a file here is not listed.
 | `wake_train.sh` | Trains and scores one LiveKit wake phrase on the training machine with a chosen LiveKit project's key file (mode 0600, read as data); stops before training, exit 3, when that project's speech credit ran out, so a rerun with another key picks up from the cache. | the maintainer, [wake training](../docs/playbook/wake-training.md) |
 | `wake_ungated.py` | Runs the wake word trainer without its two gated test sets (ESC-50, GTZAN) until access is granted (#37); stops if the trainer is not the version it was checked against. | `wake_train.sh --ungated` |
 | `wake_bench.py` | Benchmarks wake word models on local voices they never heard (clean, quiet, with TV and music at 10 to 0 dB, with echo, far away), on Jarvis's own replies and on about 24 h of real media, and replays the media through the models together as Jarvis listens. Prints counts with 95 % intervals: false wakes an hour on media the threshold was not picked on, recall per condition, voice group and text, and paired differences between models. | the maintainer, [wake training](../docs/playbook/wake-training.md) |
+| `wake_clips_export.py` | Lists the wake clips Jarvis kept with `audio.keep_wake_clips` (kind, model, score, threshold, time; `--kind wake` or `near_miss`) and copies the chosen ones with their JSON files to a folder only the owner opens, for a retrain. Reads and copies; sends and changes nothing. | the owner, [wake training](../docs/playbook/wake-training.md#retrain-on-your-own-clips) |
 | `release.py` | Prepares a release: sets the version in `pyproject.toml` and `uv.lock`, cuts the Unreleased changelog section into a dated one with one heading per type, updates the changelog's links, prints the release notes on stdout and the `git tag` commands on stderr. Never commits, tags or pushes; `--dry-run` writes nothing. | the owner, when a release is asked for (`release` skill) |
 | `install-hooks.sh` | Copies the hooks in `tools/hooks/` into this clone's own hooks folder, shared by its worktrees (`--uninstall` removes the copies). Run it again after a hook changes: a copy does not follow the branch. | you, once, if you want the hooks, and after a hook changes |
 | `hooks/` | `pre-commit` runs lint and affected non-local tests. `commit-msg` checks the Conventional Commits subject (at most 72 characters, as the pull request check does) and warns on a missing sign-off. All three hooks, including `pre-push`, refuse private details. | git, after `install-hooks.sh` |
@@ -34,3 +35,28 @@ a file here is not listed.
 | `check_private.py` | Nothing about one person or machine: real e-mail addresses and home folders, this PC's host name and home, the global git identity, and the terms in the maintainer's private list (`.git/info/private-terms`, never committed). `--staged`, `--message` and `--push` check a commit or a push. | `check.sh`, CI, the hooks |
 | `check_pr_commits.py` | Every non-merge commit in a range has a Conventional Commits subject with a listed type, and, with `--signoff required`, a sign-off naming its author. | CI (`pull-request-commits.yml`), you |
 | `ci-tool-install.sh` | Pinned downloads of uv, the shell checkers and actionlint, verified by sha256. | CI |
+
+## Affected-test replay
+
+Run `uv run python tools/affected_replay.py --runs 30` to replay recent CI failures. The replay skips
+runs whose logs name no failed test file or whose commit is unavailable. A run counts as a hit
+when the selector picks every failing test file.
+
+On 2026-12-03, the 30 most recent runs with a failed test file scored **28/30 (93%)** before and
+after the #94 selector change. That window spans runs 47023418266 through 46534412638 with diffs against
+`7ca670a6`. The latest 30 failed workflow runs in the same snapshot scored **15/16 (94%)** with
+both selectors. Fourteen of those logs named no failed test.
+
+The [original #94 sample](https://github.com/NecturaLabs/Jarvis/issues/94#issuecomment-7362289591)
+still scores **26/30 (87%)** with both selectors. That window spans runs 46995893579 through
+46530673519 with diffs against `75634ebd`. The replay counts failures even when the diff is unrelated.
+
+| Missed runs | Failure |
+|---|---|
+| 46533251530, 46532765384, 46532195239 | The diffs touched the CLI and its tests. The log-out wording test depended on the host's `/usr/bin/uwsm`. Commit `a39ac31c` made the test use a temporary file. |
+| 46748320465 | A wake-clip test failed on a chat change. The wake-clip test helper was fixed in `54afe481`. This run is in both windows of 30 test failures. |
+| 46997887426 | The speaker hush test only recorded the first sentence. The diff changed only the changelog. This run is in the newer windows. |
+
+For a targeted check, pass `tests/fixtures/config/v1.toml` or `tests/fixtures/longterm/recall.json`
+to `affected_tests.py`. The selector now picks the config migration or recall tests that read
+those files, respectively.

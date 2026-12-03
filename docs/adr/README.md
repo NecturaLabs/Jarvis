@@ -16,7 +16,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
 | [0007](0007-outside-services-for-answers.md) | Reach SearXNG's engines, Open-Meteo and Arctic Shift to answer questions | accepted |
-| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted |
+| [0008](0008-speak-while-writing-and-barge-in.md) | Speak a reply while the model writes it, and let the owner speak over Jarvis | accepted; amended 2026-12-03: no confirmation hand-off, a wake held while Jarvis works |
 | [0009](0009-lookups-without-a-yes-and-searxng-idle.md) | Settle ADR 0007's open points: read-only lookups need no yes after web text, and SearXNG keeps running while idle | accepted; amended by 0041 |
 | [0010](0010-azure-keyword-wake-word.md) | Offer an Azure custom keyword model as a second wake word, run offline in its own process | accepted |
 | [0011](0011-reminders-and-scheduled-requests.md) | Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service; a scheduled request runs as the owner's own | accepted |
@@ -26,27 +26,28 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0015](0015-listen-to-pc-audio.md) | Listen to PC audio for the owner through the wake-word watcher's frames, kept in memory only | accepted; amended 2026-12-02: a 10 s ring for the echo check |
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041 |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted |
-| [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | proposed |
-| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted |
+| [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | proposed; amended 2026-12-03: the chat sings through the voice service |
+| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | proposed |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
 | [0023](0023-acp-front-end.md) | Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own | accepted; amended by 0041 |
 | [0024](0024-owner-skills.md) | Read the owner's own skills from Jarvis's config folder | accepted |
 | [0025](0025-workspace-folder.md) | Give Jarvis a workspace folder it can always write in, where a new file needs no yes | accepted; amended by 0041 |
-| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041 |
+| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark |
 | [0027](0027-skill-plugins.md) | Use only the skills of plugins from Claude Code-format marketplaces, kept at their newest commit | accepted |
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | accepted, amended by 0030 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | accepted; its sharing superseded by 0035 |
 | [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch |
 | [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted |
-| [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted; amended 2026-12-02: Jarvis's own command is serious unless it only reports; amended 2026-12-03: a `jarvis` file outside a `bin` folder counts after a wrapper; amended by 0041 |
+| [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted; amended 2026-12-02: Jarvis's own command is serious unless it only reports; amended 2026-12-03: a `jarvis` file outside a `bin` folder counts after a wrapper; amended 2026-12-03: a brace expansion is unreadable and more package runners start a command; amended by 0041; amended 2026-12-03: a serious call over other audio, with PC audio not listened to, is refused |
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
 | [0035](0035-one-session-for-voice-and-chat.md) | One session for voice and chat: one conversation file both keep, speech like dictation into the chat, no idle reset (supersedes the sharing of 0030) | accepted; amended 2026-12-01 |
 | [0036](0036-session-transcripts.md) | Session transcripts kept whole, as Claude Code keeps them, and searchable by Jarvis | accepted; amended 2026-12-01: one session per request, no PC audio kept, tokens masked, owner-only search |
 | [0037](0037-memory-across-sessions.md) | Memory across sessions: an index of earlier sessions in the prompt, then search (claude-mem not used as is) | accepted; amended 2026-12-01: owner's own requests and words only, fixed for a conversation; one session's exchanges by its tag; amended by 0040 |
-| [0038](0038-keep-wake-clips.md) | Keep the audio of microphone wakes, off by default, to retrain the wake word before any threshold change | proposed |
+| [0038](0038-keep-wake-clips.md) | Keep the audio of microphone wakes, off by default, to retrain the wake word before any threshold change | proposed; amended 2026-12-03: the tries that fell short of the score are kept too |
 | [0039](0039-owner-details-in-config.md) | The owner's details (`[owner]`) are settings in their own config file, which Jarvis changes when the owner asks (`set_owner_details`) | proposed |
 | [0040](0040-long-term-memory.md) | Long-term memory is Jarvis's own searchable store of facts the owner asked to keep, recalled with each request; claude-mem's observer and embeddings are not used (amends 0037) | accepted |
-| [0041](0041-nothing-asks-before-an-action.md) | Nothing asks before an action: a tool is on or off, and the refusals that never asked stay (amends 0002, 0003, 0009, 0016, 0023, 0025, 0026, 0031, 0033) | accepted |
+| [0041](0041-nothing-asks-before-an-action.md) | Nothing asks before an action: a tool is on or off, and the refusals that never asked stay (amends 0002, 0003, 0009, 0016, 0023, 0025, 0026, 0031, 0033) | accepted; amended 2026-12-03: a serious call over other audio is refused when PC audio is not listened to; amended by 0042: a side effect that outside text steered is refused |
+| [0042](0042-outside-text-steers-no-side-effect.md) | Refuse a side effect that outside text steered: a target the owner did not say, and an effect the owner did not ask for first (amends 0041) | proposed |

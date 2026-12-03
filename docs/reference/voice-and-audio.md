@@ -4,15 +4,105 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ## Voice pipeline
 
-### `voice.py`
+### `voice/loop.py`
 
-**Owns.** `VoiceLoop` and its `State` (each move audited as a `voice_state` event, with the state and where the speech came from once known, never words, so the chat can show the whole process): wake, capture, transcribe, think, speak, follow-up; the PC-audio listener (a wake word heard there plays the microphone's cues, except the wake chime while every PC output is listened to; one that came alone is greeted aloud with a varied line, after which the request is taken without another wake word); `speakable` (a reply as words a voice can say: no Markdown marks, emoji, code fences or table rules, a dash as a pause ("to" between figures or capitalised names, "minus" in a sum), a unit sign after a number as its word, a currency sign after its figure ("50 dollars"), a web address as its site, a path or file name as its name's words, and no hash or ID). While paused, a request in flight ends without an apology and says nothing more, no follow-up window opens and nothing heard in an open one is taken, and the PC-audio streams are closed and no new one is looked for until resume; after `jarvis hush` the request in flight carries on in silence, and a sound still being made for it (a song) is stopped (`Hooks.hushed`). A reply cut short by speaking over it, a hush or a pause is remembered and shared as only what was heard (ADR 0008). A barge-in watcher whose microphone read failed is started again at the next watch. A PC-audio stream that starts while Jarvis waits for an answer counts as PC speech. While paused, the minute timer neither returns from coding mode nor starts a model server that stopped (`_back_when_idle` in `cli/run.py`); its first check after the resume does. While an operation makes a sound, the loop listens for the wake word as it does while speaking (`Hooks.making_sound`), so the owner can speak over a song still being made. A microphone whose capture ended is reopened (state `no-mic` meanwhile); a jump of the boot clock ahead of the monotonic one is a suspend, after which the loop listens afresh and calls `after_sleep`; with `audio.listen_when_locked` off, no request is taken at the lock screen (wake word, follow-up, spoken over a reply, PC audio). A wake word said while your Voxtype dictation runs (or spoken over a reply then) is ignored with one `wake_ignored` audit event and no chime, and dictation that starts while a request is being captured drops that request without a word (the chime has already played, as it starts with the wake word; Voxtype's recording is never touched), recorded as a `wake_ignored` event with the reason `dictation started mid-request`; a running dictation or meeting, or a status that cannot be read, keeps follow-ups off. Speech ends below `audio.vad_neg_threshold`, and a request after the wake word needs 0.15 s of speech; 320 ms from before speech is detected is kept, so a soft first sound is not cut off. A request cut short by a lost microphone or speaker ends without an apology. A request that has said nothing after `audio.working_line_s` (3 s) says what it is doing, once, from its audit events (`Hooks.recorded`, `activity.spoken_working`), never over words already on their way, after a line about the model waking up, or while paused or hushed, and not for a scheduled request or one heard in PC audio. Between requests it takes the due reminders and scheduled requests (`due`, `JobStore.take_due`), holding them while you dictate or a meeting runs (a repeating job once, at its latest time; how late each is counts up to when it runs; the service's own notices, such as a model server it gave up on, are held the same way, and while a mode switch or an update holds the voice): a reminder is said after the chime, a scheduled request goes to the agent as your own request, one that came too late is only audited (`schedule_missed`), and none opens a follow-up window.
+**Owns.** `VoiceLoop`, which stands on a chain of layer classes, each in a module of its own and described below from `voice/base.py` up (`base`, `hearing`, `watch`, `speech`, `acknowledge`, `request`, `serve`, `pc`, `due`, `screens`); `VoiceLoop` itself keeps `run`, the listening loop and the wake word at the microphone. Together they own the loop and its `State` (each move audited as a `voice_state` event, with the state and where the speech came from once known, never words, so the chat can show the whole process): wake, capture, transcribe, think, speak, follow-up; the PC-audio listener (a wake word heard there plays the microphone's cues, except the wake chime while every PC output is listened to; one that came alone is greeted aloud with a varied line, after which the request is taken without another wake word). While paused, a request in flight ends without an apology and says nothing more, no follow-up window opens and nothing heard in an open one is taken, and the PC-audio streams are closed and no new one is looked for until resume; after `jarvis hush` the request in flight carries on in silence, and a sound still being made for it (a song) is stopped (`Hooks.hushed`). A reply cut short by speaking over it, a hush or a pause is remembered and shared as only what was heard (ADR 0008). A barge-in watcher whose microphone read failed is started again at the next watch. A PC-audio stream that starts while Jarvis waits for an answer counts as PC speech. While paused, the minute timer neither returns from coding mode nor starts a model server that stopped (`_back_when_idle` in `cli/run.py`); its first check after the resume does. While an operation makes a sound, the loop listens for the wake word as it does while speaking (`Hooks.making_sound`), so the owner can speak over a song still being made. A microphone whose capture ended is reopened (state `no-mic` meanwhile); a jump of the boot clock ahead of the monotonic one is a suspend, after which the loop listens afresh and calls `after_sleep`; with `audio.listen_when_locked` off, no request is taken at the lock screen (wake word, follow-up, spoken over a reply, PC audio). A wake word said while your Voxtype dictation runs (or spoken over a reply then) is ignored with one `wake_ignored` audit event and no chime, and dictation that starts while a request is being captured drops that request without a word (the chime has already played, as it starts with the wake word; Voxtype's recording is never touched), recorded as a `wake_ignored` event with the reason `dictation started mid-request`; a running dictation or meeting, or a status that cannot be read, keeps follow-ups off. Speech ends below `audio.vad_neg_threshold`, and a request after the wake word needs 0.15 s of speech; 320 ms from before speech is detected is kept, so a soft first sound is not cut off. A request cut short by a lost microphone or speaker ends without an apology. A request that has said nothing after `audio.working_line_s` (3 s) says what it is doing, once, from its audit events (`Hooks.recorded`, `activity.spoken_working`), never over words already on their way, after a line about the model waking up, or while paused or hushed, and not for a scheduled request or one heard in PC audio. Between requests it takes the due reminders and scheduled requests (`due`, `JobStore.take_due`), holding them while you dictate or a meeting runs (a repeating job once, at its latest time; how late each is counts up to when it runs; the service's own notices, such as a model server it gave up on, are held the same way, and while a mode switch or an update holds the voice): a reminder is said after the chime, a scheduled request goes to the agent as your own request, one that came too late is only audited (`schedule_missed`), and none opens a follow-up window.
 
 **Must not.** Decide what an operation may do (that is `policy.py`). Touch a device directly; it uses `audio/` objects.
 
+### `voice/speakable.py`
+
+**Owns.** `speakable`: a reply as words a voice can say. No Markdown marks, emoji, code fences or table rules; a dash as a pause ("to" between figures or capitalised names, "minus" in a sum); a unit sign after a number as its word; a currency sign after its figure ("50 dollars"); a web address as its site; a path or file name as its name's words; and no hash or ID.
+
+**Must not.** Change what a reply means, or call anything outside the text it is given.
+
+### `voice/constants.py`
+
+**Owns.** The voice loop's `State`, its timings (`FRAME_S`, the least speech in a request, the pre-roll, the wake dedupe window, the resume, barge-in, early-transcript and PC-audio waits, the screen-check pauses and the working-line gaps), the lines it says on its own (the greetings, the model-waking line, the internal-error apology) and `time_asleep`, how long the PC has been suspended.
+
+**Must not.** Hold behaviour beyond `time_asleep`, or import anything of the loop.
+
+### `voice/parts.py`
+
+**Owns.** What the loop is given and passes around: the protocols of its parts (the wake-word detector, the voice activity detector, what keeps PC audio for a request heard in it, the screen watches and the PC-audio source) and its records: `PcListener` (the second ear on PC audio), `Utterance` (captured speech, or why there is none), `PcRequest`, `MicWake` and `ScreenChecks`.
+
+**Must not.** Hold behaviour: these are shapes, with no logic of the loop's own.
+
+### `voice/capture.py`
+
+**Owns.** `capture_utterance` (speech from the first frame the detector rates as speech until trailing silence, a no-speech timeout or the length cap; the wake word's own tail is kept only when speech follows it at once), `EarlyTranscript` (a request transcribed at its last pause while the end of speech is still waited for, used only when nothing more was said), `with_lead` (the frames a late wake word kept), `same_wake` (two wake words heard at these times are one), `why_no_request` and `keep_for_debugging` (the owner's utterance saved when `JARVIS_DEBUG_AUDIO_DIR` is set).
+
+**Must not.** Open a microphone or a speaker, or know the loop's state: it is given frames and returns what they held.
+
+### `voice/base.py`
+
+**Owns.** `VoiceBase`, the bottom layer of `VoiceLoop`'s chain: its state (`state`, audited as `voice_state`), every collaborator it is wired to (the microphone, wake word, VAD, speaker, transcriber, clips, due jobs, notices, screen watches, the spoken acknowledgements and the PC-audio listener), the wake clips' bookkeeping (kept, dropped or ended with how the wake ended), the guards that ignore a wake while the owner dictates or the screen is locked, the sleep check and the PC-audio requests' reset.
+
+**Must not.** Hear, speak or run a request: it holds the state the layers above use and the helpers they all share.
+
+### `voice/hearing.py`
+
+**Owns.** `VoiceHearing`: capturing a request at the microphone (`_capture_request`, with the early transcript when `audio.transcribe_early` and the speech may be a request, and the PC audio kept for the echo check), hearing one after the wake word (dropped when dictation starts or the PC sleeps meanwhile), and the follow-up window after a reply: frames until it ends, whether speech in it may still be, and is, taken as a request.
+
+**Must not.** Speak, answer or decide what a request means: it only hears.
+
+### `voice/watch.py`
+
+**Owns.** `VoiceWatch`: the barge-in watcher that listens while Jarvis works or speaks, or while an operation makes a sound (`audio.barge_in`, `Hooks.making_sound`): the wake word, or with `audio.barge_in_mode = "speech"` half a second of unbroken speech, holds the speech and the work while the request after it is heard; the request is answered next, or the speech goes on from the sentence it cut. It also holds the lock the agent's `cancelled` hook waits on, ends the speaking and puts the microphone back to rest.
+
+**Must not.** Say anything itself or decide what a request means.
+
+### `voice/speech.py`
+
+**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvis hush`, a stay-quiet request; it also drops the songs a chat handed over that wait, and counts the stop) and the cue hooks the agent calls.
+
+**Must not.** Decide whether a request may be spoken at all beyond the loop's own checks, or open a microphone.
+
+### `voice/acknowledge.py`
+
+**Owns.** `VoiceAcknowledge`: how a wake word and a request taken are acknowledged (`audio.acknowledge`, #119). With `"spoken"` and the lines made, a wake word at the microphone, or in the follow-up window, gets a wake line in place of the chime, naming the owner unless PC audio said it too (`_start_wake_ack`), and `WakeLine.cut` makes what the microphone hears while it plays, and `LINE_TAIL_S` (0.25 s) after, silent before speech detection and transcription, while the wait for the request grows by as much and no greeting follows; a wake word in PC audio gets a line with no name (`_pc_wake_ack`). A request taken at the microphone gets a line on the waiting ladder's thread `TAKEN_LINE_S` (0.5 s) into the agent's work (`_say_taken`), only while `_still_quiet` holds and no cue plays, and the answer's words wait for it as they wait for a cue. Otherwise, and until the lines are made, the cues play; `"off"` keeps only the wake chime, and the wake word said over Jarvis's own speech keeps it too. `say_progress` queues a line about the work while the request may say working lines and its answer has not started: the seam for the model's own narration (#120).
+
+**Must not.** Make a line on the wake word's path, or speak for a request heard in PC audio or a scheduled one beyond the wake line.
+
+### `voice/acklines.py`
+
+**Owns.** `Acknowledgements`: the spoken lines (`WAKE_LINES`, with and without the owner's name, and `TAKEN_LINES`), made with `Speaker.render` on a thread of their own (`refresh`) for the voice in use, the language it speaks and the owner's name, and made again once any of these changed; a set that could not be made is not tried again for the same voice and name, and the cues stand in. It picks a line never the same twice running and plays it on a player of its own (`Speaker.play_clip`). `WakeLine` cuts a wake line from the microphone's frames.
+
+**Must not.** Synthesize on the caller's thread, or hold the wake word.
+
+### `voice/request.py`
+
+**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the drop of a microphone copy of a PC capture (`_pc_capture_holds`, #115), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
+
+**Must not.** Keep the loop's queue of requests, or decide what an operation may do (that is `policy.py`).
+
+### `voice/serve.py`
+
+**Owns.** `VoiceServe`: running one request and each one that follows it (a request spoken over Jarvis, or a follow-up heard after a spoken reply with no wake word, never while the owner dictates, a meeting runs, other audio plays or PC audio held speech), apologising for a failure without ending the loop, and admitting a request only when no mode switch or update holds the voice.
+
+**Must not.** Listen for the wake word itself, or hear PC audio.
+
+### `voice/pc.py`
+
+**Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts; `_pc_capture_ended` tells a microphone request taken as PC audio when a capture still going is over), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply.
+
+**Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
+
+### `voice/due.py`
+
+**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, a repeating job once at its latest time, how late each is counted up to when it runs), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`), and the service's own notices, held the same way, and the songs a chat window handed over (`songs`, a `SongQueue` that the control socket's `play_song` fills): each plays between requests through the loop's own `_play`, so a wake word held while it plays, `jarvis hush` or a pause ends it and a request is heard over it; no chime and no follow-up window follow it; a song waits while the owner dictates or a meeting runs, and is dropped once it waited a minute, when Jarvis is paused, when `jarvis hush` came, or when the owner spoke over Jarvis (`SongQueue.stop`, which the loop calls from `hush` and from a request heard over speech).
+
+**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due, or read a song's file (`sing/handover.py` does).
+
+### `voice/screens.py`
+
+**Owns.** `VoiceScreens`: the screen watches' checks (`pc/watch.py`), made one at a time on a thread of their own only while the loop is idle (nothing said or heard, not dictating, in a meeting, locked or paused, and not within a few seconds of anything else), dropped as soon as the loop is not idle, and the lines they make, said between requests after a chime and shown by a text front end too (`announce.WATCH`).
+
+**Must not.** Run a check while a request runs, or ask whether the screen is locked more often than every few seconds.
+
 ### `audio/speaker.py`
 
-**Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
+**Owns.** The cue sounds (`render_cue`), the `pw-play` speaker (sentences, and sounds such as a song queued among them with `queue_sound`, played whole with their silences and checked for the wake word in chunks of 2.5 s, each with the words timed in it; a line made ahead in the voice in use, `render`, played later on a player of its own like a cue, `play_clip`; `voice` changes with the voice), voice selection, and `run_audio_program`, which runs a SoulX-Singer conversion process in a process group of its own, killed with everything it started once the program ends, runs too long or its work is stopped, and reads its stderr without blocking, so no child left holding the pipe can hold Jarvis.
 
 **Must not.** Capture audio, or score the wake word itself: a check it is given does (`own_wake`). `audio/__init__.py` holds no code: it re-exports the public names, so `jarvis.audio` stays their import path.
 
@@ -50,7 +140,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** `Vad`: Silero VAD over 32 ms chunks of a frame.
 
-**Must not.** Decide when speech ended; `voice.py` does.
+**Must not.** Decide when speech ended; `voice/` does.
 
 ### `audio/warm.py`
 
@@ -72,7 +162,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `wakeclips.py`
 
-**Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) stay. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
+**Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) wake clips stay, and the newest `NEAR_KEPT` (200) near-miss clips apart from them. Near misses are the owner's likely missed tries: while idle, `WakeWord._track` follows each model's score, a run of frames from `IDLE_PEAK_FLOOR` (0.15) up to its threshold is one try with its peak (nothing is followed while Jarvis speaks), every ended try is logged at debug level and passed to `WakeClips.peak`, which writes one `wake_near_miss` audit event (model, score, `skipped`) at most every `NEAR_AUDIT_S` (5 s), and `keep_audio` holds the last `PEAK_WINDOW_FRAMES` (250, 20 s) of frames and the peaks in them, dropped by `forget_audio` like the lead-in. At a wake the up to `MAX_NEAR_MISSES` (3) highest peaks from `NEAR_MISS_GAP_FRAMES` (1 s) to `NEAR_MISS_OLDEST_FRAMES` (15 s) before it, a clip's span apart, ride in `Detection.near_misses` (`audio.NearMiss`: the audio from 19 frames before the peak to 7 after) into the wake's `_Clip`, and `_save` writes each as `near-<time>.wav` and `.json` (`kind: "near_miss"`) after the wake clip, so a wake that is dropped (PC audio heard it too) or never settles takes its tries with it. `tools/wake_clips_export.py` lists and copies the clips. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
 
 **Must not.** Take audio from the PC-audio stream or keep a wake the PC wake word heard or whose request the speakers played (`echo.py`); raise into the voice loop or make it wait for the disk.
 
@@ -110,7 +200,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `levels.py`
 
-**Owns.** The sound levels of one capture (`levels`): peak, speech level, room floor, signal-to-noise ratio, how loud its first 20 ms already were, and the share of clipped samples. `voice.py` logs them as one `levels:` line before each transcription, numbers only.
+**Owns.** The sound levels of one capture (`levels`): peak, speech level, room floor, signal-to-noise ratio, how loud its first 20 ms already were, and the share of clipped samples. `voice/request.py` logs them as one `levels:` line before each transcription, numbers only.
 
 **Must not.** Keep or log the sound itself.
 
@@ -166,7 +256,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `sing/engines.py`
 
-**Owns.** Which singer `[sing] engine` makes (on the first song), the singing voice's Kokoro files, and `jarvis doctor`'s checks and notes for them, the runner bundle checked whole (`soulx.runner_problem`).
+**Owns.** Which singer `[sing] engine` makes (on the first song), which channel has the `sing` operation and how (`sing_ops`: the voice's own, the chat's only while the voice service runs), the singing voice's Kokoro files, and `jarvis doctor`'s checks and notes for them, the runner bundle checked whole (`soulx.runner_problem`).
 
 **Must not.** Load anything before the first song.
 
@@ -174,11 +264,17 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 **Owns.** `SingOps`: the `sing` operation (`safe`, an action), which checks the score before it runs (`prepare`), renders it inside `Request.making_sound` with a `Budget` that stops once the request is cut short or hushed, and returns it as the result's `sound`; a song stopped before it was finished raises `OperationStoppedError`.
 
-**Must not.** Play sound itself: the agent's `play` hook does, and only the voice channel has one.
+**Must not.** Play sound itself: the agent's `play` hook does. The voice channel's hook queues the song in the speaker; the chat's hands it to the voice service (`sing/handover.py`, the control socket's `play_song`), and `sing` is offered in the chat only while that service answers (`offered`, asked at most every 3 s), with `jarvis ask` and the coding apps never offered it.
+
+### `sing/handover.py`
+
+**Owns.** A song going from the chat to the voice service ([ADR 0018](../adr/0018-sing-a-song-the-model-writes.md), amended 2026-12-03). `write` (the chat's side) puts a song in `songs/` of the state folder (made 0700; a file named `song-<16 hex digits>.wav`, created new, never through a link, mode 0600): 16-bit mono PCM, then a `jlyr` chunk with the words and the seconds each is sung in and how many times it plays. `take` (the service's side) trusts nothing: the path must be exactly that folder and name (no `..`, no sub-folder, no link: the name is resolved and the file opened without following one), the folder this user's own and private, the file a regular file of this user with mode 0600 and no second link, at most 8 MB, a PCM WAV of one channel and 8 to 48 kHz holding a whole song (at most 35 s a pass, all passes within five minutes), its words at most 256, each at most 64 characters (the writer cuts a longer hyphen-joined word between its syllables), every character printable (no control, format, surrogate, unassigned, private-use or separator character other than an ordinary space) and its seconds within the song's own length (a quarter second over is taken, for a singer's rounding), in the form `encode` writes (a chunk claiming more bytes than the file holds, or a time past the song's end, is a refusal like any other); the file is removed whether it was taken or refused. `SongQueue` keeps the songs the service took (at most four, each waiting at most a minute from when the loop could first play it, not counting the time it played the song before) for the voice loop; a song that still waited too long is dropped with the rest, audited as `song_dropped` (how many, the seconds the first waited) and counts as a stop; it counts the stops (`jarvis hush`, a pause, speech over Jarvis): a request that sends its next verse with the count its last answer gave is refused it once a stop came between, so a request the owner stopped does not sing on. `sweep` removes song files left behind, at the service's start, never failing it (it logs the number it removed). `cached` asks whether the voice service runs at most every 3 s.
+
+**Must not.** Play sound, open the control socket or take a path it was not given for this folder.
 
 ## The voice loop
 
-`State` in `voice.py` has six values. `VoiceLoop.run` reads frames on the main thread; the state
+`State` in `voice/` has six values. `VoiceLoop.run` reads frames on the main thread; the state
 changes as one request moves through.
 
 | From | To | When |
@@ -192,7 +288,8 @@ changes as one request moves through.
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
 | `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
-| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word cancels the current request and starts the next. |
+| `THINK` | `CAPTURE` | With `audio.barge_in`, a wake word holds the work (`_hold_for_request`, `Speaker.hold`) and a request heard after it cancels the current request and starts the next. |
+| `THINK` | `THINK` | The wake word with no request after it (nothing within `RESUME_AFTER_S`, or too little speech): the hold ends (`Speaker.resume`) and the request goes on; a later wake can hold it again. |
 | `SPEAK` | `IDLE` | The reply was spoken, or the request failed after an apology (`_serve`). |
 | `SPEAK` | `FOLLOW_UP` | The reply to your own voice was spoken and `audio.follow_up_s` is above 0, and Voxtype is not dictating or in a meeting (or its status cannot be read). |
 | `FOLLOW_UP` | `TRANSCRIBE` | Speech in the window: a request without the wake word. Unclear speech is dropped silently (`TRANSCRIBE` to `IDLE`). |
@@ -210,12 +307,14 @@ While Jarvis works or speaks, the watcher holds the speaker
 Without one within `RESUME_AFTER_S` (2 s), the speech resumes from the cut sentence (`Speaker.resume`)
 and the work goes on. At the microphone, a wake word followed by `audio.wake_greeting_s` of silence is
 greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
-another wake word. A request said at the microphone or heard in PC audio is acknowledged with a soft
-falling chime (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word that
-ends with no request gets one low note. A wake word heard in PC audio while Jarvis is idle plays the
+another wake word. With `audio.acknowledge = "spoken"` (the default) and the lines made, a wake line
+takes the chime's and the greeting's place and a short line the heard cue's (`voice/acknowledge.py`).
+Otherwise a request said at the microphone or heard in PC audio is acknowledged with a soft
+falling chime as soon as it is taken, before it is transcribed. A wake word that
+ends with no request gets one low note. A request that fails gets the `failed` cue, a lower falling pair, just before the apology (both off with `audio.acknowledge = "off"`; `VoiceSpeech._play_failed`): on the agent's `model_error` event (`_work_event`), on any other failure of the request (`_serve`), and when transcription fails for a request said at the microphone with no follow-up window open; never for a request heard in PC audio, a scheduled one, or one cut short by a lost microphone or speaker. A wake word heard in PC audio while Jarvis is idle plays the
 wake chime, as at the microphone. PC audio's wake chime and low note play only where the microphone's
 wake word would be taken (not while paused, dictating, at the lock screen or during an update), and
-not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues are rendered once, at `audio.cue_level`. Each spoken
+not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues (`listening`, `heard`, `dropped`, `failed`, `thinking`) are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the
@@ -227,6 +326,9 @@ follow-up window starts none for speech it would drop.
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
+The watcher reads the microphone from one frame after the work starts (`_watch_work`) until
+`_end_speaking` sets its `done` event and joins it; the loop reads the microphone only outside that
+span, so no frame is read by two threads (`CheckingMic` in `tests/test_voice.py` fails on a concurrent read).
 The voice service owns `PcAudioAuthority`, the grant the owner can enable by microphone
 ([ADR 0031](../adr/0031-pc-audio-authority.md)). The grant is saved privately for the
 configured sources and only applies to requests heard after it started. The request keeps its
@@ -242,25 +344,41 @@ waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`
 `audio.working_line_s` with nothing said, the ladder can queue a working line while the loop stays
 in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
 operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
-line back. They are skipped after a waiting line or a request for silence.
+line back. They are skipped after a waiting line or a request for silence. With spoken
+acknowledgements the same thread says the line for a request taken, once, at `TAKEN_LINE_S` (0.5 s),
+when nothing was said and nothing plays (`VoiceAcknowledge._say_taken`).
+With `audio.thinking_sound` (off by default) the same ladder thread also plays the `thinking` cue, a soft note, from `THINKING_FIRST_S` (1 s) and each `THINKING_EVERY_S` (2.5 s) after, but only while `_still_quiet` holds: no words on their way, no waiting line, not hushed or paused and nothing playing, so it waits while a working line plays and goes on after it. It waits on the ladder's event between notes, so an idle loop runs nothing for it, and its thread ends with the request. It is not played for PC-audio or scheduled requests, nor while every PC output is listened to.
 Every capture has a timeout, and a failed request ends in `IDLE`.
 
 ## One request, from wake word to spoken reply
 
 1. `audio/`: `Microphone` streams 80 ms frames from `pw-record`. `WakeWord` scores each frame (or
    `AzureWake` passes it to the Azure helper, with `audio.wake_engine = "azure"`).
-2. `voice.py`: `handle_wake` calls `capture_utterance` (Silero `Vad` finds the end of speech) and
+2. `voice/`: `handle_wake` calls `capture_utterance` (Silero `Vad` finds the end of speech) and
    `_reply` runs `audio.transcribe` (`voxtype transcribe`). Speech from the mic is tagged
    `Origin.OWNER_SPEECH`; speech captured from PC audio is tagged `Origin.PC_AUDIO`, and the same
    request heard on both is counted as PC audio: a wake word both heard within `WAKE_DEDUPE_S` (2 s), or
    a microphone request `echo.echo_of` finds in the last 10 s of PC audio (`_beside_pc`, #86).
+   One utterance both heard is answered once (#115): a microphone request so taken is dropped,
+   before the agent, when a queued PC capture holds it (`_pc_capture_holds`), and the capture is
+   answered, whole, as PC audio. A capture still going is waited for, `PC_LINK_WAIT_S` (3 s) at
+   most. The link needs both signals: the two spans (wake time to wake time plus the samples'
+   length) overlap, and `echo_of` finds the request in the capture's own samples; never their
+   words. With either unsure, or the check failing, both are answered. The drop is audited as
+   `pc_duplicate_dropped` (`overlap_s`, `peak`, `share`, `lag_s`, numbers only) and logged at info.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
-   `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). **Provenance is first
-   attached here.**
-3. `agent.py`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
+   `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
+   listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread
+   (`AudioSample`, so a slow `pw-dump` holds up neither the chime nor the transcription): at the wake
+   word (`_sample_audio_at_wake`, also at a barge-in's own wake word) and as the capture ends; it is
+   joined just before the agent is called, and a request is marked `Hooks.unchecked_audio` (#114) when
+   either reading is True, failed or did not finish (fail closed). No echo check ran then, and only a
+   serious call refuses it. **Provenance is first attached here.**
+3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
+   A microphone request marked `unchecked_audio` has `unchecked_audio: true` in its event instead.
    `pc_overlap` also reaches the request's operations (`Request.pc_overlap`): `chat_hand_off` refuses
    such a request, so a missed echo is not passed to the chat as the owner's words. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
@@ -286,7 +404,8 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and
      a serious call (`Operation.serious`) is refused when the request was heard in PC audio, came while
-     PC audio played (`Request.pc_overlap`, #86) or was scheduled (`tool_rejected`).
+     PC audio played (`Request.pc_overlap`, #86), other audio played with PC audio not listened to
+     (`Request.unchecked_audio`, #114) or was scheduled (`tool_rejected`).
    - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
      concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
      binds the resolved path, the folders it would make and a replaced file's size and identity),

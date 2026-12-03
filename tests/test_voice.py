@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import numpy as np
 import pytest
-from scripted_model import ScriptedModel, say
+from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
@@ -28,16 +28,19 @@ from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
-from jarvis.operations import Lyric, Registry, Sound
+from jarvis.operations import Lyric, Operation, Registry, Result, Sound
 from jarvis.pc.hearing import PcHearing
 from jarvis.policy import Origin
 from jarvis.schedule import LATE_S, Due, Job, Outcome
 from jarvis.session import Session
 from jarvis.shortcuts import Reach
 from jarvis.sing import soulx
+from jarvis.sing.handover import SongQueue
 from jarvis.sing.ops import SingOps
 from jarvis.sing.psola import PsolaSinger
 from jarvis.voice import FRAME_S, RESUME_AFTER_S, PcListener, State, VoiceLoop
+from jarvis.voice import capture as voice_capture
+from jarvis.voice import speech as voice_speech
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
@@ -134,25 +137,37 @@ class Mic:
 
 
 class CheckingMic(Mic):
-    """Fail if the wake watcher and the main loop try to pull frames at the same time."""
+    """Fail if two threads pull frames at the same time; remember who read, in order.
+
+    `overlapped` turns true when a read starts while another is under way, and the stream then
+    ends. Each read stays open for a moment, so a second reader is caught, not missed by luck.
+    `readers` lists the roles that read, a repeat of the same role left out: "watcher" is the wake
+    watcher's thread, "loop" any other.
+    """
 
     def __init__(self, *steps: Step) -> None:
         super().__init__(*steps)
         self._reading = threading.Lock()
         self.watching = threading.Event()
         self.overlapped = False
+        self.readers: list[str] = []
 
     @override
     def frames(self) -> Iterator[NDArray[np.int16]]:
         frames = super().frames()
+        pause = threading.Event()
         while True:
             if not self._reading.acquire(blocking=False):
                 self.overlapped = True
                 return
             try:
-                if threading.current_thread().name == "jarvis-barge-in":
+                role = "watcher" if threading.current_thread().name == "jarvis-barge-in" else "loop"
+                if role == "watcher":
                     self.watching.set()
+                if not self.readers or self.readers[-1] != role:
+                    self.readers.append(role)
                 frame = next(frames, None)
+                pause.wait(0.0005)
             finally:
                 self._reading.release()
             if frame is None:
@@ -287,7 +302,7 @@ class Speaker:
         if kind == "heard":
             self.heard_cues += 1
             return
-        if kind == "dropped":
+        if kind in {"dropped", "failed", "thinking"}:
             return
         self.chimes += 1
         self.during_chime()
@@ -323,6 +338,7 @@ class Agent:
     steered: list[frozenset[str]] = field(default_factory=list[frozenset[str]])
     scheduled: list[bool] = field(default_factory=list[bool])
     commands: list[Reach] = field(default_factory=list[Reach])
+    unchecked_audio: list[bool] = field(default_factory=list[bool])
 
     def handle(
         self,
@@ -338,6 +354,7 @@ class Agent:
         self.steered.append(frozenset(steered_by))
         self.scheduled.append(scheduled)
         self.commands.append(hooks.commands)
+        self.unchecked_audio.append(hooks.unchecked_audio)
         self.called.set()
         reply = self.reply(text, hooks, origin)
         if hooks.speak is not None and reply and not hooks.cancelled():
@@ -371,6 +388,7 @@ def _loop(
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
+    songs: SongQueue | None = None,
 ) -> VoiceLoop:
     listener = None if pc is None else PcListener(pc, pc_wake or Wake(), Vad(), hearing)
     return VoiceLoop(
@@ -397,6 +415,7 @@ def _loop(
         begin=begin,
         watching=watching,
         notices=notices,
+        songs=songs,
     )
 
 
@@ -793,7 +812,7 @@ def test_the_pc_queue_keeps_the_earliest_requests_when_full(
     loop = _loop(Agent(), Mic(), Speaker(), pc=PcAudio())
     waiting = loop._pc_heard  # pyright: ignore[reportPrivateUsage]
     for n in range(voice.MAX_PC_REQUESTS):
-        waiting.put_nowait(voice._PcRequest(SPEECH, float(n), 0))  # pyright: ignore[reportPrivateUsage]
+        waiting.put_nowait(voice.PcRequest(SPEECH, float(n), 0))
 
     listener = PcListener(PcAudio(), Wake(), Vad())
     loop._capture_pc(listener, iter([SPEECH, SPEECH, *[SILENCE] * 16]), 100.0)  # pyright: ignore[reportPrivateUsage]
@@ -1135,7 +1154,7 @@ def test_a_failed_wav_write_leaves_no_recording_to_export(
         msg = "write failed"
         raise OSError(msg)
 
-    monkeypatch.setattr(voice, "write_wav", interrupted)
+    monkeypatch.setattr(voice_capture, "write_wav", interrupted)
     agent = Agent()
 
     _run(_loop(agent, Mic(*REQUEST), Speaker()))
@@ -1257,7 +1276,13 @@ class WindowWake:
 
 
 def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> None:
-    """The PC stream finishes the second wake word two frames after the mic does."""
+    """The PC stream finishes the second wake word two frames after the mic does.
+
+    With every PC output listened to (`pc_audio_apps` empty) a PC capture gives way to the
+    microphone's request, so there is one request to mark. With named apps the capture runs on and
+    is answered after it (`test_a_pc_capture_in_progress_waits_for_the_owners_request`): two
+    requests, and whether the second is served before the script ends is a race.
+    """
     first, second, third = (np.full(FRAME, value, dtype=np.int16) for value in (3, 4, 5))
     clock = Clock()
     pc_woke = threading.Event()
@@ -1294,7 +1319,7 @@ def test_a_pc_wake_heard_after_the_mics_still_marks_the_request_pc_audio() -> No
         Wake(),
         Vad(),
         Speaker(),
-        CFG,
+        CFG.model_copy(update={"pc_audio_apps": []}),
         lambda _samples: "pause the music",
         pc=PcListener(pc, WindowWake(), Vad()),
         clock=clock,
@@ -1514,6 +1539,94 @@ def test_the_wake_word_while_jarvis_is_working_starts_a_new_request(preamble: st
     assert [(e["text"], e.get("stopped")) for e in replies] == [(preamble, True), ("Okay.", None)]
 
 
+def test_no_frame_is_read_twice_when_the_wake_word_over_work_starts_a_new_request() -> None:
+    working = threading.Event()
+    requests = iter(("look this up", "never mind"))
+
+    def reply(text: str, hooks: Hooks, _origin: Origin) -> str:
+        if text == "never mind":
+            return "Okay."
+        working.set()
+        until(hooks.cancelled)()  # held while the owner is heard, then told to stop
+        return "The old answer."
+
+    agent, speaker = Agent(reply), Speaker()
+    mic = CheckingMic(*REQUEST, until(working.is_set), WAKE, *REQUEST[1:])
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers[:2] == ["loop", "watcher"]  # the watcher read during the work
+    assert [text for text, _origin in agent.calls] == ["look this up", "never mind"]
+    assert speaker.said == ["Okay."]
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
+
+
+def test_no_frame_is_read_twice_while_a_wake_alone_holds_the_work_and_hands_the_mic_back() -> None:
+    working = threading.Event()
+    requests = iter(("look this up", "and this"))
+
+    def reply(text: str, _hooks: Hooks, _origin: Origin) -> str:
+        if text == "and this":
+            return "Second."
+        working.set()
+        until(lambda: speaker.resumed == 1)()  # the wake word alone: held, then let go
+        return "First."
+
+    agent, speaker = Agent(reply), Speaker()
+    # The watcher hears out the silence after the wake word; the next request is said once the
+    # loop has the microphone back (`drain` runs as it takes it).
+    mic = CheckingMic(
+        *REQUEST,
+        until(working.is_set),
+        WAKE,
+        *[SILENCE] * 30,
+        Idle(lambda: mic.drained >= 1),
+        *REQUEST,
+    )
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers == ["loop", "watcher", "loop"]
+    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+    assert [text for text, _origin in agent.calls] == ["look this up", "and this"]
+    assert speaker.said == ["First.", "Second."]
+
+
+def test_no_frame_is_read_twice_when_the_loop_takes_the_mic_back_from_the_watcher() -> None:
+    requests = iter(("look this up", "and this"))
+
+    def reply(text: str, _hooks: Hooks, _origin: Origin) -> str:
+        if text == "look this up":
+            until(mic.watching.is_set)()  # the watcher is reading while the work goes on
+            return "First."
+        return "Second."
+
+    agent, speaker = Agent(reply), Speaker()
+    mic = CheckingMic(*REQUEST, Idle(lambda: mic.drained >= 1), *REQUEST)
+
+    _run(_loop(agent, mic, speaker, transcribe=lambda _samples: next(requests)))
+
+    assert not mic.overlapped
+    assert mic.readers == ["loop", "watcher", "loop"]
+    assert speaker.said == ["First.", "Second."]
+    assert speaker.hushed == 0
+
+
+def test_a_microphone_fake_fails_when_two_threads_read_it_at_once() -> None:
+    release = threading.Event()
+    mic = CheckingMic(Idle(release.is_set))
+    reader = threading.Thread(target=lambda: next(mic.frames(), None))
+    reader.start()
+    until(lambda: mic.readers == ["loop"])()  # the first read is open, waiting in its script
+    next(mic.frames(), None)  # a second reader arrives
+    release.set()
+    reader.join()
+
+    assert mic.overlapped
+
+
 @dataclass
 class BargeWake(Wake):
     """Hears the wake frame only at the lower score a barge-in needs, and keeps one miss."""
@@ -1673,7 +1786,7 @@ def test_speech_over_jarvis_holds_it_and_is_the_request_in_speech_mode() -> None
 
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 0, 1)
     assert speaker.said == ["Once upon a time.", "Okay."]
-    assert heard[1] >= len(SPOKEN_OVER) * voice.FRAME  # what held it is the start of the request
+    assert heard[1] >= len(SPOKEN_OVER) * FRAME  # what held it is the start of the request
 
 
 def test_a_short_sound_over_jarvis_does_not_hold_it_in_speech_mode() -> None:
@@ -1746,6 +1859,129 @@ def test_speech_over_jarvis_while_other_audio_plays_does_not_hold_it_in_speech_m
     )
 
     assert (speaker.held, speaker.hushed) == (0, 0)
+
+
+@pytest.mark.parametrize(("media", "marked"), [(True, True), (None, True), (False, False)])
+def test_a_request_made_while_other_audio_plays_is_marked_when_pc_audio_is_not_listened_to(
+    media: bool | None, marked: bool
+) -> None:
+    # #114: no echo check ran, so a caller's voice from the speakers could be taken for the owner.
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=lambda: media))
+
+    assert agent.unchecked_audio == [marked]
+
+
+@pytest.mark.parametrize("media", [True, None, False])
+def test_other_audio_marks_nothing_when_pc_audio_is_listened_to(media: bool | None) -> None:
+    # The echo check decides then (`Hooks.pc_overlap`).
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), pc=PcAudio(), media=lambda: media))
+
+    assert agent.unchecked_audio == [False]
+
+
+def test_other_audio_is_read_off_the_loops_thread() -> None:
+    # A slow PipeWire must not hold up the chime or the transcription (`pw-dump` waits up to 5 s).
+    loop_thread = threading.get_ident()
+    read_on: list[int] = []
+
+    def media() -> bool:
+        read_on.append(threading.get_ident())
+        return False
+
+    _run(_loop(Agent(), Mic(*REQUEST), Speaker(), media=media))
+
+    assert read_on
+    assert loop_thread not in read_on
+
+
+def test_a_failed_reading_of_other_audio_marks_the_request_and_still_answers_it() -> None:
+    def media() -> bool:
+        msg = "pw-dump is gone"
+        raise RuntimeError(msg)
+
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=media))
+
+    assert len(agent.calls) == 1
+    assert agent.unchecked_audio == [True]  # fails closed: not known is marked
+
+
+@pytest.mark.parametrize(
+    ("readings", "marked"),
+    [
+        ((True, False), True),  # a clip that played at the wake word and had ended by the capture
+        ((False, True), True),  # audio that began after the wake word
+        ((False, False), False),
+    ],
+)
+def test_other_audio_is_read_at_the_wake_word_and_after_the_capture(
+    readings: tuple[bool, bool], marked: bool
+) -> None:
+    seen = iter([*readings, *[False] * 20])
+    lock = threading.Lock()
+
+    def media() -> bool:
+        with lock:
+            return next(seen)
+
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), media=media))
+
+    assert agent.unchecked_audio == [marked]
+
+
+@pytest.mark.parametrize("media", [True, None, False])
+def test_a_request_heard_over_held_speech_carries_the_mark_too(media: bool | None) -> None:
+    agent = Agent()
+    loop = _loop(agent, Mic(), Speaker(), media=lambda: media)
+
+    loop.handle_wake(heard=(np.zeros(16000, dtype=np.int16), 0.5), barged_in=True)
+
+    assert agent.unchecked_audio == [media is not False]
+
+
+def _serious_press(pressed: list[str]) -> Operation:
+    def run(_args: dict[str, Any]) -> Result:
+        pressed.append("pressed")
+        return Result("pressed")
+
+    return Operation(
+        "press",
+        "press",
+        {"type": "object", "properties": {}},
+        run,
+        serious=lambda _args: "it presses",
+        spoken_summary=lambda _args: "press it",
+    )
+
+
+@pytest.mark.parametrize(("media", "runs"), [(True, False), (None, False), (False, True)])
+def test_a_serious_call_made_over_other_audio_is_refused_end_to_end(
+    media: bool | None, runs: bool
+) -> None:
+    # Issue #114, "Where to see it": the real loop, no PC listener, the real agent.
+    audit = AuditLog(None)
+    pressed: list[str] = []
+    model = ScriptedModel([call("press"), say("Done."), say("Done.")])
+    agent = RealAgent(
+        model, Registry([_serious_press(pressed), no_action_operation()]), "system", audit, {}
+    )
+
+    _run(_loop(agent, Mic(*REQUEST), Speaker(), audit=audit, media=lambda: media))
+
+    assert bool(pressed) is runs
+    refused = [
+        e
+        for e in audit.events
+        if e["event"] == "tool_rejected" and e["reason"] == "serious, other audio unchecked"
+    ]
+    assert bool(refused) is not runs
 
 
 def test_speech_over_jarvis_does_nothing_in_wake_mode() -> None:
@@ -2654,6 +2890,120 @@ def test_a_song_is_not_played_after_a_hush_or_while_paused() -> None:
 
     assert len(agent.calls) == 2
     assert not speaker.sounds
+
+
+def test_a_song_the_chat_handed_over_is_played_between_requests_without_a_chime() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+    audit = AuditLog(None)
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 4), speaker, songs=songs, audit=audit))
+
+    assert speaker.sounds == [(len(SONG.pcm), SONG.rate, "la la")]
+    assert speaker.chimes == 0
+    assert not speaker.said
+    states = [e["state"] for e in audit.events if e["event"] == "voice_state"]
+    assert "speak" in states
+    assert "follow-up" not in states  # no window opens after a song: it was no request's reply
+    assert not songs.waiting
+
+
+def test_songs_the_chat_handed_over_play_one_after_the_other() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    songs.put(replace(SONG, times=3))
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 4), speaker, songs=songs))
+
+    assert speaker.sound_times == [1, 3]
+
+
+def test_a_song_the_chat_handed_over_waits_while_the_owner_dictates() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+    busy = {"dictating": True}
+    mic = Mic(
+        *[SILENCE] * 5,
+        lambda: _nothing_played(speaker),
+        lambda: busy.update({"dictating": False}),
+        *[SILENCE] * 3,
+    )
+
+    _run(_loop(Agent(), mic, speaker, songs=songs, dictating=lambda: busy["dictating"]))
+
+    assert len(speaker.sounds) == 1
+
+
+def test_a_song_the_chat_handed_over_waits_while_a_meeting_runs() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs, meeting=lambda: True))
+
+    assert not speaker.sounds
+    assert songs.waiting
+
+
+def test_a_song_the_chat_handed_over_is_not_played_while_paused() -> None:
+    songs = SongQueue()
+    songs.put(SONG)
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs, paused=lambda: True))
+
+    assert not speaker.sounds
+
+
+def test_a_request_is_served_before_the_song_that_waited_behind_it() -> None:
+    songs = SongQueue()
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        songs.put(SONG)  # the chat hands one over while the request is being served
+        return "Paused."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST, *[SILENCE] * 3), speaker, songs=songs))
+
+    assert speaker.queued_in_order == ["Paused.", "sound: la la"]
+
+
+def test_a_hush_drops_the_songs_waiting_and_is_counted() -> None:
+    songs = SongQueue()
+    speaker = Speaker()
+    loop = _loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs)
+    songs.put(SONG)
+
+    loop.hush()  # `jarvis hush`, and a pause (which hushes first)
+    _run(loop)
+
+    assert not speaker.sounds
+    assert songs.stops == 1
+
+
+def test_speaking_over_jarvis_drops_the_songs_waiting() -> None:
+    songs = SongQueue()
+    reply, _ = _replies("Here is a long answer.", "Skipped.")
+    speaker = Playing()
+    mic = Mic(
+        *REQUEST,
+        until(lambda: speaker.busy),
+        lambda: songs.put(SONG),  # the chat hands one over while Jarvis speaks
+        WAKE,
+        *REQUEST[1:],
+    )
+
+    _run(_loop(Agent(reply), mic, speaker, songs=songs))
+
+    assert not speaker.sounds
+    assert songs.stops == 1  # the chat's next verse is refused: the owner took over
+
+
+def _nothing_played(speaker: Speaker) -> None:
+    assert speaker.sounds == []
 
 
 class _SingsOnce:
@@ -4763,10 +5113,12 @@ def test_a_wake_word_heard_while_every_pc_output_is_listened_to_plays_no_wake_ch
     assert speaker.cues == ["heard"]
 
 
-def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_the_heard_cue_off() -> None:
+def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_note_with_acknowledgements_off() -> (
+    None
+):
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
     wait = [SILENCE] * (int(CFG.no_speech_timeout_s / FRAME_S) + 5)
 
     _run(
@@ -4811,10 +5163,10 @@ def test_a_wake_word_in_pc_audio_that_takes_nothing_plays_no_cue_where_requests_
     assert speaker.cues == []
 
 
-def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None:
+def test_pc_audio_plays_no_heard_or_dropped_cue_with_acknowledgements_off() -> None:
     speaker = Speaker()
     agent = Agent()
-    quiet = CFG.model_copy(update={"heard_cue": False})
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
 
     _run(
         _loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST), cfg=quiet)
@@ -4826,7 +5178,7 @@ def test_pc_audio_plays_no_heard_or_dropped_cue_with_the_heard_cue_off() -> None
 def test_the_heard_cue_can_be_turned_off() -> None:
     speaker = Speaker()
 
-    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"heard_cue": False})))
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, cfg=CFG.model_copy(update={"acknowledge": "off"})))
 
     assert speaker.heard_cues == 0
 
@@ -4856,9 +5208,9 @@ def test_a_wake_word_with_no_request_plays_the_dropped_cue() -> None:
     assert speaker.cues == ["listening", "dropped"]
 
 
-def test_the_dropped_cue_is_off_with_the_heard_cue() -> None:
+def test_the_dropped_cue_is_off_with_acknowledgements_off() -> None:
     speaker = Speaker()
-    quiet = NO_GREETING.model_copy(update={"heard_cue": False})
+    quiet = NO_GREETING.model_copy(update={"acknowledge": "off"})
 
     _run(_loop(Agent(), Mic(WAKE, *[SILENCE] * 30), speaker, cfg=quiet))
 
@@ -4939,7 +5291,7 @@ def test_a_slow_operation_of_a_request_heard_in_pc_audio_is_not_named() -> None:
 
 
 def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 0.05))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 0.05))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4960,7 +5312,7 @@ def test_a_long_wait_is_told_three_times_at_most(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (0.05, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (0.05, 30.0))
     speaker = Speaker()
 
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
@@ -4977,7 +5329,7 @@ def test_a_later_line_names_new_work(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_slow_line_puts_the_next_working_line_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice, "PROGRESS_AGAIN_S", (30.0, 30.0))
+    monkeypatch.setattr(voice_speech, "PROGRESS_AGAIN_S", (30.0, 30.0))
     speaker = Speaker()
     late = CFG.model_copy(update={"working_line_s": 0.3})
 
@@ -5382,3 +5734,314 @@ def test_a_yes_or_no_answer_waits_for_an_early_run_still_going() -> None:
     early.wait_out()
 
     assert done == ["early"]
+
+
+# The failed cue: one low falling pair when a spoken request fails (the model errors, the agent
+# raises, the words cannot be made out), only for the owner's own request (#91, V-01).
+def _model_error(_text: str, hooks: Hooks, _origin: Origin) -> str:
+    assert hooks.recorded is not None
+    hooks.recorded({"event": "model_error", "error": "down"})
+    return "The model is not answering."
+
+
+def test_a_request_the_model_fails_plays_the_failed_cue_before_the_apology() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == ["The model is not answering."]
+
+
+def test_a_request_that_ends_in_an_agent_error_plays_the_failed_cue() -> None:
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == [voice.SORRY_INTERNAL]
+
+
+def test_a_model_error_then_an_agent_error_plays_the_failed_cue_once() -> None:
+    def reply(text: str, hooks: Hooks, origin: Origin) -> str:
+        _model_error(text, hooks, origin)
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert speaker.cues.count("failed") == 1
+
+
+def test_a_request_that_cannot_be_transcribed_plays_the_failed_cue() -> None:
+    def fail(_samples: NDArray[np.int16]) -> str:
+        msg = "voxtype failed"
+        raise AudioError(msg)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker, transcribe=fail))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == ["I couldn't make that out."]
+
+
+def test_a_follow_up_that_cannot_be_transcribed_plays_no_failed_cue() -> None:
+    heard: list[str] = []
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        heard.append("x")
+        if len(heard) == 2:  # the follow-up: dropped without a word, as before
+            msg = "voxtype failed"
+            raise AudioError(msg)
+        return "pause the music"
+
+    speaker = Speaker()
+    loop = _loop(
+        Agent(), Mic(*REQUEST, *FOLLOW_UP_REQUEST), speaker, cfg=FOLLOW_UP, transcribe=transcribe
+    )
+
+    _run(loop)
+
+    assert len(heard) == 2
+    assert speaker.said == ["Done."]
+    assert "failed" not in speaker.cues
+
+
+def test_a_request_that_succeeds_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(*REQUEST), speaker))
+
+    assert speaker.cues == ["listening", "heard"]
+
+
+def test_the_failed_cue_is_off_with_acknowledgements_off() -> None:
+    speaker = Speaker()
+    quiet = CFG.model_copy(update={"acknowledge": "off"})
+
+    _run(_loop(Agent(_model_error), Mic(*REQUEST), speaker, cfg=quiet))
+
+    assert "failed" not in speaker.cues
+
+
+def test_a_request_heard_in_pc_audio_that_fails_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+    agent = Agent(_model_error)
+
+    _run(_loop(agent, Mic(Idle(lambda: bool(agent.calls))), speaker, pc=PcAudio(*REQUEST)))
+
+    assert "failed" not in speaker.cues
+    assert sorted(speaker.cues) == ["heard", "listening"]
+
+
+def test_a_pc_request_that_cannot_be_transcribed_plays_no_failed_cue() -> None:
+    def fail(_samples: NDArray[np.int16]) -> str:
+        msg = "voxtype failed"
+        raise AudioError(msg)
+
+    speaker = Speaker()
+    done = threading.Event()
+    pc = PcAudio(*REQUEST, done.set)
+
+    _run(_loop(Agent(), Mic(Idle(done.is_set)), speaker, pc=pc, transcribe=fail))
+
+    assert "failed" not in speaker.cues
+
+
+def test_a_scheduled_request_that_fails_plays_no_failed_cue() -> None:
+    speaker = Speaker()
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(_model_error)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran
+    assert speaker.cues == []
+
+
+def test_a_scheduled_request_that_raises_plays_no_failed_cue() -> None:
+    def raises(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    speaker = Speaker()
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(raises)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran
+    assert speaker.cues == []
+
+
+# The quiet thinking sound (`audio.thinking_sound`, V-02 d): a soft sound that repeats while a
+# spoken request works with nothing said yet.
+THINKING = CFG.model_copy(update={"thinking_sound": True})
+THINKING_BEAT_S = 0.04
+
+
+@pytest.fixture
+def quick_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_speech, "THINKING_FIRST_S", THINKING_BEAT_S)
+    monkeypatch.setattr(voice_speech, "THINKING_EVERY_S", THINKING_BEAT_S)
+
+
+def test_the_thinking_sound_is_off_by_default() -> None:
+    assert AudioConfig().thinking_sound is False
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_no_thinking_sound_plays_unless_asked_for() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker))
+
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_repeats_while_the_request_works() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: speaker.cues.count("thinking") >= 3)()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    assert speaker.cues[:2] == ["listening", "heard"]
+    assert speaker.cues.count("thinking") >= 3
+    assert speaker.said == ["Done."]
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_stops_the_moment_words_are_on_their_way() -> None:
+    speaker = Speaker()
+    at_words: list[int] = []
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        until(lambda: "thinking" in speaker.cues)()
+        hooks.speak("Here is the first part.")
+        at_words.append(speaker.cues.count("thinking"))
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    # A sound already playing as the words began may be the one more; none starts after.
+    assert speaker.cues.count("thinking") <= at_words[0] + 1
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_waits_while_a_working_line_is_said() -> None:
+    speaker = Playing(play_s=0.3)
+    lined = CFG.model_copy(update={"working_line_s": 0.1, "thinking_sound": True})
+    at_line: list[int] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: bool(speaker.said))()
+        at_line.append(speaker.cues.count("thinking"))
+        threading.Event().wait(0.2)  # the line is still playing
+        at_line.append(speaker.cues.count("thinking"))
+        speaker.release.set()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=lined))
+
+    assert at_line[1] <= at_line[0] + 1  # none started while it played
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_plays_with_the_working_line_turned_off() -> None:
+    speaker = Speaker()
+    off = THINKING.model_copy(update={"working_line_s": 0})
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        until(lambda: "thinking" in speaker.cues)()
+        return "Done."
+
+    _run(_loop(Agent(reply), Mic(*REQUEST), speaker, cfg=off))
+
+    assert "thinking" in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_a_request_heard_in_pc_audio_gets_no_thinking_sound() -> None:
+    speaker = Speaker()
+    agent = Agent()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    agent.reply = reply
+    _run(
+        _loop(
+            agent,
+            Mic(Idle(lambda: bool(agent.calls))),
+            speaker,
+            pc=PcAudio(*REQUEST),
+            cfg=THINKING,
+        )
+    )
+
+    assert [origin for _, origin in agent.calls] == [Origin.PC_AUDIO]
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_a_request_that_runs_on_its_own_gets_no_thinking_sound() -> None:
+    speaker = Speaker()
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    jobs = DueJobs([Due(_job(2, "do", "pause the music"), 1.0)])
+
+    agent = Agent(reply)
+
+    _run(_loop(agent, Mic(SILENCE), speaker, cfg=THINKING, due=jobs))
+
+    assert agent.scheduled == [True]  # it ran, longer than the sound's first beat
+    assert speaker.cues == []
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_is_not_played_after_the_owner_hushed_the_request() -> None:
+    speaker = Speaker()
+    loops: list[VoiceLoop] = []
+
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        loops[0].hush()
+        threading.Event().wait(BEYOND_THE_LINE_S)
+        return ""
+
+    loop = _loop(Agent(reply), Mic(*REQUEST), speaker, cfg=THINKING)
+    loops.append(loop)
+    _run(loop)
+
+    assert "thinking" not in speaker.cues
+
+
+@pytest.mark.usefixtures("quick_thinking")
+def test_the_thinking_sound_ends_with_the_request_and_nothing_runs_idle() -> None:
+    speaker = Speaker()
+
+    _run(_loop(Agent(lambda _t, _h, _o: "Done."), Mic(*REQUEST), speaker, cfg=THINKING))
+
+    assert not [t for t in threading.enumerate() if t.name == "jarvis-working-line"]

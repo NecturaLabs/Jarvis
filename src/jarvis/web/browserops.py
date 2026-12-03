@@ -469,6 +469,7 @@ class BrowserOps:
                     "additionalProperties": False,
                 },
                 self.act,
+                targets=("text",),  # an element is one the page itself shows
                 spoken_summary=act_summary,
                 prepare=self.bind,
                 slow=True,

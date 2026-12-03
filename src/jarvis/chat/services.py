@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
 
     from jarvis.agent import ContextUse, Hooks
     from jarvis.announce import Announcement
@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from jarvis.chat.project import Project
     from jarvis.config import ChatConfig
     from jarvis.memory import Conversation
+    from jarvis.operations import Sound
     from jarvis.pictures import Picture, PictureCache
     from jarvis.sysinfo import Stats, TemperatureUnit
     from jarvis.todos import TodoList
@@ -47,12 +48,14 @@ class Session(Protocol):
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        steered_by: Collection[str] = (),
     ) -> str:
         """Answer one request, with any pictures the owner attached, and return the reply.
 
         `spoken` marks words the voice service handed over: the owner's, said aloud. `noted`
         names Jarvis's own note of an answer to a question it put to the owner, or of none
-        ("answer", "timed_out", "closed"); `typed` is what the owner typed under Other then.
+        ("answer", "timed_out", "closed"); `typed` is what the owner typed under Other then, and
+        `steered_by` the outside text the question was written after.
         """
         ...
 
@@ -145,6 +148,13 @@ class Services:
     announcements: Callable[[], Announcements | None] | None = None
     todos: TodoList | None = None  # the conversation's todo list, shown above the input
     questions: Questions | None = None  # the picker for the model's questions (`ask_owner`)
+    # Hands a song the chat rendered to the voice service to play, with the count of stops its last
+    # answer gave (None before the first); returns the count to send next. Raises OperationError
+    # when it is not taken, OperationStoppedError when the owner stopped the singing.
+    sing: Callable[[Sound, int | None], int] | None = None
+    # How often the voice service stopped the singing, read when a request begins (None: unknown),
+    # so a hush while the request's first verse is made refuses that verse too.
+    sing_stops: Callable[[], int | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

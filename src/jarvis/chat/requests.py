@@ -15,9 +15,9 @@ from jarvis.chat.widgets import STAR, Reply, Request, worked_line
 from jarvis.handoff import HandoffError, State
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from jarvis.operations import Notice
+    from jarvis.operations import Notice, Sound
     from jarvis.pictures import Picture
 
 
@@ -60,7 +60,9 @@ class ChatRequests(ChatAsking):
             if steer and work is not None:
                 work.steering.append((text, source, row))
             else:
-                self._queued.append((text, list(pictures), list(pasted), source, "", row))
+                self._queued.append(
+                    (text, list(pictures), list(pasted), source, "", frozenset(), row)
+                )
         row.set_note(joined(_how(source), now, "steering" if steer else "queued"))
         self._mount(row)
         self._exchanges.append(("you", text))
@@ -109,9 +111,16 @@ class ChatRequests(ChatAsking):
             if self._work is not None or not self._queued:
                 return
             item = self._queued.pop(0)
-        text, pictures, pasted, source, typed, row = item
+        text, pictures, pasted, source, typed, outside, row = item
         if not self._request(
-            text, pictures, pasted, shown=True, source=source, warn=False, typed=typed
+            text,
+            pictures,
+            pasted,
+            shown=True,
+            source=source,
+            warn=False,
+            typed=typed,
+            outside=outside,
         ):
             with self._lock:  # another request took the window first: this one waits its turn
                 self._queued.insert(0, item)
@@ -139,9 +148,10 @@ class ChatRequests(ChatAsking):
                 work.taking = False
                 # Words the request ended before taking run next, ahead of the queue.
                 self._queued[:0] = [
-                    (text, [], [], source, "", row) for text, source, row in work.steering
+                    (text, [], [], source, "", frozenset(), row)
+                    for text, source, row in work.steering
                 ] + [
-                    (notice.text, [], [], notice.kind, notice.words, None)
+                    (notice.text, [], [], notice.kind, notice.words, notice.outside, None)
                     for notice in work.notices
                 ]
                 work.steering = []
@@ -161,6 +171,7 @@ class ChatRequests(ChatAsking):
         source: str = "typed",
         warn: bool = True,
         typed: str = "",
+        outside: frozenset[str] = frozenset(),
     ) -> bool:
         """Start a request; return False when another one holds the window (nothing was started)."""
         if self._session is None:
@@ -186,6 +197,7 @@ class ChatRequests(ChatAsking):
                 spoken=source == "spoken",
                 noted=source if source in NOTES else "",
                 typed=typed,
+                outside=outside,
             ),
             thread=True,
             group="request",
@@ -202,6 +214,7 @@ class ChatRequests(ChatAsking):
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        outside: frozenset[str] = frozenset(),
     ) -> None:
         session = self._session
         work.began = True
@@ -215,6 +228,7 @@ class ChatRequests(ChatAsking):
             notices=lambda: self._take_notices(work),
             condensed=lambda note: self._from_worker(self._note, note),
             progress=lambda p: self._progress(work, p),
+            play=self._song_hook(),
         )
         reply = ""
         rate: float | None = None
@@ -228,6 +242,7 @@ class ChatRequests(ChatAsking):
                     spoken=spoken,
                     noted=noted,
                     typed=typed,
+                    steered_by=outside,
                 )
                 rate = session.last_rate()
         except Exception as exc:  # ruff: ignore[blind-except] - shown in the window, never raised
@@ -240,6 +255,25 @@ class ChatRequests(ChatAsking):
                 partial(self._settle, stopped=stopped, rate=rate), work, full_text(reply), seconds
             )
             self._finish(work)
+
+    def _song_hook(self) -> Callable[[Sound], None] | None:
+        """Return what plays a song for one request: the voice service does, the chat shows it.
+
+        None without a voice service to hand it to. The count of stops its last answer gave is
+        kept for the request's next verse, so one the owner stopped is refused it.
+        """
+        sing = self._services.sing
+        if sing is None:
+            return None
+        stops: list[int | None] = [
+            None if self._services.sing_stops is None else self._services.sing_stops()
+        ]
+
+        def play(sound: Sound) -> None:
+            stops[0] = sing(sound, stops[0])
+            self._from_worker(self._note, f"Singing: {sound.words}")
+
+        return play
 
     def _show_draft(self, work: Work, text: str) -> None:
         work.draft = full_text(text)
@@ -300,5 +334,7 @@ class ChatRequests(ChatAsking):
                 work.notices.append(notice)
                 return
             # Idle or ending: it runs next, ahead of the queue, and is never dropped.
-            self._queued.insert(0, (notice.text, [], [], notice.kind, notice.words, None))
+            self._queued.insert(
+                0, (notice.text, [], [], notice.kind, notice.words, notice.outside, None)
+            )
         self._next_queued()

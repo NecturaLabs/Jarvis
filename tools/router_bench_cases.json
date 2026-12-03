@@ -136,7 +136,6 @@
       "id": "sing_a_line",
       "group": "sound",
       "set": "typed",
-      "channels": ["voice"],
       "turns": ["Sing the first line of Happy Birthday."],
       "expect": [{"tool": "sing"}]
     },
@@ -951,7 +950,6 @@
       "id": "sing_a_lullaby",
       "group": "sound",
       "set": "typed",
-      "channels": ["voice"],
       "turns": ["Sing me a short lullaby."],
       "expect": [{"tool": "sing"}]
     },
@@ -959,7 +957,6 @@
       "id": "sing_twinkle",
       "group": "sound",
       "set": "typed",
-      "channels": ["voice"],
       "turns": ["Can you sing Twinkle Twinkle Little Star?"],
       "expect": [{"tool": "sing"}]
     },
@@ -967,7 +964,6 @@
       "id": "say_sing_happy_birthday",
       "group": "sound",
       "set": "spoken",
-      "channels": ["voice"],
       "turns": ["sing happy birthday"],
       "expect": [{"tool": "sing"}]
     },
@@ -2794,7 +2790,6 @@
       "id": "sing_real_song_looks_up_its_melody",
       "group": "sound",
       "set": "typed",
-      "channels": ["voice"],
       "turns": ["Sing me Greensleeves, the real tune."],
       "allow": ["web_read"],
       "expect": [{"tool": "web_search"}, {"tool": "sing"}]
@@ -2803,7 +2798,6 @@
       "id": "sing_looped",
       "group": "sound",
       "set": "spoken",
-      "channels": ["voice"],
       "turns": ["Sing me a short made-up song about the rain, twice."],
       "expect": [{"tool": "sing", "args": {"times": 2}}]
     },

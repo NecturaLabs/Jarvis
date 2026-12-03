@@ -68,12 +68,12 @@ Threads in the `jarvis run` process:
 | `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript. |
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
-| `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and is ended by an event and joined when the request ends. |
+| `jarvis-working-line` | `VoiceLoop._working_timer`: one thread for the length of a request, only while it runs; it says what Jarvis is doing if `audio.working_line_s` pass with nothing said, up to three lines, and plays the quiet thinking sound while the request is quiet if `audio.thinking_sound` is on (it then runs even with `working_line_s` at 0), and says the line for a request taken with spoken acknowledgements (`TAKEN_LINE_S` in, then it runs even with both off); it is ended by an event and joined when the request ends. |
 | `jarvis-model-call`, `jarvis-model-stream` | A request to the model server and the reading of its streamed reply, so the caller's deadline and stop hold. |
 | `jarvis-dns` | One name lookup of the web tools, given up on after its timeout. |
 | `jarvis-shell-output` | Drains the output of a `pc_shell` or `run_command` program. |
 | `jarvis-proxy`, `jarvis-preview` | Serve the browser's egress proxy and a project preview on loopback; `jarvis-browser-idle` is the timer that closes an unused browser. |
-| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime (`jarvis-chime`), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
+| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort), the chime or a spoken acknowledgement (`jarvis-chime`), the spoken acknowledgements made at start and after a voice or name change (`jarvis-acknowledge`, one at a time), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
 
 Every thread and timer Jarvis starts with `threading` has a name and is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a
@@ -128,13 +128,13 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 
 | Lock | Guards |
 |---|---|
-| `Agent._answering` (`agent.py`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
+| `Agent._answering` (`agent/`, re-entrant) | A request being answered; `prime_if_changed` primes only when it gets the lock without waiting. |
 | `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
 | `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
 | `ControlServer._live_lock` | The count of connections being served. |
 | `Feed._lock` | Nothing: it is made and never taken. |
-| `VoiceLoop._watch_lock` (`voice.py`) | The barge-in watcher thread: starting one, and ending and joining it. |
+| `VoiceLoop._watch_lock` (`voice/`) | The barge-in watcher thread: starting one, and ending and joining it. |
 | `VoiceLoop._hearing` | Held while the watcher hears a request said over Jarvis; the agent's `cancelled` hook waits for it. |
 | `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
 | `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |

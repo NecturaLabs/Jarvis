@@ -1,0 +1,150 @@
+"""What a request may use: `Limits` and `Setup`, the `Modes` it follows, and two helpers."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+
+from jarvis.agent.constants import (
+    CONTEXT_TOKENS,
+    MAX_CALLS_PER_TURN,
+    MAX_SECONDS,
+    MAX_STEPS,
+    MAX_TOOL_TEXT,
+    MEMORY_IDLE_S,
+    MEMORY_TOKENS,
+    REPLY_TOKENS,
+    THINKING,
+)
+from jarvis.config import EFFORTS, MemoryDetail, ToolMode
+from jarvis.jsonutil import obj
+from jarvis.model import Thinking
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from contextlib import AbstractContextManager
+
+    from jarvis.agent.hooks import Hooks
+    from jarvis.config import AgentConfig
+    from jarvis.model import ChatModel
+    from jarvis.operations import Registry
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """How much one request may do and how much of the conversation is remembered.
+
+    `reply_tokens` caps each model call's answer, so replies are kept to length by the model, not
+    cut afterwards; `context_tokens` is the model's whole window, which the prompt, the remembered
+    conversation and the request's own work share. A reply that drew on outside text is remembered
+    as data. `memory_detail` says what later
+    requests keep of one: its request, reply, actions and look-ups (`condensed`), or also its tool
+    calls and their results (`full`), within `memory_tokens`. With `thinking`, the model thinks
+    before each answer, within its cap, and the window keeps room for that too (`answer_tokens`).
+    `raised` are the efforts the model may raise itself to for the rest of a request
+    (`think_harder`), least first, each with its own cap; the window keeps room for the largest cap
+    of all.
+    """
+
+    max_steps: int = MAX_STEPS
+    max_tool_calls: int = MAX_CALLS_PER_TURN
+    max_seconds: float = MAX_SECONDS
+    reply_tokens: int = REPLY_TOKENS
+    tool_text_chars: int = MAX_TOOL_TEXT
+    memory_tokens: int | None = MEMORY_TOKENS  # None: what the window leaves
+    memory_idle_s: float = MEMORY_IDLE_S
+    context_tokens: int = CONTEXT_TOKENS
+    memory_detail: MemoryDetail = "condensed"
+    thinking: Thinking | None = None
+    raised: tuple[Thinking, ...] = ()
+    tools: ToolMode = "all"
+    max_lookups: int = 0  # look-ups before the model must answer; 0: no cap
+
+    @property
+    def answer_tokens(self) -> int:
+        """The most one model call writes: its thinking, at any effort it may use, and its reply."""
+        caps = [level.tokens for level in (self.thinking, *self.raised) if level is not None]
+        return self.reply_tokens + max(caps, default=0)
+
+    @classmethod
+    def of(cls, section: AgentConfig, context_tokens: int) -> Limits:
+        """Return the limits a config section sets, for a model with this context window.
+
+        A raised effort never thinks less than the one each request starts at.
+        """
+        started = 0 if section.thinking == "none" else section.thinking_tokens
+        return cls(
+            section.max_steps,
+            section.max_tool_calls,
+            section.max_seconds,
+            section.reply_tokens,
+            section.tool_text_chars,
+            section.memory_tokens,
+            section.memory_idle_s,
+            context_tokens,
+            section.memory_detail,
+            None
+            if section.thinking == "none"
+            else Thinking(section.thinking, section.thinking_tokens),
+            tuple(
+                Thinking(effort, max(section.thinking_raised_tokens, started))
+                for effort in THINKING[
+                    EFFORTS.index(section.thinking) : EFFORTS.index(section.thinking_max)
+                ]
+            ),
+            section.tools,
+            section.max_lookups,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Setup:
+    """What an agent works with in one mode: its prompt, its operations and its limits."""
+
+    system_prompt: str
+    registry: Registry
+    limits: Limits
+    pictures: bool = False  # the mode's model can see pictures
+    model: ChatModel | None = None  # the mode's own client (its sampling); None: the agent's
+
+
+class Modes(Protocol):
+    """The modes Jarvis can be in (normal, coding), as the agent uses them (`jarvis.modes`)."""
+
+    def current(self) -> str:
+        """Return the mode Jarvis is in now; another Jarvis process may have changed it."""
+        ...
+
+    def setup(self, mode: str) -> Setup:
+        """Return what the agent works with in `mode`."""
+        ...
+
+    def switch(self, to: str, say: Callable[[str], None]) -> str:
+        """Switch Jarvis to `to`, telling the owner through `say` first when it takes a while.
+
+        Return "" once Jarvis is in that mode, else what to tell the owner instead.
+        """
+        ...
+
+    def used(self) -> None:
+        """Note that a request was just answered in the current mode."""
+        ...
+
+    def rest(self, say: Callable[[str], None]) -> None:
+        """Go back to the normal mode when coding mode went unused too long, telling the owner."""
+        ...
+
+    def answering(self) -> AbstractContextManager[object]:
+        """Return the mark held while a request is answered, so no switch cuts its model call."""
+        ...
+
+
+def tell_owner(hooks: Hooks, line: str) -> None:
+    """Tell the owner a line while a request runs: said by voice, shown in a window."""
+    if hooks.speak is not None:
+        hooks.speak(line)
+    elif hooks.draft is not None:
+        hooks.draft(line)
+
+
+def call_name(call: Mapping[str, Any]) -> str:
+    """Return the name of the operation a call asks for."""
+    return str(obj(call.get("function")).get("name", ""))

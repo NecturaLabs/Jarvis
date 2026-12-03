@@ -1,0 +1,202 @@
+"""Reminders, scheduled requests, the service's own lines and chat songs, said between requests."""
+
+import functools
+import logging
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from jarvis import announce, modes
+from jarvis.policy import Origin
+from jarvis.schedule import missed_words, reminder_words, scheduled_request
+from jarvis.shortcuts import Reach
+from jarvis.voice.constants import (
+    State,
+)
+from jarvis.voice.pc import VoicePc
+
+if TYPE_CHECKING:
+    from jarvis.operations import Sound
+    from jarvis.schedule import Due, Job, Outcome
+
+log = logging.getLogger(__name__)
+
+
+class VoiceDue(VoicePc):
+    """Serves the reminders and scheduled requests whose time came, and the service's notices."""
+
+    def _take_due(self) -> list[tuple[Due, float]]:
+        """Return the jobs whose time came, each with when it was taken (`clock`).
+
+        While the owner dictates or a meeting runs, they are held and given once it is over; a
+        repeating job that comes due again meanwhile is held once, at its latest time.
+        """
+        try:
+            taken = self._due()
+        except Exception:
+            if not self._due_failed:
+                log.exception("could not read the reminders and scheduled requests")
+            self._due_failed = True
+            taken = ()
+        else:
+            self._due_failed = False
+        now = self._clock()
+        for item in taken:
+            self._held = [(held, at) for held, at in self._held if held.job.id != item.job.id]
+            self._held.append((item, now))
+        if not self._held or self._dictating() is True or self._meeting():
+            return []
+        held, self._held = self._held, []
+        return held
+
+    def _served_due(self) -> bool:
+        """Serve each job whose time came, and each notice of the service; return whether any.
+
+        A notice waits as a due job does: while the owner dictates, a meeting runs or a mode
+        switch or an update holds the voice, it is kept and said once that is over.
+        """
+        self._held_notices.extend(self._take_notices())
+        if not self._held_notices and not self._held and not self._schedule_ready():
+            return False
+        with modes.voice_request() as admitted:
+            if not admitted:
+                return False
+            notices = self._ready_notices()
+            for text in notices:
+                self._serve(functools.partial(self._say_notice, text))
+            due = self._take_due()
+            for item, taken_at in due:
+                self._serve(functools.partial(self._run_due, item, taken_at))
+        if not due and not notices:
+            return False
+        self._mic.drain()
+        self._wake.reset()
+        return True
+
+    def _served_songs(self) -> bool:
+        """Play each song a chat window handed over, between requests; return whether any played.
+
+        Asked between every two audio frames, so with none waiting it answers at once. A song
+        waits while the owner dictates, a meeting runs or a mode switch or an update holds the
+        voice, and is dropped once it waited too long (`SongQueue`). It plays through the loop's
+        own way of playing (`_play`): a request's wake word held while it plays, `jarvis hush` or
+        a pause ends it, and the follow-up window never opens after it.
+        """
+        songs = self._songs
+        if songs is None or not songs.waiting or self._dictating() is True or self._meeting():
+            return False
+        played = False
+        with modes.voice_request() as admitted:
+            if not admitted:
+                return False
+            while (sound := songs.take()) is not None:
+                self._serve(functools.partial(self._sing, sound))
+                played = True
+        if played:
+            self._mic.drain()
+            self._wake.reset()
+        return played
+
+    def _sing(self, sound: Sound) -> None:
+        """Play a song from the chat and wait for it to end (or be spoken over)."""
+        self._note_activity()
+        self.state = State.SPEAK
+        self._play(sound)
+        self._end_speaking()
+
+    def _wanted(self, job: Job) -> bool:
+        """Note a job taken to run as started, unless it was cancelled since (then False).
+
+        A store that cannot say lets it run.
+        """
+        try:
+            return self._begin(job)
+        except Exception:
+            log.exception("could not read whether job %d was cancelled", job.id)
+            return True
+
+    def _note_run(self, job: Job, outcome: Outcome) -> None:
+        """Keep how a job's run went; a store that cannot be written never stops the loop."""
+        try:
+            self._ran(job, outcome)
+        except Exception:
+            log.exception("could not keep how job %d ran", job.id)
+
+    def _ready_notices(self) -> list[str]:
+        """Return the held notices that may be said now: none while dictating or in a meeting."""
+        if not self._held_notices or self._dictating() is True or self._meeting():
+            return []
+        notices, self._held_notices = self._held_notices, []
+        return notices
+
+    def _take_notices(self) -> list[str]:
+        """Return the service's own lines waiting to be said (none if they cannot be read)."""
+        try:
+            return [text for text in self._notices() if text.strip()]
+        except Exception:
+            log.exception("could not read the service's notices")
+            return []
+
+    def _say_notice(self, text: str) -> None:
+        """Say a line of the service's own (the model server left down), as a reminder is said."""
+        self.state = State.SPEAK
+        announce.publish(text, announce.SERVICE)  # a text front end shows it too
+        self._chime()
+        self._say(text)
+
+    def _run_due(self, due: Due, taken_at: float) -> None:
+        """Say a due reminder, or carry out a due request as if it had just been asked.
+
+        It is asked again by whoever asked for it: the owner, or PC audio for a request first
+        heard there, with the outside text its request had seen counted as in the
+        conversation. One that came too late is not
+        done but audited as missed, and a request so missed is said, so the owner knows it did
+        not run: how late is counted now, as jobs served before it took time since it was taken
+        at `taken_at`.
+        """
+        due = replace(due, late_s=due.late_s + self._clock() - taken_at)
+        job = due.job
+        if not self._wanted(job):
+            log.info("job %d was cancelled after it came due: not done", job.id)
+            return
+        fields = {
+            "id": job.id,
+            "action": job.action,
+            "late_s": round(due.late_s),
+            "foreign": job.foreign,  # where it was asked for, so the audit shows why it asks
+            "outside": list(job.outside),
+        }
+        if due.missed:
+            log.info("job %d is %.0f s late: not done", job.id, due.late_s)
+            if self._audit is not None:
+                self._audit.record("schedule_missed", **fields)
+            self._note_run(job, "missed")
+            if job.action != "remind":  # a late reminder is past its use; a request is still owed
+                self.state = State.SPEAK
+                words = missed_words(job)
+                announce.publish(words, announce.SCHEDULE)
+                self._chime()
+                self._say(words)
+            return
+        log.info("job %d is due (%s)", job.id, job.action)
+        if self._audit is not None:
+            self._audit.record("schedule_due", **fields)
+        self._note_run(job, "started")  # kept first: a run Jarvis never finishes says so
+        outcome: Outcome = "failed"
+        try:
+            if job.action == "remind":
+                self.state = State.SPEAK
+                words = reminder_words(due)
+                announce.publish(words, announce.REMINDER)  # a text front end shows it too
+                self._chime()
+                self._say(words)
+                # A stop (the service ending) drops what the speaker had not played.
+                outcome = "stopped" if self._silent() or self._should_stop() else "completed"
+                return
+            origin = Origin.PC_AUDIO if job.foreign else Origin.OWNER_SPEECH
+            self._outcome = None
+            self._think(
+                scheduled_request(job), origin, job.outside, scheduled=True, commands=Reach.NONE
+            )
+            outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
+        finally:
+            self._note_run(job, outcome)

@@ -1,6 +1,6 @@
 # ADR: Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one
 
-**Status:** proposed (the owner confirms the policy class and the off switch below)
+**Status:** proposed (the owner confirms the policy class and the off switch below); amended 2026-12-03 (below): the chat sings through the voice service
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -215,3 +215,63 @@ into which no web text has come (`Request.outside`) is refused once (`OperationN
 to take: search for the song's letter notes with lyrics, read a result, sing those. The same call made
 again after that runs, so a song nobody has published notes for is still sung, as the model's own tune.
 A song already looked up earlier in the conversation counts while its web text is still held.
+
+## Amendment (2026-12-03): the chat sings through the voice service
+
+The decision above says a channel with no way to play a sound is not offered `sing`, and the chat had none. #109
+asked for singing in the chat window. The maintainer delegated the decision on 2026-12-03 and it is the
+recommended build below.
+
+**Options.** (1) The chat plays the song itself: two processes would then play audio, and the wake word and
+`jarvis hush` would not stop a song the chat started, which breaks the rule above that only they and a
+pause stop a song. (2) The chat renders the song and the voice service plays it. (3) Leave the chat without
+singing. Option 2 was taken.
+
+**What changes.**
+
+- `sing` is offered in the chat only while the voice service answers its control socket (`Operation.offered`,
+  asked at most every 3 s, so the tool list changes only when the service starts or stops). With none running,
+  the chat does not offer it and its prompt says singing needs the voice service, so the model neither calls it
+  nor writes the lyrics out in its place. `jarvis ask` and the coding apps are still never offered it.
+- The chat renders the song as it did the voice's, and its `play` hook (`Hooks.play`) hands the sound to the
+  service. A new control command, `play_song` (`src/jarvis/control.py`), names one file: a WAV the chat just
+  wrote into `songs/` in Jarvis's state folder (the folder 0700, the file 0600 and the owner's). It is accepted
+  only from the owner's own user, as every control command is (`SO_PEERCRED`).
+- The service trusts nothing in the request (`src/jarvis/sing/handover.py`, `take`). The path must be that
+  folder and a name of the form the chat writes, with no `..`, no sub-folder and no link (it is resolved, and the
+  file is opened without following one); the file a regular one of this user, mode 0600, with no second link, at
+  most 8 MB; a 16-bit mono PCM WAV of 8 to 48 kHz holding one song (at most 35 s a pass, all passes within five
+  minutes); and the words the speaker's check for its own wake word reads, carried in a chunk after the audio,
+  in the form the chat writes. It reads the file and removes it at once, whether it then plays the song or
+  refuses it, so no file is left after a song and a refused one is never read twice. A path outside the folder
+  is refused and the file it names is left alone; each word is at most 64 characters, all printable (no
+  control, format, surrogate, unassigned, private-use or line, paragraph or other separator character, so no
+  no-break or ideographic space; an ordinary space passes) and within the song's own length, a quarter
+  second over taken for a singer's rounding. A file left behind (a chat that died mid-handover) is swept
+  when the service starts. At most four songs wait, each for at most a
+  minute; a song dropped for waiting too long is audited as `song_dropped`, numbers only.
+- The voice loop plays it like a reply, through its own play path (`VoiceSpeech._play`), between requests,
+  with no chime and no follow-up window after it. The wake word held while it plays, `jarvis hush` and a pause
+  stop it as they stop a spoken song, and a request heard over it is answered next. A song waits while the owner
+  dictates or a meeting runs, as a reminder does.
+- A request in the chat that is still writing the next verse must stop when the owner stopped the song. The
+  service counts the stops (`jarvis hush`, a pause, speech over Jarvis) and answers each song with the count; the
+  chat sends the count with the request's next verse, and a verse sent after a stop is refused, which the model is
+  told as a stopped song. A new request reads the count when it begins (the service's `status` answers it as
+  `song_stops`), so a hush while its first verse is rendered is not missed. A song waits for the voice loop from
+  when the loop could first play it, not from when it arrived, so the later verses of a long song are not
+  discarded behind the first; one that still waited over a minute (the owner dictating) is dropped, counts as
+  a stop and the request is told. Esc in the chat does not stop a song already handed over: the owner's way to
+  stop it is the wake word, `jarvis hush` or a pause.
+- The song's words show in the chat while it plays, as a `Singing: …` line, and not again in the reply: the
+  model is told never to repeat the lyrics, as in the voice.
+- The decision above on the policy class, the off switch (`sing = "deny"`), the score's limits and the verses
+  stands unchanged.
+
+**Consequences.** Good: one process plays all the audio, so every way to stop a song works on a song from the
+chat, and nothing about the singers changes. Bad: the chat process loads the Kokoro voice (and runs SoulX-Singer
+when installed) to make the song, as the voice service does for a spoken one; the control socket now reads a
+file the chat names, which the checks above confine to one folder of the owner's own; a chat has no singing without the voice
+service, by choice; the chat's request carries about 1.9 K characters (1,934) more of tools, and its cached
+prompt start is rebuilt once when the voice service starts or stops. Not measured: how long a song takes to start from the chat on the owner's PC, and the router
+benchmark with `sing` in the chat's tool list (the benchmark's `sing` cases now run in both channels).

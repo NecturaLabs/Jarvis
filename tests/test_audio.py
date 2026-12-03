@@ -896,6 +896,75 @@ def test_switching_synthesis_changes_the_next_sentence() -> None:
     assert synthesized == [("first", "Before"), ("second", "After")]
 
 
+class _Converter:
+    """Turns every sentence into the same short sound, and says so."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.converted: list[int] = []
+
+    def convert(self, pcm: bytes, rate: int, stopped: Callable[[], bool]) -> tuple[bytes, int]:
+        del stopped
+        self.converted.append(len(pcm))
+        return np.full(1600, 2000, dtype=np.int16).tobytes(), rate // 2
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_line_is_rendered_with_the_voice_in_use_and_its_silence_trimmed() -> None:
+    # Spoken acknowledgements (#119) are made ahead with the voice Jarvis speaks in.
+    quiet = np.zeros(24000, dtype=np.int16).tobytes()  # a second of silence on each side
+    synthesized: list[str] = []
+
+    def synthesize(text: str) -> tuple[bytes, int]:
+        synthesized.append(text)
+        return quiet + VOICE + quiet, 24000
+
+    speaker = Speaker(synthesize, player=lambda _rate: ["true"])
+
+    pcm, rate = speaker.render("Yes?")
+
+    assert synthesized == ["Yes?"]
+    assert rate == 24000
+    assert len(pcm) < len(quiet)  # most of both seconds of silence went
+    assert len(pcm) >= len(VOICE)
+
+
+def test_a_line_is_rendered_through_the_voice_converter() -> None:
+    converter = _Converter()
+    speaker = Speaker(lambda _text: (VOICE, 24000), player=lambda _rate: ["true"])
+    speaker.set_synthesizer(lambda _text: (VOICE, 24000), converter)
+
+    pcm, rate = speaker.render("Sure, on it.")
+
+    assert converter.converted == [len(VOICE)]
+    assert rate == 12000
+    assert len(pcm) == 3200
+
+
+def test_the_voice_version_changes_with_the_synthesizer() -> None:
+    speaker = Speaker(lambda _text: (VOICE, 24000), player=lambda _rate: ["true"])
+    first = speaker.voice
+
+    speaker.set_synthesizer(lambda _text: (VOICE, 22050))
+
+    assert speaker.voice != first
+
+
+def test_a_clip_plays_on_its_own_player_and_is_not_the_first_audio(tmp_path: Path) -> None:
+    heard = tmp_path / "heard.raw"
+    speaker = _speaker(["sh", "-c", f"cat > {heard}"])
+    started: list[bool] = []
+
+    speaker.play_clip(VOICE, 24000, lambda: started.append(True))
+
+    assert started == [True]
+    assert heard.read_bytes() == VOICE
+    assert speaker.take_first_audio() is None  # an acknowledgement is not the answer
+    assert not speaker.busy
+
+
 def test_stop_with_nothing_playing_is_harmless() -> None:
     _speaker(["true"]).stop()
 
@@ -2622,6 +2691,47 @@ def test_the_cue_level_scales_each_cue_up_to_a_ceiling() -> None:
     assert peak(audio_module.render_cue("listening", 10)) == pytest.approx(0.5, abs=0.01)
     assert peak(audio_module.render_cue("listening", 1)) == pytest.approx(0.05, abs=0.01)
     assert peak(audio_module.render_cue("dropped", 10)) <= audio_module.MAX_CUE_PEAK + 0.001
+
+
+def _peak(pcm: bytes) -> float:
+    return float(np.abs(np.frombuffer(pcm, dtype=np.int16)).max()) / 32767
+
+
+def test_the_failed_and_thinking_cues_follow_the_cue_level() -> None:
+    for kind in ("failed", "thinking"):
+        made = _peak(audio_module.render_cue(kind))
+        assert made > 0
+        assert _peak(audio_module.render_cue(kind, 1)) == pytest.approx(made / 5, rel=0.05)
+        assert _peak(audio_module.render_cue(kind, 2)) < _peak(audio_module.render_cue(kind, 8))
+        assert _peak(audio_module.render_cue(kind, 10)) <= audio_module.MAX_CUE_PEAK + 0.001
+
+
+def test_the_failed_cue_sounds_unlike_the_dropped_cue() -> None:
+    failed = audio_module.render_cue("failed")
+    dropped = audio_module.render_cue("dropped")
+
+    assert failed != dropped
+    assert len(failed) != len(dropped)  # two notes against one
+    assert len(failed) / 2 / audio_module.CUE_RATE <= 0.5  # still a short cue
+
+
+def test_the_thinking_cue_is_softer_than_every_other_cue() -> None:
+    soft = _peak(audio_module.render_cue("thinking"))
+
+    assert all(
+        soft < _peak(audio_module.render_cue(kind))
+        for kind in ("listening", "heard", "dropped", "failed")
+    )
+
+
+def test_the_speaker_plays_the_failed_and_thinking_cues() -> None:
+    speaker = _speaker(["sh", "-c", "cat > /dev/null"])
+    started: list[str] = []
+
+    speaker.chime("failed", lambda: started.append("failed"))
+    speaker.chime("thinking", lambda: started.append("thinking"))
+
+    assert started == ["failed", "thinking"]
 
 
 def test_the_wake_cue_lasts_a_quarter_second() -> None:

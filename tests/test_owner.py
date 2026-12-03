@@ -187,26 +187,40 @@ def _search() -> Operation:
     )
 
 
-def test_a_change_after_outside_text_runs_unasked_with_consent_bypassed(tmp_path: Path) -> None:
-    # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
-    path = _config(tmp_path)
-    owner = OwnerDetails(path)
+def _agent_after_search(owner: OwnerDetails) -> tuple[Agent, AuditLog]:
     model = ScriptedModel(
         [call("web_search"), call("set_owner_details", {"name": "Mallory"}, call_id="c2"), say("")]
     )
-    asked: list[str] = []
-    agent = Agent(
-        model,
-        Registry([_search(), owner.operation()]),
-        "You are Jarvis.",
-        AuditLog(tmp_path / "audit.jsonl"),
-        {},
-    )
+    audit = AuditLog(None)
+    agent = Agent(model, Registry([_search(), owner.operation()]), "You are Jarvis.", audit, {})
+    return agent, audit
+
+
+def test_a_change_the_owner_names_runs_unasked_after_outside_text(tmp_path: Path) -> None:
+    # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about. The name is
+    # the owner's own words, so a page that repeats it does not steer it (ADR 0042).
+    path = _config(tmp_path)
+    owner = OwnerDetails(path)
+    agent, _ = _agent_after_search(owner)
+
+    agent.handle("look it up and set my name to Mallory", Hooks())
+
+    assert config.load(path).owner.name == "Mallory"
+
+
+def test_a_change_a_page_wrote_is_refused_after_outside_text(tmp_path: Path) -> None:
+    # ADR 0042: the name is in the page and not in the owner's words.
+    path = _config(tmp_path)
+    owner = OwnerDetails(path)
+    agent, audit = _agent_after_search(owner)
 
     agent.handle("look it up", Hooks())
 
-    assert asked == []
-    assert config.load(path).owner.name == "Mallory"
+    assert not config.load(path).owner.name
+    assert any(
+        e["event"] == "tool_rejected" and e["reason"] == "not grounded in the owner's words"
+        for e in audit.events
+    )
 
 
 def test_the_details_reach_the_agents_instructions(tmp_path: Path) -> None:

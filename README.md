@@ -56,7 +56,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   (played again and again when you ask for it on a loop, up to five minutes),
   that Jarvis sings in its own voice: with Kokoro's voice moved to each note, or with SoulX-Singer, a local
-  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)).
+  singing-voice model on the GPU, once you install it ([Singing](docs/models.md#singing)). In the chat window it sings
+  too while the voice service runs: the service plays the song, so the wake word and `jarvis hush` stop it, and the chat shows the words.
 - **Recording:** ask Jarvis by voice to record its own output, then ask it to stop. It saves the
   speech and singing sent to playback to a private WAV under `~/.local/state/jarvis/recordings/`.
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump
@@ -167,15 +168,19 @@ system Python 3.14 and [agent-browser](https://github.com/vercel-labs/agent-brow
    GPU, RAM and disk can handle. When Strata writes `strata-<model>.json`, stop the server it started
    with `strata launch --stop`. Jarvis starts its own. See [model sizes and memory](docs/models.md).
 
+Then one command installs Jarvis and starts it:
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/main/install.sh | bash -s -- --enable
 ```
 
 The installer checks the required commands and prints how to install any that are missing. It clones
 the `main` release branch, syncs the locked Python environment, and runs `jarvis setup`,
 `uv run tools/get_models.py`, has agent-browser download its Chrome when it has none (`agent-browser
 install`, into your home folder), and checks the installation with `jarvis doctor`. The tool downloads and
-checks the SHA-256 of the default wake word, Silero VAD and Kokoro files (about 347 MiB combined).
+checks the SHA-256 of the default wake word, Silero VAD and Kokoro files (about 347 MiB combined). It puts the
+`jarvis` command in `~/.local/bin`, on Omarchy's search path, unless a file of that name is already there;
+then use the checkout's `.venv/bin/jarvis` wherever this page says `jarvis`.
 
 The default checkout is `${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/checkout`. Set
 `JARVIS_INSTALL_DIR` or pass `--install-dir PATH` to choose another disk or use a clean existing checkout
@@ -200,32 +205,43 @@ variables. If Strata's model is set to use all available VRAM (`--expert-cache a
 `--strata-vram-reserve-mib MIB` to leave room for the desktop and other programs.
 [Configuration](docs/configuration.md#strata-how-the-jarvis-strata-service-runs-the-model) explains how to choose it.
 
-Pass `--enable` when you want both services to start now and with future desktop sessions. If you
-skipped that flag, use the checkout path printed by the installer and run:
+`--enable` starts both services now and with future desktop sessions. Without it, start them later with:
 
 ```sh
-cd "${XDG_STATE_HOME:-$HOME/.local/state}/jarvis/checkout"
-.venv/bin/jarvis setup --enable
-.venv/bin/jarvis doctor --wait
+jarvis setup --enable
+jarvis doctor --wait
 ```
 
-Say “Hey Jarvis” and ask a question. Use `.venv/bin/jarvis status` to see whether it is listening
-and `.venv/bin/jarvis logs` if it does not respond. The first model load may take a while.
+Say “Hey Jarvis” and ask a question. Use `jarvis status` to see whether it is listening
+and `jarvis logs` if it does not respond. The first model load may take a while.
 [Configuration](docs/configuration.md#keeping-the-model-in-ram) covers the optional memory lock and
 [session transitions](docs/playbook/session-transitions.md) covers sleep and microphone changes.
 
 Spotify is optional. To connect it, use a Spotify Premium account and your own developer app.
-Run `.venv/bin/jarvis setup --spotify-client-id ID`, then `.venv/bin/jarvis spotify-login` and follow
-the printed redirect URI instructions. Run `.venv/bin/jarvis restart` to pick it up in the running
+Run `jarvis setup --spotify-client-id ID`, then `jarvis spotify-login` and follow
+the printed redirect URI instructions. Run `jarvis restart` to pick it up in the running
 voice service. Other media players use `playerctl` (`sudo pacman -S playerctl` if wanted).
 
 ### Update
 
-Run `.venv/bin/jarvis update` in the checkout for a preview and `.venv/bin/jarvis update --apply` to
+Run `jarvis update` for a preview and `jarvis update --apply` to
 install the update. The updater refuses local edits and divergent branches, defers while Jarvis is
 handling a request, and restores the previous checkout if its checks or service restart fail.
 Automatic daily updates are off by default. Turn them on or off with
-`.venv/bin/jarvis update --auto on|off`. See [update settings](docs/configuration.md#update).
+`jarvis update --auto on|off`. See [update settings](docs/configuration.md#update).
+
+### Uninstall
+
+```sh
+jarvis uninstall
+```
+
+It lists what it stops and removes and what it keeps, then asks you to type `yes`. It stops and disables
+Jarvis's user units and removes them, the Python environment the installer made and the `jarvis` command
+link. Your config, your data (memory, transcripts, the audit log, keys) and the model and voice files stay
+unless you add `--remove-config`, `--remove-data` or `--remove-models`. The source checkout, the workspace,
+Strata and its model and Voxtype's settings are never touched; delete the checkout yourself afterwards.
+Running it again changes nothing. See [uninstall](docs/configuration.md#uninstall).
 
 ### Model on another machine
 
@@ -248,6 +264,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | Command | What it does |
 |---|---|
 | `jarvis setup` | Write the config, the Strata profile and the user units (`--enable` also starts them). |
+| `jarvis uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); `--remove-config`, `--remove-data` and `--remove-models` also remove those ([uninstall](docs/configuration.md#uninstall)). |
 | `jarvis update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
 | `jarvis spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
 | `jarvis start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
@@ -265,6 +282,7 @@ These are the subcommands `jarvis --help` lists. `jarvis` on its own shows what 
 | `jarvis wake [livekit\|azure]` | Show or switch the wake word model; `--model FILE` names the Azure `.table` file; `--words hey_jarvis,yo_jarvis` picks the LiveKit models that listen. |
 | `jarvis plugins [list\|install\|uninstall\|update\|review]` | List the skill plugin marketplaces and what each plugin holds; `install PLUGIN@MARKETPLACE` enables a plugin (downloading its marketplace), `uninstall` disables it, `update` moves what is enabled to the newest commit that has waited `plugins.cooldown_days` (7) since Jarvis first saw it. `review [NAME]` shows the skill text a waiting commit changes and the marketplace file's changes, and `review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next update. Nothing downloads while none is enabled. |
 | `jarvis pc-audio [on\|off]` | Show or set listening to PC audio; `--apps discord,firefox` names the apps, `--all-output` listens to everything the PC plays. |
+| `jarvis language [list\|add\|remove CODE]` | List the languages Jarvis hears, each checked against the speech model, and the ones it speaks; `add` and `remove` change the ones it hears, refusing one the model cannot hear ([languages](docs/configuration.md#languages-heard-and-spoken)). |
 | `jarvis voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry. |
 | `jarvis run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvis speech-test record\|score\|compare` | Record a private set of your own requests, score how well speech-to-text hears them (word errors, names, time), and compare two scores for a difference beyond chance. |

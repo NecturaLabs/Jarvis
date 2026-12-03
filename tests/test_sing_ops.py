@@ -8,10 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from test_agent import Clock, ScriptedModel
+from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
 from test_sing_score import rows
 
-from jarvis import app, models
+from jarvis import app, control, models
+from jarvis.agent import Agent, Hooks
+from jarvis.app import no_action_operation
+from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import (
     ArgumentError,
@@ -19,14 +24,17 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     OperationStoppedError,
+    Registry,
+    Sound,
     request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis.sing import engines, soulx
+from jarvis.sing import engines, handover, soulx
 from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis.sing.engines import kokoro_voice, singer_for
-from jarvis.sing.ops import DESCRIPTION, MAX_TIMES, SingOps, cut_args
+from jarvis.sing.handover import SongQueue
+from jarvis.sing.ops import DESCRIPTION, MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
 from jarvis.sing.psola import PsolaSinger
 from jarvis.sing.score import MAX_NOTES
 
@@ -43,15 +51,21 @@ LINE = "Morn- E4 1, ing G4 1, light C5 2"
 class Singer:
     """Renders one second of quiet sound per song and keeps the scores it was given.
 
-    `raises` is raised instead of a song; `during` runs while the song is being made.
+    `raises` is raised instead of a song; `during` runs while the song is being made. `seconds`
+    is how long the sound is; `None` renders the score's own length, as a real singer does.
     """
 
     name = "test"
 
     def __init__(
-        self, *, raises: Exception | None = None, during: Callable[[], object] = lambda: None
+        self,
+        *,
+        raises: Exception | None = None,
+        during: Callable[[], object] = lambda: None,
+        seconds: float | None = 1.0,
     ) -> None:
         super().__init__()
+        self.seconds = seconds
         self.raises = raises
         self.during = during
         self.scores: list[Score] = []
@@ -63,7 +77,8 @@ class Singer:
         if self.raises is not None:
             raise self.raises
         self.scores.append(score)
-        return np.ones(16000, dtype=np.int16), 16000
+        seconds = score.seconds if self.seconds is None else self.seconds
+        return np.ones(round(16000 * seconds), dtype=np.int16), 16000
 
 
 def _op(singer: Singer, made: list[int] | None = None) -> Operation:
@@ -390,16 +405,107 @@ def test_the_engine_is_soulx_when_set_up_and_else_the_speaking_voice(
     assert singer_for(cfg)().name == chosen
 
 
-def test_sing_is_offered_by_voice_and_not_in_the_chat_and_deny_switches_it_off() -> None:
+def _offered(registry: Registry) -> set[str]:
+    return {schema["function"]["name"] for schema in registry.tool_schemas()}
+
+
+def test_sing_is_offered_by_voice_and_deny_switches_it_off() -> None:
     cfg = Config()
     voice = app.channel_registry(cfg, [], app.channel_limits(cfg, "voice"), "voice")
-    chat = app.channel_registry(cfg, [], app.channel_limits(cfg, "chat"), "chat")
 
-    assert voice.get("sing") is not None
-    assert chat.get("sing") is None
+    assert "sing" in _offered(voice)
     off = Config.model_validate({"boundaries": {"classes": {"sing": "deny"}}})
     assert "sing" in app.switched_off(off)
     assert not app.unknown_overrides(off, [])
+
+
+def test_sing_is_offered_in_the_chat_only_while_the_voice_service_runs() -> None:
+    # Changed on purpose (owner, 2026-12-03, #109): the chat used to have no `sing`; it now hands
+    # the song to the voice service, so it is offered exactly while that service answers.
+    cfg = Config()
+    limits = app.channel_limits(cfg, "chat")
+    running = app.channel_registry(cfg, [], limits, "chat", lambda: True)
+    stopped = app.channel_registry(cfg, [], limits, "chat", lambda: False)
+
+    assert "sing" in _offered(running)
+    assert "sing" not in _offered(stopped)
+    assert stopped.get("sing") is not None  # known, so a call to it is answered, not run
+
+
+def test_a_song_made_for_the_chat_says_the_voice_service_plays_it() -> None:
+    singer = Singer()
+    (sing,) = SingOps(lambda: singer, plays=PLAYS_FROM_CHAT).operations()
+
+    result = sing.run({"song": "", "notes": rows(LINE)})
+
+    assert PLAYS_FROM_CHAT in result.text
+    assert "after what you said" not in result.text
+    assert result.sound is not None  # the chat's play hook hands it to the voice service
+
+
+def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> None:
+    # The whole way: the chat's agent calls `sing`, its play hook hands the song to the control
+    # socket, and the voice service ends up holding the sound, words and all, for its loop.
+    songs = SongQueue()
+    controls = control.Controls(Loop(), Mic(), Model(), songs=songs)
+    server = control.ControlServer(controls, songs=controls.play_song)
+    server.start()
+    try:
+        (sing,) = SingOps(
+            lambda: Singer(seconds=None), offered=lambda: True, plays=PLAYS_FROM_CHAT
+        ).operations()
+        args = {"song": "", "notes": rows(LINE), "tempo_bpm": 120}  # four beats: two seconds
+        call = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "sing", "arguments": json.dumps(args)},
+                }
+            ],
+        }
+        model = ScriptedModel([call, {"role": "assistant", "content": "Sung."}])
+        agent = Agent(
+            model,
+            Registry([sing, no_action_operation()]),
+            "system",
+            AuditLog(None),
+            {},
+            clock=Clock(),
+        )
+        stops: list[int | None] = [None]
+
+        def play(sound: Sound) -> None:
+            stops[0] = control.hand_over_song(sound, stops[0])
+
+        assert agent.handle("sing me a line", Hooks(play=play)) == "Sung."
+    finally:
+        server.close()
+
+    sound = songs.take()
+    assert sound is not None
+    assert (sound.rate, len(sound.pcm), sound.words) == (16000, 64000, "Morning light")
+    assert stops == [0]
+    assert not list(handover.songs_dir().glob("*"))  # the service removed the file it read
+    assert PLAYS_FROM_CHAT in str(model.seen[1][-1]["content"])
+
+
+def test_a_call_to_sing_that_comes_after_the_voice_service_stopped_costs_no_render() -> None:
+    singer = Singer()
+    up = [True]
+    (sing,) = SingOps(lambda: singer, offered=lambda: up[0]).operations()
+    assert sing.offered is not None
+    assert sing.offered()
+    up[0] = False  # the service stopped after the tool list was built
+
+    assert not sing.offered()
+    with pytest.raises(OperationError, match="singing needs the voice"):
+        sing.run(validate_args(sing, {"song": "", "notes": rows(LINE)}))
+
+    assert not singer.scores
+    assert not singer.budgets  # nothing was rendered
 
 
 def test_the_singing_voice_is_the_speaking_kokoro_voice_or_the_default() -> None:

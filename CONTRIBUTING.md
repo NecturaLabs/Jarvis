@@ -104,6 +104,9 @@ Do not edit `.lint/`; project lint settings go in `ruff.toml` and `pyrightconfig
 The `reportPrivateUsage` suppressions in `tests/` have a ceiling (`tests/test_guards.py`) that only falls: test
 through a public name, and when you remove suppressions, lower the ceiling in the same commit.
 
+Use an event, a fake clock or `tests/waiting.py`'s `wait_until` for a test that waits for a condition.
+Give each remaining `time.sleep` call a one-line reason, including sleeps in generated child scripts.
+
 The pre-commit hook runs lint and selects non-local tests from staged paths: the tests that reach a changed
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
 when only CI-only files (`tests/conftest.py`, `pyproject.toml`, `uv.lock`) are staged. To see the selection and

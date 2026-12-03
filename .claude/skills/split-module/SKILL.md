@@ -6,8 +6,10 @@ description: How to split one of Jarvis's oversized modules (agent.py, voice.py 
 # Split a module
 
 A split changes where code lives and nothing else, so a reviewer can see in one glance that behaviour is the
-same. Several of Jarvis's modules are over 2,000 lines, and a wrong split breaks imports, test patches and the
-security review lists silently. Work in a topic worktree on a branch of its own.
+same. A wrong split breaks imports, test patches and the security review lists silently. Work in a topic
+worktree on a branch of its own. `tests/test_guards.py` holds every module to `MODULE_LINES` (1,500); the few
+above it have their own ceiling in `MODULE_LINES_ABOVE`, which only falls: after a split, lower or remove the
+module's line there.
 
 1. **Find the seam.** One cohesive group of functions and types that the rest of the module reaches through a
    few names: read the module's docstring, `docs/architecture.md`'s row for it and its section in `docs/reference/`, and list the group's

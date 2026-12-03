@@ -573,13 +573,13 @@ class AudioConfig(_Section):
     # Seconds of silence after a wake word at the microphone before Jarvis greets aloud ("Yes?")
     # and goes on listening; 0, or a value not below `no_speech_timeout_s`, keeps only the chime.
     wake_greeting_s: float = Field(default=1.5, ge=0, le=30)
-    # Seconds into a request with nothing said yet after which Jarvis says what it is doing; it
-    # says so again 7 and 22 seconds later while still nothing was said, and at once when an
-    # operation known to be slow starts. 0 turns the lines off.
+    # Seconds into a request with nothing said yet after which Jarvis says what it is doing, again
+    # 20 and 40 s later, and at once when a slow operation starts. 0 turns the lines off.
     working_line_s: float = Field(default=3.0, ge=0, le=60)
-    # A soft falling chime once a request said at the microphone is taken, before it is answered,
-    # and one low note when a wake word there ends with no request.
-    heard_cue: bool = True
+    # Spoken: a line on the wake word and when a request is taken. Sounds: the chimes (taken, no
+    # request, failed). Off: the wake chime only. `thinking_sound`: a soft repeating sound.
+    acknowledge: Literal["spoken", "sounds", "off"] = "spoken"
+    thinking_sound: bool = False
     cue_level: int = Field(default=5, ge=1, le=10)  # how loud the cues play; 5 is as made
     wake_engine: Literal["livekit", "azure"] = "livekit"
     azure_keyword_model: str = ""  # the Azure custom keyword `.table` file

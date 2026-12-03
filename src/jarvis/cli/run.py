@@ -34,12 +34,14 @@ from jarvis.cli.units import (
 )
 from jarvis.files import write_atomic
 from jarvis.operations import OperationError, OperationStoppedError, current_request
+from jarvis.owner import OwnerDetails
 from jarvis.pc.hearing import Listening, PcHearing
 from jarvis.persona import PersonaStore
 from jarvis.recording import OutputRecorder
 from jarvis.schedule import JobStore
 from jarvis.secretfile import private_folder
 from jarvis.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis.sing.handover import SongQueue, sweep
 
 if TYPE_CHECKING:
     import argparse
@@ -52,7 +54,7 @@ if TYPE_CHECKING:
     from jarvis.audio import AppAudio, FallbackWake, PinOnThread, Speaker, VoxtypeWatch, WakeWord
     from jarvis.model import StrataModel
     from jarvis.rvc import RvcSpeech
-    from jarvis.voice import VoiceLoop
+    from jarvis.voice import Acknowledgements, VoiceLoop
     from jarvis.wakeclips import WakeClips
 
 log = logging.getLogger(__name__)
@@ -353,9 +355,29 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
     )
 
 
+def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
+    """Return the spoken acknowledgements, already being made on their own thread when on.
+
+    They are made in the voice in use and the language it speaks, for the owner's name, and made
+    again once any of these changed (`Acknowledgements.refresh`).
+    """
+    from jarvis.voice import Acknowledgements  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, which loads numpy and ONNX Runtime
+
+    owner, persona = OwnerDetails(), PersonaStore(paths.persona_file())
+    acknowledgements = Acknowledgements(
+        speaker.render,
+        speaker.play_clip,
+        voice=lambda: (speaker.voice, persona.language()),
+        name=lambda: owner.details().name,
+    )
+    if cfg.audio.acknowledge == "spoken":
+        acknowledgements.refresh()
+    return acknowledgements
+
+
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
-    controls = control.ControlServer(handler, audit=audit)
+    controls = control.ControlServer(handler, audit=audit, songs=handler.play_song)
     try:
         controls.start()
     except OSError as exc:
@@ -576,7 +598,10 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
-    clips = _wake_clips(cfg.audio)
+    sweep()  # song files a chat left behind when it died mid-handover
+    # songs a chat window hands over (`control`'s `play_song`)
+    songs = SongQueue(audit=jarvis.audit)
+    clips = _wake_clips(cfg.audio, jarvis.audit)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -610,6 +635,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         watching=jarvis.watch,
         notices=notices.take,
         clips=clips,
+        songs=songs,
+        acknowledgements=_acknowledgements(cfg, speaker),
     )
     start.phase("loop")
     handler = control.Controls(
@@ -620,6 +647,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prime=jarvis.agent.prime,
         prime_if_changed=jarvis.agent.prime_if_changed,
         remote_status=_remote_status(cfg, jarvis.model),
+        songs=songs,
     )
     _start_model_worker(
         jarvis.switcher,
@@ -832,14 +860,14 @@ def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice ser
     return 0
 
 
-def _wake_clips(audio: config.AudioConfig) -> WakeClips | None:
+def _wake_clips(audio: config.AudioConfig, audit: AuditLog) -> WakeClips | None:
     """Return what keeps the microphone's wakes (`audio.keep_wake_clips`); None when off."""
     if not audio.keep_wake_clips:
         return None
     from jarvis.wakeclips import WakeClips  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     log.info("keeping the audio of each microphone wake (audio.keep_wake_clips)")
-    return WakeClips(paths.wake_clips_dir())
+    return WakeClips(paths.wake_clips_dir(), audit=audit)
 
 
 def _close_wake_clips(clips: WakeClips | None) -> None:

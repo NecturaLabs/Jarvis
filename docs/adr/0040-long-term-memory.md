@@ -192,7 +192,7 @@ one another process deleted in that moment.
   the grammar-word lists weigh words in a ranking and decide nothing about what a request means.
 - Issue #35: the earlier design this builds on; it differs in asking no question for a new fact's read-back, in
   not marking recalled memory private, and in adding `topics`.
-- `src/jarvis/longterm/`, `src/jarvis/agent.py` (`Agent._recall`), `src/jarvis/app.py`, `src/jarvis/privacy.py`,
+- `src/jarvis/longterm/`, `src/jarvis/agent/` (`Agent._recall`), `src/jarvis/app.py`, `src/jarvis/privacy.py`,
   `src/jarvis/policy.py` (`decide`, `asks`), `src/jarvis/pc/serious.py`, `tests/test_longterm_store.py`,
   `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`, `tests/test_agent_recall.py`,
   `tests/test_agent_memory.py`, `tests/test_longterm_cli.py`

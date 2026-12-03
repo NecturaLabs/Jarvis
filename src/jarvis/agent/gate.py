@@ -1,0 +1,596 @@
+"""The `Agent` layer every tool call passes before it runs: policy, limits and audit."""
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
+
+from jarvis import wording
+from jarvis.agent.constants import (
+    BY_EFFECT,
+    HEARD_NEVER_CHANGES,
+    MAX_AUDIT_TEXT,
+    NO_ACTION,
+    PATH_ARG,
+    SWITCH_MODEL,
+)
+from jarvis.agent.content import uncertain_note
+from jarvis.agent.hooks import Hooks, audit_args
+from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
+from jarvis.agent.words import AgentWords
+from jarvis.grounding import asked_amount, listed, repeats, split_numbers, taken_from
+from jarvis.jsonutil import obj
+from jarvis.operations import (
+    ArgumentError,
+    OperationError,
+    OperationNudgeError,
+    OperationRefusedError,
+    OperationStoppedError,
+    Result,
+    UncertainOutcomeError,
+    validate_args,
+)
+from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, action_hash, decide
+from jarvis.redact import redact
+from jarvis.toolgroups import CORE_NAME, group_name
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.operations import Operation
+
+log = logging.getLogger(__name__)
+
+_NO_SUCH_TOOL = "Not run: there is no tool with that name. Use one of the tools offered."
+_VOLUME_HEARD = Result(
+    "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. "
+    "Say so in a few words.",
+    ok=False,
+)
+
+
+def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, list[object]]:
+    """Return each amount `validate_args` moved to the end of its range: name, [asked, used]."""
+    if not op.clamped or not isinstance(asked, dict):
+        return {}
+    given = cast("dict[str, object]", asked)
+    return {
+        key: [given[key], args[key]]
+        for key in sorted(op.clamped)
+        if key in given and key in args and given[key] != args[key]
+    }
+
+
+def _span(seconds: float) -> str:
+    """Return a stretch of time as it is said: "10 minutes", "45 seconds"."""
+    minute = 60
+    if seconds >= minute:
+        count = round(seconds / minute)
+        return f"{count} minute{'' if count == 1 else 's'}"
+    count = round(seconds)
+    return f"{count} second{'' if count == 1 else 's'}"
+
+
+@dataclass(frozen=True, slots=True)
+class _Failed:
+    """An operation step that did not finish, as the result to report for it.
+
+    `nudge` says it was only a nudge (`OperationNudgeError`): the call may be made again.
+    """
+
+    result: Result
+    nudge: bool = False
+
+
+_SWITCHED_OFF = Result(
+    "Refused: the owner's boundaries do not allow this. Tell the owner it is switched off in "
+    "their settings.",
+    ok=False,
+    spoken="That one is switched off in your settings.",
+)
+_SERIOUS_OVERLAP = Result(
+    "Refused: this can be done only on the owner's own request, and PC audio played just before "
+    "this one, so it may have been a caller's voice from the speakers. Say so, and that the owner "
+    "can ask again once the PC is quiet, or in the chat window.",
+    ok=False,
+    spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
+    "it's quiet.",
+)
+_SERIOUS_OTHER_AUDIO = Result(
+    "Refused: this can be done only on the owner's own request, and another program was playing "
+    "audio when this one was made, or could not be told, with PC audio not listened to, so it may "
+    "have been a voice from the speakers. Say that, and that the owner can pause the audio and "
+    "ask again, or ask in the chat window.",
+    ok=False,
+    spoken="Other audio is playing, or I can't tell. Pause it and ask again.",
+)
+_SERIOUS_SCHEDULED = Result(
+    "Refused: a scheduled request cannot do this, since nobody is there to be sure it is wanted. "
+    "Say what was not done, and that the owner can ask for it themselves.",
+    ok=False,
+    spoken="A scheduled request can't do that; ask me yourself.",
+)
+_SERIOUS_HEARD = Result(
+    "Refused: only the owner's own request can do this, and this request was heard in PC audio. "
+    "Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+# Where outside text came from, as it is said ("That came from a web page"); an origin not here
+# is "outside text".
+_SOURCES = {
+    Origin.WEB.value: "a web page",
+    Origin.FILE.value: "a file",
+    Origin.SHELL.value: "a command's output",
+    Origin.PROCESS.value: "a program or window name",
+    Origin.PICTURE.value: "a picture",
+    Origin.PC_AUDIO.value: "PC audio",
+    Origin.SPOTIFY.value: "Spotify",
+    Origin.TRANSCRIPT.value: "an earlier session",
+    Origin.OS_SKILL.value: "a guide",
+    Origin.PLUGIN_SKILL.value: "a plugin's skill",
+}
+NOT_GROUNDED = "not grounded in the owner's words"
+AFTER_OUTSIDE = "after outside text"
+
+
+def _came_from(origin: str, *, target: bool) -> Result:
+    """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
+
+    With `target` what the call acts on was in that text; else it is an effect (power, a volume
+    level) the owner's request did not run before the text came in. A statement, never a question.
+    """
+    source = _SOURCES.get(origin, "outside text")
+    what = "what this call acts on" if target else "this effect"
+    return Result(
+        wording.line(
+            wording.REFUSED,
+            f"{what} came from {source} this request read, not from the owner's own words",
+            "Say that, and that the owner can say it themselves if they want it.",
+        ),
+        ok=False,
+        spoken=f"That came from {source}, not from you; say it yourself if you want it.",
+    )
+
+
+_HEARD_UNGRANTED = Result(
+    "Refused: the owner has not let requests heard in PC audio act, and this one was heard "
+    "there. Say that only the owner can ask for this.",
+    ok=False,
+    spoken="Only the owner can ask me for that.",
+)
+
+
+class AgentGate(AgentWords):
+    """The checks every tool call passes before it runs."""
+
+    def _asked_groups(self, call: dict[str, Any]) -> list[str]:
+        """Return the groups a `use_tools` call names, as far as its arguments can be read."""
+        try:
+            args = self._arguments(obj(call.get("function")))
+        except ValueError, TypeError, RecursionError:
+            return []
+        groups: object = obj(args).get("groups")
+        if not isinstance(groups, list):
+            return []
+        return [g for g in cast("list[object]", groups) if isinstance(g, str)]
+
+    def _unoffered(self, op: Operation, turn: TurnState) -> bool:
+        """Whether `op` is a tool the model was not offered in its last call.
+
+        One whose `offered` says no now (`chat_hand_off` without a chat window) is never offered.
+        Routed, a tool runs when its group is core or was loaded before the model call that wrote
+        the call. A plain command matched in code (`_shortcut`) is the owner's own and never
+        refused for its group.
+        """
+        return (op.offered is not None and not op.offered()) or self._routed_away(op, turn)
+
+    def _routed_away(self, op: Operation, turn: TurnState) -> bool:
+        """Whether routing kept `op`'s group from the model's last call (see `_unoffered`)."""
+        if not self._routed or turn.plain:
+            return False
+        group = group_name(op.name)
+        return group != CORE_NAME and group not in turn.offered
+
+    def _not_offered(self, op: Operation, turn: TurnState) -> Result | None:
+        """Return what to tell the model for a call to a tool it was not offered, else None.
+
+        Such a call is not run, and the model is told how to get the tool.
+        """
+        if not self._unoffered(op, turn):
+            return None
+        group = group_name(op.name)
+        self._audit.record("tool_not_offered", op=op.name, group=group or "none")
+        if group is None or (op.offered is not None and not op.offered()):
+            return Result(_NO_SUCH_TOOL, ok=False)
+        return Result(
+            f"Not run: {op.name} is in the {group} group, which you were not offered yet. Call "
+            f'use_tools with groups ["{group}"] (with any other group the request needs), then '
+            "call it again in your next reply.",
+            ok=False,
+        )
+
+    def _offers_switch(self) -> bool:
+        return self._registry.get(SWITCH_MODEL) is not None
+
+    def _no_switch(self, call: dict[str, Any], turn: TurnState) -> Result | None:
+        """Return why a `switch_model` call is not even decided, or None when it may be."""
+        try:
+            to = str(obj(self._arguments(obj(call.get("function")))).get("mode", ""))
+        except ValueError, RecursionError:
+            to = ""  # the arguments are refused where every call's are
+        if (turn.foreign and not (turn.request and turn.request.delegated)) or (
+            turn.request is not None and turn.request.scheduled
+        ):
+            # A scheduled request runs with nobody there to be told or to wait for the model.
+            return Result("Refused: only the owner's own request switches the model.", ok=False)
+        if self._switched or to == self._mode:
+            return Result(f"You are in {self._mode} mode now; go on with the request.")
+        if turn.tried:
+            return Result(
+                "An action of this request was already tried, so it finishes in this mode. "
+                "Finish it, and say the owner can ask for the switch in their next request.",
+                ok=False,
+            )
+        blind = self._shared_pictures and to in {"normal", "coding"}
+        if blind and not self._modes.setup(to).pictures:
+            return Result(
+                f"Refused: the model of {to} mode cannot see the picture this request came "
+                "with. Go on in this mode.",
+                ok=False,
+            )
+        return None
+
+    def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: TurnState) -> Result:
+        """Run one call unless the request is over its limits or Jarvis is stopping."""
+        item = self._admitted(call, hooks, turn)
+        if isinstance(item, Result):
+            return item
+        if hooks.cancelled():  # stopped after the yes, before the action started
+            return self._finished(item, Result("Stopped: Jarvis is shutting down.", ok=False))
+        if item.op.slow:
+            hooks.started_slow(item.op.name)
+        outcome = self._run_counted(item.op, item.args, item.digest)
+        if turn.request is not None:
+            turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
+        return self._finished(item, outcome)
+
+    def _admitted(
+        self, call: dict[str, Any], hooks: Hooks, turn: TurnState
+    ) -> Result | ApprovedCall:
+        """Decide one call, unless the request is over its limits or Jarvis is stopping.
+
+        Returns what to report for a call that may not run, or the call ready to run. The reply
+        call is the answer, not an action: the cap on actions and the time do not refuse it, or a
+        request that used them up would end with no answer, though the policy still decides it.
+        """
+        if hooks.cancelled():
+            return Result("Stopped: Jarvis is shutting down.", ok=False)
+        if str(obj(call.get("function")).get("name")) == NO_ACTION:
+            return self._decided(call, turn)
+        turn.calls += 1
+        if turn.calls > self._limits.max_tool_calls + turn.earned:
+            self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
+            return Result(
+                "Not run: this request already took as many actions as one may. Tell the owner "
+                "what is left.",
+                ok=False,
+            )
+        if self._clock() - turn.started > turn.limit_s:
+            return Result(
+                "Not run: this request ran out of time. Tell the owner what is left.", ok=False
+            )
+        return self._decided(call, turn)
+
+    def _unique(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop exact copies of a call within one reply (the model sometimes sends ten at once)."""
+        unique: list[dict[str, Any]] = []
+        keys: set[str] = set()
+        for number, call in enumerate(calls):
+            function = obj(call.get("function"))
+            try:
+                key = json.dumps(
+                    [function.get("name"), self._arguments(function)], sort_keys=True, default=str
+                )
+            except ValueError, TypeError, RecursionError:
+                key = f"unreadable {number}"
+            if key not in keys:
+                keys.add(key)
+                unique.append(call)
+        if len(unique) < len(calls):
+            self._audit.record("tool_duplicates_dropped", dropped=len(calls) - len(unique))
+        return unique
+
+    def _parse_call(self, call: dict[str, Any]) -> tuple[Operation, dict[str, Any]] | Result:
+        function = obj(call.get("function"))
+        name = str(function.get("name", ""))
+        op = self._registry.get(name)
+        if op is None:
+            reason = decide(None, name, self._overrides).reason
+            self._audit.record("tool_denied", op=name[:MAX_AUDIT_TEXT], reason=reason)
+            return Result(_NO_SUCH_TOOL, ok=False)
+        try:
+            asked = self._arguments(function)
+            args = validate_args(op, asked)
+        except ArgumentError as exc:
+            self._audit.record("tool_rejected", op=name, reason=str(exc))
+            return Result(
+                wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
+                ok=False,
+            )
+        except ValueError, TypeError, RecursionError:
+            self._audit.record("tool_rejected", op=name, reason="arguments are not JSON")
+            return Result(
+                "Not run: the arguments were not valid JSON. Call it again with valid JSON.",
+                ok=False,
+            )
+        moved = _clamped(op, asked, args)
+        if moved:
+            self._audit.record("tool_clamped", op=name, args=moved)
+        return op, args
+
+    def _decided(self, call: dict[str, Any], turn: TurnState) -> Result | ApprovedCall:
+        """Decide one call as the policy says; nothing asks the owner (ADR 0041).
+
+        Returns what to report for a call that may not run (switched off, heard in PC audio
+        without the owner's grant, over the cap, failed to prepare), or the call ready to run,
+        with its arguments bound and audited.
+        """
+        screened = self._screened(call, turn)
+        if isinstance(screened, Result):
+            return screened
+        op, args, asked_for, serious = screened
+        said = dict(args)  # as the model called it, before `prepare` binds more into it
+        decision = decide(op, op.name, self._overrides)
+        if decision.verdict is Verdict.RUN and op.side_effect and self._ungranted(turn):
+            # A caller heard in PC audio may look things up, never act, unless the owner granted
+            # PC audio their authority (ADR 0031).
+            self._audit.record("tool_denied", op=op.name, reason="heard without the owner's grant")
+            return _HEARD_UNGRANTED
+        stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
+        if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
+            return refused  # after the grant and the switch, which are the owner's own say
+        if stopped is None and op.prepare is not None:
+            bound = self._attempt(op.prepare, op, args, asked_for)
+            if isinstance(bound, _Failed):
+                stopped = bound.result
+                # Nothing ran: the same call may be made again once what refused it changed
+                # (a listing read, say), but only once; refused again, it is a repeat after. A
+                # nudge frees it each time: the operation decides when it stops (`refuse_once`).
+                turn.unbind(asked_for, nudge=bound.nudge)
+            else:
+                args = bound
+        digest = action_hash(op.name, args)
+        self._audit.record(
+            "tool_call",
+            op=op.name,
+            args=audit_args(op, args),
+            action=digest,
+            verdict=decision.verdict.value,
+            reason=decision.reason,
+            **({"serious": serious} if serious else {}),
+        )
+        held = stopped or self._over_limit(op, digest)
+        if held is None and turn.request is not None and op.side_effect:
+            turn.request.ran(op.name, said)  # before outside text: the owner's request asked
+        return held or ApprovedCall(op, args, digest)
+
+    @staticmethod
+    def _ungranted(turn: TurnState) -> bool:
+        """Whether the request was heard in PC audio, and the owner has not granted PC audio."""
+        return turn.foreign and not (turn.request is not None and turn.request.delegated)
+
+    def _screened(
+        self, call: dict[str, Any], turn: TurnState
+    ) -> Result | tuple[Operation, dict[str, Any], str, str]:
+        """Parse one call and refuse it before the policy when it may not be weighed at all.
+
+        Returns what to report (unknown, malformed, not offered, repeated, or serious and heard
+        in PC audio), or the operation, its arguments, the call's hash and why it is serious.
+        """
+        parsed = self._parse_call(call)
+        if isinstance(parsed, Result):
+            return parsed
+        op, args = parsed
+        if (hint := self._not_offered(op, turn)) is not None:
+            turn.hidden.add(id(call))
+            return hint
+        asked_for = action_hash(op.name, args)
+        # A reply call changes nothing, so saying it again is an answer, not a loop; an action
+        # may be made again once another action ran since, as what it acts on may have changed.
+        again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
+        if asked_for in turn.seen and op.name != NO_ACTION and not again:
+            self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
+            return REPEATED
+        turn.seen.add(asked_for)
+        if not op.side_effect:
+            turn.reads.add(asked_for)
+        else:
+            turn.acted_by[asked_for] = turn.acted + 1
+        if turn.foreign and op.name in HEARD_NEVER_CHANGES and args:
+            self._audit.record("tool_rejected", op=op.name, reason="volume, heard in PC audio")
+            return _VOLUME_HEARD
+        serious = self._serious(op, args)
+        if serious and (refused := self._serious_refused(op, turn)) is not None:
+            return refused
+        return op, args, asked_for, serious
+
+    def _outside_refused(
+        self, op: Operation, args: dict[str, Any], turn: TurnState
+    ) -> Result | None:
+        """Refuse a side effect that outside text steered; None when it may be weighed (ADR 0042).
+
+        Once outside text came into the request, a call is refused when an argument naming what it
+        acts on (`Operation.target_args`) was taken from that text and is not the owner's own, or
+        when it is an effect with no target (`BY_EFFECT`) that the owner's request did not run
+        before the text came in and whose numbers the owner did not say. Statements, never
+        questions, for every channel; a scheduled job and PC audio keep their own refusals too.
+        """
+        request = turn.request
+        if request is None or not op.side_effect or not request.read_outside:
+            return None
+        owner = request.words
+        for key in op.target_args:
+            value = args.get(key)
+            if not isinstance(value, str):
+                continue
+            # A path a listing printed is not refused by the listing's own text, only by the rest.
+            printed = key == PATH_ARG and listed(value, request.printed)
+            heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            if origin := taken_from(value, owner, heard):
+                self._audit.record(
+                    "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
+                )
+                return _came_from(origin, target=True)
+        if (
+            op.name in BY_EFFECT
+            and not repeats(args, request.before.get(op.name, ()), owner)
+            and not asked_amount(split_numbers(args)[0].values(), owner)
+        ):
+            origin = request.first_outside[0]
+            self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
+            return _came_from(origin, target=False)
+        return None
+
+    def _serious_refused(self, op: Operation, turn: TurnState) -> Result | None:
+        """Refuse a serious call that may not be the owner's own; None when it may be weighed."""
+        if turn.foreign:
+            self._audit.record("tool_rejected", op=op.name, reason="serious, heard in PC audio")
+            return _SERIOUS_HEARD
+        if turn.request and turn.request.pc_overlap:
+            # A caller's voice from the speakers may be what the microphone heard (#86), and
+            # nothing asks: refused, as heard in PC audio is.
+            self._audit.record("tool_rejected", op=op.name, reason="serious, PC audio just played")
+            return _SERIOUS_OVERLAP
+        if turn.request and turn.request.unchecked_audio:
+            # Music or a call played (or that could not be told) and no echo check ran, as PC
+            # audio is not listened to: a caller's voice from the speakers may be what the
+            # microphone heard (#114).
+            self._audit.record("tool_rejected", op=op.name, reason="serious, other audio unchecked")
+            return _SERIOUS_OTHER_AUDIO
+        if turn.request and turn.request.scheduled:
+            # Nobody may be there, and the words came from a request set earlier (ADR 0041).
+            self._audit.record("tool_rejected", op=op.name, reason="serious, scheduled")
+            return _SERIOUS_SCHEDULED
+        return None
+
+    def _finished(self, item: ApprovedCall, outcome: Result | _Failed) -> Result:
+        """Audit what a call that ran returned, and give the result to report for it."""
+        if isinstance(outcome, _Failed):
+            return outcome.result
+        result, op, digest = outcome, item.op, item.digest
+        shown: dict[str, object] = (
+            {"picture": result.picture, "caption": result.caption} if result.picture else {}
+        )
+        if result.acted:
+            shown["acted"] = True
+        kept = (
+            {"text": redact(result.text)[:MAX_AUDIT_TEXT]}
+            if op.audit_text
+            else {
+                "text_sha256": hashlib.sha256(result.text.encode()).hexdigest(),
+                "chars": len(result.text),
+            }
+        )
+        self._audit.record("tool_result", op=op.name, action=digest, ok=result.ok, **kept, **shown)
+        return result
+
+    def _over_limit(self, op: Operation, digest: str) -> Result | None:
+        """Refuse a side effect early, before it is prepared, when the window is already full.
+
+        It counts nothing: a place is taken only once the action may run (`_run_counted`).
+        """
+        if not op.side_effect or not self._actions.full():
+            return None
+        return self._limited(op, digest)
+
+    def _run_counted(self, op: Operation, args: dict[str, Any], digest: str) -> Result | _Failed:
+        """Take a side effect's place in the window right before it runs, then run it.
+
+        Called once the action is allowed, so a refused action takes no place. The window can
+        fill after the early check (another Jarvis process acts meanwhile); then the action is
+        refused instead.
+        """
+        if op.side_effect and not self._actions.take():
+            return _Failed(self._limited(op, digest))
+        return self._attempt(op.run, op, args, digest)
+
+    def _limited(self, op: Operation, digest: str) -> Result:
+        """Audit a side effect refused by the cap on actions in a window, and say why."""
+        limit, window_s = self._actions.limit, self._actions.window_s
+        self._audit.record(
+            "action_limit", op=op.name, action=digest, limit=limit, window_s=window_s
+        )
+        span = _span(window_s)
+        return Result(
+            f"Refused: {limit} actions in {span} is the most the owner allows, so this was not "
+            "run. Do not retry it now.",
+            ok=False,
+            spoken=f"That's {limit} actions in {span}, the most I take, so I didn't do that one. "
+            "Ask again in a few minutes.",
+        )
+
+    @staticmethod
+    def _serious(op: Operation, args: dict[str, Any]) -> str:
+        """Return why this call is serious (`Operation.serious`), or "".
+
+        The operation's check is code that may fail: a failure makes the call serious, so it is
+        refused where a serious call is, never run on a guess.
+        """
+        if op.serious is None:
+            return ""
+        try:
+            return op.serious(args)
+        except Exception:
+            log.exception("%s could not tell whether a call is serious; counted serious", op.name)
+            return "its check failed"
+
+    def _attempt[T](
+        self, step: Callable[[dict[str, Any]], T], op: Operation, args: dict[str, Any], digest: str
+    ) -> T | _Failed:
+        """Run an operation's `prepare` or `run`; return its value, or the failure to report.
+
+        Only an `OperationError` carries text meant for the model, with the origin of its words.
+        Any other exception is a defect: its text stays in the service log.
+        """
+        try:
+            return step(args)
+        except UncertainOutcomeError as exc:
+            self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
+            log.warning("%s may or may not have gone through: %s", op.name, exc)
+            return _Failed(Result(uncertain_note(op, args), ok=False, uncertain=True))
+        except OperationStoppedError as exc:
+            self._audit.record(
+                "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]
+            )
+            log.info("%s was stopped: %s", op.name, exc)
+            return _Failed(Result(wording.line(wording.STOPPED, str(exc)), ok=False))
+        except OperationError as exc:
+            self._audit.record(
+                "tool_failed", op=op.name, action=digest, error=str(exc)[:MAX_AUDIT_TEXT]
+            )
+            log.warning("%s failed: %s", op.name, exc)
+            prefix = wording.REFUSED if isinstance(exc, OperationRefusedError) else wording.FAILED
+            # Outside words are passed on as they came; Jarvis's own get the one shape.
+            reason = str(exc)
+            text = (
+                wording.line(prefix, reason)
+                if exc.origin in TRUSTED_ORIGINS
+                else f"{prefix}: {reason}"
+            )
+            return _Failed(
+                Result(text, exc.origin, ok=False, note=exc.note),
+                nudge=isinstance(exc, OperationNudgeError),
+            )
+        except Exception as exc:
+            self._audit.record("tool_failed", op=op.name, action=digest, error=type(exc).__name__)
+            log.exception("%s raised an unexpected error", op.name)
+            return _Failed(
+                Result(
+                    wording.line(
+                        wording.FAILED, "an internal error stopped it", wording.TELL_OWNER
+                    ),
+                    ok=False,
+                )
+            )

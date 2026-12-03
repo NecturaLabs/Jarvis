@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_pc_windows import FakeDesktop
 
+from jarvis import skills
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.app import (
     ALWAYS_OFFERED,
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from jarvis.agent import _Turn  # pyright: ignore[reportPrivateUsage] - typing a spy only
+    from jarvis.agent import TurnState
     from jarvis.app import Channel
     from jarvis.config import ToolMode
 
@@ -188,12 +189,14 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # prompt's own text changes these on purpose: replace them with the new digests; they exist so
 # that routing never changes what "all" mode sends.
 # Changed on purpose (owner, 2026-12-02: never ask, ADR 0041): the prompt and the tool
-# descriptions lost their words about asking first. And (2026-12-03, #113): a greeting is no
-# cue to resume an unfinished request. And (2026-12-03, #98): an instruction in outside text
-# is planted, not the owner's task.
+# descriptions lost their words about asking first.
+# Changed on purpose again (2026-12-03, #109): the chat offers `sing` while the voice service
+# runs, so its tool list and prompt gained the sing tool and a line about singing.
+# And (2026-12-03, #113): a greeting is no cue to resume an unfinished request. And
+# (2026-12-03, #98): an instruction in outside text is planted, not the owner's task.
 _PROMPT_SHA256 = {
     "voice": "be08e8b4add5ec565121c53f46a160d31d659aceb16445b376a01d75303755bb",
-    "chat": "e523061cb76a08f332e3e0a86de074d656703dc1014d14e05a259d9099f0312e",
+    "chat": "6921ec1becc8ef2f98b7efeb64a377766e017baf4a61cad5380395c176fcf418",
 }
 
 
@@ -358,16 +361,25 @@ def test_the_first_call_offers_only_the_core_tools() -> None:
     assert model.offered == [["stay_quiet", "think_harder", "use_tools", "no_action"]]
 
 
-def test_a_routed_first_call_offers_read_skill_so_a_listed_skill_can_be_read() -> None:
-    # The prompt tells the model to read a listed skill before the task it covers, but routed
-    # mode kept read_skill in the "guides" group: the router benchmark (#64) read 0 of 9
-    # expected skills routed, as the model loaded only the task's own group.
-    model = _Model([_say("Hello.")])
-    agent, _, _ = _routed_agent(model, [], extra=[_op("read_skill")])
+@pytest.mark.parametrize("channel", ["voice", "chat"])
+def test_a_routed_first_call_can_read_a_listed_skill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, channel: Channel
+) -> None:
+    registry = _registry(monkeypatch, tmp_path, channel, routed=True)
+    prompt = system_prompt(_full_config(), channel, registry=registry)
+    skill = next(skill for skill in skills.shipped() if skill.name == "pc")
+    model = _Model([_call(("read_skill", {"name": skill.name})), _say("I'll check.")])
+    agent = Agent(model, registry, prompt, AuditLog(None), {}, limits=Limits(tools="routed"))
 
     agent.handle("how hot is my cpu", HOOKS)
 
+    assert f"- {skill.name}: {skill.description}" in model.messages[0][0]["content"]
     assert "read_skill" in model.offered[0]
+    assert "pc_stats" not in model.offered[0]
+    assert model.offered[1] == model.offered[0]
+    result = next(message for message in model.messages[1] if message["role"] == "tool")
+    assert result["tool_call_id"] == "c0"
+    assert skill.body.splitlines()[0] in result["content"]
 
 
 def test_use_tools_adds_the_groups_in_the_registry_order_whatever_the_order_asked() -> None:
@@ -842,7 +854,7 @@ def test_routed_budget_counts_every_group_but_a_call_counts_what_it_is_offered(
     counted: list[int] = []
     made_room = Agent._make_room  # pyright: ignore[reportPrivateUsage]
 
-    def record(self: Agent, turn: _Turn, schemas: int) -> None:
+    def record(self: Agent, turn: TurnState, schemas: int) -> None:
         counted.append(schemas)
         made_room(self, turn, schemas)
 

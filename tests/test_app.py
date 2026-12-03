@@ -1569,19 +1569,23 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
         assert op.first_note not in prompt  # it rides in the result, not the stable prompt start
 
 
-@pytest.mark.parametrize(("channel", "prompt_chars"), [("voice", 12_000), ("chat", 11_000)])
+@pytest.mark.parametrize(
+    ("channel", "prompt_chars", "schema_chars"),
+    [("voice", 12_000, 27_700), ("chat", 11_000, 29_400)],
+)
 def test_the_default_prompt_and_tools_stay_within_their_size(
-    channel: Channel, prompt_chars: int
+    channel: Channel, prompt_chars: int, schema_chars: int
 ) -> None:
     # Every request reads all of it (G6): growth here costs each request's time to first word.
     # The schemas' room grew from 26,000 for long-term memory's three tools (ADR 0040): 1,755
-    # characters, measured 27,556 on the voice with `open_url` beside them.
+    # characters, measured 27,556 on the voice with `open_url` beside them. The chat's room is
+    # 1,700 larger since 2026-12-03 (#109): it carries `sing` too, while the voice service runs.
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
 
     assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
-    assert len(json.dumps(schemas)) <= 27_700
+    assert len(json.dumps(schemas)) <= schema_chars
 
 
 def test_starting_deletes_what_is_older_than_the_days_kept() -> None:

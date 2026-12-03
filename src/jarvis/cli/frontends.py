@@ -544,6 +544,27 @@ def _export_folder(cfg: config.Config) -> Path:
     return documents if documents.is_dir() else Path.home()
 
 
+CHAT_LOCK = "chat-window.lock"  # in the state folder
+
+
+def chat_window_open() -> bool:
+    """Return whether a chat window is open, without making its lock or the state folder.
+
+    A lock that is there but cannot be opened or locked is an `OSError`.
+    """
+    try:
+        fd = os.open(paths.state_dir() / CHAT_LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False  # a window makes it when it opens
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
 def chat_window_lock() -> int | None:
     """Take the chat-window lock, or return None if another window holds it.
 
@@ -555,7 +576,7 @@ def chat_window_lock() -> int | None:
     """
     folder = paths.state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(folder / "chat-window.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fd = os.open(folder / CHAT_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -631,6 +652,8 @@ def _run_chat_window() -> int:
         shown=chat_pictures(),
         twelve_hour=cfg.clock.twelve_hour,
         announcements=control.subscribe,
+        sing=control.hand_over_song,
+        sing_stops=control.song_stops,
         todos=todos,
         questions=questions,
     )

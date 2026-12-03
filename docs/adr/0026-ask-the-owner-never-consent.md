@@ -1,6 +1,6 @@
 # ADR: Let the model put a choice to the owner in the chat, with a timer; an answer is never consent
 
-**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a marked question's answer carries the mark
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -79,7 +79,7 @@ Chosen option 2.
 
 ## Related
 
-- `src/jarvis/askowner.py`, `src/jarvis/todos.py`, `src/jarvis/agent.py` (`Hooks.notices`),
+- `src/jarvis/askowner.py`, `src/jarvis/todos.py`, `src/jarvis/agent/` (`Hooks.notices`),
   `src/jarvis/chat/app.py`
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0013](0013-free-speech-no-new-shortcuts.md),
   [ADR 0028](0028-voice-and-chat-as-two-channels.md)
@@ -87,3 +87,18 @@ Chosen option 2.
 ## Amendment (2026-12-02): nothing asks before an action
 
 With every confirmation gone (ADR 0041), `ask_owner` is the only question Jarvis puts to the owner, and still approves nothing.
+
+## Amendment (2026-12-03): a marked question's answer carries the mark
+
+The picker marked a question written after outside text, and nothing more. Its answer, picked, timed out or closed,
+reached the model as a note whose header and labels are the model's words, with Jarvis's own origin
+(`Origin.TOOL_STATUS`). Where the conversation no longer held that outside text (the question outlived
+`channels.outside_idle_s`, or the history was trimmed to its budget), the request the note started or joined held
+none: an owner-only tool ran in it, and a fact it saved to long-term memory was not marked outside (#107).
+
+Now `Question.outside` keeps the origins the request had read, and the note carries them (`Notice.outside`) with
+origin `model` in place of `tool_status`. The request the note starts counts them as read from the start
+(`steered_by`, shown in the `request` audit event); one the note joins counts them from then on (`hold_outside`,
+shown in the `notice` audit event). Every check that reads `Request.outside` then sees them, so the owner-only
+tools refuse and a memory is saved marked. An unmarked question changes nothing. What the owner types under Other
+is still their own words (`Notice.words`), marked or not.

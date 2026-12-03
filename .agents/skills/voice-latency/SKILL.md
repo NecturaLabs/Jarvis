@@ -21,7 +21,7 @@ build without them) reports "no voice_timing events": say that instead of inferr
 ## The fields
 
 All times are seconds, except `wake_to_cue_ms`. The exact start and end of each is in the code that records the
-event (`src/jarvis/voice.py`); check there before comparing numbers across a change to it.
+event (`src/jarvis/voice/`); check there before comparing numbers across a change to it.
 
 | Field | What it is |
 |---|---|

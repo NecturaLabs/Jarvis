@@ -951,6 +951,31 @@ def test_a_picture_is_fetched_as_its_bytes() -> None:
     assert PageReader(client).picture("http://public.example/cat.png") == PNG
 
 
+def test_a_picture_at_an_address_the_caller_refuses_is_not_requested() -> None:
+    client, wire = _guarded(_http("200 OK", PNG, Content_Type="image/png"))
+
+    with pytest.raises(PageError) as refused:
+        PageReader(client).picture(
+            "http://public.example/cat.png", refuse=lambda url: "public.example" in url
+        )
+
+    assert refused.value.status == 403
+    assert wire.connected == []
+
+
+def test_a_picture_redirected_to_an_address_the_caller_refuses_is_not_requested() -> None:
+    client, wire = _guarded(_http("302 Found", b"", Location="http://other.example/in.png"))
+
+    with pytest.raises(PageError) as refused:
+        PageReader(client).picture(
+            "http://public.example/cat.png", refuse=lambda url: "other.example" in url
+        )
+
+    assert refused.value.status == 403
+    assert refused.value.url == "http://other.example/in.png"
+    assert len(wire.connected) == 1
+
+
 def test_an_address_that_is_not_a_picture_is_refused_as_one() -> None:
     client, _ = _guarded(_http("200 OK", ARTICLE, Content_Type="text/html"))
 

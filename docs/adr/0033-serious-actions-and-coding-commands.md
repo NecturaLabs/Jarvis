@@ -3,7 +3,7 @@
 **Status:** accepted (2026-11-29); amended 2026-11-30: the serious check fails closed, outside text
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
 (below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
-from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a serious call made over other audio, with PC audio not listened to, is refused
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -261,6 +261,48 @@ costs little since ADR 0041: a serious command is refused only for a request hea
 played over and a scheduled one; the owner's own request runs it. A new command of Jarvis's must be added to
 `JARVIS_COMMANDS`; the test fails until it is.
 
+## Amendment (2026-12-03): a brace expansion is unreadable, and more package runners start a command
+
+Two kinds of command got past `serious_command` (#110, found by the security review of the #108 fixes).
+
+**Brace expansion.** Bash expands `{a,b}` and `{1..3}` before it runs the command, so `su{do,} reboot` runs
+`sudo` while the word as written is `su{do,}`. A word that has an unquoted `{`, a later unquoted `}`, and a `,` or
+`..` anywhere between its first `{` and its last `}` (outside every kind of quote, as bash reads them:
+`s{"ud",}o` expands, `'{a,b}'` does not) is now marked expanded, as a `$` is: unreadable, so serious, as the command word and among the
+arguments of a program whose arguments decide (`rm -r{f,} ~`, `env tools/jarvi{s,x} forget`,
+`uv ru{n,} sudo reboot`). The outermost pair decides, not any balanced one, because bash
+reads `{a},}` as one expansion (`rm {a},}-rf ~` runs `rm a}-rf -rf ~`); a fuzz of every word of up to seven of
+`{ } , . a` against bash 5.3 found no expansion the rule misses. `{}` (find's), `{a}`, `${VAR}` (already an
+expansion), a lone `{`, a `{` never closed and a `,` or `..` outside the braces (`@{u}..HEAD`) expand nothing
+and are no mark: `find . -exec ls {} +` and `git log --format='{%H}'` stay not serious.
+The price: `rm file{1,2}.txt` and `systemctl status a{,b}` are read as unreadable, like `rm $f`.
+
+**Other package runners.** Each of these starts any command in an environment of its own, the system's
+`sudo` and `rm` included, as `uv run` does (amendment of 2026-12-02), and is read the same way: `poetry run`,
+`pdm run`, `hatch run` (also its `env:command` form and `+filter` words), `conda run`, `mamba run`,
+`micromamba run`, `pipenv run`, `rye run`, `volta run`, `fnm exec`, `asdf exec`, `pnpm exec` and `dlx`,
+`npm exec` and `x`, `yarn exec` and `dlx`, `bun x` and `bun run` (which runs any program on `PATH`), `mise
+exec` and `x` (the command after the first `--`, or in `-c` wherever it stands; with neither, every word
+that is no option and no `tool@version` is judged as where the command could start), `corepack` (a wrapper: the
+tool it names is read as that tool) and, with the command as their first word, `npx` and `bunx`; also
+`python -m` of the Python ones (`python3 -m uv run sudo reboot`, also `python3.14t`, the free-threaded
+build, and `python3.14d`, the debug build). The command after the subcommand and the tool's options is judged
+like any other, and an unknown option of theirs is handled as `uv run`'s are (`_RUNNER_FLAGS`): the word after
+it may be its value or already the command, so it is judged as a command and the reading goes on, which fails
+closed exactly where the next word could be the command. An option's value that is a whole command line
+(`npx -c 'sudo reboot'`, `pnpm exec -c …`) is read as one. For `uv` and `pipx` a word the shell changes
+anywhere before a `run` is unreadable; for the rest only a changed word up to their subcommand is, so
+`npm install ./pkg/*.tgz`, `poetry add $pkg` and `pnpm install $PKG` stay what they are. Everyday forms stay
+not serious: `npm test`, `npm run build`, `poetry install`, `pnpm build`, `pdm sync`, `poetry run pytest`,
+`npx prettier --check .`. These tools still reach the checks of their own names when they start nothing, so
+`npm publish --tag exec` is a publish. The price of failing closed after an option of an unknown kind: the
+next word may be its value or the subcommand, so an unquoted glob or `$VAR` there could be a hidden `exec`
+and reads as serious (`pnpm --filter ./pkg/* test`, `npm --prefix $DIR test`, `npm -C $DIR run build`), and a
+value judged as a command word may be a program's name by chance (`conda run -p /opt/env pytest tests/*.py`:
+`/opt/env` is `env`, whose arguments include a glob). Not read: a script a project defines (`npm run
+build`, `yarn run`, `poetry run my-script`) runs what the project's files say, as `make` does; `bundle exec`,
+`nix-shell --run`, `direnv exec`, `asdf env` and the like are not read yet.
+
 ## Amendment (2026-12-02): with consent bypassed, nothing is asked
 
 The owner, after a session in which questions kept getting in the way of plain requests: never ask. With
@@ -273,3 +315,10 @@ model was talked into by a web page or a file runs without the owner seeing it; 
 ## Amendment (2026-12-02): nothing asks before an action
 
 A serious call is never asked about now (ADR 0041). It is refused where no owner can be sure of it: heard in PC audio, made while PC audio had just played, or made by a scheduled job; otherwise it runs. `boundaries.bypass_consent` is gone.
+
+## Amendment (2026-12-03): a serious call over other audio, with no echo check
+
+The places a serious call is refused (heard in PC audio, just after PC audio, scheduled) gain one: a
+microphone request made while another program plays audio, or that cannot be told, when PC audio is not
+listened to, so no echo check ran (#114; [ADR 0041](0041-nothing-asks-before-an-action.md), amendment of
+the same date). It is refused with the reason `serious, other audio unchecked`, as a statement, never a question.

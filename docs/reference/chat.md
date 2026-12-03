@@ -54,7 +54,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `chat/requests.py`
 
-**Owns.** `ChatRequests`: one request at a time on a worker (`Work`), its draft and steps as they come, the reply and its timing, words typed or spoken meanwhile (steering or the queue, `chat.while_working`), words handed over by the voice service (`take_handoff`) and notes that start a request.
+**Owns.** `ChatRequests`: one request at a time on a worker (`Work`), its draft and steps as they come, the reply and its timing, words typed or spoken meanwhile (steering or the queue, `chat.while_working`), words handed over by the voice service (`take_handoff`), notes that start a request (a note of a question written after outside text starts it with that text marked, `steered_by`, kept in the queue beside the owner's typed words), and the request's `play` hook: a song the agent made goes to the voice service (`Services.sing`, `control.hand_over_song`), which plays it, and the song's words show as a `Singing: …` note; each request keeps the count of stops its last verse was answered with, and a refusal (no voice service, too many songs waiting, the owner stopped it) goes back to the agent.
 
 **Must not.** Run two requests at once.
 

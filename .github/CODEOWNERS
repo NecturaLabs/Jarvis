@@ -13,12 +13,13 @@
 /src/jarvis/app.py               @Nectura
 /src/jarvis/cli/                 @Nectura
 /src/jarvis/schedule.py          @Nectura
-/src/jarvis/voice.py             @Nectura
+/src/jarvis/voice/               @Nectura
 /src/jarvis/echo.py              @Nectura
 /src/jarvis/operations.py        @Nectura
-/src/jarvis/agent.py             @Nectura
+/src/jarvis/agent/               @Nectura
 /src/jarvis/control.py           @Nectura
 /src/jarvis/handoff.py           @Nectura
+/src/jarvis/sing/handover.py     @Nectura
 /src/jarvis/askowner.py          @Nectura
 /src/jarvis/shortcuts.py         @Nectura
 /src/jarvis/ratelimit.py         @Nectura

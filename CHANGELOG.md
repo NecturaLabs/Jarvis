@@ -8,6 +8,62 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Spoken acknowledgements (#119), on by default: `audio.acknowledge = "spoken"` answers the wake word with a
+  short line that names you from `owner.name` ("Yes, Sam?"; no name for a wake word heard in PC audio) in place of
+  the chime, and says a short line ("Sure, on it.") half a second into a request that has not started its answer,
+  in place of the heard cue. The lines are made ahead in the voice in use, at start and after the voice or your
+  name changed, so nothing is synthesized when the wake word comes; the cues play until they are ready. What the
+  microphone hears while the wake line plays is cut from the request, so say your request once it ends. Scheduled
+  requests and requests heard in PC audio get no request line. `"sounds"` keeps the chimes as they were, and
+  `"off"` keeps only the wake chime. `audio.acknowledge` replaces `audio.heard_cue`: config schema 4 turns
+  `heard_cue = false` into `"off"`.
+- A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
+  falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
+  one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few
+  seconds while Jarvis works on a request and has said nothing yet; it stops when Jarvis speaks and uses nothing
+  while idle (#91, V-02). Both follow `audio.cue_level`.
+- `jarvis uninstall` (#118, [ADR 0019](docs/adr/0019-install-and-update.md) amended): stops and disables Jarvis's
+  user units and removes them, the Python environment the installer made and its `jarvis` command link, going by
+  an install record that `jarvis setup`, the installer and `jarvis update --auto on` now keep
+  (`installed.json` in the state folder). An install from before the record goes by the unit names Jarvis
+  installs under. It prints all of it and asks for a typed `yes` (or `--yes`); your config, data and model files
+  stay unless `--remove-config`, `--remove-data` or `--remove-models` says otherwise, and the source checkout,
+  the workspace, Strata and Voxtype's settings are never touched. A second run changes nothing. `--agent`
+  answers with what goes and what stays, also before `--yes`.
+- The installer links the `jarvis` command into `~/.local/bin` (where no file of that name is), so the README's
+  commands work without the checkout's path, and installing and starting Jarvis is one command (`--enable`).
+- `jarvis language [list|add|remove CODE]` (#118): lists the languages Jarvis hears, each checked against the
+  speech model (Whisper's languages, none but English for a `.en` model, and those of the models in Voxtype's
+  catalogue), and the ones it speaks; `add` and `remove` change `audio.transcribe_languages`, refuse a
+  language the model cannot hear with the reason, and keep at least one. The chat's `/config` shows and sets
+  the same under Listening, with the same check. A shell command the model writes that runs `jarvis uninstall`
+  or `jarvis language` is serious, as Jarvis's other commands that change something are.
+- Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
+  offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
+  so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken
+  reply; the song's words show in the chat while it plays. Without the voice service the chat does not offer
+  `sing` and says singing needs the voice. The service takes the song through a new control command,
+  `play_song`, from the owner's own user only: it names a WAV the chat just wrote into `songs/` in the state
+  folder (mode 0600), which the service checks (that exact folder and name, no link or `..`, size, a 16-bit mono
+  WAV within a song's limits), reads and removes at once. A request the owner stopped is refused its next verse,
+  the first one too (the chat reads the service's count of stops when a request begins), and so is one whose
+  song waited over a minute and was dropped. Esc in the chat stops the request but not a song already handed
+  over: the wake word, `jarvis hush` or a pause does. Offering `sing` adds about 1.9 K characters of tools to each
+  chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
+  The voice service sweeps song files a dead chat left behind when it starts. A song dropped for waiting too
+  long is audited as `song_dropped` (numbers only).
+- A call that outside text steered is refused in code ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md),
+  #98). Once a request has read a page, a file, command output, a skill, Spotify, PC audio or a shared
+  picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
+  and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
+  `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
+  action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
+  not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
+  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  search shows, a window title and a process name count as text from outside too; only a path a listing printed
+  may be written. Text that only looks different (zero width or soft characters, full-width or accented
+  letters) is compared as the same, and a copied order of four words or more is caught.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
@@ -64,7 +120,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in
   `~/.local/state/jarvis/wake-clips/`, readable by you only. They expire with `privacy.keep_days` and
   `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept; speaker sound the microphone
-  picks up around a wake is saved with it.
+  picks up around a wake is saved with it. The tries before a wake that fell short of its score are kept too:
+  while idle, Jarvis follows each wake word's score, and a wake brings up to three tries from 1 to 15 s before
+  it that peaked between 0.15 and the threshold (about 2 s of audio around each, `near-*` files with `kind`
+  `near_miss`, the newest 200 apart from the wakes). Each try is logged at debug level and counted in the audit
+  log as `wake_near_miss` (numbers only, at most one every 5 s). `tools/wake_clips_export.py` lists the clips
+  and copies them for a retrain.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
   same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
@@ -874,6 +935,24 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The state table in `docs/reference/voice-and-audio.md` now says a wake word heard while Jarvis works holds the
+  work and, with no request after it, lets it go on, and [ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md)
+  is amended to drop the confirmation hand-off [ADR 0041](docs/adr/0041-nothing-asks-before-an-action.md) made
+  obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
+  request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
+  changed.
+- The local chat singing test uses the shared wait helper to check that the voice service removes
+  the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
+
+- With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
+  audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
+  again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
+  PipeWire delays nothing. Before, nothing could tell a caller's voice from the speakers from yours, so it
+  ran. Audio Jarvis started itself counts too. Other requests, playlist changes and the shells are
+  unaffected; with `listen_to_pc` on, the echo check decides as before.
+- `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
+  (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
+  `jarvis.voice` still cover them all.
 - An amount asked past either end of its range is done at that end instead of refused: a volume of 200 is
   set to the most, 100, and a skip, a timer, a repeat, a result count or a watch past its limit runs at the
   limit (`Operation.clamped`). A volume step reaches either end ("up by 80" from 20 is 100), and the audit
@@ -1455,6 +1534,36 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   cases, three runs) the calls such text asked for fell from 12 to 2.
 - A greeting, or a bare "ok" or "thanks", after a question Jarvis answered only in part gets a short answer
   back. Before, Jarvis could take it as a cue to keep working on the old question, with tools.
+- Affected-test selection follows qualified tool imports and finds tests whose helpers read changed
+  fixtures or run changed tools. Fixture directory readers are included (#94).
+
+- A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
+  stopped off. The rollback still tries to start every service that ran before the update, and says both the
+  sync failure and any start failure; the audit row `rollback failed` now carries the reason (`error`).
+- One utterance both the microphone and a named app's PC audio heard is answered once (#115): the
+  microphone's copy, already PC audio, is dropped and the PC capture, which holds the caller's whole
+  words, is answered. The two are linked only when their times overlap and the echo check finds the
+  request in the capture's own samples; when that is unsure both are answered, as before. Each drop is
+  audited as `pc_duplicate_dropped`, numbers only ([ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md), amended).
+- With every PC output listened to, a wake word the microphone heard first and PC audio finished a few
+  frames later is noticed again: the frame that cut a PC capture short was dropped, and with it that wake
+  word, so the request stayed the owner's.
+- A pause that lands as PC audio's last frame is read drops that frame from the echo check's ring at
+  once, instead of leaving it there until it expired.
+- A pause that lands as a microphone request's capture ends no longer leaves a copy of the PC audio from
+  before it: the echo check's copy is now taken and kept in one hold of the ring's lock, so the pause's
+  drop comes before it or after it.
+- A shell command is no longer read as harmless when the shell would change a word by brace expansion
+  (`su{do,} reboot`, `uv ru{n,} sudo reboot`, `rm -r{f,} ~`): such a word is unreadable, so serious, as a `$`
+  word is. `{}`, `{a}` and quoted braces are not (`find . -exec ls {} +` stays not serious). `poetry run`,
+  `pdm run`, `hatch run`, `conda run`, `npx`, `pnpm exec`, `npm exec`, `yarn dlx`, `bunx`, `bun run`,
+  `corepack`, `mise exec` and `python -m uv run` have the command they start judged as `uv run`'s is (`poetry run sudo reboot` is serious, `poetry run
+  pytest` and `npm test` are not) ([ADR 0033](docs/adr/0033-serious-actions-and-coding-commands.md), amended; #110).
+- The answer to a question Jarvis wrote after reading outside text (a page, a file) carries that mark to the
+  request it starts or joins, in the chat, for a pick, a timeout and a closed picker alike: that request counts as
+  holding outside text, so a command, a stop or a watch it asks for is refused as after a page and a fact it
+  saves to long-term memory is marked outside. The words the owner typed under Other stay their own, and the
+  audit log's `request` and `notice` events list the origins (#107).
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
   correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
   baseline needs a new run to record that.
@@ -1542,6 +1651,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
   address is the one requested; any other change is still refused. A refusal lists up to three addresses
   recent searches returned on the same site, so the model can pick one instead of searching again (#88).
+- A page's own picture (`og:image`) is held to the same blocked-site rule as the page: it is not offered
+  with a read, listed by an image search or fetched when its site answered 403 earlier in the conversation,
+  and a picture that redirects into such a site is not followed (#88).
+- Where the channel offers `browser_open`, a page with no readable text now says it may build its text
+  with scripts and that `browser_open` can show it. Where the browser is not offered, the message is as
+  before. `web_read` still runs no page scripts (#88).
+- A site that answered 403 is known by its host however an address spells it (an `xn--` or Unicode
+  name, an ideographic or fullwidth dot), so a page cannot reach it again by spelling it another way (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

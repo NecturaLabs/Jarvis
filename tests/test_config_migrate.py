@@ -181,3 +181,53 @@ def test_a_retired_key_is_ignored_with_one_warning(
     config.load(path)
 
     assert caplog.text.count("model.max_tokens") == 1
+
+
+@pytest.mark.parametrize(
+    ("audio", "after", "note"),
+    [
+        (
+            {"heard_cue": False, "cue_level": 3},
+            {"acknowledge": "off", "cue_level": 3},
+            'audio.heard_cue = false is now audio.acknowledge = "off"',
+        ),
+        (
+            {"heard_cue": True},
+            {},
+            'audio.heard_cue removed: audio.acknowledge sets it ("spoken" by default)',
+        ),
+    ],
+)
+def test_a_file_from_schema_3_has_its_heard_cue_made_the_acknowledgement(
+    audio: dict[str, object], after: dict[str, object], note: str
+) -> None:
+    raw: dict[str, object] = {"schema_version": 3, "audio": audio}
+
+    done = config_migrate.migrate(raw)
+
+    assert raw == {"schema_version": config.SCHEMA_VERSION, "audio": after}
+    assert done.notes == [note]
+
+
+def test_an_acknowledgement_already_set_is_kept_over_the_old_heard_cue() -> None:
+    raw: dict[str, object] = {
+        "schema_version": 3,
+        "audio": {"heard_cue": False, "acknowledge": "sounds"},
+    }
+
+    config_migrate.migrate(raw)
+
+    assert raw["audio"] == {"acknowledge": "sounds"}
+
+
+def test_a_file_from_schema_3_without_the_heard_cue_is_left_as_it_was() -> None:
+    raw: dict[str, object] = {"schema_version": 3, "audio": {"cue_level": 4}, "model": {}}
+
+    assert config_migrate.migrate(raw).notes == []
+    assert raw["audio"] == {"cue_level": 4}
+
+
+def test_the_schema_3_fixture_loads_with_spoken_acknowledgements() -> None:
+    cfg = config.load(FIXTURES / "v3.toml")
+
+    assert cfg.audio.acknowledge == "spoken"

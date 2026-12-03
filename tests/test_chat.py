@@ -53,7 +53,7 @@ from jarvis.chat.widgets import (
 )
 from jarvis.config import ChatConfig, ConfigError
 from jarvis.memory import NOTED, STEERED, Conversation, Turn
-from jarvis.operations import Notice
+from jarvis.operations import Lyric, Notice, OperationError, Sound
 from jarvis.paths import acp_sessions_dir, state_dir, transcripts_dir
 from jarvis.pictures import Picture, PictureCache
 from jarvis.policy import Origin
@@ -61,7 +61,7 @@ from jarvis.sysinfo import Gpu, Stats
 from jarvis.todos import Status, Todo, TodoList
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterator, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
     from pathlib import Path
     from typing import Any
 
@@ -105,6 +105,7 @@ class FakeSession:
     spoken: list[bool] = field(default_factory=list[bool])
     noted: list[str] = field(default_factory=list[str])
     typed: list[str] = field(default_factory=list[str])
+    steered: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     pictures: list[list[str]] = field(default_factory=list[list[str]])
     pasted: list[list[str]] = field(default_factory=list[list[str]])
     hooks: list[Hooks] = field(default_factory=list[Hooks])
@@ -124,8 +125,10 @@ class FakeSession:
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
+        steered_by: Collection[str] = (),
     ) -> str:
         self.typed.append(typed)
+        self.steered.append(tuple(sorted(steered_by)))
         self.asked.append(text)
         self.spoken.append(spoken)
         self.noted.append(noted)
@@ -4182,6 +4185,8 @@ def _scene(
     todos: TodoList | None = None,
     settings: ChatConfig | None = None,
     header: str = "Pick",
+    outside: tuple[str, ...] = (),
+    take: bool = True,
 ) -> Scene:
     clock = Clock()
     questions = Questions(timeout_s, clock)
@@ -4197,6 +4202,7 @@ def _scene(
                 multi=multi,
                 recommended=recommended,
                 wait=wait,
+                outside=frozenset(outside),
             )
             scene.asked.append(question)
             if wait:
@@ -4204,7 +4210,8 @@ def _scene(
                 scene.results.append(result_text(question))
                 return "Went on."
             scene.finish.wait(5)  # the request carries on until the test lets it end
-            scene.notices.extend(hooks.notices())
+            if take:  # else the request ends with the notice still waiting (`_finish`)
+                scene.notices.extend(hooks.notices())
             return "Carried on."
         return "Answered."
 
@@ -4430,6 +4437,72 @@ def test_an_answer_after_the_request_ended_starts_one_with_the_pick_as_a_note() 
         scene.session.asked[1] == 'Your question "Pick" was answered. The owner picked "Charlie".'
     )
     assert scene.session.noted == ["", "answer"]
+
+
+def test_an_answer_to_a_question_written_after_outside_text_starts_a_request_marked() -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()  # the request ends as soon as it has asked
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+def test_an_answer_to_a_question_written_without_outside_text_starts_a_clean_request() -> None:
+    scene = _scene()
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.steered == [(), ()]
+
+
+def test_an_answer_the_request_ended_before_taking_still_starts_one_that_holds_the_mark() -> None:
+    scene = _scene(outside=("web",), take=False)
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: scene.asked != [])
+        scene.clock.now += 1
+        await pilot.press("3")  # the request still runs: the notice waits for it to take it
+        await _until(pilot, lambda: scene.questions.current is None)
+        scene.finish.set()
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+        await _until(pilot, lambda: _has(scene.app, "Answered."))
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+def test_an_answer_that_joins_the_running_request_carries_the_questions_mark() -> None:
+    scene = _scene(outside=("web",))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _open_question(pilot, scene)
+        scene.clock.now += 1
+        await pilot.press("3")
+        await _until(pilot, lambda: scene.questions.current is None)
+        scene.finish.set()
+        await _until(pilot, lambda: bool(scene.notices))
+
+    _run(test, scene.app)
+    assert scene.notices[0].outside == frozenset({"web"})
 
 
 def test_without_an_answer_the_question_closes_at_the_timeout_and_the_request_is_told() -> None:
@@ -4688,6 +4761,47 @@ def test_a_typed_answer_that_starts_a_request_is_the_owners_text() -> None:
     assert scene.session.typed == ["", "Delta"]
 
 
+def test_a_typed_answer_to_a_marked_question_keeps_the_mark_and_stays_the_owners_text() -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        scene.clock.now += 1
+        await pilot.press("4")
+        await _until(pilot, lambda: scene.app.query_one("#ask-other").display)
+        await pilot.press(*"Delta", "enter")
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", "answer"]
+    assert scene.session.typed == ["", "Delta"]
+    assert scene.session.steered == [(), ("web",)]
+
+
+@pytest.mark.parametrize("how", ["timed_out", "closed"])
+def test_a_marked_question_that_ends_unanswered_starts_a_request_that_holds_the_mark(
+    how: str,
+) -> None:
+    scene = _scene(outside=("web",))
+    scene.finish.set()
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sort it out")
+        await _until(pilot, lambda: _has(scene.app, "Carried on."))
+        if how == "closed":
+            scene.clock.now += 1
+            await pilot.press("escape")
+        else:
+            scene.clock.now += 301
+        await _until(pilot, lambda: len(scene.session.asked) == 2)
+
+    _run(test, scene.app)
+    assert scene.session.noted == ["", how]
+    assert scene.session.steered == [(), ("web",)]
+
+
 def test_a_question_written_after_reading_outside_text_says_so() -> None:
     scene = _scene()
     scene.finish.set()
@@ -4713,7 +4827,7 @@ def test_a_question_written_after_reading_outside_text_says_so() -> None:
             multi=False,
             recommended=1,
             wait=False,
-            outside=True,
+            outside=frozenset({"web"}),
         )
         await _until(pilot, lambda: flagged.app.query_one("#ask").display)
         assert "Written after reading outside text." in _plain(
@@ -5127,5 +5241,125 @@ def test_a_question_mark_is_typed_like_any_other_character() -> None:
         await pilot.press("?")
         assert _input(app).text == "?"
         assert not app.query("#shortcuts")
+
+    _run(test, app)
+
+
+# A song the chat renders is played by the voice service (#109)
+
+SONG = Sound(b"\x01\x00" * 2400, 24000, (Lyric(0.0, 0.05, "Twin-"), Lyric(0.05, 0.1, "kle")))
+
+
+def test_a_song_is_handed_to_the_voice_service_and_its_words_show_in_the_chat() -> None:
+    handed: list[tuple[Sound, int | None]] = []
+
+    def sing(sound: Sound, stops: int | None) -> int:
+        handed.append((sound, stops))
+        return 4
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        hooks.play(SONG)  # the next verse of the same request
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        # The first verse carries no count; the next carries what the service answered.
+        assert handed == [(SONG, None), (SONG, 4)]
+        assert sum("Singing: Twin- kle" in line for line in _shown(app)) == 2
+
+    _run(test, app)
+
+
+def test_a_song_the_voice_service_refuses_shows_no_words_and_the_error_reaches_the_agent() -> None:
+    told: list[str] = []
+
+    def sing(_sound: Sound, _stops: int | None) -> int:
+        msg = "the voice service is not running"
+        raise OperationError(msg)
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        try:
+            hooks.play(SONG)
+        except OperationError as exc:
+            told.append(str(exc))
+        return "No song."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "No song."))
+        assert told == ["the voice service is not running"]
+        assert not _has(app, "Singing:")
+
+    _run(test, app)
+
+
+def test_the_first_verse_carries_the_count_read_when_the_request_began() -> None:
+    handed: list[int | None] = []
+
+    def sing(_sound: Sound, stops: int | None) -> int:
+        handed.append(stops)
+        return 5
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        hooks.play(SONG)
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing, sing_stops=lambda: 3))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        assert handed == [3, 5]  # a hush while the first verse was rendered is not missed
+
+    _run(test, app)
+
+
+def test_each_request_starts_its_own_count_of_stops() -> None:
+    seen: list[int | None] = []
+
+    def sing(_sound: Sound, stops: int | None) -> int:
+        seen.append(stops)
+        return 7
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        assert hooks.play is not None
+        hooks.play(SONG)
+        return "Sung."
+
+    app = _app(session=FakeSession(answer), services=Services(sing=sing))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Sung."))
+        await _type(pilot, "again")
+        await _until(pilot, lambda: sum("Sung." in line for line in _shown(app)) == 2)
+        assert seen == [None, None]
+
+    _run(test, app)
+
+
+def test_without_a_way_to_hand_a_song_over_the_chat_has_no_sound_to_play_one_on() -> None:
+    plays: list[object] = []
+
+    def answer(_text: str, hooks: Hooks) -> str:
+        plays.append(hooks.play)
+        return "Done."
+
+    app = _app(session=FakeSession(answer))
+
+    async def test(pilot: Pilot[None]) -> None:
+        await _type(pilot, "sing")
+        await _until(pilot, lambda: _has(app, "Done."))
+        assert plays == [None]  # the agent then tells the model nothing can be played
 
     _run(test, app)

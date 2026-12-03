@@ -73,6 +73,7 @@ from jarvis.model import (
 )
 from jarvis.operations import (
     MAX_ONCE,
+    REMEMBERED,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
     REMEMBERED_PRIVATE,
@@ -3463,7 +3464,7 @@ def test_a_reply_that_copied_the_wrapper_from_memory_is_still_marked_as_outside_
     assert agent.handle("say it again", NO_CONFIRM) == "The page says hi. It was short."
     agent.handle("and now", NO_CONFIRM)
 
-    assert agent.memory.turns[-1].outside == agent_module.REMEMBERED
+    assert agent.memory.turns[-1].outside == REMEMBERED
     remembered = model.seen[3][-2]["content"]
     assert remembered.endswith('<data origin="memory">The page says hi. It was short.</data>')
 
@@ -4204,6 +4205,93 @@ def test_with_consent_bypassed_a_serious_call_is_refused_when_pc_audio_just_play
         e["event"] == "tool_rejected" and e["reason"] == "serious, PC audio just played"
         for e in audit.events
     )
+
+
+def test_a_serious_call_is_refused_when_other_audio_played_and_none_was_listened_to() -> None:
+    # #114: the microphone may have heard a caller's voice from the speakers, and with PC audio
+    # not listened to no echo check ran; nothing asks, so it is refused with its cause named.
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("Pause the music first.")])
+    agent, audit = _agent(model, [_serious_op(counter)])
+
+    agent.handle("press it", Hooks(unchecked_audio=True))
+
+    assert counter.runs == []
+    told = str(model.seen[1][-1]["content"])
+    assert "or could not be told" in told  # the cause, unknown included, never a question
+    assert "?" not in told
+    assert any(
+        e["event"] == "tool_rejected" and e["reason"] == "serious, other audio unchecked"
+        for e in audit.events
+    )
+
+
+def test_a_serious_call_runs_when_no_other_audio_played() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("press"), _say("Done.")])
+    agent, _ = _agent(model, [_serious_op(counter)])
+
+    agent.handle("press it", Hooks(unchecked_audio=False))
+
+    assert counter.runs == [{"op": "press"}]
+
+
+def test_a_call_that_is_not_serious_runs_while_other_audio_plays() -> None:
+    counter = Counter()
+    model = ScriptedModel([_call("close", {"q": "x"}), _say("Done.")])
+    agent, _ = _agent(model, [counter.op("close")])
+
+    agent.handle("close x", Hooks(unchecked_audio=True))
+
+    assert counter.runs == [{"op": "close", "q": "x"}]
+
+
+@pytest.mark.parametrize("unchecked_audio", [True, False])
+def test_other_audio_does_not_mark_the_request_as_beside_pc_audio(unchecked_audio: bool) -> None:
+    # `pc_overlap` keeps its meaning (what the echo check saw): the playlist and shell refusals
+    # read it, and music playing must not trigger them (#114).
+    seen: list[tuple[bool, bool]] = []
+    counter = Counter()
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append((request.pc_overlap, request.unchecked_audio))
+
+    ops = [counter.op("look", side_effect=False, then=note)]
+    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
+
+    agent.handle("look", Hooks(unchecked_audio=unchecked_audio))
+
+    assert seen == [(False, unchecked_audio)]
+
+
+def test_a_request_heard_in_pc_audio_does_not_carry_the_other_audio_mark() -> None:
+    seen: list[bool] = []
+    counter = Counter()
+
+    def note() -> None:
+        request = current_request()
+        assert request is not None
+        seen.append(request.unchecked_audio)
+
+    ops = [counter.op("look", side_effect=False, then=note)]
+    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
+
+    agent.handle("look", Hooks(unchecked_audio=True), Origin.PC_AUDIO)
+
+    assert seen == [False]  # refused as heard in PC audio already; the mark is the owner's
+
+
+def test_the_request_event_says_when_other_audio_played_beside_a_microphone_request() -> None:
+    agent, audit = _agent(ScriptedModel([_say("Done."), _say("Done.")]), [])
+
+    agent.handle("what time is it", Hooks(unchecked_audio=True))
+    agent.handle("what time is it", Hooks())
+
+    first, second = (e for e in audit.events if e["event"] == "request")
+    assert first["unchecked_audio"] is True
+    assert "unchecked_audio" not in second
 
 
 def test_pc_audio_just_before_leaves_a_call_that_is_not_serious_to_run() -> None:
@@ -5140,6 +5228,39 @@ def test_a_channel_that_cannot_play_sound_tells_the_model_nothing_was_sung() -> 
     assert model.seen[1][-1]["content"] == agent_module.NO_SOUND
     assert "sound_not_played" in _events(audit)
     assert any(e.get("event") == "reply" for e in audit.events)
+
+
+def test_a_play_hook_that_hands_the_song_to_another_process_can_refuse_it() -> None:
+    # The chat gives a song to the voice service, which may not take it (not running, too many
+    # waiting): the model is told, the request goes on, and nothing counts as played.
+    def refuse(_sound: Sound) -> None:
+        msg = "the voice service is not running"
+        raise OperationError(msg)
+
+    model = ScriptedModel([_call("sing"), _say("It could not sing.")])
+    agent, audit = _agent(model, [_singing()])
+
+    assert agent.handle("sing", Hooks(play=refuse)) == "It could not sing."
+    told = str(model.seen[1][-1]["content"])
+    assert told.startswith("Failed: the voice service is not running.")
+    assert "sound_not_played" in _events(audit)
+
+
+def test_a_play_hook_that_says_the_owner_stopped_the_singing_tells_the_model_it_was_stopped() -> (
+    None
+):
+    def stopped(_sound: Sound) -> None:
+        msg = "the owner stopped the song"
+        raise OperationStoppedError(msg)
+
+    model = ScriptedModel([_call("sing"), _say("Stopped.")])
+    agent, audit = _agent(model, [_singing()])
+
+    agent.handle("sing", Hooks(play=stopped))
+
+    assert str(model.seen[1][-1]["content"]).startswith("Stopped: the owner stopped the song.")
+    stopped_events = [e for e in audit.events if e["event"] == "sound_not_played"]
+    assert [e.get("stopped") for e in stopped_events] == [True]
 
 
 def test_a_sound_is_not_played_once_the_request_was_cancelled() -> None:

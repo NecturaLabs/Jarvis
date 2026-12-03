@@ -12,6 +12,7 @@ from jarvis.sing.score import (
     LOWEST,
     MAX_NOTES,
     MAX_SECONDS,
+    MAX_WORD_CHARS,
     PITCH_PATTERN,
     REST,
     Kind,
@@ -235,6 +236,19 @@ def test_each_word_is_given_the_seconds_it_is_sung_in() -> None:
     score = tune("hap- C4 1, py E4 1, ~ G4 1, _ 1, day C4 2", 120)
 
     assert score.timed_words == ((0.0, 1.5, "happy"), (2.0, 3.0, "day"))
+
+
+def test_a_word_too_long_for_the_wire_is_given_in_parts_that_end_with_it() -> None:
+    # Hyphens join up to 64 notes of 24 letters into one word: the words handed to the voice
+    # service are at most MAX_WORD_CHARS long, so such a word is cut between its syllables.
+    syllables = ["a" * 24, "b" * 24, "c" * 24, "d" * 24]
+    score = tune(", ".join(f"{part}- C4 1" for part in syllables[:-1]) + f", {syllables[-1]} C4 2")
+
+    assert score.words == ("".join(syllables),)
+    assert [a for a, _, _ in score.timed_words] == pytest.approx([0.0, 1.2])
+    assert [b for _, b, _ in score.timed_words] == pytest.approx([1.2, 3.0])
+    assert [text for _, _, text in score.timed_words] == ["a" * 24 + "b" * 24, "c" * 24 + "d" * 24]
+    assert all(len(text) <= MAX_WORD_CHARS for _, _, text in score.timed_words)
 
 
 def test_a_note_without_a_word_is_sung_on_la() -> None:

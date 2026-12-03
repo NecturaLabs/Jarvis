@@ -2,7 +2,7 @@
 # Copy it to ~/.config/jarvis/config.toml and change what you need; a key you leave out keeps its
 # default. docs/configuration.md explains each one. Keep your own copy out of the repository.
 
-schema_version = 3
+schema_version = 4
 # data_dir: default $XDG_DATA_HOME/jarvis (~/.local/share/jarvis); give an absolute path to change it.
 
 # How Jarvis talks to its model, the local Strata server. Empty base_url: Strata's own port.
@@ -208,7 +208,8 @@ follow_up_s = 6.0
 follow_up_over_audio = false
 wake_greeting_s = 1.5
 working_line_s = 3.0
-heard_cue = true
+# "spoken": a line on the wake word and when a request is taken; "sounds": chimes; "off".
+acknowledge = "spoken"
 cue_level = 5
 wake_engine = "livekit"
 azure_keyword_model = ""
