@@ -86,11 +86,11 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, replies streamed, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
+| `agent/loop.py`, `agent/constants.py`, `agent/claims.py`, `agent/hooks.py`, `agent/content.py`, `agent/limits.py`, `agent/stream.py`, `agent/turn.py`, `agent/endings.py`, `agent/base.py`, `agent/memory.py`, `agent/usage.py`, `agent/words.py`, `agent/gate.py`, `agent/calls.py`, `agent/steps.py` | `Agent`: one request into bounded model and tool calls, each call run or refused, never asked about (ADR 0041). | Run a refused operation or more side effects than allowed. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `policy.py` | `Origin`, `OpClass` and `decide`, the decision table. | Do I/O; let outside text lower a class. |
+| `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
-| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap (the refusal memory aside); count a call's own arguments. |
+| `numbersource.py` | `Sources`: the numbers someone gave the model, so a sum on invented ones is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands matched to one call without the model. | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |

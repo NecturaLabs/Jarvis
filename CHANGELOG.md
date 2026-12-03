@@ -52,6 +52,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   chat request while the voice service runs, and the chat's prompt start changes when the service starts or stops.
   The voice service sweeps song files a dead chat left behind when it starts. A song dropped for waiting too
   long is audited as `song_dropped` (numbers only).
+- A call that outside text steered is refused in code ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md),
+  #98). Once a request has read a page, a file, command output, a skill, Spotify, PC audio or a shared
+  picture, a side-effecting call is refused when a path, address, name or text it acts on came from that text
+  and not from your words ("That came from a web page, not from you; say it yourself if you want it."), and
+  `pc_power`, `pc_volume`, `spotify_set_volume` and `spotify_change_volume` are refused unless Jarvis ran the same
+  action for you before the text came in or you said the number as digits (with its sign: a +10 you said does
+  not turn it down by 10). A volume read with no argument is never refused. Saying the file, the name or the number
+  yourself always runs it. A value Jarvis reworded, a browser click and text from an earlier request are not
+  compared. Audited as `tool_rejected` (`not grounded in the owner's words`, `after outside text`). A line a
+  search shows, a window title and a process name count as text from outside too; only a path a listing printed
+  may be written. Text that only looks different (zero width or soft characters, full-width or accented
+  letters) is compared as the same, and a copied order of four words or more is caught.
 - `strata.conversation_cache_mib` sets how much RAM Strata may use for the prompts it parks between
   requests (`--conversation-cache-mib`), so a prompt that comes back is not read again from the start;
   `jarvis doctor` shows the budget. `0`, the default, leaves it to Strata.
@@ -929,6 +941,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   obsolete (#41). Tests with a microphone that fails on a concurrent read now cover the wake word over work (a new
   request, a wake alone, and the hand-back of the microphone to the loop); no race was found and no behaviour
   changed.
+- The local chat singing test uses the shared wait helper to check that the voice service removes
+  the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
+
 - With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
   audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
   again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
@@ -1513,6 +1528,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that. A paste is your own words at any length.
 
 ### Fixed
+
+- Affected-test selection follows qualified tool imports and finds tests whose helpers read changed
+  fixtures or run changed tools. Fixture directory readers are included (#94).
 
 - A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
   stopped off. The rollback still tries to start every service that ran before the update, and says both the
