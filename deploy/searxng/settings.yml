@@ -30,8 +30,11 @@ engines:
   # search empty; Bing and Yahoo kept answering (checked 2026-11-28). Later that day Yahoo
   # failed with "parsing error" too, so Yandex is a third: it answered every test query. Mojeek and
   # Startpage are off upstream (proof-of-work CAPTCHAs).
+  # Bing answered most searches with pages that have nothing to do with them (YouTube, a mail login,
+  # a PDF tool, a dictionary, local or foreign-language sites) while the others stayed on topic
+  # (checked 2026-12-04), so it is off.
   - name: bing
-    disabled: false
+    disabled: true
   - name: yahoo
     disabled: false
   - name: yandex

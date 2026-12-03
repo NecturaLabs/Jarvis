@@ -1714,6 +1714,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Web searches no longer bring back pages unrelated to the search. Bing, one of the engines Jarvis's SearXNG
+  asked, answered most searches with unrelated sites (a video site, a mail login, a PDF tool, local or
+  foreign-language pages), and the model then read or quoted them. Bing is now off in
+  `deploy/searxng/settings.yml`; restart the container to apply it.
 - When your own request was refused because PC audio played just before it, Jarvis could tell you to ask for
   it yourself, which you just had. It now says the PC was playing audio, so the request may not have been yours,
   and that you can ask again once it is quiet, or in the chat window.
