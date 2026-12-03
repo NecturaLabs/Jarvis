@@ -25,11 +25,6 @@
     "description": "Checks of implemented behaviour, with recorded evidence."
   },
   {
-    "name": "owner-action",
-    "color": "e99695",
-    "description": "Owner decision, legal information or external-account action."
-  },
-  {
     "name": "needs-triage",
     "color": "e4e669",
     "description": "Awaiting maintainer classification, priority or actionable scope."
@@ -37,7 +32,7 @@
   {
     "name": "needs-verification",
     "color": "5319e7",
-    "description": "Acceptance still needs live, platform or owner verification."
+    "description": "Evidence for the issue's acceptance criteria is still missing."
   },
   {
     "name": "security",

@@ -7,15 +7,14 @@ traps found along the way. Add a trap the moment it costs time.
 
 1. `uv sync` (uses the system Python 3.14; `uv.lock` pins every package with hashes).
 2. `git add` new files, then `tools/check.sh` — everything CI runs; the lint checks tracked files only.
-3. `uv run pytest -m local` only on this PC, with the owner when audio is involved. The `run-silent` skill says
-   what an agent may start.
+3. Tests marked `local` use real hardware or services. For optional checks on your own setup, see
+   [Manual checks](owner-runs.md). The `run-silent` skill says what an agent may start.
 
 ## Launch and capture
 
-- `uv run jarvis doctor` and `--help` are safe to run anywhere. `jarvis run`, `ask`, `start`, `stop`, `restart`
-  and `spotify-login` touch the owner's services, network or Spotify account: agents start the voice loop silent
-  (`PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent`) and hidden, and only the owner runs it with
-  real audio.
+- `uv run jarvis doctor` and `--help` are safe to run anywhere. For commands that use live services or audio,
+  follow the `run-silent` skill. Agents keep the voice loop isolated, hidden and silent
+  (`PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent`).
 
 ## Review and hand-off
 
@@ -34,17 +33,17 @@ traps found along the way. Add a trap the moment it costs time.
   or missing model drive, what was seen, and how to check each.
 - `tools/idle_check.py --unit jarvis.service --unit jarvis-strata.service` measures the "no CPU or GPU while
   idle" rule on a running install; it only reads `/proc`.
-- [shell.md](shell.md): the checks of `pc_shell`'s limits, scrubbed environment and cleanup on a real
-  user manager, and the disposable-user check the owner runs.
+- [shell.md](shell.md) describes optional checks of `pc_shell`'s limits, environment and cleanup on a real
+  user manager, including on a disposable user.
 - [wake-training.md](wake-training.md): training a wake word on a CUDA machine with a LiveKit project's key,
   benchmarking it against the model in use, and deploying it; its traps (speech credit, gated test sets,
   ONNX Runtime threads) are there.
 
-## Owner run for speaking while writing (#12)
+## First-audio timing
 
-The fake-clock tests (`tests/test_first_audio_timing.py`) prove the order and the overlap: the first sentence
-reaches the speaker before the model has finished, each sentence once, in order. How many real seconds that is
-worth depends on the model's speed, so only the owner measures it, with the model loaded (check `jarvis status`):
+The fake-clock tests (`tests/test_first_audio_timing.py`) verify that each sentence reaches the speaker once,
+in order, and the first reaches it before the model finishes. For an optional timing check, use a loaded model
+(check `jarvis status`).
 
 - `uv run tools/first_audio.py` (`--runs 5`, `--prompt "..."` to change the questions) sends typed requests to
   the configured model server through the real agent and prints a table per request with `first` (the first
@@ -59,29 +58,26 @@ worth depends on the model's speed, so only the owner measures it, with the mode
     with every tool, [models.md](../models.md)). The absolute `first` and `done` are therefore lower than in
     real use; only `saved` carries over.
   - "Before" is `done` of the same streamed run, not a separate run without streaming.
-  - Only the warm state is measured: the model is already loaded. The cold case (a model that must load first)
-    stays open in #12 for the owner.
+  - The measurement covers a warm model. A model that must load first adds startup time.
 - The request-to-first-audio figure is `first` plus the voice's time for one sentence (Kokoro: a median 0.24 s,
-  [models.md](../models.md)) and the player's start; the before figure is `done` plus the same. Record both
-  medians and the 90th percentiles in #12, with those limits.
+  [models.md](../models.md)) and the player's start. The before figure is `done` plus those same times.
 
-## Owner runs for the service units (#33)
+## Service units
 
-The unit text and its tests are in the repository; these need this PC's hardware, so only the owner runs them
-(after `jarvis setup`, which rewrites both units, then `jarvis restart`):
+These optional checks use a running install. To try them on your own setup, run `jarvis setup` to rewrite
+both units, then `jarvis restart`.
 
 - Hardening: `jarvis doctor` passes (with `audio.wake_engine = "azure"`, the Azure model check too), a real wake
   and a spoken answer work, and Strata loads and answers on the GPU. Check what the units really got with
   `systemctl --user show jarvis.service jarvis-strata.service -p NoNewPrivileges -p UMask -p CPUWeight -p MemoryHigh -p MemoryMax`
   and `systemd-analyze --user security jarvis.service jarvis-strata.service --no-pager`.
-- Memory: `MemoryPeak` of both units after a week of use, then choose a `MemoryHigh` for `jarvis.service`
-  (it has none today; its `MemoryMax` is 4G).
+- Memory usage over time is available in `MemoryPeak` for both units.
 - CPU: a timed reply while a game runs, before and after `CPUWeight=50`, with the game's own frame time.
-- Start limit: force a failure (point the `--native` file of a copy of the run config, set as
-  `strata.run_config`, at a file that exists but is not a model, then `jarvis setup`), see five tries in 15 minutes leave the
-  unit `failed` in `jarvis status`, then `jarvis start` brings it back.
-- VRAM reserve: with Qwen3.8-Flash-Next at `strata.vram_reserve_mib = 12000` (7.95 GiB measured idle), a game
-  running: its frame time, and whether a game that grows after the model loaded fails or does not.
+- Start limit: point `--native` in a copy of the run config at an existing file that is not a model. Set
+  `strata.run_config` to the copy and run `jarvis setup`. After five failed starts in 15 minutes, look for
+  `failed` in `jarvis status`. Restore the original run config and rerun `jarvis setup` before `jarvis start`.
+- VRAM reserve can be checked by comparing game frame times with the model loaded and unloaded. Watch for
+  games whose VRAM use grows after the model loads.
 
 Decision on SearXNG, 2026-11-22: `read_only: true` stays off. The container is loopback-only with
 `cap_drop: ALL` and `no-new-privileges`, so the gain is small, and the certificate update at start needs
@@ -110,8 +106,7 @@ writable paths nobody has listed.
   (`web/ops.py`); the archive's `/api/posts/search` takes one title word, so Reddit search goes through
   SearXNG.
 - Trafilatura takes a page's `<h1>` as its title, not `<title>`.
-- Agents never run `jarvis ask` or `run` against the owner's live setup (`run-silent`), so the model's choice
-  of the new tools is checked by the owner by voice, not by an agent.
+- For `jarvis ask` or `run`, use the isolated setup in the `run-silent` skill.
 - The repository's git uses diff3 conflict markers (`|||||||` base section). A script that resolves
   conflicts by taking both sides must drop the base section too, or the old text comes back.
 - Line-number edits (`sed -i '826s/…/'`) after `ruff format` hit the wrong line: the formatter moves

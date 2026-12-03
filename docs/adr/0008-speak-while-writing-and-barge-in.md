@@ -133,7 +133,8 @@ to 0.035 on the wake model (the threshold is 0.5), and only lines like "Hey, Jar
   1.11 s instead of 0.63 s, and writing slowed from 45.7 to 41 tokens/s.
 - Bad: a few honest words ("Let me look.") can be heard before a tool call that the same message makes.
 - Bad: without echo cancellation, loud speakers next to the microphone may still let Jarvis's own voice reach
-  the wake model at a level the direct check did not see; the owner's room check (a `local` test) decides.
+  the wake model at a level the direct check did not see. See
+  [the optional interruption check](../playbook/owner-runs.md#interruption-and-follow-up).
 - The first model call still reads the whole prompt; a Strata engine that honours `strata_prefix` removes
   about 4.5 s from every request.
 
