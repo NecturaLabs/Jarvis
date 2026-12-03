@@ -293,7 +293,7 @@ def started_fields(cfg: config.Config) -> dict[str, object]:
     return {}
 
 
-def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice) -> None:
+def switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice) -> None:
     """Prepare the new voice, save its setting, then start using it for speech.
 
     Raises:
@@ -306,10 +306,12 @@ def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice
     cancelled = request.cancelled if request is not None else _never
     interrupted = "The voice change was interrupted."
     try:
-        synthesize, converter = _load_voice(running, chosen, cancelled)
+        # At the speed saved last (`set_speech_speed`), not the one `jarvis run` started with.
+        saved = config.load().audio.speech_speed
+        synthesize, converter = _load_voice(_at_speed(running, saved), chosen, cancelled)
     except RvcStoppedError as exc:
         raise OperationStoppedError(interrupted) from exc
-    except (OSError, ValueError, RvcError) as exc:
+    except (OSError, ValueError, RvcError, config.ConfigError) as exc:
         log.warning("could not switch to voice %s: %s", chosen.choice, exc)
         msg = f"I couldn't switch to {chosen.choice}."
         raise OperationError(msg) from exc
@@ -330,6 +332,48 @@ def _switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice
         msg = f"I couldn't switch to {chosen.choice}."
         raise OperationError(msg) from failure
     raise OperationStoppedError(interrupted)
+
+
+def _at_speed(cfg: config.Config, speed: float) -> config.Config:
+    """Return the same configuration speaking at `speed`."""
+    return cfg.model_copy(update={"audio": cfg.audio.model_copy(update={"speech_speed": speed})})
+
+
+def set_speech_speed(speaker: Speaker, running: config.Config, speed: float) -> None:
+    """Save how fast Jarvis speaks, then speak with the voice in use at that speed.
+
+    Raises:
+        OperationError: The voice could not be loaded at that speed, or the setting saved.
+        OperationStoppedError: The request ended while the voice was loading.
+    """
+    from jarvis.rvc import RvcError, RvcStoppedError  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
+
+    request = current_request()
+    cancelled = request.cancelled if request is not None else _never
+    failed = "I couldn't change how fast I speak."
+    try:
+        current = config.load()
+        chosen = voices.find(current.audio.voice, current.audio.rvc)
+        if chosen is None:
+            raise OperationError(failed)
+        synthesize, converter = _load_voice(_at_speed(running, speed), chosen, cancelled)
+    except RvcStoppedError as exc:
+        raise OperationStoppedError(failed) from exc
+    except (OSError, ValueError, RvcError, config.ConfigError) as exc:
+        log.warning("could not change the speech speed to %g: %s", speed, exc)
+        raise OperationError(failed) from exc
+    if cancelled():
+        if converter is not None:
+            converter.close()
+        raise OperationStoppedError(failed)
+    try:
+        config.save(_at_speed(current, speed), base=current)
+    except (OSError, ValueError, config.ConfigError) as exc:
+        if converter is not None:
+            converter.close()
+        log.warning("could not save the speech speed %g: %s", speed, exc)
+        raise OperationError(failed) from exc
+    speaker.set_synthesizer(synthesize, converter)
 
 
 def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Speaker:
@@ -551,7 +595,10 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
             listening=listening,
             recording=recording,
             voice_control=voices.VoiceControl(
-                cfg.audio.voice, lambda chosen: _switch_voice(speaker, cfg, chosen), cfg.audio.rvc
+                cfg.audio.voice,
+                lambda chosen: switch_voice(speaker, cfg, chosen),
+                cfg.audio.rvc,
+                respeed=lambda speed: set_speech_speed(speaker, cfg, speed),
             ),
         )
     except SetupError as exc:

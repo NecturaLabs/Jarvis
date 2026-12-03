@@ -31,8 +31,8 @@ embedding model and no second agent.
 Jarvis answers about itself (`about_jarvis`), reads its own configuration files
 (`read_jarvis_file`) and sings a song the model writes as notes (`sing`, [models.md](models.md#singing)).
 The owner can record the audio Jarvis sends to its player as a private WAV with `voice_record`.
-With `set_voice`, the owner can select a Kokoro speaking voice by asking for it. The voice takes
-effect during the same service run and is saved in `audio.voice`.
+With `set_voice`, the owner can select a Kokoro speaking voice, or how fast it speaks, by asking for it.
+Either takes effect during the same service run and is saved in `audio.voice` or `audio.speech_speed`.
 Built beyond the plan, each with an ADR: reminders and scheduled requests, said or carried out by the
 voice service ([0011](adr/0011-reminders-and-scheduled-requests.md)); speech heard in PC audio keeps its source ([0003](adr/0003-pc-audio-is-not-the-owner.md)).
 A direct microphone request grants the monitored sources normal tool access until revoked

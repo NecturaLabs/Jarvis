@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Ask Jarvis to talk faster or slower and it changes its speaking speed (0.5 to 3 times the voice's own pace),
+  saved in `audio.speech_speed` and kept when you change the voice. Before, it had no way to, and a request to
+  say something "as fast as you can" was answered by repeating the words.
 - Jarvis says what it is doing during research in its own words (#120): a web or Reddit look-up may carry one
   short line the model wrote ("Most people like them, so I'm checking what they say about back pain"), said while
   it runs, in the style you set. It takes a fixed working line's place and is never said over the answer, and not

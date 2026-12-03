@@ -150,6 +150,7 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("schedule_add", "in_seconds"),
         ("search_files", "context"),
         ("search_files", "limit"),
+        ("set_voice", "speed"),
         ("sing", "tempo_bpm"),
         ("sing", "times"),
         ("spotify_change_volume", "delta"),

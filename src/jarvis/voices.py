@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
+from jarvis.config import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -178,11 +179,17 @@ class VoiceControl:
         setting: str,
         switch: Callable[[Voice], None] | None = None,
         rvc: RvcConfig | None = None,
+        *,
+        respeed: Callable[[float], None] | None = None,
     ) -> None:
-        """Start with `setting`; `rvc` adds its voices. A settings listing has no live speaker."""
+        """Start with `setting`; `rvc` adds its voices. A settings listing has no live speaker.
+
+        `switch` changes the voice and `respeed` how fast it speaks (`audio.speech_speed`).
+        """
         super().__init__()
         self._setting = setting
         self._switch = switch
+        self._respeed = respeed
         self._voices = catalogue(rvc)
         self._rvc = rvc
 
@@ -192,19 +199,34 @@ class VoiceControl:
 
     def _run(self, args: dict[str, Any]) -> Result:
         _owner_only(args)
-        if self._switch is None:
-            msg = "the voice can only be switched while the voice service runs"
+        if "voice" not in args and "speed" not in args:
+            msg = "name a voice or a speed to change."
             raise OperationError(msg)
-        chosen = find(str(args["voice"]), self._rvc)
-        if chosen is None:
-            msg = "that voice is not in the catalogue. Choose one of the listed voices."
-            raise OperationError(msg)
-        self._switch(chosen)
-        self._setting = chosen.setting
-        return Result(f"The speaking voice is now {chosen.name}.", acted=True)
+        said: list[str] = []
+        if "speed" in args:
+            if self._respeed is None:
+                msg = "the speed can only be changed while the voice service runs"
+                raise OperationError(msg)
+            speed = float(args["speed"])
+            self._respeed(speed)
+            said.append(f"The speaking speed is now {speed:g} times the voice's own pace.")
+        if "voice" in args:
+            if self._switch is None:
+                msg = "the voice can only be switched while the voice service runs"
+                raise OperationError(msg)
+            chosen = find(str(args["voice"]), self._rvc)
+            if chosen is None:
+                msg = "that voice is not in the catalogue. Choose one of the listed voices."
+                raise OperationError(msg)
+            self._switch(chosen)
+            self._setting = chosen.setting
+            said.insert(0, f"The speaking voice is now {chosen.name}.")
+        return Result(" ".join(said), acted=True)
 
     def _summary(self, args: dict[str, Any]) -> str:
         """The words of a question about a voice: its plain name, never its ID."""
+        if "voice" not in args:
+            return f"speak at {float(args.get('speed', 1.0)):g} times the voice's pace"
         chosen = find(str(args["voice"]), self._rvc)
         return f"switch my speaking voice to {chosen.name if chosen else args['voice']}"
 
@@ -213,14 +235,18 @@ class VoiceControl:
         listed = "\n".join(f"{v.choice} ({v.name}): {v.summary}" for v in self._voices)
         return Operation(
             "set_voice",
-            "Change the speaking voice when the owner asks. Choose the ID below that fits "
-            "the owner's description, and talk about a voice by its name, never its ID:\n" + listed,
+            "Change the speaking voice or its speed (1 normal) when the owner asks. Pick the ID "
+            "that fits their description; name a voice by its name, never its ID:\n" + listed,
             {
                 "type": "object",
                 "properties": {
-                    "voice": {"type": "string", "enum": [v.choice for v in self._voices]}
+                    "voice": {"type": "string", "enum": [v.choice for v in self._voices]},
+                    "speed": {
+                        "type": "number",
+                        "minimum": MIN_SPEECH_SPEED,
+                        "maximum": MAX_SPEECH_SPEED,
+                    },
                 },
-                "required": ["voice"],
                 "additionalProperties": False,
             },
             self._run,
@@ -229,6 +255,7 @@ class VoiceControl:
             side_effect=True,
             spoken_summary=self._summary,
             contained=True,
+            clamped=frozenset({"speed"}),
         )
 
 
