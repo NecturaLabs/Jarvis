@@ -186,13 +186,13 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `speechlang.py`
 
-**Owns.** Which language each piece of a reply is spoken in (its script, else the language `set_persona` chose) and the espeak voice that reads it, keeping the Kokoro voice; Mandarin tones and Japanese kana for Kokoro.
+**Owns.** Which language each piece of a reply is spoken in (its script, else the language `set_persona` chose) and the espeak voice that reads it, keeping the Kokoro voice; Mandarin tones and Japanese kana for Kokoro; whether a request's words name a language (`named_in`).
 
 **Must not.** Pick a voice, or speak a language Kokoro was not trained on.
 
 ### `persona.py`
 
-**Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. An owner-authorized request may change it, except when scheduled; with outside text in the conversation it is an action like any other, and runs at once ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A caller heard in PC audio changes it only under the owner's grant (a delegated request), and only for the call: that style is held in memory, never saved, and ends 5 minutes after the call's last request, at a restart, or when the owner sets their own.
+**Owns.** `set_persona` and `PersonaStore`: a style the owner asks Jarvis to talk in for now ("like a pirate"), written by the model in a few words (at most 300 characters), kept in `~/.local/state/jarvis/persona.json` (0600) with the language chosen to speak (`speechlang.py`) until an empty style and language reset it, and read by the agent at the start of each request (`Agent._follow_style`), which adds it to the system prompt as a note that shapes only the wording. Only the owner's own request changes it: never one heard in PC audio, granted or not, one PC audio played just before, a scheduled one, or one begun by a note that a question went unanswered ([ADR 0031](../adr/0031-pc-audio-authority.md), amended 2026-12-03). With outside text in the conversation it is an action like any other, and runs at once ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A new language is taken only when the owner's words in the request name it, in English, in that language or by its code in capitals (`speechlang.named_in`); otherwise the call is refused and audited, and the language stays.
 
 **Must not.** Change a tool, a rule or a class; claim to be a real person.
 

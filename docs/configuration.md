@@ -1052,7 +1052,10 @@ Esc keeps the old one, and a value over its limit is refused on the row in plain
 reaches the voice when the settings screen closes (the voice service restarts) and the chat the next time it opens.
 A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
-language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so.
+language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so. Only your
+own request changes the style or the language, never a caller heard in PC audio (granted or not) or a scheduled
+one, and the language changes only when your words name it: in English, in that language, or by its code in
+capitals (`FR`).
 
 ## `[owner]`: who you are
 
