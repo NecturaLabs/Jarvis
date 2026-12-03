@@ -403,7 +403,7 @@ def test_someone_elses_request_is_refused_before_spotify_is_asked(tmp_path: Path
 
 # Without the grant, a request heard in PC audio never reaches the tool, whatever this switch
 # says: the agent denies its side effect first (`tests/test_agent.py`,
-# `test_with_consent_bypassed_pc_audio_without_the_owners_grant_changes_nothing`).
+# `test_pc_audio_without_the_owners_grant_changes_nothing`).
 @pytest.mark.parametrize("who", sorted(set(_SOMEONE_ELSE) - {"pc_audio"}))
 def test_someone_else_changes_a_playlist_only_with_its_own_switch(tmp_path: Path, who: str) -> None:
     fake = FakeSpotify(state=playing_state(), playlists=[MINE])

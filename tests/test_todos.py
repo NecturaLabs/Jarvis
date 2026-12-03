@@ -181,12 +181,10 @@ def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compact
         ]
     )
     agent = Agent(model, registry, "system", audit, {}, limits=channel_limits(config, "chat"))
-    asked: list[str] = []
 
     reply = agent.handle("fix it", Hooks())
 
     assert reply == "Working on it."
-    assert asked == []  # a safe operation: no question
     made = next(e for e in audit.events if e["event"] == "tool_call")
     assert made["op"] == "todo_write"
     assert made["verdict"] == "run"

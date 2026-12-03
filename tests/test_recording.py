@@ -200,8 +200,8 @@ def test_the_description_starts_a_recording_only_when_asked_to_record_never_for_
     assert "Start before making the sound" not in text
 
 
-def test_starting_a_recording_stays_a_confirm_action(tmp_path: Path) -> None:
+def test_starting_a_recording_is_not_serious(tmp_path: Path) -> None:
     # It records only the PCM Jarvis sends to its player and writes nothing until a stop, so it
-    # is not a serious action (ADR 0033): with consent bypassed it runs unasked, by design.
+    # is not a serious action (ADR 0033): it runs unasked, by design.
     op = OutputRecorder(tmp_path / "recordings").operation()
     assert op.serious is None

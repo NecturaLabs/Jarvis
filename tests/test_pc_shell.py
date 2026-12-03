@@ -129,7 +129,7 @@ def test_the_shell_is_off_by_default() -> None:
     assert _ops(FakeRunner(), ShellConfig()).operations() == []
 
 
-def test_turned_on_it_is_offered_and_strong() -> None:
+def test_turned_on_it_is_offered() -> None:
     config = Config(shell=ON)
 
     names = {op.name for op in pc_operations(config, Limits(), HOME)}
@@ -407,16 +407,6 @@ def test_a_serious_command_of_the_owners_own_runs_at_once() -> None:
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["serious"] == "it deletes folders and what is in them"
     assert call["verdict"] == "run"
-
-
-def test_with_consent_bypassed_a_serious_command_runs_where_there_is_no_key() -> None:
-    runner = FakeRunner()
-    replies = [_call({"command": "sudo pacman -Syu"}), _say("Done.")]
-    agent, _ = _agent(_ops(runner), replies)
-
-    agent.handle("update the system", Hooks())
-
-    assert len(runner.calls) == 1
 
 
 def test_a_command_after_outside_text_is_refused() -> None:

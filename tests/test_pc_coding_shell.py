@@ -189,7 +189,7 @@ def test_a_request_heard_in_pc_audio_or_scheduled_runs_nothing(home: Path) -> No
     assert runner.calls == []
 
 
-def test_it_is_confirm_with_a_serious_check_and_off_without_bwrap(home: Path) -> None:
+def test_it_has_a_serious_check_and_is_off_without_bwrap(home: Path) -> None:
     runner = FakeRunner()
     shell = _shell(home, runner)
     op = shell.operations()[0]
