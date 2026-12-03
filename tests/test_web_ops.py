@@ -2503,3 +2503,25 @@ def test_the_channel_tells_web_read_whether_the_browser_is_offered(
 
     assert ("browser_open" in str(failed.value)) is points
     assert (registry.get("browser_open") is not None) is points
+
+
+@pytest.mark.parametrize(
+    ("spelled", "site"),
+    [
+        ("https://xn--bcher-kva.example/k.png", "bücher.example"),
+        ("https://blocked\u3002example/k.png", "blocked.example"),  # an ideographic dot
+        ("https://blocked\uff0eexample/k.png", "blocked.example"),  # a fullwidth dot
+        ("https://blocked.example\u3002/k.png", "blocked.example"),
+        ("https://Blocked.Example./k.png", "blocked.example"),
+    ],
+)
+def test_a_picture_of_a_site_that_refused_is_not_listed_however_it_is_spelled(
+    tmp_path: Path, spelled: str, site: str
+) -> None:
+    # A page or a search picks how a picture's address is spelled: the site it reaches is the same.
+    net = Net()
+    net.image_results = {"results": [{"title": "Kettle", "img_src": spelled}]}
+    ops = _ops(net, shown=_shown(tmp_path))
+    _blocked_site(ops, net, site, "ok.example")
+
+    assert "Kettle" not in _run(ops, "image_search", query="kettle").text
