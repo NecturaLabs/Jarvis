@@ -1714,6 +1714,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Right after Jarvis starts, the wake word is answered with a spoken line within a fraction of a second instead
+  of the chime for the first 2.5 seconds: the lines that name nobody ("Yes?", "Go ahead.") are made first and
+  used while the others are still being made.
 - Taking back PC audio's access when it had none no longer reports a change: Jarvis says nothing changed and the
   audit log records no revoke, as a second grant already did. The model also called that tool to check the
   access or after another tool failed; its description now says to call it only when you ask to grant or revoke.

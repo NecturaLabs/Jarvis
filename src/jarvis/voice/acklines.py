@@ -4,8 +4,10 @@ With `audio.acknowledge = "spoken"`, Jarvis answers the wake word with a short l
 owner ("Yes, Sam?") in place of the wake chime, and says a short line ("Sure, on it.") once a
 request it took is being worked on, in place of the heard cue. `Acknowledgements` makes every
 line ahead, on a thread of its own, with the voice in use: at start and again once the voice or
-the owner's name changed, so playing one costs no synthesis. Until they are made, or when they
-cannot be, the sounds stand in, as with `"sounds"`. `"off"` keeps only the wake chime.
+the owner's name changed, so playing one costs no synthesis. The wake lines that name nobody are
+made first and answer the wake word as soon as they are ready (a fraction of a second after a
+start), while the rest are made. Until they are made, or when they cannot be, the sounds stand in,
+as with `"sounds"`. `"off"` keeps only the wake chime.
 
 A wake line plays at once, and what the microphone hears while it plays, and `LINE_TAIL_S` after,
 is made silent before speech detection and transcription (`WakeLine.cut`).
@@ -62,13 +64,14 @@ class Clip:
 
 @dataclass(frozen=True, slots=True)
 class _Made:
-    """Every line, made for one voice and name (`key`)."""
+    """The lines made for one voice and name (`key`): every one, or the plain wake lines so far."""
 
     key: tuple[Hashable, str, str]
     named: tuple[Clip, ...]  # the wake lines with the owner's name; none without a name
     called: tuple[Clip, ...]  # the wake lines with the name PC audio's caller goes by
     plain: tuple[Clip, ...]  # the wake lines that name nobody
     taken: tuple[Clip, ...]
+    complete: bool = True  # False while only `plain` is made
 
 
 class Acknowledgements:
@@ -110,23 +113,32 @@ class Acknowledgements:
             return None
 
     def refresh(self) -> bool:
-        """Whether the lines for the voice and name in use are ready.
+        """Whether every line for the voice and name in use is ready.
 
         When they are not, they are made on a thread of their own, one at a time, unless making
         them failed before for this same voice and name. Nothing is made on the caller's thread.
         """
+        made = self._current()
+        return made is not None and made.complete
+
+    def _current(self) -> _Made | None:
+        """Return the lines made for the voice and name in use, maybe only the plain wake lines.
+
+        None: nothing is made for them yet. A make starts when not every line is ready.
+        """
         key = self._key()
         if key is None:
-            return False
+            return None
         with self._lock:
-            if self._made is not None and self._made.key == key:
-                return True
+            made = self._made if self._made is not None and self._made.key == key else None
+            if made is not None and made.complete:
+                return made
             if self._making is None and key != self._failed:
                 self._making = threading.Thread(
                     target=self._make, args=(key,), name="jarvis-acknowledge", daemon=True
                 )
                 self._making.start()
-        return False
+            return made
 
     def wait_until_ready(self) -> bool:
         """Prepare the lines and wait for the render to finish. False if they are unavailable."""
@@ -163,14 +175,19 @@ class Acknowledgements:
             self._making = None
 
     def _made_for(self, key: tuple[Hashable, str, str]) -> _Made:
+        """Make every line for `key`; the plain wake lines first, used while the rest are made."""
         name, caller = key[1], key[2]
+        plain = tuple(self._clip(plain) for _, plain in WAKE_LINES)
+        with self._lock:
+            if self._made is None or self._made.key != key:
+                self._made = _Made(key, (), (), plain, (), complete=False)
         return _Made(
             key,
             named=tuple(self._clip(line.format(name=name)) for line, _ in WAKE_LINES)
             if name
             else (),
             called=tuple(self._clip(line.format(name=caller)) for line, _ in WAKE_LINES),
-            plain=tuple(self._clip(plain) for _, plain in WAKE_LINES),
+            plain=plain,
             taken=tuple(self._clip(line) for line in TAKEN_LINES),
         )
 
@@ -190,14 +207,13 @@ class Acknowledgements:
 
         `named`: the owner said the wake word, so a line may name them (when a name is set);
         otherwise PC audio did, and a line may name its caller (`FRIEND` with no name set).
-        Never the same line twice running, with or without the name.
+        Never the same line twice running, with or without the name. While only the plain lines
+        are made, one of them answers.
         """
-        if not self.refresh():
+        made = self._current()
+        if made is None:
             return None
         with self._lock:
-            made = self._made
-            if made is None:
-                return None
             # A kind of line other than the last, then with the name or without: some lines
             # say it and some do not, so it is not said every time.
             self._last_wake = _other(len(made.plain), self._last_wake)
@@ -208,12 +224,10 @@ class Acknowledgements:
 
     def taken_line(self) -> Clip | None:
         """Return a line for a request taken, never the last one again; None: not ready."""
-        if not self.refresh():
+        made = self._current()
+        if made is None or not made.taken:
             return None
         with self._lock:
-            made = self._made
-            if made is None:
-                return None
             self._last_taken = _other(len(made.taken), self._last_taken)
             return made.taken[self._last_taken]
 

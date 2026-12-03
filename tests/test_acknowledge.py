@@ -857,6 +857,31 @@ def test_the_lines_are_made_on_a_thread_and_ready_once_made() -> None:
     assert set(lines.rendered) == NAMED | FRIENDLY | PLAIN | set(TAKEN_LINES)
 
 
+def test_the_plain_wake_lines_answer_while_the_other_lines_are_still_made() -> None:
+    held = threading.Event()
+    lines = Lines()
+
+    def render(text: str) -> tuple[bytes, int]:
+        if text not in PLAIN:
+            held.wait(5)
+        return lines.render(text)
+
+    acks = Acknowledgements(render, lines.play, voice=int, name=lambda: "Alex")
+    try:
+        acks.refresh()
+        until(lambda: acks.wake_line(named=True) is not None)()
+        line = acks.wake_line(named=True)
+        assert line is not None
+        assert line.text in PLAIN
+        assert acks.taken_line() is None
+        assert acks.refresh() is False
+    finally:
+        held.set()
+
+    until(acks.refresh)()
+    assert acks.taken_line() is not None
+
+
 def test_the_lines_are_made_again_when_the_name_changes() -> None:
     lines = Lines()
     name = ["Alex"]
@@ -864,7 +889,8 @@ def test_the_lines_are_made_again_when_the_name_changes() -> None:
 
     name[0] = "Sam"
 
-    assert acks.wake_line(named=True) is None  # never the old name
+    early = acks.wake_line(named=True)
+    assert early is None or early.text in PLAIN  # never the old name
     until(acks.refresh)()
     line = acks.wake_line(named=True)
     assert line is not None
