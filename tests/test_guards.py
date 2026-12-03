@@ -30,6 +30,20 @@ JOINED_THREADS: dict[str, str] = {}
 # through, remove the suppressions that frees and set this to the new count.
 PRIVATE_USAGE_CEILING = 259
 
+# Lines a module under src/jarvis may hold (#95): past it, split the module along a seam (the
+# split-module skill). The modules above it today each have their own ceiling, which only falls:
+# none may grow, and one that shrinks well below its number gets the number lowered, or its line
+# removed once it is under the shared ceiling.
+MODULE_LINES = 1500
+MODULE_LINES_ABOVE: dict[str, int] = {
+    "pc/files.py": 1932,
+    "spotify/ops.py": 1880,
+    "app.py": 1677,
+    "config.py": 1652,
+    "pluginsync.py": 1548,
+}
+MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
+
 # Pyright's own pattern for an ignore comment, at the start of a comment or after another hash.
 # Without rule names it silences every rule on its line, private usage among them.
 _IGNORE = re.compile(r"#\s*pyright:\s*ignore(?:\s*\[(?P<rules>[^\]]*)\]|(?=\s|$))")
@@ -379,3 +393,32 @@ def test_the_joined_threads_name_real_threads() -> None:
     for key in JOINED_THREADS:
         path, name = key.split(":", 1)
         assert f'name="{name}"' in (SOURCE / path).read_text(encoding="utf-8"), key
+
+
+def _module_lines() -> dict[str, int]:
+    """Return each module under src/jarvis, by its path there, with its line count."""
+    return {
+        path.relative_to(SOURCE).as_posix(): len(path.read_text(encoding="utf-8").splitlines())
+        for path in sorted(SOURCE.rglob("*.py"))
+    }
+
+
+def test_no_module_grows_past_its_ceiling() -> None:
+    over = {
+        name: lines
+        for name, lines in _module_lines().items()
+        if lines > MODULE_LINES_ABOVE.get(name, MODULE_LINES)
+    }
+
+    assert not over, f"split these along a seam (the split-module skill): {over}"
+
+
+def test_a_listed_ceiling_follows_its_module_down() -> None:
+    lines = _module_lines()
+    stale = {
+        name: (ceiling, lines.get(name))
+        for name, ceiling in MODULE_LINES_ABOVE.items()
+        if ceiling <= MODULE_LINES or lines.get(name, 0) < ceiling - MODULE_LINES_SLACK
+    }
+
+    assert not stale, f"lower each ceiling to its module's size, or remove it: {stale}"
