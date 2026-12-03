@@ -580,7 +580,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     sweep()  # song files a chat left behind when it died mid-handover
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)
-    clips = _wake_clips(cfg.audio)
+    clips = _wake_clips(cfg.audio, jarvis.audit)
     loop = VoiceLoop(
         jarvis.agent,
         mic,
@@ -838,14 +838,14 @@ def _run_until_stopped(  # ruff: ignore[too-many-arguments] - the live voice ser
     return 0
 
 
-def _wake_clips(audio: config.AudioConfig) -> WakeClips | None:
+def _wake_clips(audio: config.AudioConfig, audit: AuditLog) -> WakeClips | None:
     """Return what keeps the microphone's wakes (`audio.keep_wake_clips`); None when off."""
     if not audio.keep_wake_clips:
         return None
     from jarvis.wakeclips import WakeClips  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     log.info("keeping the audio of each microphone wake (audio.keep_wake_clips)")
-    return WakeClips(paths.wake_clips_dir())
+    return WakeClips(paths.wake_clips_dir(), audit=audit)
 
 
 def _close_wake_clips(clips: WakeClips | None) -> None:

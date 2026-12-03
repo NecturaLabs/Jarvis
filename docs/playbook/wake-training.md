@@ -171,6 +171,36 @@ scale. Write the rule down before you read the results, and apply it as written:
   wake test) with the intended microphone and speakers before changing the defaults. The synthetic voices and
   the media are not your room.
 
+## Retrain on your own clips
+
+With `audio.keep_wake_clips` on, Jarvis keeps what a retrain needs from your own microphone
+([ADR 0038](../adr/0038-keep-wake-clips.md)): the wakes (`wake-*`, with how each ended) and the tries before a
+wake that fell short of the score (`near-*`, `kind: "near_miss"`, the model, the peak score, the threshold and the
+seconds before the wake). Say the phrase as you do in daily use for a week or two, then:
+
+1. **Read the score distribution.** The audit log counts every try, numbers only, so no audio is needed to see
+   where your real tries land against the threshold: `jq -r 'select(.event=="wake_near_miss") | "\(.model) \(.score)"' ~/.local/state/jarvis/audit.jsonl`
+   (one event per 5 s at most, `skipped` says how many more). A threshold pick or a retrain target starts there.
+2. **List and copy the clips**, onto the training machine's own disk, never into a repository:
+
+   ```sh
+   uv run python tools/wake_clips_export.py                    # every clip: time, kind, model, score/threshold
+   uv run python tools/wake_clips_export.py --kind near_miss   # the tries that fell short
+   uv run python tools/wake_clips_export.py ~/wake-retrain/clips --kind near_miss
+   ```
+
+   The copy is a folder only you can open, with each WAV and JSON file. The originals stay where Jarvis keeps them.
+3. **Label by ear.** A near miss is a try that scored under the threshold, not proof it was you saying the
+   phrase: a sung line, a video or a call scores the same. Keep as positives the ones where you said the phrase
+   to Jarvis. A `wake` clip whose `outcome` is `no_request` or that you did not mean is a hard negative, as the
+   ADR says. Tries heard in the wake clip's own audio are also in it.
+4. **Train** as above, adding the labelled clips to the trainer's positives and negatives for the phrase, and
+   **benchmark** the result as below, on the synthetic and media sets too: your clips are not a test set for the
+   model trained on them. Keep some aside to check it at your own threshold.
+
+Your clips are your voice and your room: keep them off the repository, off the Jarvis PC's shared folders and off
+anything that uploads, and delete the copy when the run is done.
+
 ## Deploy
 
 1. Keep the files you replace: copy `<data_dir>/wake/` and `config.toml` aside first.

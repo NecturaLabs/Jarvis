@@ -10,6 +10,7 @@ from waiting import wait_until
 
 from jarvis import voice
 from jarvis.audio import FRAME, Detection
+from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.echo import PcEcho
 from jarvis.policy import Origin
@@ -408,8 +409,9 @@ def _speech(seconds: float, seed: int) -> NDArray[np.float64]:
 class WakeOnMarkKept(WakeOnMark):
     """The marked wake word, keeping its audio for a wake clip."""
 
-    def keep_audio(self) -> None:
-        pass
+    @staticmethod
+    def keep_audio(on_peak: Callable[[str, float], None] | None = None) -> None:
+        del on_peak
 
     @staticmethod
     def take_detection() -> Detection:
@@ -670,3 +672,204 @@ def test_a_pause_that_comes_as_a_frame_is_read_drops_the_pc_audio_kept_at_once()
     finally:
         audio.stop.set()
         runner.join(5)
+
+
+# One utterance both the microphone and a named app's PC audio heard is answered once (#115).
+
+
+@dataclass
+class Scripted:
+    """A stream that plays frames, runs callables between them, then holds silent until `stop`."""
+
+    steps: list[NDArray[np.int16] | Callable[[], object]]
+    stop: threading.Event = field(default_factory=threading.Event)
+
+    _script: Generator[NDArray[np.int16]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._script = self._play()
+
+    def _play(self) -> Generator[NDArray[np.int16]]:
+        for step in self.steps:
+            if isinstance(step, np.ndarray):
+                yield step
+            else:
+                step()
+        while not self.stop.wait(0.005):
+            yield SILENCE
+
+    def sessions(self) -> Generator[Generator[NDArray[np.int16]]]:
+        yield self._script
+
+    def frames(self) -> Generator[NDArray[np.int16]]:
+        # A plain loop: closing one reader must not end the stream the next one carries on.
+        for frame in self._script:  # ruff: ignore[yield-in-for-loop] - `yield from` would end it
+            yield frame
+
+    def drain(self) -> None:
+        pass
+
+
+@dataclass
+class Moving:
+    now: float = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> Callable[[], None]:
+        def step() -> None:
+            self.now += seconds
+
+        return step
+
+
+def _gate(condition: Callable[[], bool]) -> Callable[[], None]:
+    """A script step that waits for `condition`, failing the test when it never comes."""
+
+    def wait() -> None:
+        assert wait_until(condition, 5), "a scripted condition never came true"
+
+    return wait
+
+
+@dataclass
+class Overlap:
+    """What one scripted call over PC audio made of the loop."""
+
+    calls: list[tuple[str, Origin]]
+    events: list[dict[str, object]]
+
+
+def _both_heard(  # ruff: ignore[too-many-locals] - one scenario's script, in order
+    mic_said: NDArray[np.float64],
+    *,
+    second_pc_wake: bool = False,
+    gap_s: float = 3.0,
+    pc_ends_first: bool = True,
+) -> Overlap:
+    """A caller's request in a named app's PC audio, and the microphone's request `gap_s` later.
+
+    PC audio's wake word starts the capture (the caller's request, `PC_SPEECH`'s first 4 s);
+    `gap_s` on, the microphone hears `mic_said` after its own wake word, the caller's speakers
+    playing it or not. With `second_pc_wake` PC audio holds a second wake word while the microphone
+    captures, so its request is PC audio by the wake word too. With `pc_ends_first` the capture is
+    queued before the microphone's request is transcribed, otherwise it is still going.
+    """
+    said = _frames(PC_SPEECH[: 4 * 16000])
+    half = len(said) // 2
+    clock = Moving()
+    woke, mic_woke, played, ended, finished = (threading.Event() for _ in range(5))
+    transcribed = threading.Event()
+    audit = AuditLog(None)
+    agent = Agent()
+    release = _gate((lambda: True) if pc_ends_first else transcribed.is_set)
+    pc = Scripted(
+        [
+            WAKE_MARK,
+            *said[:half],
+            woke.set,
+            _gate(mic_woke.is_set),
+            *([WAKE_MARK] if second_pc_wake else []),
+            *said[half:],
+            played.set,
+            release,
+            *[SILENCE] * 16,
+            ended.set,
+        ]
+    )
+    heard = mic_said + np.random.default_rng(5).normal(size=mic_said.size) * 40
+    mic = Scripted(
+        [
+            _gate(woke.is_set),
+            clock.advance(gap_s),
+            WAKE_MARK,
+            mic_woke.set,
+            *_frames(heard),
+            _gate(played.is_set),
+            *([_gate(ended.is_set)] if pc_ends_first else []),
+            *[SILENCE] * 16,
+            _gate(ended.is_set),
+            *[SILENCE] * 4,  # the loop serves a queued PC request on the first frame it is idle
+            finished.set,
+        ]
+    )
+
+    def transcribe(_samples: NDArray[np.int16]) -> str:
+        transcribed.set()
+        return "close the game"
+
+    loop = VoiceLoop(
+        agent,
+        mic,
+        WakeOnMark(),
+        Vad(),
+        Speaker(),
+        AudioConfig(end_silence_s=0.3, follow_up_s=0, max_utterance_s=15),
+        transcribe,
+        pc=PcListener(pc, WakeOnMark(), Vad()),
+        clock=clock,
+        audit=audit,
+    )
+    runner = threading.Thread(target=loop.run, args=(pc.stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        assert finished.wait(10), "the script never finished"
+    finally:
+        pc.stop.set()
+        mic.stop.set()
+        runner.join(5)
+    return Overlap(agent.calls, audit.events)
+
+
+@pytest.mark.parametrize("pc_ends_first", [True, False])
+@pytest.mark.parametrize("second_pc_wake", [False, True])
+def test_a_microphone_copy_of_a_pc_capture_is_dropped_and_the_capture_answered(
+    pc_ends_first: bool, second_pc_wake: bool
+) -> None:
+    """The speakers play a caller's request; the microphone hears it as PC audio, so does the PC."""
+    played = np.concatenate(
+        (np.zeros(640), np.convolve(PC_SPEECH[: 4 * 16000], np.ones(4) / 4) * 0.1)
+    )
+
+    result = _both_heard(played, second_pc_wake=second_pc_wake, pc_ends_first=pc_ends_first)
+
+    assert result.calls == [("close the game", Origin.PC_AUDIO)]
+    (dropped,) = (e for e in result.events if e["event"] == "pc_duplicate_dropped")
+    assert set(dropped) == {"ts", "event", "overlap_s", "peak", "share", "lag_s"}
+
+
+def test_a_microphone_request_that_is_not_the_captures_words_is_answered_too() -> None:
+    """The owner talks over the call while PC audio's wake word is heard again (decision 3)."""
+    result = _both_heard(_speech(4, seed=9), second_pc_wake=True)
+
+    assert result.calls == [
+        ("close the game", Origin.PC_AUDIO),
+        ("close the game", Origin.PC_AUDIO),
+    ]
+    assert not [e for e in result.events if e["event"] == "pc_duplicate_dropped"]
+
+
+def test_the_owners_own_request_over_a_call_is_answered_with_the_capture() -> None:
+    result = _both_heard(_speech(4, seed=9))
+
+    assert result.calls == [
+        ("close the game", Origin.OWNER_SPEECH),
+        ("close the game", Origin.PC_AUDIO),
+    ]
+    assert not [e for e in result.events if e["event"] == "pc_duplicate_dropped"]
+
+
+def test_the_same_words_after_the_capture_ended_are_answered_too() -> None:
+    """The sound matches, but the requests' spans do not overlap: no link by sound alone."""
+    played = np.concatenate(
+        (np.zeros(640), np.convolve(PC_SPEECH[: 4 * 16000], np.ones(4) / 4) * 0.1)
+    )
+
+    result = _both_heard(played, second_pc_wake=True, gap_s=30.0)
+
+    assert result.calls == [
+        ("close the game", Origin.PC_AUDIO),
+        ("close the game", Origin.PC_AUDIO),
+    ]
+    assert not [e for e in result.events if e["event"] == "pc_duplicate_dropped"]

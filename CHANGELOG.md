@@ -26,6 +26,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   nothing changes. A caller's words that reach a web search in the sandbox leave the PC as any search does
   ([privacy](docs/privacy.md)). The new tool adds 173 tokens (measured, with its description) to the tool list when its group is loaded
   (the voice's first call grows by 173, 17,476 to 17,649; see `tests/test_prompt_size.py`).
+- A request you speak that fails (the model or agent errors, or your words cannot be made out) now plays a low
+  falling `failed` cue just before Jarvis says so, with `audio.heard_cue`; never for a request heard in PC audio or
+  one that runs on its own (#91, V-01). `audio.thinking_sound`, off by default, plays a soft note every few
+  seconds while Jarvis works on a request and has said nothing yet; it stops when Jarvis speaks and uses nothing
+  while idle (#91, V-02). Both follow `audio.cue_level`.
 - Singing in the chat window (#109, [ADR 0018](docs/adr/0018-sing-a-song-the-model-writes.md) amended): the chat
   offers `sing` while the voice service runs. The chat makes the song and hands it to the service, which plays it,
   so one process plays all the audio and the wake word, `jarvis hush` and a pause stop it as they stop a spoken
@@ -96,7 +101,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `answered`), so the wake word can later be retrained on false wakes. The newest 200 clips stay in
   `~/.local/state/jarvis/wake-clips/`, readable by you only. They expire with `privacy.keep_days` and
   `jarvis forget --everything` deletes them. A wake PC audio heard too is not kept; speaker sound the microphone
-  picks up around a wake is saved with it.
+  picks up around a wake is saved with it. The tries before a wake that fell short of its score are kept too:
+  while idle, Jarvis follows each wake word's score, and a wake brings up to three tries from 1 to 15 s before
+  it that peaked between 0.15 and the threshold (about 2 s of audio around each, `near-*` files with `kind`
+  `near_miss`, the newest 200 apart from the wakes). Each try is logged at debug level and counted in the audit
+  log as `wake_near_miss` (numbers only, at most one every 5 s). `tools/wake_clips_export.py` lists the clips
+  and copies them for a retrain.
 - Jarvis remembers earlier sessions ([ADR 0037](docs/adr/0037-memory-across-sessions.md)): the owner's own
   requests' prompt lists the newest eight by date and the owner's own first words in each (never a paste), the
   same for the whole conversation, each with a short tag, and `search_transcripts` finds what was said in them;
@@ -1491,6 +1501,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A `jarvis update --apply` whose rollback cannot sync the old environment no longer leaves the services it
+  stopped off. The rollback still tries to start every service that ran before the update, and says both the
+  sync failure and any start failure; the audit row `rollback failed` now carries the reason (`error`).
+- One utterance both the microphone and a named app's PC audio heard is answered once (#115): the
+  microphone's copy, already PC audio, is dropped and the PC capture, which holds the caller's whole
+  words, is answered. The two are linked only when their times overlap and the echo check finds the
+  request in the capture's own samples; when that is unsure both are answered, as before. Each drop is
+  audited as `pc_duplicate_dropped`, numbers only ([ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md), amended).
 - With every PC output listened to, a wake word the microphone heard first and PC audio finished a few
   frames later is noticed again: the frame that cut a PC capture short was dropped, and with it that wake
   word, so the request stayed the owner's.
@@ -1594,6 +1612,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default port, a `#fragment`, a trailing slash) is now read as the one the search returned, and that
   address is the one requested; any other change is still refused. A refusal lists up to three addresses
   recent searches returned on the same site, so the model can pick one instead of searching again (#88).
+- A page's own picture (`og:image`) is held to the same blocked-site rule as the page: it is not offered
+  with a read, listed by an image search or fetched when its site answered 403 earlier in the conversation,
+  and a picture that redirects into such a site is not followed (#88).
+- Where the channel offers `browser_open`, a page with no readable text now says it may build its text
+  with scripts and that `browser_open` can show it. Where the browser is not offered, the message is as
+  before. `web_read` still runs no page scripts (#88).
+- A site that answered 403 is known by its host however an address spells it (an `xn--` or Unicode
+  name, an ideographic or fullwidth dot), so a page cannot reach it again by spelling it another way (#88).
 - A screenshot the model took in the same answer as a call cut off at the length of one answer now reaches it
   with that message's results, as the next message; it came late, after other results, or not at all when
   the request ended first (#102).

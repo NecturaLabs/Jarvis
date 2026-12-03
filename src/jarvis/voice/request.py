@@ -26,6 +26,7 @@ from jarvis.voice.capture import (
 from jarvis.voice.constants import (
     MIN_REQUEST_SPEECH_S,
     NO_SPEECH,
+    PC_LINK_WAIT_S,
     STILL_WAITING,
     WAKING,
     State,
@@ -171,6 +172,74 @@ class VoiceRequest(VoiceSpeech):
         self._reply_origin = Origin.PC_AUDIO
         return Origin.PC_AUDIO
 
+    def _taken_once(
+        self,
+        origin: Origin,
+        samples: NDArray[np.int16],
+        wake_at: float | None,
+        beside: _PcBeside | None,
+    ) -> Origin | None:
+        """`_taken_as`, or None when the request is the microphone's copy of a PC capture (#115)."""
+        taken = self._taken_as(origin, wake_at, beside)
+        if (
+            origin is Origin.OWNER_SPEECH
+            and taken is Origin.PC_AUDIO
+            and self._pc_capture_holds(samples, wake_at)
+        ):
+            return None
+        return taken
+
+    def _pc_capture_holds(self, samples: NDArray[np.int16], wake_at: float | None) -> bool:
+        """Whether a PC capture holds this request, taken as PC audio, so only it is answered.
+
+        The caller's words reached the microphone through the speakers, and PC audio heard them
+        too. Both copies are PC audio; the capture holds the whole of them and waits in the
+        queue, so the microphone's copy is the one dropped, before the agent. A copy is linked to
+        a capture only by both signals at once: their spans overlap in time, and `echo_of` finds
+        the request in the capture's own samples. Never by their words. Anything less sure leaves
+        both to be answered. A capture still going is waited for (`PC_LINK_WAIT_S`).
+        """
+        if wake_at is None:
+            return False
+        self._pc_capture_ended.wait(PC_LINK_WAIT_S)
+        with self._pc_heard.mutex:
+            queued = list(self._pc_heard.queue)
+        began, ends = wake_at, wake_at + samples.size / RATE
+        for request in queued:
+            captured = request.samples
+            if captured is None or request.generation != self._pc_generation:
+                continue
+            overlap = min(ends, request.wake_at + captured.size / RATE) - max(
+                began, request.wake_at
+            )
+            if overlap <= 0:
+                continue
+            try:
+                found = echo_of(samples, captured)
+            except Exception:
+                log.exception("the echo check against the PC capture failed; answering both")
+                return False
+            if not found.echo:
+                continue
+            log.info(
+                "dropped a microphone request the PC audio capture holds: overlap %.2f s, "
+                "peak %.1f, share %.2f, lag %.3f s",
+                overlap,
+                found.peak,
+                found.share,
+                found.lag_s,
+            )
+            if self._audit is not None:
+                self._audit.record(
+                    "pc_duplicate_dropped",
+                    overlap_s=round(overlap, 2),
+                    peak=round(found.peak, 1),
+                    share=round(found.share, 2),
+                    lag_s=found.lag_s,
+                )
+            return True
+        return False
+
     def _beside_pc(self, samples: NDArray[np.int16], wake_at: float | None) -> _PcBeside | None:
         """Say what PC audio did around a microphone request; None when it is not listened to.
 
@@ -281,8 +350,8 @@ class VoiceRequest(VoiceSpeech):
             self._chiming.start()
         self.state = State.TRANSCRIBE  # after the chime starts: the move is written to the log
         log.debug("levels: %s", levels(samples).summary())
-        started = heard_at = time.perf_counter()
-        heard_mono = time.monotonic()
+        heard_at = time.perf_counter(), time.monotonic()
+        started = heard_at[0]
         self._speaker.take_first_audio()  # a greeting before the request is not its answer
         try:
             early = self._early.take(samples)
@@ -290,11 +359,17 @@ class VoiceRequest(VoiceSpeech):
         except AudioError as exc:
             log.warning("transcription failed: %s", exc)
             if origin is Origin.OWNER_SPEECH and not follow_up:
+                self._arm_failed(origin)
+                self._play_failed()
                 self._say("I couldn't make that out.")
                 self._answered = True
             return
         stt_s = time.perf_counter() - started
-        origin = self._taken_as(origin, wake_at, beside)
+        taken = self._taken_once(origin, samples, wake_at, beside)
+        if taken is None:
+            self._note_wake_end("no_request")
+            return
+        origin = taken
         from_owner = origin is Origin.OWNER_SPEECH
         recording = keep_for_debugging(samples) if from_owner else None
         if is_phantom(text) or (not text and not from_owner):
@@ -339,7 +414,7 @@ class VoiceRequest(VoiceSpeech):
         if from_owner:
             self._record_timing(
                 (capture_s, stt_s, agent_s),
-                heard_at=(heard_at, heard_mono),
+                heard_at=heard_at,
                 first=(first, first_audio),
                 wake_at=wake_at,
                 follow_up=follow_up,
@@ -427,6 +502,7 @@ class VoiceRequest(VoiceSpeech):
             return " ".join(heard) if cut else None
 
         self._work_label, self._work_topic, self._told = None, "", False
+        self._arm_failed(origin, scheduled=scheduled)
         self._watch_work()
         working = self._working_timer(origin, scheduled=scheduled)
         try:

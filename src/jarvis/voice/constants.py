@@ -55,6 +55,10 @@ STILL_WAITING = "Still loading the model."
 # while still nothing was said: lines at 3, 23 and 63 s by default, three at most in a request
 # (the owner, 2026-12-02: closer lines said nothing new).
 PROGRESS_AGAIN_S = (20.0, 40.0)
+# The quiet thinking sound (`audio.thinking_sound`): the first after this many seconds of a request
+# with nothing said, then one each `THINKING_EVERY_S` while still nothing is.
+THINKING_FIRST_S = 1.0
+THINKING_EVERY_S = 2.5
 # Said instead when the work has not changed since the last line.
 STILL_LINES = ("Still working on it.", "This one is taking a while.")
 
@@ -87,4 +91,7 @@ GREETINGS = (
     "Hi, I'm listening.",
 )
 PC_PROMPT_WAIT_S = 10.0
+# How long a microphone request taken as PC audio waits for a PC capture still going, to see
+# whether it holds the same words (#115): about a request's trailing silence and a little more.
+PC_LINK_WAIT_S = 3.0
 MAX_PC_REQUESTS = 16  # bound the RAM held by requests from outside the microphone

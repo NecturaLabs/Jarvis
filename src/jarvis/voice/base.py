@@ -177,7 +177,7 @@ class VoiceBase:
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
-            wake.keep_audio()
+            wake.keep_audio(clips.peak)
         self._clips = clips
         self._agent = agent
         self._mic = mic if clips is None else clips.tap(mic, self._forget_wake_audio, dictating)
@@ -220,6 +220,8 @@ class VoiceBase:
         self._pc_woke = threading.Event()
         self._pc_capture_at: float | None = None  # wake already being captured directly
         self._pc_captured_at: float | None = None  # when the last PC capture ended
+        self._pc_capture_ended = threading.Event()  # set while no PC capture is going on (#115)
+        self._pc_capture_ended.set()
         # The PC audio kept to compare microphone requests with (#86).
         self._pc_echo = None if pc is None else PcEcho(clock)
         self._mic_wake: MicWake | None = None
@@ -247,6 +249,8 @@ class VoiceBase:
         self._progress: list[str] = []  # the working lines said in this request
         self._progress_at = 0.0  # when the last of them was said (`time.monotonic`)
         self._progress_on = False  # this request may say working lines at all
+        self._failed_cue = False  # this request's failure plays the failed cue
+        self._failed_cued = False  # ... and it did, so it does not again
         self.state = State.IDLE
 
     @property

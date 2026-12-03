@@ -39,7 +39,7 @@ from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
 from jarvis.web.arctic import SUBREDDIT, ArcticShift, Post, RedditUnavailableError
 from jarvis.web.openmeteo import Day, Forecast, OpenMeteo, Place, WeatherUnavailableError
-from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader
+from jarvis.web.page import REFUSED_EARLIER, NoTextError, Page, PageError, PageReader, site_of
 from jarvis.web.regions import also_meant, find_region, kind_of
 from jarvis.web.searxng import Hit, ImageHit, SearchUnavailableError, Searxng
 from jarvis.web.zones import Zone, clocks, find_country
@@ -250,13 +250,11 @@ def _canonical(url: str) -> str:
 def _hostname(url: str) -> str:
     """Return the host of an address as one spelling, or "" when it has none.
 
-    Lower case and without the trailing dot of a fully qualified name, so `Blocked.example.` and
-    `blocked.example` are one site.
+    The host as the request reaches it (IDNA-decoded, so `xn--` and Unicode spellings and the
+    ideographic and fullwidth dots are one), in lower case and without the trailing dot of a fully
+    qualified name, so `Blocked.example.` and `blocked.example` are one site.
     """
-    try:
-        return (urlsplit(url).hostname or "").rstrip(".")
-    except ValueError:
-        return ""
+    return site_of(url)
 
 
 def _and(parts: list[str], last: str = " and ") -> str:
@@ -506,11 +504,14 @@ class WebOps:
         shown: PictureCache | None = None,
         uptime: Callable[[], float] = boot_clock,
         found: Found | None = None,
+        browser_offered: bool = False,
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
         With `shown`, where the chat's pictures are kept, the pictures operations are offered too.
         With `found`, the results are those of the channel's other modes (`Found`).
+        `browser_offered` says the channel offers `browser_open` (the registry sets it once it has
+        its tools), which a page that builds its text with scripts is pointed to.
         """
         super().__init__()
         self._clock_config = config.clock
@@ -527,6 +528,7 @@ class WebOps:
         self._finding_home = threading.Lock()  # weather look-ups run side by side: geocode once
         self._shown = shown
         self._found = found or Found()
+        self.browser_offered = browser_offered
 
     def reset(self) -> None:
         """Forget every address, post and picture earlier searches returned."""
@@ -918,8 +920,9 @@ class WebOps:
         host = urlsplit(page.url).hostname or ""
         title = f"{page.title} " if page.title else ""
         head = f"Page {title}({host}):"
-        if page.image and self._shown is not None:
-            # Before the text, so cutting a long page never takes it.
+        if page.image and self._shown is not None and not self._refused(page.image):
+            # Before the text, so cutting a long page never takes it. A picture on a site that
+            # answered 403 is not offered, as a page of it is not read.
             found = ImageHit(page.title or host, page.image, page.url, 0, 0)
             head += f"\nPicture: [image_id {self._remember_image(found)}]"
         body = cut_inert(page.text, self._research.page_chars)
@@ -938,6 +941,8 @@ class WebOps:
         `url`: two searches may return one address.
         """
         msg = f"the page could not be read: {exc}"
+        if self.browser_offered and isinstance(exc, NoTextError):
+            msg += "; it may build its text with scripts, and browser_open can show it"
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return msg, {}
         with self._found.lock:
@@ -1012,6 +1017,8 @@ class WebOps:
         except SearchUnavailableError as exc:
             message, fields = _search_failure(exc)
             raise OperationError(message, **fields) from exc
+        # A picture on a site that answered 403 would be refused when shown, so it is not listed.
+        found = [hit for hit in found if not self._refused(hit.image_url)]
         if not found:
             return Result("The search found no pictures.")
         lines: list[str] = []
@@ -1044,7 +1051,7 @@ class WebOps:
             )
             raise OperationRefusedError(msg)
         try:
-            data = self._pages.picture(found.image_url)
+            data = self._pages.picture(found.image_url, refuse=self._refused)
         except PageError as exc:
             msg = f"the picture could not be fetched: {exc}"
             raise OperationError(msg) from exc

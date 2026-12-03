@@ -441,6 +441,8 @@ _EVENTS = {
 
 # Shown on the working line as they happen, never as rows: each move of the voice's loop.
 ON_THE_WORKING_LINE = frozenset({"voice_state"})
+# Counted in the audit log only, as numbers: a try at the wake word that fell short.
+NOT_SHOWN = frozenset({"wake_near_miss"})
 
 
 def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | None:
@@ -449,7 +451,7 @@ def describe(entry: dict[str, object], *, twelve_hour: bool = True) -> Shown | N
     Its time is written on a twelve-hour clock, or a 24-hour one when `twelve_hour` is off.
     """
     event = entry.get("event")
-    if not isinstance(event, str) or not event or event in ON_THE_WORKING_LINE:
+    if not isinstance(event, str) or not event or event in ON_THE_WORKING_LINE | NOT_SHOWN:
         return None
     render = _EVENTS.get(event)
     line = (render(entry) if render else _simple(entry)) or ("detail", _plain(event), True, "")

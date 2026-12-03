@@ -60,7 +60,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/request.py`
 
-**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
+**Owns.** `VoiceRequest`: a request after the wake word (`handle_wake`, the greeting for a wake word alone, the heard cue), its transcription and hand-over to the agent with its hooks (`_think`), what PC audio did around a microphone request for the echo check (`echo_of`; a request the speakers played is answered as PC audio), the drop of a microphone copy of a PC capture (`_pc_capture_holds`, #115), the timings audited as `voice_timing` (numbers only) and the wake clip's outcome.
 
 **Must not.** Keep the loop's queue of requests, or decide what an operation may do (that is `policy.py`).
 
@@ -72,7 +72,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/pc.py`
 
-**Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply.
+**Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts; `_pc_capture_ended` tells a microphone request taken as PC audio when a capture still going is over), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply.
 
 **Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
 
@@ -150,7 +150,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `wakeclips.py`
 
-**Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) stay. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
+**Owns.** The wake clips of `audio.keep_wake_clips` (off by default, [ADR 0038](../adr/0038-keep-wake-clips.md)). `WakeClips` holds each microphone wake from `VoiceLoop._keep_clip` until the loop says how it ended (`no_request`, `cut_off` or `answered`), adding the microphone's next `AFTER_FRAMES` frames (about a second) through `TappedMic`, and then writes a WAV file and a JSON file on its own thread, `SETTLE_S` (2 s) later, so that PC audio reporting the same wake late (`_note_pc_wake`) can still drop it. The audio before the wake is `audio.Detection.frames`: what `WakeWord` scored since its last reset, 3 s at most, held only once `keep_audio` is called, which the loop does for the microphone's detector alone, and forgotten (`forget_audio`) at the end of the follow-up window, at a drain, a failed capture and around dictation. A wake dictation takes is dropped, and so is one not yet settled when the service stops; a clip holds whatever the microphone picked up, speaker sound included. The folder is `paths.wake_clips_dir()`, 0700 with files 0600 written atomically; the newest `KEPT` (200) wake clips stay, and the newest `NEAR_KEPT` (200) near-miss clips apart from them. Near misses are the owner's likely missed tries: while idle, `WakeWord._track` follows each model's score, a run of frames from `IDLE_PEAK_FLOOR` (0.15) up to its threshold is one try with its peak (nothing is followed while Jarvis speaks), every ended try is logged at debug level and passed to `WakeClips.peak`, which writes one `wake_near_miss` audit event (model, score, `skipped`) at most every `NEAR_AUDIT_S` (5 s), and `keep_audio` holds the last `PEAK_WINDOW_FRAMES` (250, 20 s) of frames and the peaks in them, dropped by `forget_audio` like the lead-in. At a wake the up to `MAX_NEAR_MISSES` (3) highest peaks from `NEAR_MISS_GAP_FRAMES` (1 s) to `NEAR_MISS_OLDEST_FRAMES` (15 s) before it, a clip's span apart, ride in `Detection.near_misses` (`audio.NearMiss`: the audio from 19 frames before the peak to 7 after) into the wake's `_Clip`, and `_save` writes each as `near-<time>.wav` and `.json` (`kind: "near_miss"`) after the wake clip, so a wake that is dropped (PC audio heard it too) or never settles takes its tries with it. `tools/wake_clips_export.py` lists and copies the clips. A write that fails is logged. The Azure model reports no score, so its wakes are not kept (LiveKit's are, once it has taken over).
 
 **Must not.** Take audio from the PC-audio stream or keep a wake the PC wake word heard or whose request the speakers played (`echo.py`); raise into the voice loop or make it wait for the disk.
 
@@ -296,10 +296,10 @@ and the work goes on. At the microphone, a wake word followed by `audio.wake_gre
 greeted aloud (`GREETINGS`, never the same line twice running), then the request is heard without
 another wake word. A request said at the microphone or heard in PC audio is acknowledged with a soft
 falling chime (`audio.heard_cue`) as soon as it is taken, before it is transcribed, and a wake word that
-ends with no request gets one low note. A wake word heard in PC audio while Jarvis is idle plays the
+ends with no request gets one low note. A request that fails gets the `failed` cue, a lower falling pair, just before the apology (also with `audio.heard_cue`; `VoiceSpeech._play_failed`): on the agent's `model_error` event (`_work_event`), on any other failure of the request (`_serve`), and when transcription fails for a request said at the microphone with no follow-up window open; never for a request heard in PC audio, a scheduled one, or one cut short by a lost microphone or speaker. A wake word heard in PC audio while Jarvis is idle plays the
 wake chime, as at the microphone. PC audio's wake chime and low note play only where the microphone's
 wake word would be taken (not while paused, dictating, at the lock screen or during an update), and
-not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues are rendered once, at `audio.cue_level`. Each spoken
+not while every PC output is listened to (`pc_audio_apps = []`), where the cue would be captured. The cues (`listening`, `heard`, `dropped`, `failed`, `thinking`) are rendered once, at `audio.cue_level`. Each spoken
 request records a `voice_timing` audit event of numbers only (capture, transcription, first words,
 first audio, agent and total seconds, and the wake-to-chime milliseconds); first audio is the first
 line played, a progress line included, and first words the answer's own. `stt_early` says the
@@ -327,6 +327,7 @@ waiting line spoken through `_cue` moves the loop to `SPEAK` and back to `THINK`
 in `THINK`, and up to two more `PROGRESS_AGAIN_S` apart (a repeat says the work goes on instead). An
 operation marked `slow` is named as it starts (the agent's `started_slow` hook), which puts the next
 line back. They are skipped after a waiting line or a request for silence.
+With `audio.thinking_sound` (off by default) the same ladder thread also plays the `thinking` cue, a soft note, from `THINKING_FIRST_S` (1 s) and each `THINKING_EVERY_S` (2.5 s) after, but only while `_still_quiet` holds: no words on their way, no waiting line, not hushed or paused and nothing playing, so it waits while a working line plays and goes on after it. It waits on the ladder's event between notes, so an idle loop runs nothing for it, and its thread ends with the request. It is not played for PC-audio or scheduled requests, nor while every PC output is listened to.
 Every capture has a timeout, and a failed request ends in `IDLE`.
 
 ## One request, from wake word to spoken reply
@@ -338,6 +339,13 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `Origin.OWNER_SPEECH`; speech captured from PC audio is tagged `Origin.PC_AUDIO`, and the same
    request heard on both is counted as PC audio: a wake word both heard within `WAKE_DEDUPE_S` (2 s), or
    a microphone request `echo.echo_of` finds in the last 10 s of PC audio (`_beside_pc`, #86).
+   One utterance both heard is answered once (#115): a microphone request so taken is dropped,
+   before the agent, when a queued PC capture holds it (`_pc_capture_holds`), and the capture is
+   answered, whole, as PC audio. A capture still going is waited for, `PC_LINK_WAIT_S` (3 s) at
+   most. The link needs both signals: the two spans (wake time to wake time plus the samples'
+   length) overlap, and `echo_of` finds the request in the capture's own samples; never their
+   words. With either unsure, or the check failing, both are answered. The drop is audited as
+   `pc_duplicate_dropped` (`overlap_s`, `peak`, `share`, `lag_s`, numbers only) and logged at info.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
    listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread
