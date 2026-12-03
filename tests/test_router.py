@@ -188,10 +188,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # prompt's own text changes these on purpose: replace them with the new digests; they exist so
 # that routing never changes what "all" mode sends.
 # Changed on purpose (owner, 2026-12-02: never ask, ADR 0041): the prompt and the tool
-# descriptions lost their words about asking first.
+# descriptions lost their words about asking first. And (2026-12-03, #113): a greeting is no
+# cue to resume an unfinished request.
 _PROMPT_SHA256 = {
-    "voice": "e0ce5814a3892cd2f9ecb691f127af57e3ed26550e924bcf6390c2c253cc9d01",
-    "chat": "83e93644a88677587d24a6944d7c46b933754f081d4d255943125d4e8aa139bd",
+    "voice": "0664ee0bdd0964ebed5c6cd5168952458fc6d7a39efdb519c5d6aecdacfe8027",
+    "chat": "f106cdf9839f496615f08629f0604af2b2a00dedcbd728690fbdc85dae0c0155",
 }
 
 

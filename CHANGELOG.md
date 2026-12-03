@@ -1450,6 +1450,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A greeting, or a bare "ok" or "thanks", after a question Jarvis answered only in part gets a short answer
+  back. Before, Jarvis could take it as a cue to keep working on the old question, with tools.
 - The tool benchmark runs the memory tools' real `prepare` against three invented memories in each case's home, so a
   correction or deletion of a memory is bound to its text and a number not kept is refused, as in Jarvis (#108). Its
   baseline needs a new run to record that.
