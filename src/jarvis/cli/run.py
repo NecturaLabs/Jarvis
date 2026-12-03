@@ -184,7 +184,7 @@ def transcribers(
     config folder; the owner's Voxtype config is never touched. Voxtype rereads the file for
     each run, so a command trying another engine beside a running Jarvis writes its own.
     """
-    from jarvis.audio import foreign_script, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+    from jarvis.audio import foreign_language, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
     engine, model = audio.transcribe_engine, audio.transcribe_model
@@ -215,9 +215,9 @@ def transcribers(
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
         text = transcribe(samples, engine, model, primed, settings=settings)
-        if several and foreign_script(text, languages):
+        if several and foreign_language(text, languages):
             text = transcribe(samples, engine, model, primed, settings=first)
-        if foreign_script(text, languages):
+        if foreign_language(text, languages):
             log.info("ignored a transcript in a language not configured")
             return ""
         return text

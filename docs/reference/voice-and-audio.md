@@ -142,6 +142,14 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 
+Whether a transcript is in none of `audio.transcribe_languages` is `foreign_language`: by its script (`foreign_script`), or for Latin letters by its words (`textlang.py`). The voice service hears such a transcript again pinned to the first language when several are configured, and drops it when it is still foreign. A pinned language is only a hint to Qwen3-ASR: with `language = "en"` it still wrote French, Portuguese and Dutch speech in those languages (checked 2026-12-03, Voxtype 1.3.0, Kokoro-made speech), while pinning French changed what it wrote, so the pin does reach the model.
+
+### `audio/textlang.py`
+
+**Owns.** `other_language`: which of English, French, Spanish, Portuguese, Italian, German and Dutch a Latin-letter transcript is clearly in when it is none of the configured ones: at least two of that language's most common small words, not counting one that is also English, and not one word of a configured language. English keeps a wider list (its function words and most common verbs), so English that names a title or a place in another language stays English.
+
+**Must not.** Hold the owner's phrases or commands; judge text when a configured Latin-letter language is one it does not know.
+
 ### `azure_wake_helper.py`
 
 **Owns.** MIT. A separate program, run with its own Python, that feeds audio from standard input to an Azure custom keyword model and prints `wake`, with 1.5 s of silence put into the engine's stream first and after each keyword ([ADR 0010](../adr/0010-azure-keyword-wake-word.md)).

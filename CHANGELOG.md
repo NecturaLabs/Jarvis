@@ -1473,6 +1473,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Speech heard as French, Portuguese, Dutch or another common Latin-letter language that is not in
+  `audio.transcribe_languages` is no longer taken as a request (#117). Qwen3-ASR takes the pinned language only
+  as a hint, so accented English could come out as French words and be answered in French. A transcript with
+  at least two of such a language's most common small words and not one word of a configured language is heard
+  again in the first language when several are configured, and dropped when it is still foreign; English that
+  names a title or a place in another language is kept. `docs/configuration.md` lists which engine hears which
+  language: Qwen3-ASR has no Hebrew, a multilingual Whisper model has.
 - One utterance both the microphone and a named app's PC audio heard is answered once (#115): the
   microphone's copy, already PC audio, is dropped and the PC capture, which holds the caller's whole
   words, is answered. The two are linked only when their times overlap and the echo check finds the
