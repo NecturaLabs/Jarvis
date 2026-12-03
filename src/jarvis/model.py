@@ -424,6 +424,28 @@ def _pinned(system: Mapping[str, Any]) -> dict[str, int]:
     return {"message": 0, "chars": cut} if cut > 0 else {"messages": 1}
 
 
+@dataclass(slots=True)
+class _Unbiased:
+    """The model files whose engine refused `logit_bias`; their requests go without it."""
+
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _files: set[Path | None] = field(default_factory=set)
+
+    def refused(self, file: Path | None) -> bool:
+        """Whether the engine serving `file` refused a token bias."""
+        with self._lock:
+            return file in self._files
+
+    def note(self, file: Path | None) -> None:
+        """Remember that the engine serving `file` refuses token biases."""
+        with self._lock:
+            self._files.add(file)
+
+
+# Strata's answer from an engine that takes no `logit_bias` (its Inkling engine, 0.1.72).
+_NO_BIAS = "does not support token biases"
+
+
 @dataclass(frozen=True, slots=True)
 class StrataModel:
     """Talks to `strata serve` over its OpenAI API."""
@@ -448,6 +470,7 @@ class StrataModel:
     resolve: Callable[[str], list[str]] | None = None  # tests answer name lookups in place of DNS
     _loads: _Loads = field(default_factory=_Loads, init=False, repr=False, compare=False)
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
+    _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
 
     def file_missing(self) -> bool:
         """Return whether the server's model file is known and not there."""
@@ -698,7 +721,8 @@ class StrataModel:
         }
         if self.config.temperature is not None:
             body["temperature"] = self.config.temperature
-        if bias := (self.logit_bias if self.bias_of is None else self.bias_of()):
+        bias = self.logit_bias if self.bias_of is None else self.bias_of()
+        if bias and not self._unbiased.refused(self.served_file()):
             body["logit_bias"] = dict(bias)
         if thinking is None:
             body["reasoning_effort"] = "none"
@@ -726,6 +750,15 @@ class StrataModel:
         body = cast("dict[str, Any]", unbroken_json(body))  # httpx sends UTF-8: no lone surrogate
         for attempt in (1, 2):
             try:
+                return self._exchange(body, deadline, on_delta, passed_on)
+            except ModelError as exc:
+                # The bias is only a nudge against stock openers (`replyguard`): an engine that
+                # refuses it is asked again without it, and never sent it again.
+                if "logit_bias" not in body or _NO_BIAS not in str(exc) or passed_on:
+                    raise
+                self._unbiased.note(self.served_file())
+                log.info("the model's engine takes no token biases: asking without them")
+                body = {key: value for key, value in body.items() if key != "logit_bias"}
                 return self._exchange(body, deadline, on_delta, passed_on)
             except httpx.TransportError as exc:
                 retry = attempt == 1 and not passed_on and not isinstance(exc, httpx.ReadTimeout)

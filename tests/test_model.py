@@ -1127,6 +1127,28 @@ def test_a_system_prompt_ending_in_the_date_is_pinned_up_to_the_date_line() -> N
     assert text.endswith("\nToday is Monday, 30 November 2026.")
 
 
+def test_an_engine_that_refuses_token_biases_is_asked_again_without_them_and_never_again() -> None:
+    # Some engines (Strata's Inkling engine) answer 400 to any `logit_bias`; the bias is only a
+    # nudge against stock openers (`replyguard`), so the request must still be answered.
+    seen: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if "logit_bias" in body:
+            refusal = "logit_bias: this engine does not support token biases"
+            return httpx.Response(400, json={"error": {"message": refusal}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
+
+    local = ModelConfig(base_url=Config().model_base_url())
+    model = StrataModel(local, "key", transport=httpx.MockTransport(handle), logit_bias={"5": -2.5})
+    first = model.chat(MESSAGES, TOOLS)
+    model.chat(MESSAGES, TOOLS)
+
+    assert first["content"] == "hello"
+    assert ["logit_bias" in body for body in seen] == [True, False, False]
+
+
 def test_the_bias_against_stock_openers_is_sent_with_every_request() -> None:
     seen: list[httpx.Request] = []
     handler = _answering({"role": "assistant", "content": "hello"}, seen)
