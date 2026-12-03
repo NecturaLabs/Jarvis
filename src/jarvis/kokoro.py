@@ -33,6 +33,16 @@ TOKEN_INPUTS = ("input_ids", "tokens")  # what the v1.0 and the older model buil
 _LANG_SWITCH = re.compile(r"\([^)]+\)")
 
 
+# espeak says "yeah" as jɛh. English ends no word on h, and the model, trained on jɛə, stops the
+# vowel short on it: "Yeah?" sounded cut off (the owner, 2026-12-03). An h inside a word is kept.
+_FINAL_H = re.compile(r"ɛh(?!\w)")
+
+
+def _english_spoken(phonemes: str) -> str:
+    """Return espeak's English `phonemes` with "yeah" ending on its vowel, as Kokoro learned it."""
+    return _FINAL_H.sub("ɛə", phonemes)
+
+
 def _espeak_phonemes(text: str, voice: str) -> list[str]:
     sentences: list[str] = []
     current = ""
@@ -168,10 +178,9 @@ class Kokoro:
                 speechlang.prepared(piece, espeak_voice), espeak_voice
             ):
                 if english:
+                    said = _english_spoken(sentence)
                     spoken = (
-                        trained_phonemes(sentence, british=self._british)
-                        if self._phoneme_map
-                        else sentence
+                        trained_phonemes(said, british=self._british) if self._phoneme_map else said
                     )
                 else:
                     spoken = speechlang.phonemes_for_kokoro(sentence, espeak_voice)

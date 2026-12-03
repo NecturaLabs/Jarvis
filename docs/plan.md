@@ -128,7 +128,7 @@ enforced in code before any tool runs.
 
 ### Audio and transcription
 - One state machine owns the mic, Voxtype calls and TTS; every state has a timeout and a cancel path.
-- Silence rules: no speech within 4 s after the wake = cancel; 0.7 s trailing silence ends an utterance (speech goes on above `audio.vad_neg_threshold`, 0.15 under the start threshold); a request after the wake word holds at least 0.15 s of speech; 20 s max.
+- Silence rules: no speech within 4 s after the wake = cancel; 1.0 s trailing silence ends an utterance (0.7 s until 2026-12-03, which ended requests at a pause to think) (speech goes on above `audio.vad_neg_threshold`, 0.15 under the start threshold); a request after the wake word holds at least 0.15 s of speech; 20 s max.
   Wake phrase and chime audio are cut from what is transcribed.
 - Device: explicit PipeWire source chosen in setup; the same source for wake, VAD and Voxtype, checked by `doctor` against the `Audio/Source` nodes in `pw-dump`. A capture that sends nothing for 5 s counts as lost and is reopened.
 - **Transcription path, decided by measurement in phase 2:**

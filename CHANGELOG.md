@@ -1031,6 +1031,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis waits a little longer for the end of a request: 1.0 s of silence ends one, up from 0.7 s
+  (`audio.end_silence_s`), so a pause to think no longer cuts a request short. The reply starts that much
+  later.
 - The spoken reply starts sooner ([ADR 0008](docs/adr/0008-speak-while-writing-and-barge-in.md), amended).
   A dash that sets off a clause (an em dash, or an en dash with spaces round it, before a word) now ends a
   long first sentence's first clause as a comma does, so a shorter first piece is made and heard first; a
@@ -1695,6 +1698,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- "Yeah" in Kokoro's voice ended on a breathed h, so the "Yeah?" Jarvis says when it hears its name
+  sounded cut off. It now ends on its vowel, as the voice was trained to say it.
 - Asking Jarvis to switch environments was refused whenever an earlier turn of the conversation had read
   outside text (a web page, PC audio), which in the shared voice and chat session is nearly always. Only
   outside text the request itself read refuses the switch now; your own words must still name the environment.
