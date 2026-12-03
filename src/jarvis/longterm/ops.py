@@ -26,6 +26,7 @@ from jarvis.longterm.store import (
     MAX_TEXT,
     MAX_TOPIC,
     MAX_TOPICS,
+    SEARCH_DEPTH,
     SEARCH_HITS,
     ChangedError,
     FullError,
@@ -56,7 +57,7 @@ SAVE_NAME = "memory_save"
 SEARCH_NAME = "memory_search"
 FORGET_NAME = "memory_forget"
 MAX_QUERY = 200
-MAX_PAGE = 250  # of `SEARCH_HITS` each: every memory the store can hold
+MAX_PAGE = SEARCH_DEPTH // SEARCH_HITS  # of `SEARCH_HITS` each: as far as a search reaches
 WRAPPER = "saved_memory"  # the data wrapper's origin for the owner's own memories
 SERIOUS = "outside text came into this request or the conversation it remembers"
 BOUND = "was"  # the argument `prepare` adds: the text a correction or a deletion takes away
@@ -252,7 +253,7 @@ class MemoryOps:
             raise OperationRefusedError(msg) from exc
         except FullError as exc:
             msg = (
-                f"long-term memory is full ({MAX_ITEMS} memories). Tell the owner; "
+                f"long-term memory is full ({MAX_ITEMS:,} memories). Tell the owner; "
                 "`jarvis memory --unused 180` lists what was not used for a while."
             )
             raise OperationError(msg) from exc

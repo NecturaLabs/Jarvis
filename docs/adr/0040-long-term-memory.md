@@ -76,7 +76,7 @@ What changes:
 - **The store** (`src/jarvis/longterm/store.py`, `MemoryStore`): `memory.sqlite` in the state folder, 0600 in a
   0700 folder, opened for one call and closed. A memory is one printable line of at most 300 characters, with the
   day it was saved and changed, whether outside text was in the request that saved it, and the last ten days it
-  was used. At most 2,000 are kept; one more is refused and the owner told, never an older one dropped. The
+  was used. At most 2,000 are kept (100,000 since the 2026-12-03 amendment below); one more is refused and the owner told, never an older one dropped. The
   file is held to SQLite's rollback journal, which is gone once a change is written: a file found in another
   journal mode is put back, or refused while another program holds it.
 - **Finding** is by shared words through an FTS5 index, a word few memories hold weighing more than one most
@@ -183,6 +183,64 @@ the process must hold at least one descriptor on that name as the kernel spells 
 dots resolved, through `/proc/self/fd`), and each must be the file that was checked, by device and inode. So a
 file put in its place between the check and the open is refused before a row is read or kept; so, rarely, is
 one another process deleted in that moment.
+
+## Amendment (2026-12-03): the store keeps up to 100,000 memories, and a lookup reads a bounded part of the index
+
+The limit of 2,000 is now 100,000 (`MAX_ITEMS`; #124). A full store still refuses the next fact and says so, and
+nothing is dropped. Whether to remove the limit altogether is not decided here: the conservative choice is a
+limit the measurements below support, with the same refusal past it.
+
+**Why it was safe to raise.** Finding used to read every memory that held any word of a request into Python
+(`_holders`), so a lookup grew with the store and with the commonest word it held: at 100,000 memories a voice
+request took 7.4 ms and its worst 5% took 29 ms or more, and a 2,000-character paste 58 ms (`tools/memory_bench.py`,
+invented memories, this PC, one file opened for each call as a request does, 2026-12-03):
+
+| ms, p50 / p95 | 2,000 | 10,000 | 50,000 | 100,000 |
+|---|---|---|---|---|
+| Recall, voice, before | 0.73 / 1.29 | 0.97 / 3.24 | 3.5 / 11.45 | 7.39 / 29.24 |
+| Recall, voice, after | 0.86 / 1.4 | 0.95 / 2.43 | 2.43 / 5.4 | 1.54 / 3.46 |
+| Recall, chat, before | 1.06 / 1.45 | 1.91 / 3.3 | 6.47 / 19.24 | 12.82 / 29.83 |
+| Recall, chat, after | 1.1 / 1.41 | 1.54 / 2.26 | 3.79 / 5.78 | 1.94 / 3.26 |
+| Recall, 2,000-char paste, before | 1.9 / 2.25 | 4.27 / 6.95 | 22.64 / 37.62 | 57.94 / 78.42 |
+| Recall, 2,000-char paste, after | 1.99 / 2.29 | 3.81 / 4.84 | 5.0 / 6.5 | 6.02 / 7.86 |
+| `search`, before | 1.1 / 3.78 | 1.72 / 17.86 | 22.54 / 67.49 | 48.49 / 198.4 |
+| `search`, after | 1.42 / 2.15 | 1.74 / 3.08 | 3.55 / 8.85 | 6.32 / 8.17 |
+| `save`, before | 4.78 / 5.77 | 5.56 / 7.57 | 11.91 / 24.42 | 21.29 / 45.61 |
+| `save`, after | 4.74 / 5.12 | 5.41 / 6.57 | 8.1 / 11.66 | 8.15 / 11.28 |
+
+At 100,000 memories every p95 is under the targets of #124 (10 ms for a voice or chat request, 25 ms for a paste
+and for a save). The file is 24 MB at 100,000 memories (2.5 MB at 10,000); nothing is held in memory between calls,
+so no RAM grows with the store.
+
+**What changed in finding.** The index adds up each word's weight (`_weight`, unchanged) by memory, best first
+and the newest among equals, instead of Python walking every holder. FTS5's own `bm25()` was not used for the
+ranking: its term-frequency and length terms change the order, and the thresholds of `recall` and the
+closeness of `save` are written in the units of this weight, so the same numbers had to come out of the index.
+The work per request is bounded:
+
+- words are read rarest first until their holders add up to 10,000 (`SCAN_ROWS`); the rest are weighed for the
+  candidates afterwards, and only for those that could still reach the thresholds with them;
+- a recall weighs the best 64 candidates in full (`RECALL_CANDIDATES`), a save the best 64 for closeness
+  (`CLOSE_CANDIDATES`), a search reaches the best 200 (`SEARCH_DEPTH`; `memory_search` takes 25 pages of eight
+  and `jarvis memory search` lists up to 200);
+- a request whose rarest word alone has more than 10,000 holders gets that word's newest holders as its
+  candidates, as it cannot tell them apart; where the words read give fewer candidates than the depth, the
+  newest holders of the other words fill up to it.
+
+Only the memories a recall gives are read in full, and `recall` gives the same memories as before on the
+benchmark's requests (100 of 100 voice, 100 of 100 chat and 33 of 33 paste requests at every size; a save's
+close memories are the same in 40 of 40 at every size, and `tests/test_longterm_recall.py` passes unchanged).
+`search` gives the same eight memories in 98 of 100 requests at 50,000 and 99 of 100 at 100,000, the others being
+requests made of words so common that thousands of memories tie, where the bounded read picks other equals.
+A store of 2,000 memories or fewer is weighed as before. What the bound can miss: a memory that shares only
+words more common than the 10,000-holder budget allows to be read cannot be a candidate unless the rarer words
+bring it in.
+
+**Not done.** The periodic `optimize` of the FTS index (#124, step 5) is not adopted: on a 100,000-memory file
+grown one memory at a time it left recall and `search` within the run-to-run noise (voice p50 1.6 to 1.7 ms
+before and 1.5 to 1.7 ms after) and grew the file by 3.6 MB (14%), since the freed pages stay in it; FTS5's own automatic
+merges already keep the index in few segments (about 950 data blocks). Vectors (#123) and the duplicate and staleness step
+(#124, steps 4 and 6) are not part of this change.
 
 ## Related
 
